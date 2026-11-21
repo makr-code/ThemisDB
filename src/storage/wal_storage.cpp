@@ -13,6 +13,8 @@
 // Licensed under MIT License
 
 #include "storage/wal_storage.h"
+#include "storage/storage_error_diagnostics.h"
+#include "observability/metrics_collector.h"
 #include "utils/error_registry.h"
 #include "utils/logger.h"
 
@@ -249,6 +251,92 @@ static bool write_all_fd(int fd, const void* data, size_t len) {
 static constexpr uint32_t WAL_MAGIC    = 0xDBAB1234u;
 static constexpr size_t   HEADER_SIZE  = 4 + 8 + 1 + 4 + 4; // magic+seq+type+klen+vlen
 
+static std::string_view recoveryStatusName(WALStorage::RecoveryStatus status) {
+    switch (status) {
+        case WALStorage::RecoveryStatus::InProgress: return "IN_PROGRESS";
+        case WALStorage::RecoveryStatus::Complete: return "COMPLETE";
+        case WALStorage::RecoveryStatus::TruncatedTail: return "TRUNCATED_TAIL";
+        case WALStorage::RecoveryStatus::Corrupted: return "CORRUPTED";
+        case WALStorage::RecoveryStatus::TimedOut: return "TIMED_OUT";
+        case WALStorage::RecoveryStatus::Failed: return "FAILED";
+    }
+    return "FAILED";
+}
+
+static void publishRecoveryProgress(
+    const WALStorage::RecoveryProgressCallback& on_progress,
+    WALStorage::RecoveryResult& recovery_result,
+    std::chrono::steady_clock::time_point recovery_start_time) {
+    recovery_result.elapsed_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - recovery_start_time)
+            .count());
+    if (on_progress) {
+        on_progress(recovery_result);
+    }
+}
+
+static void recordRecoveryProgressMetrics(uint64_t frame_size) {
+    try {
+        auto& metrics = observability::MetricsCollector::getInstance();
+        metrics.addCounter("storage_wal_recovery_entries_total", 1);
+        metrics.addCounter("storage_wal_recovery_bytes_total",
+                           static_cast<int64_t>(frame_size));
+    } catch (const std::exception& error) {
+        THEMIS_WARN("WAL recovery progress metrics update failed: {}",
+                    error.what());
+    }
+}
+
+static void recordRecoverySummaryMetrics(
+    const WALStorage::RecoveryResult& recovery_result) {
+    try {
+        auto& metrics = observability::MetricsCollector::getInstance();
+        const std::map<std::string, std::string> labels{
+            {"status", std::string(recoveryStatusName(recovery_result.status))}};
+        metrics.addCounter("storage_wal_recovery_attempts_total", 1, labels);
+        metrics.observeHistogram("storage_wal_recovery_duration_ms",
+                                 static_cast<double>(recovery_result.elapsed_ms),
+                                 labels);
+    } catch (const std::exception& error) {
+        THEMIS_WARN("WAL recovery summary metrics update failed: {}",
+                    error.what());
+    }
+}
+
+static void emitRecoveryAuditEvent(
+    const WALStorage::RecoveryResult& recovery_result,
+    std::string_view wal_directory) {
+    recordRecoverySummaryMetrics(recovery_result);
+    if (recovery_result.status == WALStorage::RecoveryStatus::InProgress ||
+        recovery_result.status == WALStorage::RecoveryStatus::Complete) {
+        return;
+    }
+
+    auto error_code = storage::StorageErrorCode::RECOVERY_INCOMPLETE;
+    if (recovery_result.status == WALStorage::RecoveryStatus::Corrupted) {
+        error_code = storage::StorageErrorCode::WAL_CORRUPTED;
+    } else if (recovery_result.status == WALStorage::RecoveryStatus::TimedOut) {
+        error_code = storage::StorageErrorCode::RECOVERY_TIMEOUT;
+    }
+
+    auto context = storage::buildErrorContext(
+        error_code, "WALStorage::recovery", wal_directory);
+    std::ostringstream message;
+    message << "status=" << recoveryStatusName(recovery_result.status)
+            << " segment=" << recovery_result.segment
+            << " last_valid_lsn=" << recovery_result.last_valid_lsn
+            << " recovered_entries=" << recovery_result.recovered_entries
+            << " bytes_processed=" << recovery_result.bytes_processed
+            << " total_bytes=" << recovery_result.total_bytes
+            << " skipped_bytes=" << recovery_result.skipped_bytes;
+    if (!recovery_result.error_message.empty()) {
+        message << " detail=" << recovery_result.error_message;
+    }
+    context.message = message.str();
+    storage::emitDiagnosticEvent(context);
+}
+
 /**
  * @brief ────────────────────────────────────────────────────────────────────────────── CRC32 (simple table-based implementation; no external dependency) ──────────────────────────────────────────────────────────────────────────────
  * @param[in] crc Input parameter.
@@ -397,14 +485,51 @@ WALStorage::~WALStorage() {
  * @param[in] config Input parameter.
  * @param[in] on_recover Input parameter.
  * @return Return value.
- * @details - Caller receives a Result<> that indicates success/failure. - No exception escapes open(); all errors are captured in Result. Thread Safety: - Factory method (static); no concurrent access during construction. no_timeout scanner alert: WALStorage::open is a local-file factory method; it opens a WAL directory on block storage — no network I/O, no timeout needed. Calls: WALStorage(), openOrCreate(), error(), code(), context(), Ok(), std::move().
+ * @details Storage failures are returned as Result; exceptions from callbacks
+ *          propagate. The partial WALStorage object is cleaned up if replay
+ *          returns an error or a callback throws.
  */
 Result<std::unique_ptr<WALStorage>> WALStorage::open(
     const Config& config,
     RecoveryCallback on_recover
 ) {
+    return open(config, std::move(on_recover), nullptr, nullptr);
+}
+
+Result<std::unique_ptr<WALStorage>> WALStorage::open(
+    const Config& config,
+    RecoveryCallback on_recover,
+    RecoveryProgressCallback on_progress
+) {
+    return open(config, std::move(on_recover), std::move(on_progress), nullptr);
+}
+
+Result<std::unique_ptr<WALStorage>> WALStorage::open(
+    const Config& config,
+    RecoveryCallback on_recover,
+    RecoveryProgressCallback on_progress,
+    RecoveryResult* recovery_result
+) {
+    RecoveryResult local_recovery_result;
+    RecoveryResult& report =
+        recovery_result != nullptr ? *recovery_result : local_recovery_result;
+    report = RecoveryResult{};
+    const auto recovery_start_time = std::chrono::steady_clock::now();
+
+    if (config.recovery_timeout_seconds >
+        static_cast<uint64_t>(std::chrono::seconds::max().count())) {
+        auto error = Err<std::unique_ptr<WALStorage>>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "WAL recovery timeout exceeds the supported duration");
+        report.status = RecoveryStatus::Failed;
+        report.error_message = error.error().message();
+        publishRecoveryProgress(on_progress, report, recovery_start_time);
+        emitRecoveryAuditEvent(report, config.dir);
+        return error;
+    }
+
     auto wal = std::unique_ptr<WALStorage>(new WALStorage(config));
-    auto res = wal->openOrCreate(on_recover);
+    auto res = wal->openOrCreate(on_recover, on_progress, report);
     if (!res) {
         return Err<std::unique_ptr<WALStorage>>(res.error().code(), res.error().context());
     }
@@ -421,13 +546,28 @@ Result<std::unique_ptr<WALStorage>> WALStorage::open(
  * @return Success only after all segments have been scanned; any corruption,
  *         I/O error, timeout, or callback abort is propagated to the caller.
  */
-Result<void> WALStorage::openOrCreate(RecoveryCallback& on_recover) {
+Result<void> WALStorage::openOrCreate(
+    RecoveryCallback& on_recover,
+    const RecoveryProgressCallback& on_progress,
+    RecoveryResult& recovery_result) {
+    const auto report_start_time = std::chrono::steady_clock::now();
+    const auto fail = [&](errors::ErrorCode code,
+                          RecoveryStatus status,
+                          std::string message) {
+        recovery_result.status = status;
+        recovery_result.error_message = message;
+        publishRecoveryProgress(on_progress, recovery_result, report_start_time);
+        emitRecoveryAuditEvent(recovery_result, config_.dir);
+        return ErrVoid(code, std::move(message));
+    };
+
     // Create directory if it doesn't exist.
     std::error_code ec = {};
     fs::create_directories(config_.dir, ec);
     if (ec) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
-                       "cannot create WAL directory: " + ec.message());
+        return fail(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                    RecoveryStatus::Failed,
+                    "cannot create WAL directory: " + ec.message());
     }
 
     // Collect existing segments sorted by ID.
@@ -442,19 +582,73 @@ Result<void> WALStorage::openOrCreate(RecoveryCallback& on_recover) {
         }
     }
     std::sort(segments_.begin(), segments_.end());
+    recovery_result.total_segments = static_cast<uint64_t>(segments_.size());
+
+    const auto recovery_start_time = std::chrono::steady_clock::now();
+    const auto recovery_timeout =
+        std::chrono::seconds(static_cast<std::chrono::seconds::rep>(
+            config_.recovery_timeout_seconds));
+    const auto recovery_timed_out = [&]() {
+        return recovery_timeout.count() > 0 &&
+               std::chrono::steady_clock::now() - recovery_start_time >=
+                   recovery_timeout;
+    };
+
+    for (const uint64_t sid : segments_) {
+        const auto path = config_.dir + "/" + segmentName(sid);
+        const uint64_t segment_size = fs::file_size(path, ec);
+        if (ec) {
+            return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        RecoveryStatus::Failed,
+                        "cannot determine WAL segment size: " + path + ": " +
+                            ec.message());
+        }
+        if (segment_size > std::numeric_limits<uint64_t>::max() -
+                               recovery_result.total_bytes) {
+            return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        RecoveryStatus::Failed,
+                        "total WAL recovery size exceeds the supported range");
+        }
+        recovery_result.total_bytes += segment_size;
+    }
 
     // Replay existing segments.
     if (on_recover) {
         for (uint64_t sid : segments_) {
+            if (recovery_timed_out()) {
+                recovery_result.segment = sid;
+                return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                            RecoveryStatus::TimedOut,
+                            "WAL recovery timed out before segment " +
+                                segmentName(sid));
+            }
             auto path = config_.dir + "/" + segmentName(sid);
-            auto res = replaySegment(path, on_recover);
+            recovery_result.segment = sid;
+            publishRecoveryProgress(on_progress, recovery_result, report_start_time);
+            auto res = replaySegment(
+                path, on_recover, recovery_start_time, report_start_time,
+                on_progress, recovery_result, sid == segments_.back());
             if (!res) {
-                return ErrVoid(res.error().code(), res.error().context());
+                const auto message = res.error().message();
+                const auto status =
+                    res.error().code() == errors::ErrorCode::ERR_STORAGE_CORRUPTION
+                        ? RecoveryStatus::Corrupted
+                        : message.find("timed out") != std::string::npos
+                            ? RecoveryStatus::TimedOut
+                            : RecoveryStatus::Failed;
+                return fail(res.error().code(), status, message);
             }
         }
     } else {
         // Still scan to find the highest sequence number.
         for (uint64_t sid : segments_) {
+            if (recovery_timed_out()) {
+                recovery_result.segment = sid;
+                return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                            RecoveryStatus::TimedOut,
+                            "WAL recovery timed out before segment " +
+                                segmentName(sid));
+            }
             auto path = config_.dir + "/" + segmentName(sid);
             RecoveryCallback noop = [this](const Entry& e) {
                 if (e.sequence >= next_seq_) {
@@ -462,9 +656,20 @@ Result<void> WALStorage::openOrCreate(RecoveryCallback& on_recover) {
                 }
                 return true;
             };
-            auto res = replaySegment(path, noop);
+            recovery_result.segment = sid;
+            publishRecoveryProgress(on_progress, recovery_result, report_start_time);
+            auto res = replaySegment(
+                path, noop, recovery_start_time, report_start_time,
+                on_progress, recovery_result, sid == segments_.back());
             if (!res) {
-                return ErrVoid(res.error().code(), res.error().context());
+                const auto message = res.error().message();
+                const auto status =
+                    res.error().code() == errors::ErrorCode::ERR_STORAGE_CORRUPTION
+                        ? RecoveryStatus::Corrupted
+                        : message.find("timed out") != std::string::npos
+                            ? RecoveryStatus::TimedOut
+                            : RecoveryStatus::Failed;
+                return fail(res.error().code(), status, message);
             }
         }
     }
@@ -472,10 +677,24 @@ Result<void> WALStorage::openOrCreate(RecoveryCallback& on_recover) {
     // Open (or create) the latest segment for appending.
     if (segments_.empty()) {
         segments_.push_back(1);
-        return openNewSegment(1);
+        auto result = openNewSegment(1);
+        if (!result) {
+            return fail(result.error().code(), RecoveryStatus::Failed,
+                        result.error().message());
+        }
     } else {
-        return openNewSegment(segments_.back());
+        auto result = openNewSegment(segments_.back());
+        if (!result) {
+            return fail(result.error().code(), RecoveryStatus::Failed,
+                        result.error().message());
+        }
     }
+    if (recovery_result.status == RecoveryStatus::InProgress) {
+        recovery_result.status = RecoveryStatus::Complete;
+    }
+    publishRecoveryProgress(on_progress, recovery_result, report_start_time);
+    emitRecoveryAuditEvent(recovery_result, config_.dir);
+    return OkVoid();
 }
 
 /**
@@ -483,11 +702,17 @@ Result<void> WALStorage::openOrCreate(RecoveryCallback& on_recover) {
  * @param[in] path WAL segment path.
  * @param[in,out] cb Recovery callback for each complete, checksum-valid record.
  * @return Error for corruption, I/O failure, timeout, sequence overflow, or
- *         callback abort. A physically incomplete final record is truncated
- *         to the last complete record before returning success.
+ *         callback abort. An incomplete tail is truncated only in the latest
+ *         segment; incomplete data in an earlier segment is corruption.
  */
-Result<void> WALStorage::replaySegment(const std::string& path,
-                                        RecoveryCallback& cb) {
+Result<void> WALStorage::replaySegment(
+    const std::string& path,
+    RecoveryCallback& cb,
+    std::chrono::steady_clock::time_point recovery_start_time,
+    std::chrono::steady_clock::time_point report_start_time,
+    const RecoveryProgressCallback& on_progress,
+    RecoveryResult& recovery_result,
+    bool allow_incomplete_tail) {
     std::ifstream f(path, std::ios::binary);
     if (!f.is_open()) {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
@@ -502,8 +727,14 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                            size_error.message());
     }
 
-    auto start_time = std::chrono::steady_clock::now();
-    constexpr auto RECOVERY_TIMEOUT = std::chrono::minutes(5);
+    const auto recovery_timeout =
+        std::chrono::seconds(static_cast<std::chrono::seconds::rep>(
+            config_.recovery_timeout_seconds));
+    const auto recovery_timed_out = [&]() {
+        return recovery_timeout.count() > 0 &&
+               std::chrono::steady_clock::now() - recovery_start_time >=
+                   recovery_timeout;
+    };
     constexpr uint64_t FRAME_TRAILER_SIZE = 4;
     constexpr std::size_t SCAN_CHUNK_SIZE = 64 * 1024;
     uint64_t offset = 0;
@@ -512,7 +743,7 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         std::vector<uint8_t> buffer(SCAN_CHUNK_SIZE + HEADER_SIZE - 1);
         uint64_t chunk_start = scan_start;
         while (chunk_start + HEADER_SIZE <= file_size) {
-            if (std::chrono::steady_clock::now() - start_time > RECOVERY_TIMEOUT) {
+            if (recovery_timed_out()) {
                 return false;
             }
 
@@ -569,11 +800,14 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         THEMIS_WARN("WALStorage::replaySegment: truncated incomplete WAL tail "
                     "(path={}, valid_bytes={}, discarded_bytes={})",
                     path, last_valid_offset, file_size - last_valid_offset);
+        recovery_result.status = RecoveryStatus::TruncatedTail;
+        recovery_result.skipped_bytes += file_size - last_valid_offset;
+        publishRecoveryProgress(on_progress, recovery_result, report_start_time);
         return OkVoid();
     };
 
     while (offset < file_size) {
-        if (std::chrono::steady_clock::now() - start_time > RECOVERY_TIMEOUT) {
+        if (recovery_timed_out()) {
             return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                            "WAL recovery timed out before the segment was fully replayed: " +
                                path);
@@ -582,6 +816,11 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         uint8_t hdr[HEADER_SIZE];
         const uint64_t remaining = file_size - offset;
         if (remaining < HEADER_SIZE) {
+            if (!allow_incomplete_tail) {
+                return ErrVoid(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                               "incomplete WAL record in non-final segment: " +
+                                   path);
+            }
             return truncate_incomplete_tail(offset);
         }
 
@@ -615,12 +854,17 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         const uint64_t frame_size =
             static_cast<uint64_t>(HEADER_SIZE) + klen + vlen + FRAME_TRAILER_SIZE;
         if (frame_size > remaining) {
+            if (!allow_incomplete_tail) {
+                return ErrVoid(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                               "incomplete WAL record in non-final segment at byte " +
+                                   std::to_string(offset) + " in " + path);
+            }
             if (contains_complete_record_after(offset + HEADER_SIZE)) {
                 return ErrVoid(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                                "incomplete WAL record precedes another complete record at byte " +
                                    std::to_string(offset) + " in " + path);
             }
-            if (std::chrono::steady_clock::now() - start_time > RECOVERY_TIMEOUT) {
+            if (recovery_timed_out()) {
                 return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                                "WAL recovery timed out while checking an incomplete tail: " +
                                    path);
@@ -683,6 +927,16 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                                std::to_string(seq) + " in " + path);
         }
         offset += frame_size;
+        recovery_result.last_valid_lsn = seq;
+        ++recovery_result.recovered_entries;
+        recovery_result.bytes_processed += frame_size;
+        recordRecoveryProgressMetrics(frame_size);
+        publishRecoveryProgress(on_progress, recovery_result, report_start_time);
+        if (recovery_timed_out()) {
+            return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                           "WAL recovery timed out after sequence " +
+                               std::to_string(seq) + " in " + path);
+        }
     }
 
     return OkVoid();

@@ -18,12 +18,74 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
+    set(_extra_sources)
+    if(_stem STREQUAL "test_training_convergence")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/modality_parser.cpp
+            ${THEMIS_ROOT_DIR}/src/training/training_pipeline.cpp
+            ${THEMIS_ROOT_DIR}/src/training/auto_labeler.cpp
+            ${THEMIS_ROOT_DIR}/src/training/knowledge_graph_enricher.cpp
+            ${THEMIS_ROOT_DIR}/src/training/incremental_lora_trainer.cpp
+            ${THEMIS_ROOT_DIR}/src/training/lora_data_selection.cpp
+            ${THEMIS_ROOT_DIR}/src/training/lora_checkpoint_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/training/provenance_tracker.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
+        )
+    elseif(_stem STREQUAL "test_training_lora_adapter")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/lora_adapter.cpp
+        )
+    elseif(_stem STREQUAL "test_training_diagnostics_consistency")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/provenance_tracker.cpp
+            ${THEMIS_ROOT_DIR}/src/training/adapter_serving.cpp
+            ${THEMIS_ROOT_DIR}/src/training/lora_checkpoint_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/checksum_utils.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
+        )
+    elseif(_stem STREQUAL "test_training_phase2")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/adapter_serving.cpp
+            ${THEMIS_ROOT_DIR}/src/training/incremental_lora_trainer.cpp
+            ${THEMIS_ROOT_DIR}/src/training/lora_checkpoint_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/training/auto_labeler.cpp
+            ${THEMIS_ROOT_DIR}/src/training/modality_parser.cpp
+            ${THEMIS_ROOT_DIR}/src/training/provenance_tracker.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/checksum_utils.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
+        )
+    elseif(_stem STREQUAL "test_training_database_optimizer")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/database_domain_auto_labeler.cpp
+            ${THEMIS_ROOT_DIR}/src/training/lora_data_selection.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
+        )
+    elseif(_stem STREQUAL "test_multitask_lora_acceptance_gates")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/training/multi_task_lora.cpp
+        )
+    endif()
+    if(_extra_sources)
+        target_sources(${_target} PRIVATE ${_extra_sources})
+    endif()
     target_link_libraries(${_target} PRIVATE
         ${TEST_LIBS}
         themis_core
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_training_convergence" OR
+       _stem STREQUAL "test_training_diagnostics_consistency" OR
+       _stem STREQUAL "test_training_phase2")
+        target_link_libraries(${_target} PRIVATE RocksDB::rocksdb)
+    endif()
+    if(_stem STREQUAL "test_training_diagnostics_consistency" OR
+       _stem STREQUAL "test_training_phase2")
+        target_link_libraries(${_target} PRIVATE OpenSSL::Crypto)
+    endif()
+    if(_stem STREQUAL "test_training_database_optimizer")
+        target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
+    endif()
     if((_stem STREQUAL "test_incremental_lora_db_training" OR
         _stem STREQUAL "test_training_pipeline_db") AND TARGET themis_training)
         target_link_libraries(${_target} PRIVATE themis_training)
@@ -38,4 +100,11 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS training
     )
+    if(_stem STREQUAL "test_multitask_lora_acceptance_gates")
+        gtest_discover_tests(${_target}
+            DISCOVERY_MODE POST_BUILD
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
+            EXTRA_ARGS --gtest_color=yes
+        )
+    endif()
 endforeach()

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-10-31
+Last Updated: 2026-11-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -14,6 +14,7 @@ Canonical_References:
   - ../../include/replication/
   - ../../src/replication/
   - ../../tests/CMakeLists.txt
+  - ../../tests/test_replication_ha.cpp
   - ../../benchmarks/replication/
 Related_Issue: "#7373"
 Related_Milestone: "DOC-WEEKLY-2026-W44"
@@ -83,6 +84,7 @@ These items are part of the next-phase **Track 2: Distributed Systems Maturity**
 
 ### Phase 2: Core Implementation
 - [~] complete hardening for replication manager and failover internals (Target: Q3 2026)
+  - [x] Fail closed when a persisted replication WAL payload cannot be deserialized; `WALManager` construction aborts recovery instead of skipping the entry. `WALChecksumTest.InvalidSerializedEntryAbortsRecovery` passed in a separately linked Windows runner; the standard CMake target remains blocked by an unrelated generated-gRPC compiler error (STO-01, 2026-11-03).
 - [~] align logical replication/CDC behavior to bounded runtime contracts (Target: Q3 2026)
 
 ### Phase 3: Error Handling and Edge Cases
@@ -91,6 +93,7 @@ These items are part of the next-phase **Track 2: Distributed Systems Maturity**
 
 ### Phase 4: Tests
 - [x] expand focused regressions for failover and conflict-heavy edge scenarios (Completed 2026-07-29 — test_replication_contract_hardening_focused.cpp, RCH-01..RCH-16)
+- [x] add and execute the file-backed invalid replication WAL payload regression (`WALChecksumTest.InvalidSerializedEntryAbortsRecovery`; separately linked Windows runner, 2026-11-03)
 - [x] extend deterministic stress fixtures for replication backpressure and lag workloads (Completed 2026-07-29)
 
 ### Phase 5: Performance and Hardening
@@ -172,6 +175,7 @@ These items are part of the next-phase **Track 2: Distributed Systems Maturity**
 - runtime behavior depends on topology, lag, and replication mode configuration.
 - selected failover and high-contention edge scenarios need continued hardening.
 - benchmark depth should continue expanding for advanced distributed replication workflows.
+- The Developer LLM Wiki has no dedicated replication module page; this WAL recovery update was cross-checked against the replication API, roadmap, source, and regression test. Wiki synthesis remains a documentation-governance follow-up.
 
 ## Breaking Changes
 

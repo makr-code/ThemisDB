@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Exact model backend not verifiable from final document text alone.
 
 Automatic failover orchestration and disaster-recovery plan coordination for ThemisDB. The module provides bounded queueing, health/failure tracking, quorum and configured fencing gates, replica-promotion requests, ordered recovery steps, and in-process results/events.
 
-**Implementation boundary:** missing DR adapters now fail non-dry-run plans instead of returning success-shaped results. Production hooks must perform and verify their real actions. Spare activation failure blocks failover completion; metadata persistence is still unavailable and blocks the built-in failover path. See [IMPLEMENTATION.md](IMPLEMENTATION.md).
+**Implementation boundary:** missing DR adapters now fail non-dry-run plans instead of returning success-shaped results. Production hooks must perform and verify their real actions. When spare activation is enabled, a missing spare manager emits `SPARE_ACTIVATION_FAILED` and blocks failover; disabling spare activation is an explicit configuration choice. Metadata persistence is still unavailable and blocks the built-in failover path. See [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
 ## Relevant Interfaces
 

@@ -2,8 +2,8 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-11-01
-> Update Note: Documented vcpkg cache paths, Windows sccache backend and cache measurement limits; workflow inventory unchanged
+> Last Updated: 2026-11-03
+> Update Note: Wired ACK-boundary WAL process-crash evidence into existing PR and sanitizer-nightly lanes; workflow inventory unchanged
 > Status: active
 > Total Workflows: 99 (verified 2026-10-29)
 > AI_Used: true
@@ -53,6 +53,23 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 - Linux-Release-Matrix-Lanes verwenden den über Actions-Cache persistierten lokalen
   sccache-Speicher statt des GHA-Cache-Backends; die Auswahl wird je Plattform
   explizit durchgereicht, damit ein `false` nicht durch einen Fallback überschrieben wird.
+
+### WAL process-crash callers (2026-11-03)
+
+- `gate-pr-core.yml`: storage source/header and harness PR paths trigger the
+  existing workflow; its Quality-Build job explicitly builds the WAL worker,
+  runs report regressions and the 50-iteration CTest, and declares a secondary
+  JSON/test-log artifact with seven-day retention.
+- `build-sanitizer-nightly.yml`: its existing scheduled/manual sanitizer job
+  builds the worker and runs 1,000 ACK-boundary iterations, declaring a JSON
+  artifact with ten-day retention.
+- `reusable-cmake-build.yml`: declared secondary artifacts are attempted after
+  failures as well as success, unless cancelled. Primary uploads are unchanged.
+- No new workflows or publication privileges were added. Linux/sanitizer runs
+  and actual uploads remain unverified until these changes execute on GitHub.
+- Both callers additionally request the `unobserved-append` scenario with
+  50/1,000 iterations and `wal-unobserved-append.json` output. The PR CTest
+  selector includes both scenarios; nightly executes them sequentially.
 
 ### Build-Cache-Aktualisierung (2026-11-01)
 

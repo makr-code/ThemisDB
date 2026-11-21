@@ -257,4 +257,24 @@ TEST(WaveAFencing, FO_Promote_04_PREVENTION_DISABLED_NO_FENCE) {
            "no fencing manager is present";
 }
 
+TEST(WaveAFencing, SpareActivationMissingManagerFailsClosed) {
+    AutoFailoverConfig cfg = makeFencingTestConfig();
+    cfg.enable_spare_activation = true;
+    AutoFailoverManager mgr(cfg, nullptr, nullptr, nullptr, nullptr);
+
+    std::atomic<int> failure_events{0};
+    std::string failure_detail;
+    mgr.registerEventCallback(
+        [&](FailoverEventType type, const std::string&, const std::string& detail) {
+            if (type == FailoverEventType::SPARE_ACTIVATION_FAILED) {
+                failure_detail = detail;
+                failure_events.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+
+    EXPECT_FALSE(mgr.testActivateSpareIfNeeded("node-down"));
+    EXPECT_EQ(failure_events.load(), 1);
+    EXPECT_EQ(failure_detail, "spare manager is not configured");
+}
+
 #endif  // THEMIS_TEST_BUILD

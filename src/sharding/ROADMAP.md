@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-01
+Last Updated: 2026-11-04
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -28,6 +28,18 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 <!-- Issue Link: makr-code/ThemisDB#5620 (development status snapshot) -->
 
 ## Current Status
+
+> **Focused build evidence (2026-11-04):** The current follow-up workspace's
+> `raft_state.cpp` object builds successfully with the configured Windows Debug
+> Ninja target (`cmake --build build-msvc-windows-debug --target
+> cmake/CMakeFiles/themis_sharding.dir/__/src/sharding/raft_state.cpp.obj`).
+> This is compilation evidence only, not a linked sharding build or test result.
+> The sanitizer run [41760710588](https://github.com/makr-code/ThemisDB/actions/runs/41760710588)
+> built develop revision `d66b7a7f4f50e08c3bebeb8b5ef57d28745b2da5`;
+> that revision adds fail-closed Raft paths using `spdlog::error` without the
+> corresponding direct include. Those paths are absent from this workspace's
+> source. The CI defect remains open for that revision; do not infer it was
+> fixed from the local object build or add an unused include to the older source.
 
 > **Status evidence note (2026-11-01):** Historical completion checkboxes below are not current
 > release evidence. The follow-up ran only the standalone SH-BM-01..04 stub harness; a configured

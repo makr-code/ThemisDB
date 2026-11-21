@@ -15,6 +15,7 @@
 #pragma once
 
 #include "utils/expected.h"
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -38,10 +39,17 @@ namespace themis {
  *   [8 bytes] sequence number (monotonically increasing)
  *   [1 byte]  entry type    (PUT=1, DELETE=2, CHECKPOINT=3)
  *   [4 bytes] key length
+ *   [4 bytes] value length (0 for DELETE and CHECKPOINT)
  *   [N bytes] key data
- *   [4 bytes] value length  (0 for DELETE and CHECKPOINT)
  *   [M bytes] value data
  *   [4 bytes] CRC32 checksum over all preceding bytes in this entry
+ *
+ * @warning In the current frame format, recovery uses the declared lengths to
+ *          locate the CRC. If a corrupted length makes a final frame appear
+ *          incomplete, recovery may truncate that frame as a torn tail before
+ *          it can verify the CRC. Do not treat this case as fail-closed
+ *          corruption handling; see the storage recovery roadmap for the
+ *          versioned-format blocker and acceptance criteria.
  *
  * ## Log rotation
  *
@@ -64,7 +72,8 @@ namespace themis {
  *
  * ## Exception Safety: Strong Guarantee
  *
- * - **open()**: Returns Result; no exception. Factory success == valid WALStorage object.
+ * - **open()**: Storage failures return Result; callback exceptions propagate. Factory
+ *   success means a valid WALStorage object was returned.
  * - **appendPut/appendDelete/appendBatch()**: Return Result. On error, WAL state unchanged
  *   and ready for retry.
  * - **checkpoint()**: Return Result. May write CHECKPOINT entry; fsync is "best-effort"
@@ -88,11 +97,47 @@ public:
         std::string value;   // empty for DEL / CHECKPOINT
     };
 
-    /** Configuration options. */
+    /** Recovery lifecycle state, including accepted torn-tail recovery. */
+    enum class RecoveryStatus : uint8_t {
+        InProgress,
+        Complete,
+        TruncatedTail,
+        Corrupted,
+        TimedOut,
+        Failed,
+    };
+
+    /**
+     * @brief Structured recovery state for diagnostics and progress reporting.
+     * @note `last_valid_lsn` is the sequence of the last entry whose recovery
+     *       callback returned success. `bytes_processed` counts valid replayed
+     *       record bytes; truncated bytes are reported separately. Replay
+     *       progress counters and terminal status/duration metrics are also
+     *       published through the process-wide MetricsCollector.
+     */
+    struct RecoveryResult {
+        RecoveryStatus status = RecoveryStatus::InProgress;
+        uint64_t last_valid_lsn = 0;
+        uint64_t skipped_bytes = 0;
+        uint64_t recovered_entries = 0;
+        uint64_t bytes_processed = 0;
+        uint64_t total_bytes = 0;
+        uint64_t segment = 0;
+        uint64_t total_segments = 0;
+        uint64_t elapsed_ms = 0;
+        std::string error_message;
+    };
+
+    /**
+     * @brief Options for opening and recovering a WAL.
+     * @note Adding fields changes this public structure's layout; binary
+     *       consumers must be rebuilt when upgrading.
+     */
     struct Config {
         std::string dir;                              ///< Directory for WAL segment files
         uint64_t    rotation_threshold_bytes = 64 * 1024 * 1024; ///< Rotate at 64 MiB
         bool        fsync_on_write = true;            ///< fsync every individual entry (max durability)
+        uint64_t    recovery_timeout_seconds = 0;     ///< Total replay deadline; 0 means unbounded
     };
 
     /**
@@ -117,22 +162,77 @@ public:
     using RecoveryCallback = std::function<bool(const Entry&)>;
 
     /**
+     * @brief Observer for structured recovery progress and terminal status.
+     * @note Called synchronously during recovery, including after each
+     *       successfully applied record. Implementations should be fast and
+     *       must not throw; retain a copy if the report must outlive the call.
+     */
+    using RecoveryProgressCallback = std::function<void(const RecoveryResult&)>;
+
+    /**
      * @brief Open (or create) the WAL in the given directory.
      *
      * On first open, an empty WAL is created.
      * On subsequent opens, existing segments are replayed via @p on_recover.
      *
-     * @param config  WAL configuration (directory, rotation threshold, fsync).
-     * @param on_recover  Callback invoked for each recovered entry; may be null.
-     * @return Result<std::unique_ptr<WALStorage>> on success, Error on failure.
-     *         Corrupt records, recovery timeouts, I/O errors, or a callback
-     *         that aborts replay are reported as errors. A physically
-     *         incomplete final record is truncated to the last complete record
-     *         before the segment is reopened for appends.
+     * @param config WAL configuration; a zero recovery timeout means unbounded
+     *               replay.
+     * @param on_recover Callback invoked for each recovered entry; may be null.
+     * @return WAL instance on success, or an error for replay/storage failures.
+     * @throws Any exception thrown by @p on_recover; completed callback side
+     *         effects are not rolled back.
      */
     static Result<std::unique_ptr<WALStorage>> open(
         const Config& config,
         RecoveryCallback on_recover = nullptr
+    );
+
+    /**
+     * @brief Open a WAL and observe recovery progress without retaining a report.
+     * @param config WAL configuration.
+     * @param on_recover Callback invoked for each recovered entry; may be null.
+     * @param on_progress Synchronous progress observer; must be fast and must
+     *                    not throw.
+     * @return WAL instance on success, or an error for recovery/storage failure.
+     * @throws Any exception thrown by either callback.
+     */
+    static Result<std::unique_ptr<WALStorage>> open(
+        const Config& config,
+        RecoveryCallback on_recover,
+        RecoveryProgressCallback on_progress
+    );
+
+    /**
+     * @brief Open a WAL and provide structured recovery diagnostics.
+     *
+     * On first open, an empty WAL is created. Existing segments are replayed
+     * before the active segment is reopened for appends.
+     *
+     * @param config WAL configuration (directory, rotation threshold, fsync,
+     *               and total recovery timeout in seconds; zero disables the
+     *               timeout).
+     * @param on_recover Callback invoked for each recovered entry; may be null.
+     * @param on_progress Optional synchronous observer for progress and final
+     *                    status; it must be fast and must not throw.
+     * @param recovery_result Optional output populated on success and returned
+     *                        failures, including the valid replay prefix.
+     * @return WAL instance on success, or an error for corruption, timeout,
+     *         I/O failure, or callback abort. An incomplete physical tail is
+     *         truncated only in the latest segment, after that segment is
+     *         verified to have no later complete record. Incomplete data in an
+     *         earlier segment is corruption. Non-complete outcomes are emitted
+     *         to the storage audit diagnostic channel.
+     * @note The deadline spans all replayed segments. Blocking file I/O and
+     *       callbacks cannot be interrupted; overrun is reported at the next
+     *       check after the operation returns.
+     * @throws Any exception thrown by either callback; completed recovery
+     *         callback side effects are not rolled back.
+     */
+    static Result<std::unique_ptr<WALStorage>> open(
+        const Config& config,
+        RecoveryCallback on_recover,
+        RecoveryProgressCallback on_progress,
+        RecoveryResult* recovery_result
     );
 
     ~WALStorage();
@@ -263,8 +363,18 @@ public:
 private:
     explicit WALStorage(const Config& cfg);
 
-    Result<void> openOrCreate(RecoveryCallback& on_recover);
-    Result<void> replaySegment(const std::string& path, RecoveryCallback& cb);
+    Result<void> openOrCreate(
+        RecoveryCallback& on_recover,
+        const RecoveryProgressCallback& on_progress,
+        RecoveryResult& recovery_result);
+    Result<void> replaySegment(
+        const std::string& path,
+        RecoveryCallback& cb,
+        std::chrono::steady_clock::time_point recovery_start_time,
+        std::chrono::steady_clock::time_point report_start_time,
+        const RecoveryProgressCallback& on_progress,
+        RecoveryResult& recovery_result,
+        bool allow_incomplete_tail);
     Result<void> rotateIfNeeded();
     Result<void> openNewSegment(uint64_t segment_id);
     Result<uint64_t> appendEntry(EntryType type,

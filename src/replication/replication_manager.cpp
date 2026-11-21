@@ -478,7 +478,12 @@ WALManager::WALManager(const ReplicationConfig& config)
     : config_(config) {
     // Ensure WAL directory exists
     std::filesystem::create_directories(config_.wal_directory);
-    loadFromDisk();
+    try {
+        loadFromDisk();
+    } catch (...) {
+        eraseWalManagerState(this);
+        throw;
+    }
 }
 
 WALManager::~WALManager() {
@@ -669,9 +674,9 @@ void WALManager::loadFromDisk() {
         std::vector<uint8_t> payload(recovered.value.begin(), recovered.value.end());
         auto wal_entry = WALEntry::deserialize(payload);
         if (!wal_entry) {
-            THEMIS_WARN("Skipping invalid replication WAL entry at sequence {}",
-                        recovered.sequence);
-            return true;
+            THEMIS_ERROR("Invalid replication WAL payload at sequence {}; aborting recovery",
+                         recovered.sequence);
+            return false;
         }
 
         wal_entry->sequence_number = recovered.sequence;

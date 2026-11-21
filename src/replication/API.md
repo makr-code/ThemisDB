@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,7 @@ Related issues: #7373 (documentation synchronization); #7093 and #7167 are prior
 - `ReplicationManager` uses `ReplicationConfig` and exposes replica and cluster-management behavior. The header defines `ReplicationMode` values `SYNC`, `SEMI_SYNC`, and `ASYNC`; consult its config and method declarations for exact operation semantics.
 - Current lifecycle and operation entry points include `initialize()`, `shutdown()`, `replicate(const WALEntry&)`, `waitForReplication(sequence, timeout_ms)`, `addReplica()`, `removeReplica()`, `addWitnessNode()`, `triggerFailover()`, `promoteToLeader()`, `demoteToFollower()`, `hasQuorum()`, and placement-policy methods.
 - `WALEntry` contains sequence/term and operation fields; `serialize()` returns bytes and `deserialize()` returns `std::optional<WALEntry>`.
+- `WALManager` loads its persisted entries during construction and fails construction if a stored replication payload cannot be deserialized; invalid entries are not skipped.
 - `AsyncWalShipper` accepts `WalSegment` values. `WalShippingConfig` has in-struct defaults (1,000 ms lag, queue depth 4,096, 16 histogram buckets); `enqueueSegment()` returns false when full. Its default handler does not send bytes; a transport handler must be supplied for actual delivery.
 - `LogicalReplicationManager` exposes slot creation/listing, filtered `readChanges()`, `advanceSlot()`, and `recordDDLChange()`. `ReplicationSlot` exposes pause/resume/drop and confirmed-LSN advancement.
 - `GeoReplicaPlacementManager` exposes `selectLeaderCandidate()`, `selectFailoverCandidate()`, and `validatePlacement()` over a caller-provided topology snapshot.

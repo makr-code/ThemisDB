@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,8 +41,10 @@ tests or benchmarks passed. See [`AUDIT.md`](AUDIT.md) for audit limitations.
   are skipped until that future completes.
 - `target_promote_id` is queued but ignored when selecting a promotion candidate.
 - Quorum-log recovery is logged, not applied as restored manager state.
-- Spare activation failure now blocks failover completion; metadata persistence
-  remains unavailable and the built-in path returns failure.
+- When spare activation is enabled, missing or not-yet-integrated spare runtime
+  support emits a failure event and blocks failover completion. Disabling spare
+  activation is explicit; metadata persistence remains unavailable, so the
+  built-in path cannot report success.
 - Non-dry-run DR snapshot validation, restore, catch-up, requested traffic shift,
   and recovered-state verification fail closed until their production hooks are
   configured. Hooks must verify real effects; their correctness is not certified

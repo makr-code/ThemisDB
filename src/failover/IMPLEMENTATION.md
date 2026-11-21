@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,11 +48,14 @@ interfaces are in `include/failover/`; implementation ownership is in
 calculations in the source do not impose a timeout on `join()`, so there is no
 enforced maximum stop duration.
 
-Operational boundary: current spare handling does not activate a spare. If a
-spare manager is supplied, the method emits `SPARE_ACTIVATION_FAILED`, returns
-`false`, and now blocks failover completion. Metadata persistence is not
-implemented; the metadata step logs an explicit error and returns `false`, so
-the built-in failover path cannot report success without persisted metadata.
+Operational boundary: current spare handling does not activate a spare. When
+spare activation is enabled, a missing spare manager emits
+`SPARE_ACTIVATION_FAILED` and returns `false`; a supplied manager also fails
+until sharding runtime context is integrated. Disabling spare activation is an
+explicit configuration choice. Either failure blocks failover completion.
+Metadata persistence is not implemented; the metadata step logs an explicit
+error and returns `false`, so the built-in failover path cannot report success
+without persisted metadata.
 
 ## Disaster-recovery path
 
