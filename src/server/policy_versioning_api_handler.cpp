@@ -434,15 +434,14 @@ bool PolicyVersioningApiHandler::checkAuth(
     // Validate token and check required scope
     auto auth_result = auth.authorize(*token, required_scope);
     if (!auth_result.authorized) {
-        THEMIS_WARN("Authorization failed for policy versioning endpoint - user: {}, required scope: {}, reason: {}",
+        THEMIS_WARN("Authorization failed for policy versioning endpoint - user: {}, reason: {}",
             auth_result.user_id.empty() ? "unknown" : auth_result.user_id,
-            required_scope,
             auth_result.reason.empty() ? "insufficient_scope" : auth_result.reason);
         return false;
     }
     
-    THEMIS_DEBUG("Authorization successful for policy versioning endpoint - user: {}, scope: {}",
-        auth_result.user_id, required_scope);
+    THEMIS_DEBUG("Authorization successful for policy versioning endpoint - user: {}",
+        auth_result.user_id);
     return true;
 }
 

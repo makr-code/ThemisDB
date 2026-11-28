@@ -21,6 +21,7 @@
 #include <queue>
 #include <mutex>
 #include <atomic>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <boost/asio.hpp>
 
@@ -62,15 +63,26 @@ namespace asio = boost::asio;
 // Forward declarations
 class McpTransport;
 class HttpServer;
+class WebSocketSession;
 using RocksDBWrapper = ::themis::RocksDBWrapper;
 using SecondaryIndexManager = ::themis::SecondaryIndexManager;
 using SchemaManager = ::themis::SchemaManager;
 using QueryEngine = ::themis::query::QueryEngine;
 
+/**
+ * @brief MCP request dispatcher and transport owner.
+ * @note When constructed with stdio enabled, stdout sinks on the active
+ *       default spdlog logger are redirected to stderr and non-console sinks
+ *       are preserved. Direct stdout writes and previously retained custom
+ *       logger instances are not redirected.
+ */
 class McpServer : public std::enable_shared_from_this<McpServer> {
 public:
     friend class HttpServer;
+    friend class WebSocketSession;
     friend struct McpServerTestAccess;
+
+    static constexpr const char* kProtocolVersion = "2026-07-28";
 
     using ToolHandler = std::function<json(const json& args)>;
 
@@ -105,11 +117,20 @@ public:
     ~McpServer();
 
     /**
-     * @brief Start.
+     * @brief Register built-in handlers and start the configured transports.
+     * @throws std::logic_error if any transport is enabled and this server is
+     *         not owned by a std::shared_ptr. No transport is started in that case.
+     * @note Transport dispatch retains the server for the duration of a request.
+     *       The io_context must outlive the server and its transports. Callers
+     *       must serialize lifecycle and dependency changes.
      */
     void start();
     /**
-     * @brief Stop.
+     * @brief Stop the configured transports without joining in-flight handlers.
+     * @note Windows stdio writes use a bounded queue. If this transport owns
+     *       the active write, stop attempts cancellation and waits at most
+     *       250 ms; an active write makes process stdout terminal to prevent
+     *       appending frames after a possibly partial response.
      */
     void stop();
     bool isRunning() const { return is_running_.load(std::memory_order_acquire); }
@@ -119,7 +140,11 @@ public:
      * @param[in] name Input parameter.
      * @param[in] description Input parameter.
      * @param[in] input_schema Input parameter.
-     * @param[in] handler Input parameter.
+     * @param[in] handler Returns the tool result. An object with status "error"
+     *        or "blocked", or a non-null, non-empty error field, is reported
+     *        as a tool error. Exceptions are reported as tool errors as well.
+     * @note Registration and removal are synchronized with tool lookup. A call
+     *       already dispatched retains its handler even if the name is replaced.
      */
     void registerTool(const std::string& name, const std::string& description,
                       const json& input_schema, ToolHandler handler);
@@ -135,6 +160,8 @@ public:
      * @param[in] description Input parameter.
      * @param[in] mime_type Input parameter.
      * @param[in] handler Input parameter.
+     * @note Registration and removal are synchronized with lookup. In-flight
+     *       reads retain the selected handler and MIME type.
      */
     void registerResource(const std::string& uri, const std::string& description,
                           const std::string& mime_type, ResourceHandler handler);
@@ -150,6 +177,8 @@ public:
      * @param[in] description Input parameter.
      * @param[in] arguments_schema Input parameter.
      * @param[in] handler Input parameter.
+     * @note Registration and removal are synchronized with lookup. In-flight
+     *       requests retain the selected handler.
      */
     void registerPrompt(const std::string& name, const std::string& description,
                         const json& arguments_schema, PromptHandler handler);
@@ -188,13 +217,36 @@ public:
     std::shared_ptr<McpTransport> getWebSocketTransport() const { return ws_transport_; }
 
     /**
-     * @brief Handle Request.
-     * @param[in] request Input parameter.
-     * @return Return value.
+     * @brief Dispatch one JSON-RPC request or ignore a notification.
+     * @param[in] request Parsed JSON-RPC message; request IDs must be strings or integers.
+     * @return A response containing the request ID, an invalid-request error with
+     *         null ID, or JSON null for a notification (which must not be sent).
+     * @note Callers must serialize access to server registration and lifecycle.
      */
     json handleRequest(const json& request);
 
+    /**
+     * @brief Dispatch a stateless request using the current MCP protocol contract.
+     * @param[in] request JSON-RPC request with request metadata in params._meta.
+     *        The metadata must declare kProtocolVersion and an object-valued
+     *        io.modelcontextprotocol/clientCapabilities field.
+     * @return JSON-RPC response with resultType on successful results, an
+     *         error response for invalid or unsupported requests (with null ID
+     *         when no valid ID is available), or JSON null for a JSON-RPC
+     *         notification, including one rejected for invalid
+     *         or unsupported MCP metadata. Notifications are not dispatched.
+     * @note This method does not retain client identity or capabilities between
+     *       calls. The legacy initialize handshake remains available only via
+     *       handleRequest and is not accepted by this method.
+     */
+    [[nodiscard]] json handleProtocolRequest(const json& request);
+
 private:
+    // Called only after HttpServer has authorized the network request. The
+    // principal is used for approval attribution and is never read from MCP args.
+    [[nodiscard]] json handleProtocolRequest(
+        const json& request, const std::string& authenticated_principal);
+
     // Request handlers
     /**
      * @brief Handle Initialize.
@@ -511,6 +563,10 @@ private:
         json input_schema;
         ToolHandler handler;
     };
+    mutable std::mutex registry_mutex_;
+    std::atomic<uint64_t> tools_revision_{0};
+    std::atomic<uint64_t> resources_revision_{0};
+    std::atomic<uint64_t> prompts_revision_{0};
     std::unordered_map<std::string, ToolInfo> tools_;
 
     // Resource registry
@@ -556,7 +612,7 @@ private:
 
     // Session state
     std::atomic<bool> initialized_{false};
-    std::string client_info_;
+    std::string client_info_;  // Protected by registry_mutex_; not per-session state.
 
     // AI Orchestrator reference (optional – set via attachOrchestrator())
     #ifdef THEMIS_ENABLE_LLM
@@ -570,16 +626,19 @@ private:
     struct PendingApproval {
         std::string operation_id;       ///< UUID (matches GuardDecision::operation_id)
         std::string ai_session_id;      ///< AI session that triggered the operation
+        std::string requester_id;       ///< Verified network principal, if available
         std::string tool_name;          ///< MCP tool name
         json        operation_args;     ///< Original, unmodified args
+        ToolHandler handler;            ///< Handler bound when approval is requested
         std::string classification;     ///< "DESTRUCTIVE" or "CRITICAL"
         json        approval_response;  ///< Pre-built requires_approval JSON
         std::chrono::system_clock::time_point created_at;
         std::chrono::system_clock::time_point expires_at;
         bool        is_executed = false;
-        std::string pre_snapshot_path;  ///< ASL-8: path of pre-op snapshot (empty if not taken)
     };
 
+    static constexpr std::size_t kMaxPendingApprovals = 1024;
+    static constexpr std::size_t kMaxApprovalArgumentsBytes = 65536;
     std::unordered_map<std::string, PendingApproval> pending_approvals_;
     mutable std::mutex pending_approvals_mutex_;
 
@@ -599,16 +658,18 @@ private:
     /**
      * @brief Handle Ai Approve.
      * @param[in] operation_id Identifier of the operation.
+     * @param[in] approved_by Non-empty identity from the caller's verified authorization.
      * @return Return value.
      */
-    json handleAiApprove(const std::string& operation_id);
+    json handleAiApprove(const std::string& operation_id, const std::string& approved_by);
 
     /**
      * @brief Handle Ai Deny.
      * @param[in] operation_id Identifier of the operation.
+     * @param[in] denied_by Non-empty identity from the caller's verified authorization.
      * @return Return value.
      */
-    json handleAiDeny(const std::string& operation_id);
+    json handleAiDeny(const std::string& operation_id, const std::string& denied_by);
 
     /**
      * @brief Handle Ai Pending Approvals.
@@ -621,7 +682,7 @@ private:
      * @param[in] snapshot_id Identifier of the snapshot.
      * @return Return value.
      */
-    json handleAiRollback(const std::string& snapshot_id);
+    json handleAiRollback(const std::string& snapshot_id, const std::string& operator_id);
 
     /**
      * @brief Tool Ai Cleanup Snapshots.
@@ -630,10 +691,16 @@ private:
      */
     json toolAiCleanupSnapshots(const json& args);
 
-    /**
-     * @brief Purge Expired Approvals.
-     */
-    void purgeExpiredApprovals();
+    struct ExpiredApproval {
+        std::string operation_id;
+        std::string tool_name;
+        std::string ai_session_id;
+        std::string requester_id;
+    };
+
+    // Caller holds pending_approvals_mutex_; returned events are logged after unlocking.
+    std::vector<ExpiredApproval> purgeExpiredApprovals();
+    void logExpiredApprovals(const std::vector<ExpiredApproval>& expired);
 
     void logAiEvent(
         themis::utils::SecurityEventType type,
@@ -678,12 +745,45 @@ protected:
 };
 
 class StdioTransport : public McpTransport, public std::enable_shared_from_this<StdioTransport> {
+    friend struct StdioTransportTestAccess;
 public:
     explicit StdioTransport(asio::io_context& io_context, int buffer_size = 4096);
     ~StdioTransport() override;
 
+    /**
+     * @brief Start stdin processing. On Windows the transport must be shared-owned.
+     * @note Windows pipe input is borrowed and must remain valid, synchronous,
+     * byte-stream readable and exclusive to this transport until stop or EOF. Only one
+     * StdioTransport can claim a Windows stdin pipe per process. Configure the
+     * message handler before starting and keep the io_context alive longer
+     * than the transport. Console/file and POSIX behavior is separate.
+     * @throws std::logic_error On Windows, if the transport is not shared-owned.
+     */
     void start() override;
+    /**
+     * @brief Stop input; on Windows invalidate the current pipe and output generation.
+     * @note A line already selected for dispatch may invoke or finish its handler
+     * after stop returns. Stop from that handler is allowed. A restarted pipe
+     * poll runs after the old callback on the strand; its response and any
+     * remaining bytes already read by the old callback are discarded.
+     * On Windows, response frames are written by a bounded process-wide broker.
+     * stop invalidates queued frames and cancels a pending synchronous write within
+     * a bounded interval. A terminal write failure permanently closes this output.
+     */
     void stop() override;
+    /**
+     * @brief Queue one JSON-RPC response for stdio output.
+     * @param[in] message JSON-RPC response to serialize and enqueue.
+     * @throws std::invalid_argument if its serialized frame exceeds 16 MiB.
+     * @throws std::overflow_error if the process-wide output queue exceeds 64 MiB.
+     * @throws std::ios_base::failure if process stdout is terminal.
+     * @note On Windows, return confirms bounded-queue acceptance, not delivery.
+     *       Frame or queue overflow permanently closes broker output. A later
+     *       write failure is reported through diagnostics and makes subsequent
+     *       sends fail. Stopping during an active write permanently closes
+     *       broker output to prevent appending to a partial frame. Other stdout
+     *       writers are not isolated.
+     */
     void send(const json& message) override;
     [[nodiscard]] bool isRunning() const noexcept { return is_running_.load(std::memory_order_acquire); }
 
@@ -704,18 +804,34 @@ private:
      * @brief Read Stdin.
      */
     void readStdin();
+    void handleInputLine(const std::string& line);
+    json inputLineResponse(const std::string& line);
+#ifdef _WIN32
+    struct WindowsStdinState;
+    void pollWindowsPipe(const std::shared_ptr<WindowsStdinState>& state);
+    bool isCurrentWindowsStdin(const std::shared_ptr<WindowsStdinState>& state);
+    void finishWindowsStdin(const std::shared_ptr<WindowsStdinState>& state);
+#endif
     /**
-     * @brief Write Stdout.
-     * @param[in] data Input parameter.
+     * @brief Write one response without interleaving other StdioTransport writes.
+     * @param[in] data Serialized response and its newline.
+     * @note Other stdout writers are not synchronized by this transport.
      */
     void writeStdout(const std::string& data);
 
 private:
+    static constexpr std::size_t kMaxPipeLineBytes = 1024 * 1024;
     asio::io_context& io_context_;
     int buffer_size_;
     std::vector<char> read_buffer_;
-    std::string partial_message_;
     std::atomic<bool> is_running_{false};
+#ifdef _WIN32
+    std::uint64_t output_owner_id_{0};
+    std::atomic<std::uint64_t> output_generation_{0};
+    std::mutex stdin_mutex_;
+    std::shared_ptr<WindowsStdinState> stdin_state_;
+    asio::strand<asio::io_context::executor_type> stdin_strand_;
+#endif
 };
 
 class SseTransport : public McpTransport, public std::enable_shared_from_this<SseTransport> {
@@ -790,9 +906,12 @@ public:
      */
     void removeSession(const std::string& session_id);
     /**
-     * @brief Handle Message.
-     * @param[in] session_id Identifier of the session.
-     * @param[in] message Input parameter.
+     * @brief Parse and dispatch one session message.
+     * @param[in] session_id Target session; responses are queued only while active.
+     * @param[in] message JSON-RPC message text.
+     * @note Malformed JSON produces a parse error; handler exceptions produce
+     *       an internal error with the valid request ID, except for notifications.
+     *       Error details are logged, not returned to the client.
      */
     void handleMessage(const std::string& session_id, const std::string& message);
     /**

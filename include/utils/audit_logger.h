@@ -255,14 +255,16 @@ public:
      * 
      * @param event JSON object containing event data
      * 
-     * @return void (failure is logged, not signaled - see @error_contract below)
+     * @return No value. Failures are logged but not propagated to the caller.
+     * @note When encryption is enabled, a missing provider or encryption failure
+     *       rejects the event and never writes its plaintext.
      * 
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |
      * |-----------|-----------|----------|---------|----------|
      * | Log file cannot be opened (backend unavailable) | AUDIT_PERSISTENCE_FAILED (9012) | Critical | basename + generic backend error | Safe diagnostic; reject event |
      * | Write to file fails (I/O error, disk full) | AUDIT_WRITE_FAILED (9011) | Critical | basename + generic write error | Safe diagnostic; reject event |
-     * | Encryption of event fails (key unavailable) | AUDIT_ENCRYPTION_FAILED (9015) | Critical | key_id | Throw (fail-closed) |
+     * | Encryption provider missing or encryption fails | AUDIT_ENCRYPTION_FAILED (9015) | Critical | Generic diagnostic | Reject event; never fall back to plaintext |
      * | Log rotation fails | AUDIT_ROTATION_FAILED (9013) | Error | log_path + rotated count | Continue, skip rotation |
      *
      * @degradation fail-closed – persistence failures reject the event and emit a safe diagnostic

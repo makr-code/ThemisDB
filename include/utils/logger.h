@@ -82,10 +82,12 @@ public:
     enum class Level { TRACE, DEBUG, INFO, WARN, FAILURE, CRITICAL };
 
     /**
-     * @brief Initialize logger with console + file sinks.
+     * @brief Initialize logger with stderr console and file sinks.
      *
      * @param log_file Path to the log file (default: "vccdb.log")
      * @param level    Minimum log level to emit (default: INFO)
+     * @note Console output uses stderr so stdout remains available for
+     *       machine-readable protocols such as MCP stdio.
      *
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |
@@ -98,10 +100,11 @@ public:
     static void init(const std::string& log_file = "vccdb.log", Level level = Level::INFO);
 
     /**
-     * @brief Initialize logger with JSON-structured output.
+     * @brief Initialize logger with JSON-structured stderr and file output.
      *
      * @param log_file Path to the JSON log file
      * @param level    Minimum log level to emit
+     * @note Console output uses stderr; stdout is reserved for protocol output.
      *
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |
@@ -113,12 +116,13 @@ public:
     static void initJson(const std::string& log_file = "vccdb.json.log", Level level = Level::INFO);
 
     /**
-     * @brief Initialize logger with rotating file sink.
+     * @brief Initialize logger with stderr console and rotating file sinks.
      *
      * @param log_file      Path to the rotating log file
      * @param max_file_size Maximum size per file in bytes (default: 10 MiB)
      * @param max_files     Maximum number of rotated files to retain (default: 5)
      * @param level         Minimum log level to emit
+     * @note Console output uses stderr; stdout is reserved for protocol output.
      *
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |

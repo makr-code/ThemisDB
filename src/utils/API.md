@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,10 @@ not supersede them. Internal `.cpp` files under `src/utils` are not public API.
 - `ThreadPool::submit` returns false when stopped or when queue capacity is
   not available within the requested wait. Do not silently discard that
   result.
+- `AuditLogger::logEvent` does not propagate failures to callers. When
+  encryption is enabled, a missing provider or encryption failure rejects the
+  event and never writes plaintext; callers must monitor the emitted safe
+  diagnostic because the interface has no persistence result.
 
 ## Error and compatibility policy
 

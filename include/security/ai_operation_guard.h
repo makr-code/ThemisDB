@@ -158,6 +158,14 @@ public:
         const std::string& caller_role = ""
     ) const;
 
+    /**
+     * @brief Build an approval preview without promising rollback.
+     * @param decision Guard decision and operation preview to report.
+     * @param now Creation time; expiry is calculated from this time and the configured timeout.
+     * @return Approval response with UTC timestamps and a conservative non-reversible impact.
+     * @throws nlohmann::json::exception if JSON construction fails.
+     * @note A configured snapshot does not establish a safe or available restore path.
+     */
     [[nodiscard]] json buildRequiresApprovalResponse(
         const GuardDecision& decision,
         std::chrono::system_clock::time_point now =

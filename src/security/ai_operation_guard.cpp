@@ -210,10 +210,11 @@ json AiOperationGuard::buildRequiresApprovalResponse(
         }},
         {"impact_estimate", {
             {"data_loss_risk",  data_loss},
-            {"reversible",      true},
+            {"reversible",      false},
             {"auto_snapshot",   config_.auto_snapshot},
             {"snapshot_dir",    config_.snapshot_dir}
         }},
+        {"created_at",  toIso8601(now)},
         {"expires_at",  toIso8601(expires_tp)},
         {"approve_url",
          fmt::format("/v1/ai/approve/{}", decision.operation_id)}
@@ -273,7 +274,9 @@ OperationClass AiOperationGuard::classifyAql(
         return OperationClass::READ_ONLY;
     }
 
-    const std::string uq = toUpper(aql_query);
+    std::string uq = toUpper(aql_query);
+    std::replace_if(uq.begin(), uq.end(),
+                    [](unsigned char ch) { return std::isspace(ch) != 0; }, ' ');
 
     // --- CRITICAL patterns -------------------------------------------------
     // Full-collection delete: FOR x IN col REMOVE x IN col (no FILTER)

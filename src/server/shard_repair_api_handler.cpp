@@ -257,11 +257,11 @@ bool ShardRepairApiHandler::checkAuth(
     // W1-FIX(missing_audit_log): every authorization decision must be recorded.
     // If a centralized AuditLogger is later injected, redirect there instead.
     if (ar.authorized) {
-        THEMIS_INFO("[AUDIT] shard_repair authorize: scope='{}' user='{}' decision=ALLOW",
-                    required_scope, ar.user_id);
+        THEMIS_INFO("[AUDIT] shard_repair authorize: user='{}' decision=ALLOW",
+                    ar.user_id);
     } else {
-        THEMIS_WARN("[AUDIT] shard_repair authorize: scope='{}' user='{}' decision=DENY reason='{}'",
-                    required_scope, ar.user_id, ar.reason);
+        THEMIS_WARN("[AUDIT] shard_repair authorize: user='{}' decision=DENY reason='{}'",
+                    ar.user_id, ar.reason);
     }
     if (!ar.authorized) {
         out = makeErrorResponse(http::status::forbidden,

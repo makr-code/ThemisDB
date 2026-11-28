@@ -13,11 +13,15 @@
 
 #include "server/websocket_session.h"
 #include "server/http_server.h"
+#ifdef THEMIS_ENABLE_MCP
+#include "server/mcp_server.h"
+#endif
 #include "cdc/changefeed.h"
 #include "utils/logger.h"
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include <chrono>
 #include <nlohmann/json.hpp>
 
 namespace themis {
@@ -75,6 +79,19 @@ WebSocketSession::~WebSocketSession() {
  * @details Calls: get(), set_option(), websocket::stream_base::timeout::suggested(), websocket::stream_base::decorator(), set(), async_accept(), beast::bind_front_handler(), shared_from_this().
  */
 void WebSocketSession::run(http::request<http::string_body> req) {
+#ifdef THEMIS_ENABLE_MCP
+    if (server_ && request_path_ == "/mcp/ws") {
+        mcp_auth_request_ = std::make_unique<http::request<http::string_body>>(req);
+        mcp_auth_request_->body().clear();
+        const auto max_size = server_->config_.websocket_max_message_size;
+        if (is_tls_) {
+            ws_tls_->read_message_max(max_size);
+        } else {
+            ws_plain_->read_message_max(max_size);
+        }
+    }
+#endif
+
     // Initialise the CdcWebSocketHandler for the /v2/cdc/stream endpoint so
     // that processMessage() can delegate named-subscription frames to it.
     if (request_path_ == "/v2/cdc/stream") {
@@ -90,7 +107,13 @@ void WebSocketSession::run(http::request<http::string_body> req) {
 
     // Set suggested timeout settings for the websocket
     if (is_tls_) {
-        ws_tls_->set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
+        auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::server);
+#ifdef THEMIS_ENABLE_MCP
+        if (request_path_ == "/mcp/ws") {
+            timeout.handshake_timeout = std::chrono::seconds(5);
+        }
+#endif
+        ws_tls_->set_option(timeout);
         ws_tls_->set_option(websocket::stream_base::decorator(
             [](websocket::response_type& res) {
                 res.set(http::field::server, "ThemisDB WebSocket Server");
@@ -103,7 +126,13 @@ void WebSocketSession::run(http::request<http::string_body> req) {
             beast::bind_front_handler(&WebSocketSession::onAccept, shared_from_this())
         );
     } else {
-        ws_plain_->set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
+        auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::server);
+#ifdef THEMIS_ENABLE_MCP
+        if (request_path_ == "/mcp/ws") {
+            timeout.handshake_timeout = std::chrono::seconds(5);
+        }
+#endif
+        ws_plain_->set_option(timeout);
         ws_plain_->set_option(websocket::stream_base::decorator(
             [](websocket::response_type& res) {
                 res.set(http::field::server, "ThemisDB WebSocket Server");
@@ -132,15 +161,16 @@ void WebSocketSession::onAccept(beast::error_code ec) {
     active_.store(true, std::memory_order_release);
     THEMIS_INFO("WebSocket connection accepted: {}", session_id_);
     
-    // Send welcome message
-    json welcome = {
-        {"type", "welcome"},
-        {"session_id", session_id_},
-        {"server", "ThemisDB"},
-        {"protocol", "WebSocket"},
-        {"timestamp", std::time(nullptr)}
-    };
-    send(welcome.dump());
+    if (request_path_ != "/mcp/ws") {
+        json welcome = {
+            {"type", "welcome"},
+            {"session_id", session_id_},
+            {"server", "ThemisDB"},
+            {"protocol", "WebSocket"},
+            {"timestamp", std::time(nullptr)}
+        };
+        send(welcome.dump());
+    }
     
     // Start reading messages
     doRead();
@@ -208,8 +238,9 @@ void WebSocketSession::onRead(beast::error_code ec, std::size_t bytes_transferre
         processMessage(message);
     }
     
-    // Continue reading
-    doRead();
+    if (active_.load(std::memory_order_acquire)) {
+        doRead();
+    }
 }
 
 /**
@@ -221,6 +252,33 @@ void WebSocketSession::processMessage(const std::string& message) {
     try {
         // Parse JSON message
         auto msg = json::parse(message);
+
+#ifdef THEMIS_ENABLE_MCP
+        if (request_path_ == "/mcp/ws") {
+            if (!server_ || !server_->mcp_server_ ||
+                !server_->mcp_server_->isRunning()) {
+                close();
+                return;
+            }
+            HttpServer::AuthContext authenticated_identity;
+            if (!mcp_auth_request_ || server_->authorizeMcpRequest(
+                    *mcp_auth_request_, true, &authenticated_identity)) {
+                THEMIS_WARN("MCP WebSocket access revoked for session {}", session_id_);
+                if (msg.is_object() && msg.contains("id") &&
+                    (msg["id"].is_string() || msg["id"].is_number_integer())) {
+                    send(json{{"jsonrpc", "2.0"}, {"id", msg["id"]},
+                              {"error", {{"code", -32001}, {"message", "Access denied"}}}}.dump());
+                }
+                return;
+            }
+            const json response = server_->mcp_server_->handleProtocolRequest(
+                msg, authenticated_identity.user_id);
+            if (!response.is_null()) {
+                send(response.dump());
+            }
+            return;
+        }
+#endif
 
         // "/v2/cdc/stream" endpoint: delegate entirely to CdcWebSocketHandler
         // which handles the named-subscription protocol (subscribe/unsubscribe/ack).
@@ -391,6 +449,16 @@ void WebSocketSession::processMessage(const std::string& message) {
     }
     catch (const json::exception& e) {
         THEMIS_ERROR("WebSocket JSON parse error ({}): {}", session_id_, e.what());
+#ifdef THEMIS_ENABLE_MCP
+        if (request_path_ == "/mcp/ws") {
+            send(json{
+                {"jsonrpc", "2.0"},
+                {"id", nullptr},
+                {"error", {{"code", -32700}, {"message", "Parse error"}}}
+            }.dump());
+            return;
+        }
+#endif
         
         json response = {
             {"type", "error"},
@@ -407,6 +475,29 @@ void WebSocketSession::processMessage(const std::string& message) {
  * @details Calls: THEMIS_WARN(), size(), send(), dump().
  */
 void WebSocketSession::processBinaryMessage(const std::vector<uint8_t>& data) {
+#ifdef THEMIS_ENABLE_MCP
+    if (request_path_ == "/mcp/ws") {
+        THEMIS_WARN("MCP WebSocket session {} received a binary frame; closing the custom transport",
+                    session_id_);
+        if (!active_.exchange(false, std::memory_order_acq_rel)) {
+            return;
+        }
+        auto self = shared_from_this();
+        auto on_close = [self](beast::error_code ec) {
+            if (ec) {
+                THEMIS_WARN("MCP WebSocket close failed ({}): {}",
+                            self->session_id_, ec.message());
+            }
+        };
+        if (is_tls_) {
+            ws_tls_->async_close(websocket::close_code::unknown_data, std::move(on_close));
+        } else {
+            ws_plain_->async_close(websocket::close_code::unknown_data, std::move(on_close));
+        }
+        return;
+    }
+#endif
+
     // The HTTP WebSocket endpoint (/v1/ws, /v2/changes, /v2/cdc/stream) uses a
     // text/JSON protocol.  Binary frames are not part of its contract.
     //

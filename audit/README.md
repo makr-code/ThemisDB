@@ -2,11 +2,11 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-11-13
+**Last Updated:** 2026-11-27
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Canonical Rule:** `/audit/**` is the audit source of truth; `/docs/**` is downstream publication/legacy mirror unless explicitly marked otherwise.
-**Source-verified status:** The production audit logger exists in source, but design-level Wave-C pass claims remain provisional until validated against the real production sink and persistence path.
+**Source-verified status:** The production audit logger exists in source, but design-level Wave-C pass claims remain provisional until validated against the real production sink and persistence path. `HttpServer` explicitly selects plaintext mode when field encryption is not compiled in; its settings are hardcoded and `config/audit.yaml` is not currently consumed.
 
 <!--
 AI_Used: true
@@ -154,7 +154,7 @@ Provide `--latest-run-url`, `--latest-run-sha`, `--latest-run-result`, and `--la
 
 The audit implementation in source is real and present, but a number of high-level audit claims in `/audit` need careful interpretation:
 
-- `include/utils/audit_logger.h` and `src/utils/audit_logger.cpp` implement the production audit logger with hash chaining, queue-size guarding, log rotation, fsync support, PKI-signature metadata, encryption fallback, and SIEM forwarding.
+- `include/utils/audit_logger.h` and `src/utils/audit_logger.cpp` implement the production audit logger with hash chaining, queue-size guarding, log rotation, fsync support, PKI-signature metadata, fail-closed encrypted writes, and SIEM forwarding. `HttpServer` selects explicit plaintext payload mode only for builds without field-encryption support; encryption failures in enabled editions never fall back to plaintext.
 - `tests/audit/test_audit_wavec_integrity_export_focused.cpp` is a focused production-backed regression harness; it validates Wave-C audit behavior against the real `themis::utils::AuditLogger` persistence path rather than an in-memory mock logger.
 - Current source-backed state: the audit subsystem is implemented and operational at the core-logger layer, but the strongest Wave-C certification claims should be treated as design-level validation until an end-to-end run against the real production sink and storage path is executed.
 

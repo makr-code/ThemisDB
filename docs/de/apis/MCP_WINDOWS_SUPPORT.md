@@ -1,9 +1,23 @@
+---
+Author: "ThemisDB Team"
+Created: "2025-12-20"
+Last Updated: "2026-11-24"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
 # MCP Windows-Unterstuetzung
+
+Exact model backend not verifiable from final document text alone.
 
 > **Kategorie:** Core API  
 > **Seit Version:** 1.3.0  
-> **Status:** Stable  
-> **Aktualisiert:** 22. Dezember 2025
+> **Status:** Eingeschränkt; native MCP-Transporte sind nicht produktionsreif
+> **Aktualisiert:** 24. November 2026
 
 ---
 
@@ -21,15 +35,15 @@
 
 ## Ueberblick
 
-ThemisDB MCP (Model Context Protocol) Server umfasst jetzt vollständige plattformunabhaengige Unterstuetzung fuer stdio Transport auf Windows, Linux und macOS.
+Der native MCP-Server ist nicht produktionsreif oder in den Serverstart eingebunden. Für Windows-Byte-Stream-Pipes gilt der begrenzte Vertrag in `src/server/API.md`; Konsole, Dateien und POSIX sind von diesem Block nicht abgedeckt.
 
 ## Platform Support
 
 | Platform | Support | Implementation | Status |
 |----------|---------|----------------|--------|
-| **Windows** | ✅ Full | Win32 API (ReadFile/PeekNamedPipe) | Production-Ready |
-| **Linux** | ✅ Full | POSIX (select() on STDIN_FILENO) | Production-Ready |
-| **macOS** | ✅ Full | POSIX (select() on STDIN_FILENO) | Production-Ready |
+| **Windows** | Eingeschränkt | Win32 API und Asio-Timer für Pipes | Nicht produktionsreif |
+| **Linux** | Eingeschränkt | POSIX (select() on STDIN_FILENO) | Nicht produktionsreif |
+| **macOS** | Eingeschränkt | POSIX (select() on STDIN_FILENO) | Nicht produktionsreif |
 | **Other** | ⚠️ Limited | Compile-time warning | Not Tested |
 
 ## Windows Implementation Details
@@ -53,22 +67,36 @@ ReadFile(h_stdin, buffer, buffer_size, &bytes_read, NULL);
 
 ### Key Features
 
-- **Non-blocking I/O**: Uses `PeekNamedPipe()` to check for data availability without blocking
-- **Async Processing**: Integrates with Boost.Asio io_context for event-driven processing
-- **Console and Pipe Support**: Handles both console input and piped input from Claude Desktop
+- **Pipe polling**: Uses `PeekNamedPipe()` and a bounded read; this requires an exclusive reader
+- **Async Pipe Input**: Uses Boost.Asio callbacks and a timer to poll pipe input
+- **Console and File Input**: Uses a separate blocking fallback without the pipe guarantees
 - **JSON Message Parsing**: Line-buffered input with incremental JSON parsing
-- **Graceful Shutdown**: Proper cleanup on EOF or stop signal
+- **Shutdown Limitation**: EOF invalidates the pipe generation, but blocked stdout can prevent stop and restart
 
 ### Polling Strategy
 
-The Windows implementation uses a hybrid approach:
+For byte-stream pipes the Windows implementation uses:
 
 1. **PeekNamedPipe()** - Check if data is available (works for pipe handles)
-2. **Fallback to ReadFile()** - For console handles where PeekNamedPipe fails
-3. **Sleep/Yield** - Brief sleep (100ms) when no data available to prevent busy-waiting
-4. **EOF Detection** - Properly handles stdin closure
+2. **Bounded ReadFile()** - Read at most 4096 available bytes per callback
+3. **Asio timer** - Retry after 10ms when idle without occupying an I/O thread
+4. **EOF Detection** - Stop the active generation on stdin closure
+
+Console/file fallback remains blocking. The stdin handle must be a synchronous
+byte-stream pipe, is borrowed and must stay valid and exclusive to the
+transport until stop or EOF. Output uses a bounded process-wide broker:
+frames are limited to 16 MiB, queued bytes to 64 MiB, and stop waits up to
+250 ms for an active write cancellation attempt. Stale queued generations are
+discarded per transport. Frame/queue overflow or an active write permanently
+poisons broker output; cancellation is not guaranteed to finish within the
+wait limit and cannot isolate unrelated stdout writers. `send()` confirms
+queue acceptance, not delivery; a later asynchronous write failure is reported
+through the Windows debugger channel and fails subsequent sends. See
+`src/server/API.md` for the full contract.
 
 ## Building on Windows
+
+The examples below are historical and do not establish native MCP startup wiring.
 
 ### Prerequisites
 
@@ -161,9 +189,9 @@ The Windows implementation automatically detects the input type:
 
 | Input Type | Detection | Behavior |
 |------------|-----------|----------|
-| **Console (cmd.exe)** | `PeekNamedPipe()` fails | Uses `ReadFile()` with line buffering |
-| **Pipe (Claude Desktop)** | `PeekNamedPipe()` succeeds | Efficient non-blocking reads |
-| **Redirected File** | Same as pipe | Standard file I/O |
+| **Console (cmd.exe)** | Non-pipe handle | Blocking fallback |
+| **Pipe** | `GetFileType()` | Bounded polling with exclusive reader |
+| **Redirected File** | Non-pipe handle | Blocking fallback |
 
 ### Line Endings
 
@@ -174,30 +202,18 @@ Windows uses CRLF (`\r\n`) but the implementation handles both:
 
 ### Unicode Support
 
-The Windows implementation uses:
-- **Console**: UTF-8 code page (65001) when available
-- **Pipes**: Binary-safe read/write, expects UTF-8 JSON
-- **Fallback**: ASCII-safe operation for compatibility
+Pipe messages are expected to contain UTF-8 JSON. Console encoding is not
+established by this transport.
 
 ## Performance Characteristics
 
 ### Windows Performance
 
-| Metric | Value | Notes |
-|--------|-------|-------|
-| **Latency** | ~1-5ms | Per request/response |
-| **Throughput** | 100-500 req/s | Depends on JSON size |
-| **CPU Usage** | <5% | With 100ms polling interval |
-| **Memory** | ~2-5 MB | Base overhead per instance |
+Measurements for the current implementation are not established.
 
 ### Comparison to POSIX
 
-| Feature | Windows | POSIX | Winner |
-|---------|---------|-------|--------|
-| **Latency** | 1-5ms | 1-3ms | POSIX (slight) |
-| **CPU Idle** | Comparable | Comparable | Tie |
-| **Code Size** | Larger | Smaller | POSIX |
-| **Compatibility** | Win7+ | All Unix | Both |
+No current comparative measurements are available.
 
 ## Troubleshooting
 
@@ -219,9 +235,8 @@ Start-Process themis_server.exe -WindowStyle Hidden  # No stdin!
 
 ### PeekNamedPipe Errors
 
-**Cause**: Incompatible stdin handle type
-
-**Solution**: The implementation falls back automatically. Enable debug logging:
+**Cause**: A pipe handle failed or is no longer readable. Pipe errors stop the
+active transport. Non-pipe handles use the separate blocking fallback.
 ```powershell
 $env:SPDLOG_LEVEL="debug"
 .\themis_server.exe --mcp-stdio
@@ -239,15 +254,9 @@ $env:SPDLOG_LEVEL="debug"
 
 ### High CPU Usage
 
-**Cause**: Busy-waiting on stdin
-
-**Solution**: Adjust polling interval (recompile):
-```cpp
-// In mcp_server.cpp, change:
-std::this_thread::sleep_for(std::chrono::milliseconds(100)); // Default
-// To:
-std::this_thread::sleep_for(std::chrono::milliseconds(500)); // Less aggressive
-```
+The non-pipe fallback is blocking and has not been performance-validated.
+For pipe input, profile the application and its handlers before attributing
+CPU consumption to polling.
 
 ## API Differences
 
@@ -270,13 +279,7 @@ The codebase uses preprocessor directives for platform selection:
 
 ### Runtime Detection
 
-At runtime, the server logs the detected platform:
-
-```
-[info] MCP stdio transport started
-[debug] Platform: Windows (Win32 API)
-[debug] Stdin handle: 0x00000003
-```
+The transport selects the pipe path from the stdin handle type at start.
 
 ## Security Considerations
 
@@ -289,10 +292,8 @@ At runtime, the server logs the detected platform:
 
 ### General Security
 
-- All input validated before parsing JSON
-- No shell command execution from stdin
-- Parameterized queries prevent injection attacks
-- Memory-safe C++ patterns throughout
+- The Windows pipe path limits each input line to 1 MiB.
+- Authentication, isolation and protocol interoperability require further work.
 
 ## Testing on Windows
 
@@ -372,11 +373,9 @@ Windows-specific improvements are welcome! Areas of interest:
 
 ## Changelog
 
-### v1.0.0 (Current)
-- ✅ Windows stdio transport implementation
-- ✅ Cross-platform conditional compilation
-- ✅ Non-blocking I/O on all platforms
-- ✅ Production-ready for Windows 7+, Linux, macOS
+### Current implementation
+- Windows byte-stream stdin pipes use bounded timer-driven polls.
+- Console/file and POSIX input are outside that contract and remain blocking.
 
 ### Future Versions
 - v1.1.0: I/O Completion Ports for Windows
@@ -385,4 +384,4 @@ Windows-specific improvements are welcome! Areas of interest:
 
 ---
 
-**Platform Support Summary**: ThemisDB MCP server now provides full cross-platform stdio support, enabling LLM integration via Claude Desktop on Windows, Linux, and macOS with production-grade performance and reliability.
+**Platform Support Summary**: Native MCP is not production-ready or wired into server startup.

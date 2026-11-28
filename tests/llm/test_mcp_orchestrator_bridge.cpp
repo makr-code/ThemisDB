@@ -303,6 +303,27 @@ TEST_F(McpOrchestratorBridgeTest, BridgedTool_Invocation_ForwardedToMcpServer) {
     EXPECT_FALSE(result.contains("error")) << "Unexpected error: " << result.dump();
 }
 
+TEST_F(McpOrchestratorBridgeTest, BridgedToolFailuresReachRegistryAsStringErrors) {
+    mcp_->registerTool("failure", "Fails", nlohmann::json::object(),
+        [](const nlohmann::json&) -> nlohmann::json {
+            return {{"status", "error"}, {"message", "backend unavailable"}};
+        });
+    McpToolBridge::bridgeTool(*mcp_, "failure", orch_->toolRegistry());
+    McpToolBridge::bridgeTool(*mcp_, "missing", orch_->toolRegistry());
+
+    ModeSpec mode;
+    mode.id = "ask";
+    mode.tools_allowed = {"failure", "missing"};
+    const auto tool_failure = orch_->toolRegistry().invokeTool("failure", nlohmann::json::object(), mode);
+    ASSERT_TRUE(tool_failure.contains("error"));
+    EXPECT_TRUE(tool_failure["error"].is_string());
+    EXPECT_TRUE(tool_failure["mcp_result"]["isError"]);
+    const auto protocol_failure = orch_->toolRegistry().invokeTool("missing", nlohmann::json::object(), mode);
+    ASSERT_TRUE(protocol_failure.contains("error"));
+    EXPECT_TRUE(protocol_failure["error"].is_string());
+    EXPECT_EQ(protocol_failure["mcp_error"]["code"], -32602);
+}
+
 TEST_F(McpOrchestratorBridgeTest, BridgeTools_NoPrefix_RegistersOriginalNames) {
     mcp_->registerTool("get_schema", "Get schema",
         nlohmann::json::object(),

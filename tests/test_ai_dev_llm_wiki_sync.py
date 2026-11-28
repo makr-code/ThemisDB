@@ -117,6 +117,48 @@ class CuratedModuleIndexTests(unittest.TestCase):
             rendered.index("## .github/workflows/example.yml"),
         )
 
+    def test_module_render_preserves_curated_mcp_context(self):
+        wiki_sync = _load_module()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo_root = Path(temp_dir)
+            modules_path = repo_root / wiki_sync.MODULES_MD
+            modules_path.parent.mkdir(parents=True)
+            modules_path.write_text(
+                "\n".join(
+                    [
+                        "# Developer LLM Wiki — Modules and APIs",
+                        "",
+                        "## Curated module contexts",
+                        "",
+                        "### MCP runtime and interoperability",
+                        "",
+                        "Current MCP evidence must survive regeneration.",
+                        "",
+                        "## include/example.h",
+                        "- Kategorie: modules_and_api",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            entry = wiki_sync.SourceEntry(
+                path="include/example.h",
+                category="modules_and_api",
+                size=1,
+                sha256="current-hash",
+                modified_utc="2026-11-27T00:00:00+00:00",
+            )
+
+            rendered = wiki_sync.render_modules_and_apis(repo_root, [entry])
+
+        self.assertIn("### MCP runtime and interoperability", rendered)
+        self.assertIn("Current MCP evidence must survive regeneration.", rendered)
+        self.assertLess(
+            rendered.index("Current MCP evidence must survive regeneration."),
+            rendered.index("## include/example.h"),
+        )
+
     def test_output_link_validation_ignores_markdown_fragments(self):
         wiki_sync = _load_module()
 

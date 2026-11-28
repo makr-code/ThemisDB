@@ -35,6 +35,97 @@ Status: Active
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 
+### MCP runtime and interoperability
+
+- HTTP and custom WebSocket reject JSON numbers outside the parser's range
+  with JSON-RPC parse errors; process probes verify SDK error decoding and
+  subsequent requests over HTTP/HTTPS and WS/WSS.
+- The custom `/mcp/ws` transport rejects binary frames with an asynchronous
+  WebSocket close code 1003 and a five-second accept/close handshake timeout.
+  The configured assembled-message cap defaults to 1 MiB; the process probe
+  verifies oversized messages close with code 1009. Process tests verify
+  HTTP/HTTPS health remains responsive while two clients leave the close
+  handshake unanswered and that stalled peers are disconnected; focused
+  WebSocket authorization and shutdown tests also pass.
+- In the develop-based Windows worktree, subscription shutdown before stream
+  start now waits for the HTTP header and acknowledgment before writing
+  completion, subject to the existing deadline. Focused TCP lifecycle tests
+  and the MCP network and pinned SDK HTTP/TLS startup tests passed in an
+  incremental Release build with strict dependency checks, but with settings
+  differing from the full `windows-release` preset. See `src/server/API.md`.
+- On 2026-11-27, the current Windows Release worktree passed all four pinned
+  SDK/process CTests: HTTP/TLS interoperability and HTTP/TLS server startup.
+  The process probes use the minimal profile and development HSM override;
+  broader SDK coverage and production-preset interoperability remain open.
+- A separate 2026-11-27 process smoke started the Release binary with the
+  `standard` server profile and no development overrides; `/health` returned
+  200 and authenticated HTTP `server/discover` succeeded. The build was
+  test-enabled, not the `windows-release-production` preset; standard-profile
+  TLS/SDK matrix, sustained load, and release sign-off remain open.
+- A separate `windows-release`-based server build and SDK process probes over
+  HTTP and TLS passed with MCP and Office enabled. Process probes also exercised
+  custom WebSocket discovery, tool calls, notification response suppression,
+  authentication and Origin rejection over WS/WSS, and WSS certificate and
+  hostname rejection using a separate WebSocket client.
+  Local dependencies and
+  compiler caches were reused, the encrypted user-storage plugin was disabled,
+  and the probes used a minimal profile, development HSM override and
+  `--allow-degraded-build`; this is not unmodified-preset or production-startup
+  evidence.
+- `EntityApiHandler` uses the canonical entity representation and index path,
+  but its current access check enforces scopes rather than collection policy
+  and does not propagate tenant identity. Switching the MCP raw entity tools
+  to this handler alone would not satisfy trusted tenant authorization.
+- The `HttpServer`-owned network MCP registry removes raw
+  `put_entity`/`get_entity`/`delete_entity` and `create_index`/`drop_index` at
+  startup because they lack trusted tenant/collection authorization. Keep them
+  disabled on network transports until canonical operations and delayed
+  approval execution enforce trusted caller context; standalone MCP use is
+  unchanged.
+- Idle MCP SSE subscriptions recheck token and policy state every five seconds
+  on a bounded eight-worker pool, off socket I/O threads. Authorizer dependencies
+  must support concurrent calls. Callback execution is not preemptible, so the
+  interval is not a strict revocation deadline.
+- MCP network authorization retains the normal scope/policy decision and
+  security-event audit while skipping `requireAccess()`'s separate diagnostic
+  token-validation audit record. The 64-slot TCP capacity/disconnect-reuse test
+  starts clients in batches of eight, checks capacity rejection and slot reuse,
+  and verifies active-stream token revocation within ten seconds. It passed
+  with eight authorization workers; the serialized-worker baseline exceeded
+  the revocation bound by 4,243 ms. A separate simultaneous
+  64-client admission test passed all acknowledgments and capacity rejection
+  for client 65. A 64-stream TCP shutdown test passed with all completion
+  events and server stop under five seconds. The complete MCP TCP/TLS network
+  fixture CTest `test_mcp_network_server_FocusedTests` passed twice in the
+  current Windows Release worktree (212.26 s and 141.77 s). These fixture
+  results are not production-profile or sustained-load evidence.
+- Windows stdio output cancellation now retries `CancelSynchronousIo` within
+  the 250-ms stop-wait window to cover the race before `WriteFile` begins. The
+  focused network target rebuilt successfully; all four stdio frame/EOF CTests
+  passed, and the full-pipe stop/restart CTest passed ten consecutive runs.
+  This bounds `stop()` but does not guarantee cancellation of the synchronous
+  write: the process-wide worker can remain blocked until stdout is writable or
+  closed. ThemisDB's Logger and GPU diagnostic console sinks use stderr; stdio
+  startup also reroutes stdout sinks on the active default spdlog logger while
+  retaining non-console sinks. Direct stdout writes and previously held custom
+  logger instances remain outside this isolation boundary.
+- HTTP and custom WebSocket MCP dispatch pass the principal returned by the
+  successful network authorization decision into delayed operation approvals.
+  Pending approvals, approval/denial responses and configured audit events
+  distinguish the verified requester from the operator; MCP arguments cannot
+  supply that identity. This adds attribution, not tenant isolation or proof
+  that requester and approver are different humans.
+- Built-in operational authentication logs redact raw credential/scope values
+  and provider exception details. Authorization audit records use generic
+  resource labels and sanitized outcomes, not raw credential/scope values.
+  Focused regression tests have been added but remain unverified until the
+  active-worktree AuthMiddleware and logger targets build and pass.
+- `HttpServer` selects encrypted audit payloads only when the build enables
+  field encryption. Builds without that feature explicitly use plaintext
+  payload mode with hash chaining and optional PKI signing; encryption failures in editions
+  with that feature still reject events without plaintext fallback. The server
+  currently hardcodes these settings instead of loading `config/audit.yaml`.
+
 
 ## include/acceleration/ai_hardware_dispatcher.h
 - Kategorie: modules_and_api

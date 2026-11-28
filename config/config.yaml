@@ -285,7 +285,7 @@ server:
   # Minimum TLS version (TLSv1.2 or TLSv1.3)
   tls_min_version: "TLSv1.3"
   
-  # OpenSSL cipher list (empty = secure defaults)
+  # OpenSSL TLS 1.2 cipher list (empty = secure defaults; TLS 1.3 uses OpenSSL defaults)
   tls_cipher_list: ""
   
   # ---------------------------------------------------------------------------

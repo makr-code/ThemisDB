@@ -2751,6 +2751,9 @@ function(themis_build_modular)
     if(THEMIS_ENABLE_MCP)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_MCP)
     endif()
+    if(THEMIS_ENABLE_WEBSOCKET)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_WEBSOCKET)
+    endif()
     if(MSVC)
         option(THEMIS_MSVC_HEAVY_HANDLER_LOW_MEMORY
             "Disable optimization of heavy HTTP handlers to reduce MSVC compiler memory usage"

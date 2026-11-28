@@ -56,13 +56,13 @@ static constexpr MutationPattern kMutationPatterns[] = {
  * @brief To Upper.
  * @param[in] s Input parameter.
  * @return Return value.
- * @details Calls: reserve(), size(), push_back(), std::toupper().
+ * @details Normalizes whitespace without changing byte positions.
  */
 std::string AqlSafetyValidator::toUpper(const std::string& s) {
     std::string out = {};
     out.reserve(s.size());
     for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::toupper(c)));
+        out.push_back(std::isspace(c) != 0 ? ' ' : static_cast<char>(std::toupper(c)));
     }
     return out;
 }

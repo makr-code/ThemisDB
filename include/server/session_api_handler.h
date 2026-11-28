@@ -61,13 +61,11 @@ public:
 
 private:
     /**
-     * @brief Audit Authorization Decision.
-     * @param[in] scope Input parameter.
+     * @brief Audit an authorization decision without persisting the required scope.
      * @param[in] endpoint Input parameter.
      * @param[in] auth_result Input parameter.
      */
     void auditAuthorizationDecision(
-        const std::string& scope,
         const std::string& endpoint,
         const AuthMiddleware::AuthResult& auth_result
     );

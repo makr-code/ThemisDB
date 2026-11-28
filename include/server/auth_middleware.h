@@ -49,7 +49,13 @@ public:
         std::string user_id;
         std::string tenant_id;  // Tenant from JWT claim or token config
         std::vector<std::string> groups;  // JWT groups claim for encryption contexts
-        std::string reason; // for audit logs
+        /**
+         * @brief Sanitized authorization outcome for diagnostics and audit.
+         * @details Built-in authorization failures omit credential values,
+         * scope values, and provider exception details. Callers should preserve
+         * this redaction when recording the result.
+         */
+        std::string reason;
         static AuthResult OK(std::string_view uid, std::string_view tid = "", std::vector<std::string> grps = {}) { 
             return {true, std::string(uid), std::string(tid), std::move(grps), ""}; 
         }

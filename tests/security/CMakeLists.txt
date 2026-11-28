@@ -31,6 +31,9 @@ foreach(_src IN LISTS SECURITY_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/security/policy_enforcer.cpp
         )
         set(_security_test_gtest_libs GTest::gtest GTest::gtest_main)
+    elseif(_stem STREQUAL "test_ai_operation_guard")
+        # This test does not use GMock, which can carry a separate GTest registry on Windows.
+        set(_security_test_gtest_libs GTest::gtest GTest::gtest_main)
     else()
         set(_security_test_gtest_libs ${TEST_LIBS})
     endif()
@@ -157,6 +160,11 @@ foreach(_src IN LISTS SECURITY_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 120
             LABELS ${_extra_labels}
+        )
+    endif()
+    if(_stem STREQUAL "test_ai_operation_guard")
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases"
         )
     endif()
 endforeach()

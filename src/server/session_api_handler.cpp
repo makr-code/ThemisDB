@@ -137,14 +137,12 @@ nlohmann::json SessionApiHandler::sessionToJson(const auth::SessionManager::Sess
 }
 
 /**
- * @brief Audit Authorization Decision.
- * @param[in] scope Input parameter.
+ * @brief Audit an authorization decision without persisting the required scope.
  * @param[in] endpoint Input parameter.
  * @param[in] auth_result Input parameter.
  * @details Calls: empty(), logSecurityEvent(), THEMIS_WARN(), what().
  */
 void SessionApiHandler::auditAuthorizationDecision(
-    const std::string& scope,
     const std::string& endpoint,
     const AuthMiddleware::AuthResult& auth_result
 ) {
@@ -158,7 +156,6 @@ void SessionApiHandler::auditAuthorizationDecision(
 
     nlohmann::json details = {
         {"component", "session_api_handler"},
-        {"scope", scope},
         {"endpoint", endpoint},
         {"decision", auth_result.authorized ? "allowed" : "denied"}
     };
@@ -170,8 +167,8 @@ void SessionApiHandler::auditAuthorizationDecision(
 
     try {
         audit_logger_->logSecurityEvent(event_type, actor, endpoint, details);
-    } catch (const std::exception& ex) {
-        THEMIS_WARN("SessionApiHandler audit logging failed: {}", ex.what());
+    } catch (const std::exception&) {
+        THEMIS_WARN("SessionApiHandler audit logging failed for endpoint '{}'", endpoint);
     }
 }
 
@@ -201,7 +198,7 @@ nlohmann::json SessionApiHandler::createSession(
     }
 
     auto auth_result = auth_->authorize(bearer_token, "auth:sessions");
-    auditAuthorizationDecision("auth:sessions", "POST /auth/sessions", auth_result);
+    auditAuthorizationDecision("POST /auth/sessions", auth_result);
     if (!auth_result.authorized) {
         THEMIS_WARN("SessionApiHandler::createSession – unauthorized: {}", auth_result.reason);
         return makeError(401, "Unauthorized: " + auth_result.reason);
@@ -271,7 +268,7 @@ nlohmann::json SessionApiHandler::listSessions(
     }
 
     auto auth_result = auth_->authorize(bearer_token, "auth:sessions");
-    auditAuthorizationDecision("auth:sessions", "GET /auth/sessions", auth_result);
+    auditAuthorizationDecision("GET /auth/sessions", auth_result);
     if (!auth_result.authorized) {
         THEMIS_WARN("SessionApiHandler::listSessions – unauthorized: {}", auth_result.reason);
         return makeError(401, "Unauthorized: " + auth_result.reason);
@@ -320,7 +317,7 @@ nlohmann::json SessionApiHandler::revokeSession(
     }
 
     auto auth_result = auth_->authorize(bearer_token, "auth:sessions");
-    auditAuthorizationDecision("auth:sessions", "DELETE /auth/sessions/{session_id}", auth_result);
+    auditAuthorizationDecision("DELETE /auth/sessions/{session_id}", auth_result);
     if (!auth_result.authorized) {
         THEMIS_WARN("SessionApiHandler::revokeSession – unauthorized: {}", auth_result.reason);
         return makeError(401, "Unauthorized: " + auth_result.reason);
@@ -330,7 +327,7 @@ nlohmann::json SessionApiHandler::revokeSession(
 
     // Admins may revoke any session; regular users only their own
     auto admin_result = auth_->authorize(bearer_token, "admin:all");
-    auditAuthorizationDecision("admin:all", "DELETE /auth/sessions/{session_id}", admin_result);
+    auditAuthorizationDecision("DELETE /auth/sessions/{session_id}", admin_result);
     bool is_admin = admin_result.authorized;
 
     auto result = manager_->validateSession(session_id);
@@ -381,7 +378,7 @@ nlohmann::json SessionApiHandler::revokeAllOtherSessions(
     }
 
     auto auth_result = auth_->authorize(bearer_token, "auth:sessions");
-    auditAuthorizationDecision("auth:sessions", "DELETE /auth/sessions", auth_result);
+    auditAuthorizationDecision("DELETE /auth/sessions", auth_result);
     if (!auth_result.authorized) {
         THEMIS_WARN("SessionApiHandler::revokeAllOtherSessions – unauthorized: {}",
                     auth_result.reason);

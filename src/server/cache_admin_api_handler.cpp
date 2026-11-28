@@ -215,15 +215,15 @@ bool CacheAdminApiHandler::checkAuth(
 
     auto ar = auth_->authorize(*token, required_scope);
     if (!ar.authorized) {
-        THEMIS_WARN("[AUDIT] authorize result=DENY scope={}", required_scope);
-        THEMIS_WARN("Cache admin API auth denied: user={}, scope={}, reason={}",
-                    ar.user_id, required_scope,
+        THEMIS_WARN("[AUDIT] authorize result=DENY user={}", ar.user_id);
+        THEMIS_WARN("Cache admin API auth denied: user={}, reason={}",
+                    ar.user_id,
                     ar.reason.empty() ? "insufficient_scope" : ar.reason);
         out = makeErrorResponse(http::status::forbidden,
                                 "Insufficient scope: " + required_scope, req);
         return false;
     }
-    THEMIS_INFO("[AUDIT] authorize result=ALLOW scope={}", required_scope);
+    THEMIS_INFO("[AUDIT] authorize result=ALLOW user={}", ar.user_id);
 
     return true;
 }

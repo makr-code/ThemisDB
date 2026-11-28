@@ -406,7 +406,19 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
             record["prev_hash"] = last_hash_;
         }
 
-        if (cfg_.encrypt_then_sign && enc_) {
+        if (cfg_.encrypt_then_sign && !enc_) {
+            ErrorContext enc_err(
+                themis::utils::ErrorCode::AUDIT_ENCRYPTION_FAILED,
+                "Encryption is enabled but no encryption provider is available",
+                "AuditLogger::logEvent[encryption]");
+            enc_err.severity = ErrorSeverity::Critical;
+            enc_err.is_recoverable = false;
+            enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
+            logErrorContext(enc_err);
+            return;
+        }
+
+        if (cfg_.encrypt_then_sign) {
             // Encrypt plaintext JSON with configured key
             try {
                 auto blob = enc_->encrypt(plain, cfg_.key_id);
@@ -466,25 +478,16 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                 };
             }
             catch (const std::exception&) {
-                // Encryption failed - degrade to unencrypted mode (Phase 2.8)
                 ErrorContext enc_err(
                     themis::utils::ErrorCode::AUDIT_ENCRYPTION_FAILED,
                     "Encryption failed while preparing encrypted audit payload",
                     "AuditLogger::logEvent[encryption]"
                 );
-                enc_err.severity = ErrorSeverity::Warning;
-                enc_err.is_recoverable = true;
-                enc_err.recovery_hint = "Switching to unencrypted audit logging";
+                enc_err.severity = ErrorSeverity::Critical;
+                enc_err.is_recoverable = false;
+                enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
                 logErrorContext(enc_err);
-                
-                // Fallback: write plaintext
-                std::vector<uint8_t> bytes(plain.begin(), plain.end());
-                auto hash = sha256(bytes);
-                record["payload"] = {
-                    {"type", "plaintext"},
-                    {"data_b64", base64_encode_local(bytes)}
-                };
-                record["signature"] = {{"ok", false}};
+                return;
             }
         } else {
             // No encryption: sign plaintext bytes (if PKI available)
@@ -690,6 +693,14 @@ std::string AuditLogger::securityEventTypeToString(SecurityEventType type) {
         case SecurityEventType::SHARD_LIVE_MIGRATION_STARTED: return "SHARD_LIVE_MIGRATION_STARTED";
         case SecurityEventType::SHARD_LIVE_MIGRATION_COMPLETED: return "SHARD_LIVE_MIGRATION_COMPLETED";
         case SecurityEventType::SHARD_LIVE_MIGRATION_FAILED: return "SHARD_LIVE_MIGRATION_FAILED";
+        case SecurityEventType::AI_TOOL_CALL: return "AI_TOOL_CALL";
+        case SecurityEventType::AI_APPROVAL_REQUIRED: return "AI_APPROVAL_REQUIRED";
+        case SecurityEventType::AI_OPERATION_EXECUTED: return "AI_OPERATION_EXECUTED";
+        case SecurityEventType::AI_SNAPSHOT_CREATED: return "AI_SNAPSHOT_CREATED";
+        case SecurityEventType::AI_OPERATION_DENIED: return "AI_OPERATION_DENIED";
+        case SecurityEventType::AI_OPERATION_EXPIRED: return "AI_OPERATION_EXPIRED";
+        case SecurityEventType::AI_ROLLBACK_EXECUTED: return "AI_ROLLBACK_EXECUTED";
+        case SecurityEventType::AI_CLEANUP_EXECUTED: return "AI_CLEANUP_EXECUTED";
         // Generic
         case SecurityEventType::CUSTOM_EVENT: return "CUSTOM_EVENT";
         // Auth Wave4B additions (A4, A5, A6)

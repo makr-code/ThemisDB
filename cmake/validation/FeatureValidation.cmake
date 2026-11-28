@@ -150,6 +150,15 @@ if(THEMIS_ENABLE_MCP AND NOT THEMIS_ENABLE_LLM)
     message(WARNING "MCP (Model Context Protocol) is most useful with LLM integration enabled")
 endif()
 
+# The production MCP network endpoint is hosted by HttpServer and includes a
+# custom WebSocket mapping in addition to Streamable HTTP/SSE.
+if(THEMIS_ENABLE_MCP AND NOT THEMIS_ENABLE_HTTP_SERVER)
+    message(FATAL_ERROR "THEMIS_ENABLE_MCP requires THEMIS_ENABLE_HTTP_SERVER")
+endif()
+if(THEMIS_ENABLE_MCP AND NOT THEMIS_ENABLE_WEBSOCKET)
+    message(FATAL_ERROR "THEMIS_ENABLE_MCP requires THEMIS_ENABLE_WEBSOCKET")
+endif()
+
 # Tracing with minimal overhead check
 if(THEMIS_ENABLE_TRACING AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     message(WARNING "Tracing adds overhead - consider disabling for minimal size builds")

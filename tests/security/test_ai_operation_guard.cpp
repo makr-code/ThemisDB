@@ -292,6 +292,17 @@ TEST(AiOperationGuardTest, BuildRequiresApprovalResponse) {
     EXPECT_NE(url.find(d.operation_id), std::string::npos);
 }
 
+TEST(AiOperationGuardTest, ApprovalPreviewUsesCreationTimeAndDoesNotPromiseRollback) {
+    auto guard = makeGuard();
+    const auto decision = guard.evaluate("delete_entity", {{"key", "users:99"}}, "session");
+    ASSERT_TRUE(decision.requires_approval);
+    const auto now = std::chrono::system_clock::time_point{std::chrono::seconds{1700000000}};
+    const auto response = guard.buildRequiresApprovalResponse(decision, now);
+    EXPECT_EQ(response["created_at"], "2023-11-14T22:13:20Z");
+    EXPECT_EQ(response["expires_at"], "2023-11-14T22:13:50Z");
+    EXPECT_EQ(response["impact_estimate"]["reversible"], false);
+}
+
 // ---------------------------------------------------------------------------
 // AOG-18  buildBlockedResponse returns correct shape
 // ---------------------------------------------------------------------------

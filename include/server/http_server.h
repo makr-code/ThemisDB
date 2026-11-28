@@ -97,6 +97,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 // Forward declaration for AI Safety Layer HILG approval endpoints (ASL-6).
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 namespace themis { namespace server { class McpServer; } }
+namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
 namespace themis::prompt_engineering { class FeedbackCollector; }
@@ -244,6 +245,7 @@ using RequestHandler = std::function<http::response<http::string_body>(
  *          the storage and index services supplied during construction.
  */
 class HttpServer {
+    friend struct McpHttpTestAccess;
 public:
     struct Config {
         std::string host = "0.0.0.0";
@@ -260,6 +262,8 @@ public:
         bool feature_llm_query_enhancement = false; // Enterprise: Include LLM context in queries
         bool feature_cdc = false;
         bool feature_timeseries = false;
+        /** @brief Enable the authenticated, stateless MCP network endpoint. */
+        bool enable_mcp = false;
         /** @brief Local shard ID used to acknowledge only persisted local MIRROR writes. */
         std::string raid_local_shard_id;
         /** @brief Client certificate for inter-shard mTLS. */
@@ -293,7 +297,7 @@ public:
         std::string tls_ca_cert_path; // CA certificate for mTLS client verification (optional)
         bool tls_require_client_cert = false; // Enforce mutual TLS (mTLS)
         std::string tls_min_version = "TLSv1.3"; // Minimum TLS version (TLSv1.2 or TLSv1.3)
-        std::string tls_cipher_list; // OpenSSL cipher list (empty = secure defaults)
+        std::string tls_cipher_list; // TLS 1.2 OpenSSL cipher list (empty = secure defaults)
         
         // HTTP Protocol Configuration
         bool enable_http2 = false; // Enable HTTP/2 protocol (requires TLS with ALPN)
@@ -370,8 +374,11 @@ public:
     bool isRunning() const { return running_; }
 
     /**
-     * @brief Reload Tls.
-     * @return True when the operation succeeds.
+     * @brief Reload TLS credentials and security settings for new connections.
+     * @return True after the new context is installed; false if TLS is disabled
+     *         or the configured credentials or settings cannot be loaded.
+     * @note Failed reloads leave the previous context active. The context swap is
+     *       synchronized with acceptance; existing connections retain their context.
      */
     bool reloadTls();
 
@@ -680,11 +687,14 @@ private:
      * @brief Route Request.
      * @param[in] req Input parameter.
      * @param[in] connection_request Session-scoped peer cancellation probe.
+     * @param[in] verified_peer True only when the session replaced the internal
+     *        peer header with its accepted socket's address.
      * @return Return value.
      */
     http::response<http::string_body> routeRequest(
         const http::request<http::string_body>& req,
-        const themis::query::RequestContext& connection_request);
+        const themis::query::RequestContext& connection_request = {},
+        bool verified_peer = false);
 
 
     /**
@@ -1506,6 +1516,11 @@ private:
      *        requests are denied if no policy explicitly authorizes the resource.
      * @param[out] auth_context Receives the identity from the same successful
      *        authorization decision; remains empty when authentication is disabled.
+     * @param[in] client_ip_override Trusted client IP for policy evaluation, if
+     *        present; otherwise the existing forwarded-header behavior applies.
+     * @param[in] audit_token_validation When false, skip the separate diagnostic
+     *        token-validation audit record; the authorization decision still
+     *        follows the normal security-event path when an audit logger exists.
      * @return Return value.
      */
     std::optional<http::response<http::string_body>> requireAccess(
@@ -1514,8 +1529,22 @@ private:
         std::string_view action,
         std::string_view resource_path,
         bool require_explicit_policy = false,
-        AuthContext* auth_context = nullptr
+        AuthContext* auth_context = nullptr,
+        std::optional<std::string_view> client_ip_override = std::nullopt,
+        bool audit_token_validation = true
     );
+
+    [[nodiscard]] bool isMcpOriginAllowed(
+        const http::request<http::string_body>& req) const;
+    // Only a session that stamped the accepted socket peer, or a retained
+    // request from such a session, may set verified_peer. Missing/invalid
+    // addresses are denied; forwarded client headers never override the peer.
+    [[nodiscard]] std::optional<http::response<http::string_body>>
+    authorizeMcpRequest(const http::request<http::string_body>& req,
+                        bool verified_peer,
+                        AuthContext* authenticated_identity = nullptr);
+    [[nodiscard]] http::response<http::string_body> handleMcpRequest(
+        const http::request<http::string_body>& req, bool verified_peer);
 
     // Extract user, tenant, and groups from a validated bearer token.
     // Returns an empty context if auth is disabled or token validation fails.
@@ -1716,6 +1745,7 @@ private:
     std::shared_ptr<themis::query::ContinuousQueryEngine> continuous_query_engine_;
     // MCP server reference for AI Safety Layer HILG endpoints (ASL-6)
     std::shared_ptr<themis::server::McpServer> mcp_server_;
+    std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
     // Prompt API Handler
@@ -2015,7 +2045,8 @@ private:
     bool cors_allow_credentials_{false};
     std::vector<std::string> cors_allowed_origins_{}; // exact match list
     std::string cors_allowed_methods_{"GET,POST,PUT,DELETE,OPTIONS"};
-    std::string cors_allowed_headers_{"Authorization,Content-Type,X-Requested-With"};
+    std::string cors_allowed_headers_{
+        "Authorization,Content-Type,X-Requested-With,MCP-Protocol-Version,Mcp-Method,Mcp-Name"};
 
     // Input validation: hard limit for request body
     size_t max_body_bytes_{10 * 1024 * 1024}; // 10 MB default

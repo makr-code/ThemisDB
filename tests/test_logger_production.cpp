@@ -17,9 +17,12 @@
 
 #include <gtest/gtest.h>
 #include "utils/logger.h"
+#include <spdlog/logger.h>
+#include <spdlog/sinks/stdout_color_sinks.h>
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -43,11 +46,41 @@ std::string tmpPath(const std::string& name) {
     return (dir / name).string();
 }
 
+bool hasStderrConsoleSinkOnly() {
+    const auto logger = Logger::get();
+    if (!logger) {
+        return false;
+    }
+
+    const auto& sinks = logger->sinks();
+    return sinks.size() == 2 &&
+           std::dynamic_pointer_cast<spdlog::sinks::stderr_color_sink_mt>(
+               sinks.front()) != nullptr &&
+           std::dynamic_pointer_cast<spdlog::sinks::stdout_color_sink_mt>(
+               sinks.front()) == nullptr;
+}
+
 } // anonymous namespace
 
 // ============================================================================
 // Metrics
 // ============================================================================
+
+TEST(LoggerProduction, ConsoleSinksUseStderrForAllFormats) {
+    Logger::shutdown();
+
+    Logger::init(tmpPath("stderr_plain.log"), Logger::Level::INFO);
+    EXPECT_TRUE(hasStderrConsoleSinkOnly());
+
+    Logger::initJson(tmpPath("stderr_json.log"), Logger::Level::INFO);
+    EXPECT_TRUE(hasStderrConsoleSinkOnly());
+
+    Logger::initRotating(tmpPath("stderr_rotating.log"), 1024 * 1024, 3,
+                         Logger::Level::INFO);
+    EXPECT_TRUE(hasStderrConsoleSinkOnly());
+
+    Logger::shutdown();
+}
 
 TEST(LoggerProduction, MetricsCountInfo) {
     Logger::shutdown();

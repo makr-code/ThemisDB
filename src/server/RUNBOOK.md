@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-10-19"
+Last Updated: "2026-11-27"
 Status: "active"
 AI_Used: true
-AI_Models: "MAI-Code-1.1-Flash"
-AI_Contributor: "MAI-Code-1.1-Flash"
-Human_Review: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
 
@@ -80,6 +80,17 @@ Actions:
 2. confirm that the client connection is still valid,
 3. compare logs from the protocol-specific session file,
 4. determine whether the disconnect is local, upstream, or network-driven.
+
+### Audit log storage or missing events
+
+1. Check startup logs for the warning that field encryption is unavailable. In
+   builds without that feature, `HttpServer` explicitly writes plaintext audit
+   payloads; restrict access to `data/logs/audit.jsonl` and its chain-state file.
+2. In builds with field encryption, missing providers, keys, or encryption
+   failures reject the event without a plaintext fallback. Verify the edition,
+   license, and key-provider setup, then check the audit error logs.
+3. `HttpServer` currently hardcodes its audit logger settings and does not read
+   `config/audit.yaml`; changing that file does not change this logger.
 
 ## Rollback and exit conditions
 

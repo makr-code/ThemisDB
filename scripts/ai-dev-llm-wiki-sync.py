@@ -370,6 +370,26 @@ def _render_section(repo_root: Path, entries: Sequence[SourceEntry], title: str,
     return lines
 
 
+def _curated_mcp_context(repo_root: Path) -> List[str]:
+    modules_path = repo_root / MODULES_MD
+    if not modules_path.is_file():
+        return []
+
+    lines = read_text_safe(modules_path).splitlines()
+    heading = "### MCP runtime and interoperability"
+    start = next((index for index, line in enumerate(lines) if line == heading), None)
+    if start is None:
+        return []
+
+    end = next(
+        (index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")),
+        len(lines),
+    )
+    while end > start and not lines[end - 1]:
+        end -= 1
+    return lines[start:end]
+
+
 def render_modules_and_apis(repo_root: Path, entries: Sequence[SourceEntry]) -> str:
     lines = _render_section(repo_root, entries, "Developer LLM Wiki — Modules and APIs", "modules_and_api")
     return "\n".join(
@@ -407,6 +427,8 @@ def render_modules_and_apis(repo_root: Path, entries: Sequence[SourceEntry]) -> 
             "- [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.",
             "- [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.",
             "- [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.",
+            "",
+            *_curated_mcp_context(repo_root),
             "",
             *lines[4:],
         ]

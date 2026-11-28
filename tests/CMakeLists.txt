@@ -6660,10 +6660,10 @@ endif()
 # ============================================================================
 
 # Phase 1 - Logger production tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/logger/test_logger_production.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_logger_production.cpp")
     message(STATUS "Adding Logger production tests (Phase 1)")
     add_executable(test_logger_production
-        logger/test_logger_production.cpp
+        test_logger_production.cpp
         ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
     )
     target_link_libraries(test_logger_production PRIVATE

@@ -42,7 +42,7 @@ std::once_flag g_logger_init;
  */
 void InitGPULogger() {
   std::call_once(g_logger_init, []() {
-    auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+    auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
     std::vector<spdlog::sink_ptr> sinks{console_sink};
     g_gpu_logger = std::make_shared<spdlog::logger>("gpu", sinks.begin(), sinks.end());
     g_gpu_logger->set_level(spdlog::level::info);

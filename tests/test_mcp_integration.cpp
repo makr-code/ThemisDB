@@ -7,6 +7,7 @@
 #ifdef THEMIS_ENABLE_MCP
 
 #include "server/mcp_server.h"
+#include "server/mcp_test_access.h"
 #include "storage/rocksdb_wrapper.h"
 #include "metadata/schema_manager.h"
 #include "index/secondary_index.h"
@@ -17,14 +18,6 @@
 
 using namespace themis::server;
 using json = nlohmann::json;
-
-namespace themis::server {
-struct McpServerTestAccess {
-    static json handleAiRollback(McpServer& server, const std::string& snapshot_id) {
-        return server.handleAiRollback(snapshot_id);
-    }
-};
-} // namespace themis::server
 
 class MCPIntegrationTest : public ::testing::Test {
 protected:

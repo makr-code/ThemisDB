@@ -102,7 +102,7 @@ LogMetrics& Logger::metricsStorage() {
  */
 void Logger::init(const std::string& log_file, Level level) {
     try {
-        auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+        auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
         auto file_sink    = std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_file, true);
 
         std::vector<spdlog::sink_ptr> sinks{console_sink, file_sink};
@@ -138,7 +138,7 @@ void Logger::init(const std::string& log_file, Level level) {
  */
 void Logger::initJson(const std::string& log_file, Level level) {
     try {
-        auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+        auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
         auto file_sink    = std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_file, true);
 
         std::vector<spdlog::sink_ptr> sinks{console_sink, file_sink};
@@ -181,7 +181,7 @@ void Logger::initRotating(const std::string& log_file,
                            std::size_t max_files,
                            Level level) {
     try {
-        auto console_sink  = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+        auto console_sink  = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
         auto rotating_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
             log_file, max_file_size, max_files);
 

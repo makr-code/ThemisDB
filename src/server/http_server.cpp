@@ -48,6 +48,7 @@
 #include "transaction/transaction_manager.h"
 #include "utils/logger.h"
 #include "themis/build_info.h"
+#include "themis/edition.h"
 #include "themis/license_info.h"
 
 #include "utils/logger_impl.h"
@@ -91,7 +92,9 @@
 #include "transaction/merge_engine.h"
 #include "analytics/diff_engine.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdint>
 
 // Sprint B features
 #include "timeseries/timeseries.h"
@@ -118,6 +121,9 @@
 #include "server/feedback_api_handler.h"
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
+#ifdef THEMIS_ENABLE_MCP
+#include "mcp_subscription_stream.h"
+#endif
 #include "analytics/diff_engine.h"
 #include "storage/pitr_manager.h"
 #include "sharding/multi_primary_coordinator.h"
@@ -947,9 +953,7 @@ HttpServer::HttpServer(
         THEMIS_INFO("Auth: ADMIN token configured via env");
         try {
             auto v = auth_->validateToken(cfg.token);
-            // GAP-011 fixed: log only token length, never prefix/suffix bytes.
-            THEMIS_INFO("Auth check after addToken: validateToken(token_len={}) -> authorized={} user_id='{}' reason='{}'",
-                       cfg.token.size(), v.authorized, v.user_id, v.reason);
+            THEMIS_INFO("Auth check after addToken: authorized={}", v.authorized);
         } catch (...) {}
     }
     // Read-only token
@@ -1137,6 +1141,12 @@ HttpServer::HttpServer(
         themis::utils::AuditLoggerConfig audit_cfg;
         audit_cfg.log_path = "data/logs/audit.jsonl";
         audit_cfg.enabled = true;
+        audit_cfg.encrypt_then_sign = themis::edition::FEATURE_FIELD_ENCRYPTION;
+        if (!audit_cfg.encrypt_then_sign) {
+            THEMIS_WARN(
+                "Field encryption is unavailable in this edition; audit payloads will be stored "
+                "in explicit plaintext mode. Protect the audit log directory.");
+        }
         audit_logger_ = std::make_shared<themis::utils::AuditLogger>(
             field_encryption_, pki_client, audit_cfg);
         THEMIS_INFO("Audit Logger initialized (path: {})", audit_cfg.log_path);
@@ -2258,7 +2268,8 @@ HttpServer::HttpServer(
     cors_allow_credentials_ = false;
     cors_allowed_origins_.clear();
     cors_allowed_methods_ = "GET,POST,PUT,DELETE,OPTIONS";
-    cors_allowed_headers_ = "Authorization,Content-Type,X-Requested-With";
+    cors_allowed_headers_ =
+        "Authorization,Content-Type,X-Requested-With,MCP-Protocol-Version,Mcp-Method,Mcp-Name";
 
     if (auto v = themis_get_env("THEMIS_CORS_ALLOW_ALL")) {
         cors_allow_all_ = (*v == "1" || *v == "true" || *v == "TRUE");
@@ -2512,22 +2523,24 @@ HttpServer::HttpServer(
     // ----------------------------------------------------------------------------
     // TLS/SSL Configuration
     // ----------------------------------------------------------------------------
+    if (config_.tls_require_client_cert && !config_.enable_tls) {
+        throw std::runtime_error("Client certificate authentication requires TLS");
+    }
     if (config_.enable_tls) {
         try {
             // Create SSL context
             ssl_ctx_ = std::make_unique<boost::asio::ssl::context>(
-                boost::asio::ssl::context::tlsv13_server // TLS 1.3 by default
-            );
+                boost::asio::ssl::context::tls_server);
 
-            // Set minimum TLS version
-            if (config_.tls_min_version == "TLSv1.2") {
-                ssl_ctx_ = std::make_unique<boost::asio::ssl::context>(
-                    boost::asio::ssl::context::tlsv12_server
-                );
-                THEMIS_INFO("TLS: minimum version set to TLSv1.2");
-            } else {
-                THEMIS_INFO("TLS: minimum version set to TLSv1.3 (recommended)");
+            if (config_.tls_min_version != "TLSv1.2" && config_.tls_min_version != "TLSv1.3") {
+                throw std::runtime_error("TLS minimum version must be TLSv1.2 or TLSv1.3");
             }
+            const auto min_version = config_.tls_min_version == "TLSv1.2"
+                ? TLS1_2_VERSION : TLS1_3_VERSION;
+            if (SSL_CTX_set_min_proto_version(ssl_ctx_->native_handle(), min_version) != 1) {
+                throw std::runtime_error("Failed to set minimum TLS version");
+            }
+            THEMIS_INFO("TLS: minimum version set to {}", config_.tls_min_version);
 
             // Load server certificate and private key
             if (config_.tls_cert_path.empty() || config_.tls_key_path.empty()) {
@@ -2535,13 +2548,18 @@ HttpServer::HttpServer(
             }
             ssl_ctx_->use_certificate_chain_file(config_.tls_cert_path);
             ssl_ctx_->use_private_key_file(config_.tls_key_path, boost::asio::ssl::context::pem);
+            if (SSL_CTX_check_private_key(ssl_ctx_->native_handle()) != 1) {
+                throw std::runtime_error("TLS certificate and private key do not match");
+            }
             THEMIS_INFO("TLS: loaded certificate from {} and private key from {}", 
                 config_.tls_cert_path, config_.tls_key_path);
 
             // Configure strong cipher suites (if custom list provided)
             if (!config_.tls_cipher_list.empty()) {
-                SSL_CTX_set_cipher_list(ssl_ctx_->native_handle(), config_.tls_cipher_list.c_str());
-                THEMIS_INFO("TLS: custom cipher list configured: {}", config_.tls_cipher_list);
+                if (SSL_CTX_set_cipher_list(ssl_ctx_->native_handle(), config_.tls_cipher_list.c_str()) != 1) {
+                    throw std::runtime_error("Invalid TLS cipher list");
+                }
+                THEMIS_INFO("TLS: custom TLS 1.2 cipher list configured: {}", config_.tls_cipher_list);
             } else {
                 // Default: use strong ciphers only (ECDHE with AES256-GCM, ChaCha20)
                 // For TLS 1.3, ciphersuites are configured separately
@@ -2638,6 +2656,16 @@ HttpServer::HttpServer(
 
 HttpServer::~HttpServer() {
     stop();
+#ifdef THEMIS_ENABLE_WEBSOCKET
+    // The manager owns streams and timers whose executor is ioc_.
+    websocket_manager_.reset();
+#endif
+#ifdef THEMIS_ENABLE_MCP
+    if (mcp_subscriptions_) {
+        mcp_subscriptions_->invalidateAuthorizer();
+    }
+    mcp_subscriptions_.reset();
+#endif
 }
 
 /**
@@ -2650,12 +2678,65 @@ void HttpServer::start() {
         return;
     }
 
+#ifdef THEMIS_ENABLE_MCP
+    if (config_.enable_mcp) {
+        if (!config_.enable_websocket) {
+            throw std::runtime_error("MCP requires WebSocket support on the HTTP listener");
+        }
+        const bool loopback_bind = config_.host == "127.0.0.1" ||
+            config_.host == "::1";
+        if (!loopback_bind && !config_.enable_tls) {
+            throw std::runtime_error("MCP requires TLS unless the HTTP listener is bound to loopback");
+        }
+        if (!auth_ || !auth_->isEnabled()) {
+            throw std::runtime_error("MCP network transport requires authentication");
+        }
+        mcp_subscriptions_ = std::make_shared<detail::McpSubscriptionManager>(
+            [this](const http::request<http::string_body>& request) {
+                return !authorizeMcpRequest(request, true);
+            });
+        if (!mcp_server_) {
+            McpServer::Config mcp_config;
+            mcp_config.enable_stdio = false;
+            mcp_config.enable_sse = false;
+            mcp_config.enable_websocket = false;
+            mcp_server_ = std::make_shared<McpServer>(ioc_, mcp_config);
+            mcp_server_->attachDatabase(storage_);
+        }
+    }
+#else
+    if (config_.enable_mcp) {
+        throw std::runtime_error("MCP is enabled in configuration but absent from this build");
+    }
+#endif
+
     // Setup acceptor
     tcp::endpoint endpoint{net::ip::make_address(config_.host), config_.port};
     acceptor_.open(endpoint.protocol());
     acceptor_.set_option(net::socket_base::reuse_address(true));
     acceptor_.bind(endpoint);
     acceptor_.listen(net::socket_base::max_listen_connections);
+
+#ifdef THEMIS_ENABLE_MCP
+    if (config_.enable_mcp && mcp_server_) {
+        try {
+            mcp_server_->start();
+            // These built-ins bypass the canonical entity/index path and do
+            // not carry tenant or collection policy context. Keep them out of
+            // every network-exposed MCP registry until that contract exists.
+            mcp_server_->unregisterTool("put_entity");
+            mcp_server_->unregisterTool("get_entity");
+            mcp_server_->unregisterTool("delete_entity");
+            mcp_server_->unregisterTool("create_index");
+            mcp_server_->unregisterTool("drop_index");
+        } catch (...) {
+            beast::error_code close_error;
+            acceptor_.close(close_error);
+            mcp_server_->stop();
+            throw;
+        }
+    }
+#endif
 
     THEMIS_INFO("HTTP Server listening on {}:{}", config_.host, config_.port);
 
@@ -2755,6 +2836,18 @@ void HttpServer::stop() {
     // Stop accepting new connections
     beast::error_code ec;
     acceptor_.close(ec);
+
+#ifdef THEMIS_ENABLE_MCP
+    if (mcp_subscriptions_ && !mcp_subscriptions_->shutdown()) {
+        THEMIS_WARN("MCP subscription shutdown timed out");
+    }
+    if (mcp_subscriptions_) {
+        mcp_subscriptions_->invalidateAuthorizer();
+    }
+    if (config_.enable_mcp && mcp_server_) {
+        mcp_server_->stop();
+    }
+#endif
 
 #ifdef THEMIS_ENABLE_HTTP3
     // Stop HTTP/3 QUIC handler
@@ -2950,16 +3043,26 @@ bool HttpServer::reloadTls() {
     try {
         // Build a fresh SSL context with the same settings
         auto new_ctx = std::make_unique<boost::asio::ssl::context>(
-            config_.tls_min_version == "TLSv1.2"
-                ? boost::asio::ssl::context::tlsv12_server
-                : boost::asio::ssl::context::tlsv13_server
-        );
+            boost::asio::ssl::context::tls_server);
+        if (config_.tls_min_version != "TLSv1.2" && config_.tls_min_version != "TLSv1.3") {
+            throw std::runtime_error("TLS minimum version must be TLSv1.2 or TLSv1.3");
+        }
+        const auto min_version = config_.tls_min_version == "TLSv1.2"
+            ? TLS1_2_VERSION : TLS1_3_VERSION;
+        if (SSL_CTX_set_min_proto_version(new_ctx->native_handle(), min_version) != 1) {
+            throw std::runtime_error("Failed to set minimum TLS version");
+        }
 
         new_ctx->use_certificate_chain_file(config_.tls_cert_path);
         new_ctx->use_private_key_file(config_.tls_key_path, boost::asio::ssl::context::pem);
+        if (SSL_CTX_check_private_key(new_ctx->native_handle()) != 1) {
+            throw std::runtime_error("TLS certificate and private key do not match");
+        }
 
         if (!config_.tls_cipher_list.empty()) {
-            SSL_CTX_set_cipher_list(new_ctx->native_handle(), config_.tls_cipher_list.c_str());
+            if (SSL_CTX_set_cipher_list(new_ctx->native_handle(), config_.tls_cipher_list.c_str()) != 1) {
+                throw std::runtime_error("Invalid TLS cipher list");
+            }
         } else {
             SSL_CTX_set_cipher_list(new_ctx->native_handle(),
                 "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305");
@@ -2974,7 +3077,10 @@ bool HttpServer::reloadTls() {
             boost::asio::ssl::context::single_dh_use
         );
 
-        if (config_.tls_require_client_cert && !config_.tls_ca_cert_path.empty()) {
+        if (config_.tls_require_client_cert) {
+            if (config_.tls_ca_cert_path.empty()) {
+                throw std::runtime_error("mTLS enabled but CA cert path not configured");
+            }
             new_ctx->load_verify_file(config_.tls_ca_cert_path);
             new_ctx->set_verify_mode(
                 boost::asio::ssl::verify_peer |
@@ -3290,6 +3396,7 @@ namespace {
 
     enum class Route {
         Health,
+        McpEndpoint,
         HealthLive,    // GET /health/live  - liveness probe
         HealthReady,   // GET /health/ready - readiness probe
         OpenApi,       // GET /api/openapi.json - OpenAPI 3.1 spec export
@@ -3720,6 +3827,10 @@ namespace {
         auto qpos = path_only.find('?');
         if (qpos != std::string::npos) {
           path_only = path_only.substr(0, qpos);
+        }
+
+        if (path_only == "/mcp") {
+          return Route::McpEndpoint;
         }
 
         if (target == "/" || target == "/health") {
@@ -5027,6 +5138,431 @@ namespace {
     }
 }
 
+bool HttpServer::isMcpOriginAllowed(
+    const http::request<http::string_body>& req
+) const {
+    const auto origin = req.find(http::field::origin);
+    if (origin == req.end()) {
+        return true;
+    }
+
+    const std::string supplied_origin(origin->value());
+    return std::find(cors_allowed_origins_.begin(), cors_allowed_origins_.end(),
+                     supplied_origin) != cors_allowed_origins_.end();
+}
+
+std::optional<http::response<http::string_body>> HttpServer::authorizeMcpRequest(
+    const http::request<http::string_body>& req, bool verified_peer,
+    AuthContext* authenticated_identity
+) {
+    if (!auth_ || !auth_->isEnabled()) {
+        return makeErrorResponse(http::status::service_unavailable,
+                                 "MCP network transport requires authentication", req);
+    }
+
+    const auto peer = req["X-Themis-Peer-Addr"];
+    boost::system::error_code peer_error;
+    if (!verified_peer || peer.empty()) {
+        return makeErrorResponse(http::status::service_unavailable,
+                                 "MCP socket peer address is unavailable", req);
+    }
+    const auto address = net::ip::make_address(std::string(peer), peer_error);
+    if (peer_error || address.is_unspecified()) {
+        return makeErrorResponse(http::status::service_unavailable,
+                                 "MCP socket peer address is unavailable", req);
+    }
+
+    AuthContext identity;
+    if (auto denied = requireAccess(req, "admin", "mcp.request", "/mcp", false,
+                                    &identity, std::string_view(peer.data(), peer.size()), false)) {
+        return denied;
+    }
+    if (identity.user_id.empty()) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "MCP network transport requires an authenticated identity", req);
+    }
+    if (!identity.tenant_id.empty()) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "Tenant-scoped identities are not supported by MCP tools", req);
+    }
+    if (authenticated_identity) {
+        *authenticated_identity = std::move(identity);
+    }
+    return std::nullopt;
+}
+
+http::response<http::string_body> HttpServer::handleMcpRequest(
+    const http::request<http::string_body>& req, bool verified_peer
+) {
+#ifndef THEMIS_ENABLE_MCP
+    return makeErrorResponse(http::status::not_found, "MCP is not enabled in this build", req);
+#else
+    if (!config_.enable_mcp) {
+        return makeErrorResponse(http::status::not_found, "MCP is disabled", req);
+    }
+    if (!isMcpOriginAllowed(req)) {
+        return makeErrorResponse(http::status::forbidden, "MCP Origin is not allowed", req);
+    }
+    if (req.method() != http::verb::post) {
+        auto response = makeErrorResponse(http::status::method_not_allowed,
+                                          "MCP endpoint only accepts POST", req);
+        response.set(http::field::allow, "POST");
+        return response;
+    }
+    AuthContext authenticated_identity;
+    if (auto denied = authorizeMcpRequest(req, verified_peer, &authenticated_identity)) {
+        return std::move(*denied);
+    }
+    if (!mcp_server_ || !mcp_server_->isRunning()) {
+        return makeErrorResponse(http::status::service_unavailable,
+                                 "MCP server is not running", req);
+    }
+
+    auto mediaType = [](std::string_view value) {
+        const auto semicolon = value.find(';');
+        value = value.substr(0, semicolon);
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) {
+            value.remove_prefix(1);
+        }
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+            value.remove_suffix(1);
+        }
+        std::string normalized(value);
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        return normalized;
+    };
+    if (mediaType(std::string_view(req[http::field::content_type].data(),
+                                  req[http::field::content_type].size())) != "application/json") {
+        return makeErrorResponse(http::status::unsupported_media_type,
+                                 "MCP requests require application/json", req);
+    }
+
+    std::string accept_value;
+    for (const auto& field : req) {
+        if (field.name() == http::field::accept) {
+            if (!accept_value.empty()) {
+                accept_value.push_back(',');
+            }
+            accept_value.append(field.value().data(), field.value().size());
+        }
+    }
+    auto trim = [](std::string_view value) {
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) {
+            value.remove_prefix(1);
+        }
+        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+            value.remove_suffix(1);
+        }
+        return value;
+    };
+    auto findDelimiter = [](std::string_view value, char delimiter, std::size_t offset) {
+        bool quoted = false;
+        bool escaped = false;
+        for (auto i = offset; i < value.size(); ++i) {
+            const char ch = value[i];
+            if (escaped) {
+                escaped = false;
+            } else if (quoted && ch == '\\') {
+                escaped = true;
+            } else if (ch == '"') {
+                quoted = !quoted;
+            } else if (!quoted && ch == delimiter) {
+                return i;
+            }
+        }
+        return std::string_view::npos;
+    };
+    auto acceptsRange = [&trim, &findDelimiter](std::string_view range) {
+        auto position = findDelimiter(range, ';', 0);
+        bool found_quality = false;
+        bool positive_quality = true;
+        while (position != std::string_view::npos) {
+            const auto next = findDelimiter(range, ';', position + 1);
+            const auto parameter = trim(range.substr(
+                position + 1, next == std::string_view::npos ? next : next - position - 1));
+            const auto equals = parameter.find('=');
+            const auto name = trim(parameter.substr(0, equals));
+            if (beast::iequals(beast::string_view(name.data(), name.size()), "q")) {
+                if (found_quality || equals == std::string_view::npos) {
+                    return false;
+                }
+                found_quality = true;
+                const auto quality = trim(parameter.substr(equals + 1));
+                if (quality.empty() || (quality.front() != '0' && quality.front() != '1') ||
+                    quality.size() > 5 || (quality.size() > 1 && quality[1] != '.')) {
+                    return false;
+                }
+                positive_quality = quality.front() == '1';
+                for (std::size_t i = 2; i < quality.size(); ++i) {
+                    if (quality[i] < '0' || quality[i] > '9' ||
+                        (quality.front() == '1' && quality[i] != '0')) {
+                        return false;
+                    }
+                    positive_quality = positive_quality || quality[i] != '0';
+                }
+            }
+            position = next;
+        }
+        return positive_quality;
+    };
+    auto acceptsType = [&accept_value, &mediaType, &findDelimiter, &acceptsRange](
+                           std::string_view wanted) {
+        std::size_t offset = 0;
+        while (offset <= accept_value.size()) {
+            const auto comma = findDelimiter(accept_value, ',', offset);
+            const auto end = comma == std::string::npos ? accept_value.size() : comma;
+            const auto range = std::string_view(accept_value).substr(offset, end - offset);
+            if (mediaType(range) == wanted && acceptsRange(range)) {
+                return true;
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            offset = comma + 1;
+        }
+        return false;
+    };
+    if (!acceptsType("application/json") || !acceptsType("text/event-stream")) {
+        return makeErrorResponse(http::status::not_acceptable,
+                                 "MCP clients must accept application/json and text/event-stream", req);
+    }
+
+    json request;
+    try {
+        request = json::parse(req.body());
+    } catch (const json::exception&) {
+        auto response = http::response<http::string_body>{http::status::bad_request, req.version()};
+        response.set(http::field::content_type, "application/json");
+        response.keep_alive(req.keep_alive());
+        response.body() = json{
+            {"jsonrpc", "2.0"},
+            {"id", nullptr},
+            {"error", {{"code", -32700}, {"message", "Parse error"}}}
+        }.dump();
+        response.prepare_payload();
+        return response;
+    }
+
+    json request_id = nullptr;
+    if (request.is_object() && request.contains("id") &&
+        (request["id"].is_string() || request["id"].is_number_integer())) {
+        request_id = request["id"];
+    }
+    auto protocolError = [&req, &request_id](
+        http::status status, int code, std::string message, json data = nullptr) {
+        json body = {
+            {"jsonrpc", "2.0"},
+            {"id", request_id},
+            {"error", {{"code", code}, {"message", std::move(message)}}}
+        };
+        if (!data.is_null()) {
+            body["error"]["data"] = std::move(data);
+        }
+        auto response = http::response<http::string_body>{status, req.version()};
+        response.set(http::field::content_type, "application/json");
+        response.keep_alive(req.keep_alive());
+        response.body() = body.dump();
+        response.prepare_payload();
+        return response;
+    };
+
+    if (!request.is_object() || !request.contains("jsonrpc") ||
+        !request["jsonrpc"].is_string() || request["jsonrpc"] != "2.0" ||
+        !request.contains("method") || !request["method"].is_string()) {
+        return protocolError(http::status::bad_request, -32600, "Invalid Request");
+    }
+    const auto method = request["method"].get<std::string>();
+    const json params = request.value("params", json::object());
+    if (!params.is_object() || !params.contains("_meta") ||
+        !params["_meta"].is_object()) {
+        return protocolError(http::status::bad_request, -32020,
+                             "HeaderMismatch", {{"header", "MCP-Protocol-Version"}});
+    }
+    const auto& meta = params["_meta"];
+    constexpr auto kProtocolVersionKey = "io.modelcontextprotocol/protocolVersion";
+    const auto version_header = req.find("MCP-Protocol-Version");
+    if (version_header == req.end() || !meta.contains(kProtocolVersionKey) ||
+        !meta[kProtocolVersionKey].is_string() ||
+        std::string(version_header->value()) != meta[kProtocolVersionKey].get<std::string>()) {
+        return protocolError(http::status::bad_request, -32020,
+                             "HeaderMismatch", {{"header", "MCP-Protocol-Version"}});
+    }
+
+    const auto method_header = req.find("Mcp-Method");
+    if (method_header == req.end() || std::string(method_header->value()) != method) {
+        return protocolError(http::status::bad_request, -32020,
+                             "HeaderMismatch", {{"header", "Mcp-Method"}});
+    }
+
+    std::string_view expected_name;
+    if (method == "tools/call" || method == "prompts/get") {
+        if (params.contains("name") && params["name"].is_string()) {
+            expected_name = params["name"].get_ref<const std::string&>();
+        }
+    } else if (method == "resources/read" && params.contains("uri") &&
+               params["uri"].is_string()) {
+        expected_name = params["uri"].get_ref<const std::string&>();
+    }
+    if (method == "tools/call" || method == "prompts/get" || method == "resources/read") {
+        const auto name_header = req.find("Mcp-Name");
+        if (name_header == req.end() || expected_name.empty()) {
+            return protocolError(http::status::bad_request, -32020,
+                                 "HeaderMismatch", {{"header", "Mcp-Name"}});
+        }
+
+        const std::string_view encoded(name_header->value().data(),
+                                       name_header->value().size());
+        constexpr std::string_view prefix = "=?base64?";
+        constexpr std::string_view suffix = "?=";
+        std::string decoded;
+        if (encoded.size() >= prefix.size() + suffix.size() &&
+            encoded.substr(0, prefix.size()) == prefix &&
+            encoded.substr(encoded.size() - suffix.size()) == suffix) {
+            const auto payload = encoded.substr(
+                prefix.size(), encoded.size() - prefix.size() - suffix.size());
+            static constexpr std::string_view alphabet =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            if (payload.size() % 4 != 0) {
+                return protocolError(http::status::bad_request, -32020,
+                                     "HeaderMismatch", {{"header", "Mcp-Name"}});
+            }
+            for (std::size_t offset = 0; offset < payload.size(); offset += 4) {
+                std::uint32_t block = 0;
+                int padding = 0;
+                std::array<std::uint8_t, 4> values{};
+                for (std::size_t index = 0; index < 4; ++index) {
+                    const char ch = payload[offset + index];
+                    if (ch == '=') {
+                        if (index < 2) {
+                            return protocolError(http::status::bad_request, -32020,
+                                                 "HeaderMismatch", {{"header", "Mcp-Name"}});
+                        }
+                        ++padding;
+                        block <<= 6;
+                    } else {
+                        const auto value = alphabet.find(ch);
+                        if (value == std::string_view::npos || padding != 0) {
+                            return protocolError(http::status::bad_request, -32020,
+                                                 "HeaderMismatch", {{"header", "Mcp-Name"}});
+                        }
+                        values[index] = static_cast<std::uint8_t>(value);
+                        block = (block << 6) | static_cast<std::uint32_t>(value);
+                    }
+                }
+                if (padding > 2 || (padding == 1 && payload[offset + 3] != '=') ||
+                    (padding == 2 && (payload[offset + 2] != '=' ||
+                                      payload[offset + 3] != '=')) ||
+                    (padding > 0 && offset + 4 != payload.size()) ||
+                    (padding == 1 && (values[2] & 0x03) != 0) ||
+                    (padding == 2 && (values[1] & 0x0F) != 0)) {
+                    return protocolError(http::status::bad_request, -32020,
+                                         "HeaderMismatch", {{"header", "Mcp-Name"}});
+                }
+                decoded.push_back(static_cast<char>((block >> 16) & 0xFF));
+                if (padding < 2) {
+                    decoded.push_back(static_cast<char>((block >> 8) & 0xFF));
+                }
+                if (padding == 0) {
+                    decoded.push_back(static_cast<char>(block & 0xFF));
+                }
+            }
+        } else {
+            decoded.assign(encoded);
+        }
+        if (decoded != expected_name) {
+            return protocolError(http::status::bad_request, -32020,
+                                 "HeaderMismatch", {{"header", "Mcp-Name"}});
+        }
+    }
+
+    if (method == "subscriptions/listen" && request_id.is_null()) {
+        return protocolError(http::status::bad_request, -32600,
+                             "Subscription requires a valid request ID");
+    }
+    if (method == "subscriptions/listen" && req.version() != 11) {
+        return makeErrorResponse(http::status::http_version_not_supported,
+                                 "MCP subscriptions require HTTP/1.1", req);
+    }
+    json response_body = mcp_server_->handleProtocolRequest(
+        request, authenticated_identity.user_id);
+    if (method == "subscriptions/listen" && !request_id.is_null() &&
+        response_body.is_object() && response_body.contains("error") &&
+        response_body["error"].value("code", 0) == -32601) {
+        if (!params.contains("notifications") || !params["notifications"].is_object()) {
+            return protocolError(http::status::bad_request, -32602,
+                                 "Invalid subscription notification filter");
+        }
+        const auto& requested = params["notifications"];
+        json accepted = json::object();
+        for (const auto* field : {"toolsListChanged", "resourcesListChanged",
+                                  "promptsListChanged"}) {
+            if (requested.contains(field)) {
+                if (!requested[field].is_boolean()) {
+                    return protocolError(http::status::bad_request, -32602,
+                                         "Invalid subscription notification filter");
+                }
+                if (requested[field].get<bool>()) {
+                    accepted[field] = true;
+                }
+            }
+        }
+        if (requested.contains("resourceSubscriptions")) {
+            const auto& resources = requested["resourceSubscriptions"];
+            if (!resources.is_array() ||
+                !std::all_of(resources.begin(), resources.end(),
+                             [](const json& uri) { return uri.is_string(); })) {
+                return protocolError(http::status::bad_request, -32602,
+                                     "Invalid subscription notification filter");
+            }
+        }
+        auto response = http::response<http::string_body>{http::status::ok, req.version()};
+        response.set("X-Themis-MCP-Internal-Subscribe", "1");
+        response.body() = json{{"id", request_id}, {"filter", accepted}}.dump();
+        return response;
+    }
+    if (method == "server/discover" && response_body.contains("result")) {
+        auto& capabilities = response_body["result"]["capabilities"];
+        capabilities["tools"]["listChanged"] = true;
+        capabilities["resources"]["listChanged"] = true;
+        capabilities["prompts"]["listChanged"] = true;
+    }
+    if (response_body.is_null()) {
+        auto response = http::response<http::string_body>{http::status::accepted, req.version()};
+        response.keep_alive(req.keep_alive());
+        response.prepare_payload();
+        return response;
+    }
+
+    auto status = http::status::ok;
+    if (response_body.contains("error") && response_body["error"].is_object()) {
+        const int error_code = response_body["error"].value("code", 0);
+        if (error_code == -32601) {
+            status = http::status::not_found;
+        } else if (error_code == -32022) {
+            status = http::status::bad_request;
+        }
+    }
+    if (status != http::status::ok) {
+        auto response = http::response<http::string_body>{status, req.version()};
+        response.set(http::field::content_type, "application/json");
+        response.keep_alive(req.keep_alive());
+        response.body() = response_body.dump();
+        response.prepare_payload();
+        return response;
+    }
+
+    auto response = http::response<http::string_body>{http::status::ok, req.version()};
+    response.set(http::field::content_type, "text/event-stream; charset=utf-8");
+    response.set(http::field::cache_control, "no-cache");
+    response.set("X-Accel-Buffering", "no");
+    response.keep_alive(req.keep_alive());
+    response.body() = "data: " + response_body.dump() + "\r\n\r\n";
+    response.prepare_payload();
+    return response;
+#endif
+}
+
 /**
  * @brief Route Request.
  * @param[in] req Input parameter.
@@ -5035,7 +5571,8 @@ namespace {
  */
 http::response<http::string_body> HttpServer::routeRequest(
     const http::request<http::string_body>& req,
-    const themis::query::RequestContext& connection_request
+    const themis::query::RequestContext& connection_request,
+    bool verified_peer
 ) {
     // Create root span for this HTTP request.
     // If the caller supplied a W3C traceparent header, the new span becomes
@@ -5085,6 +5622,10 @@ http::response<http::string_body> HttpServer::routeRequest(
 
     // Handle CORS preflight early
     if (method == http::verb::options) {
+        if (path_only == "/mcp" && !isMcpOriginAllowed(req)) {
+            return makeErrorResponse(http::status::forbidden,
+                                     "MCP Origin is not allowed", req);
+        }
         return makePreflightResponse(req);
     }
 
@@ -5227,7 +5768,9 @@ http::response<http::string_body> HttpServer::routeRequest(
     // ---------------------------------------------------------------------------
     {
         static const RouteVersionRouter version_router;
-        if (auto redirect_target = version_router.getRedirectTarget(target)) {
+        if (auto redirect_target = path_only == "/mcp"
+                ? std::optional<std::string>{}
+                : version_router.getRedirectTarget(target)) {
             http::response<http::string_body> res{http::status::moved_permanently, req.version()};
             res.set(http::field::location, *redirect_target);
             res.set(http::field::content_type, "application/json");
@@ -5779,6 +6322,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                     return response;
                 }
 
+#if THEMIS_ENABLE_LLM
                 if (path_only == "/api/v1/llm/aql/rag" && method == http::verb::post) {
                     auto worker_resource_lifetime =
                         rag_resource_lifetime_state_->acquire();
@@ -5973,7 +6517,9 @@ http::response<http::string_body> HttpServer::routeRequest(
                         return response;
                     }
                 }
+#endif
 
+#if THEMIS_ENABLE_LLM
                 if (path_only == "/api/v1/llm/rag" && method == http::verb::post) {
                     struct RetrievalDeadlineExceeded {};
 
@@ -6219,6 +6765,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                         throw;
                     }
                 }
+#endif
 
                 if (path_only == "/api/v1/llm/docs/query" && method == http::verb::post) {
                     json payload;
@@ -6411,7 +6958,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                     }
 
                     // Generate a unique job_id for this training task
-                    std::string job_id = "lora-job-" + adapter_id + "-" + 
+                    std::string job_id = "lora-job-" + adapter_id + "-" +
                         std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
 
                     json body = {
@@ -6516,8 +7063,40 @@ http::response<http::string_body> HttpServer::routeRequest(
         return context;
     };
 
+#ifdef THEMIS_ENABLE_MCP
+    auto requireAiOperator = [&](std::string_view action, std::string_view resource,
+                                 AuthContext& identity)
+        -> std::optional<http::response<http::string_body>> {
+        if (!auth_ || !auth_->isEnabled()) {
+            return makeErrorResponse(http::status::service_unavailable,
+                                     "AI approval routes require authentication", req);
+        }
+        if (auto error = requireAccess(req, "admin", action, resource, false, &identity)) {
+            return error;
+        }
+        if (identity.user_id.empty()) {
+            return makeErrorResponse(http::status::forbidden,
+                                     "AI approval routes require an authenticated identity", req);
+        }
+        return std::nullopt;
+    };
+    auto approvalStatus = [](const json& result) {
+        if (result.value("status", "") != "error") {
+            return http::status::ok;
+        }
+        const auto code = result.value("error_code", "");
+        if (code == "OPERATION_NOT_FOUND") return http::status::not_found;
+        if (code == "ALREADY_EXECUTED") return http::status::conflict;
+        if (code == "IDENTITY_REQUIRED") return http::status::forbidden;
+        if (code == "SNAPSHOT_FAILED") return http::status::service_unavailable;
+        return http::status::internal_server_error;
+    };
+#endif
     try {
         switch (classifyRoute(req)) {
+            case Route::McpEndpoint:
+                response = handleMcpRequest(req, verified_peer);
+                break;
             case Route::Health:
                 if (monitoring_api_snap) {
                     response = monitoring_api_snap->handleHealthCheck(req);
@@ -9016,7 +9595,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                                 nlohmann::json entry;
                                 entry["event"]      = "task_registration_authorized";
                                 entry["function"]   = "handleRegister";
-                                entry["scope"]      = "task:register";
                                 entry["user_id"]    = authz.user_id;
                                 entry["authorized"] = true;
                                 entry["reason"]     = authz.reason;
@@ -9026,7 +9604,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                             nlohmann::json entry;
                             entry["event"]      = "task_registration_denied";
                             entry["function"]   = "handleRegister";
-                            entry["scope"]      = "task:register";
                             entry["user_id"]    = authz.user_id;
                             entry["authorized"] = false;
                             entry["reason"]     = authz.reason;
@@ -9248,7 +9825,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                                 nlohmann::json entry;
                                 entry["event"]      = "task_execution_authorized";
                                 entry["function"]   = "handleExecuteTask";
-                                entry["scope"]      = "task:execute";
                                 entry["task_id"]    = task_id;
                                 entry["user_id"]    = authz.user_id;
                                 entry["authorized"] = true;
@@ -9259,7 +9835,6 @@ http::response<http::string_body> HttpServer::routeRequest(
                             nlohmann::json entry;
                             entry["event"]      = "task_execution_denied";
                             entry["function"]   = "handleExecuteTask";
-                            entry["scope"]      = "task:execute";
                             entry["task_id"]    = task_id;
                             entry["user_id"]    = authz.user_id;
                             entry["authorized"] = false;
@@ -9966,8 +10541,9 @@ http::response<http::string_body> HttpServer::routeRequest(
         // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 #ifdef THEMIS_ENABLE_MCP
         case Route::AiPendingApprovalsGet: {
-            if (auto auth_err = requireAccess(req, "admin", "ai.approvals.read",
-                                              "/v1/ai/pending-approvals")) {
+            AuthContext identity;
+            if (auto auth_err = requireAiOperator("ai.approvals.read",
+                                                  "/v1/ai/pending-approvals", identity)) {
                 response = *auth_err; break;
             }
             if (!mcp_server_) {
@@ -9982,8 +10558,9 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
 
         case Route::AiApprovePendingPost: {
-            if (auto auth_err = requireAccess(req, "admin", "ai.approvals.write",
-                                              "/v1/ai/approve/")) {
+            AuthContext identity;
+            if (auto auth_err = requireAiOperator("ai.approvals.write",
+                                                  "/v1/ai/approve/", identity)) {
                 response = *auth_err; break;
             }
             if (!mcp_server_) {
@@ -10001,18 +10578,18 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
                 constexpr std::size_t kApproveRouteLen = 15;  // strlen("/v1/ai/approve/")
                 const std::string op_id = ai_path.substr(kApproveRouteLen);
-                const json result = mcp_server.handleAiApprove(op_id);
-                const bool is_error = result.value("status", "") == "error";
+                const json result = mcp_server.handleAiApprove(op_id, identity.user_id);
                 response = makeResponse(
-                    is_error ? http::status::not_found : http::status::ok,
+                    approvalStatus(result),
                     result.dump(), req);
             }
             break;
         }
 
         case Route::AiDenyPendingPost: {
-            if (auto auth_err = requireAccess(req, "admin", "ai.approvals.write",
-                                              "/v1/ai/deny/")) {
+            AuthContext identity;
+            if (auto auth_err = requireAiOperator("ai.approvals.write",
+                                                  "/v1/ai/deny/", identity)) {
                 response = *auth_err; break;
             }
             if (!mcp_server_) {
@@ -10030,10 +10607,9 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
                 constexpr std::size_t kDenyRouteLen = 12;  // strlen("/v1/ai/deny/")
                 const std::string op_id = ai_path.substr(kDenyRouteLen);
-                const json result = mcp_server.handleAiDeny(op_id);
-                const bool is_error = result.value("status", "") == "error";
+                const json result = mcp_server.handleAiDeny(op_id, identity.user_id);
                 response = makeResponse(
-                    is_error ? http::status::not_found : http::status::ok,
+                    approvalStatus(result),
                     result.dump(), req);
             }
             break;
@@ -10042,8 +10618,9 @@ http::response<http::string_body> HttpServer::routeRequest(
         // ASL-10: Rollback endpoint
         // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
         case Route::AiRollbackPost: {
-            if (auto auth_err = requireAccess(req, "admin", "ai.approvals.write",
-                                              "/v1/ai/rollback/")) {
+            AuthContext identity;
+            if (auto auth_err = requireAiOperator("ai.approvals.write",
+                                                  "/v1/ai/rollback/", identity)) {
                 response = *auth_err; break;
             }
             if (!mcp_server_) {
@@ -10060,11 +10637,13 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
                 constexpr std::size_t kRollbackRouteLen = 16;  // strlen("/v1/ai/rollback/")
                 const std::string snap_id = ai_path.substr(kRollbackRouteLen);
-                const json result = mcp_server.handleAiRollback(snap_id);
+                const json result = mcp_server.handleAiRollback(snap_id, identity.user_id);
                 const bool is_error = result.value("status", "") != "success";
+                const auto status = result.value("error_code", "") == "ROLLBACK_UNAVAILABLE"
+                    ? http::status::service_unavailable
+                    : (is_error ? http::status::bad_request : http::status::ok);
                 response = makeResponse(
-                    is_error ? http::status::bad_request : http::status::ok,
-                    result.dump(), req);
+                    status, result.dump(), req);
             }
             break;
         }
@@ -12178,7 +12757,6 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         nlohmann::json entry;
         entry["event"]      = "authorization";
         entry["function"]   = "requireScope";
-        entry["scope"]      = std::string(scope);
         entry["user_id"]    = ar.user_id;
         entry["authorized"] = ar.authorized;
         entry["reason"]     = ar.reason;
@@ -12212,7 +12790,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
     std::string_view action,
     std::string_view resource_path,
     bool require_explicit_policy,
-    AuthContext* auth_context
+    AuthContext* auth_context,
+    std::optional<std::string_view> client_ip_override,
+    bool audit_token_validation
 ) {
     if (auth_context != nullptr) {
         *auth_context = {};
@@ -12261,27 +12841,33 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             res.prepare_payload();
             return res;
         }
-        // Diagnostic: validate token to see which user_id (if any) is associated
-        try {
-            auto vres = auth_->validateToken(*token);
-            THEMIS_INFO("requireAccess: validateToken -> authorized={} user_id='{}' reason='{}'", vres.authorized, vres.user_id, vres.reason);
-            if (audit_logger_) {
-                nlohmann::json entry;
-                entry["event"]      = "token_validation";
-                entry["function"]   = "requireAccess";
-                entry["user_id"]    = vres.user_id;
-                entry["authorized"] = vres.authorized;
-                entry["reason"]     = vres.reason;
-                try { audit_logger_->logEvent(entry); } catch (...) {}
+        if (audit_token_validation) {
+            try {
+                auto vres = auth_->validateToken(*token);
+                THEMIS_INFO("requireAccess: validateToken -> authorized={}",
+                            vres.authorized);
+                if (audit_logger_) {
+                    nlohmann::json entry;
+                    entry["event"] = "token_validation";
+                    entry["function"] = "requireAccess";
+                    entry["user_id"] = vres.user_id;
+                    entry["authorized"] = vres.authorized;
+                    entry["reason"] = vres.reason;
+                    try {
+                        audit_logger_->logEvent(entry);
+                    } catch (...) {
+                    }
+                }
+            } catch (...) {
             }
-        } catch (...) {}
+        }
         auto ar = auth_->authorize(*token, required_scope);
         if (audit_logger_) {
             audit_logger_->logSecurityEvent(
                 ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
                               : themis::utils::SecurityEventType::PERMISSION_DENIED,
                 ar.user_id,
-                std::string(required_scope),
+                "authorization",
                 {{"decision", ar.authorized ? "allowed" : "denied"}, {"reason", ar.reason}}
             );
         }
@@ -12336,29 +12922,34 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             return std::nullopt;
         }
 
-        // Extract client IP from headers (X-Forwarded-For or X-Real-IP)
+        // MCP supplies the verified transport peer; other routes retain their
+        // existing forwarded-header behavior.
         std::optional<std::string> client_ip = {};
 
-        for (const auto& h : req) {
-            auto name = h.name_string();
-            if (beast::iequals(name, "x-forwarded-for")) {
-                std::string v = std::string(h.value());
-                // take first value before ','
-                auto comma = v.find(',');
-                if (comma != std::string::npos) {
-                  v = v.substr(0, comma);
-                }
-                // trim spaces
-                auto start = v.find_first_not_of(" \t");
-                auto end = v.find_last_not_of(" \t");
-                if (start != std::string::npos) {
-                    v = v.substr(start, end - start + 1);
+        if (client_ip_override) {
+            client_ip = std::string(*client_ip_override);
+        } else {
+            for (const auto& h : req) {
+                auto name = h.name_string();
+                if (beast::iequals(name, "x-forwarded-for")) {
+                    std::string v = std::string(h.value());
+                    // take first value before ','
+                    auto comma = v.find(',');
+                    if (comma != std::string::npos) {
+                        v = v.substr(0, comma);
+                    }
+                    // trim spaces
+                    auto start = v.find_first_not_of(" \t");
+                    auto end = v.find_last_not_of(" \t");
+                    if (start != std::string::npos) {
+                        v = v.substr(start, end - start + 1);
+                        client_ip = v;
+                    }
+                    break;
+                } else if (beast::iequals(name, "x-real-ip")) {
+                    std::string v = std::string(h.value());
                     client_ip = v;
                 }
-                break;
-            } else if (beast::iequals(name, "x-real-ip")) {
-                std::string v = std::string(h.value());
-                client_ip = v;
             }
         }
 
@@ -12489,7 +13080,7 @@ http::response<http::string_body> HttpServer::handlePiiRevealByUuid(
                 ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
                               : themis::utils::SecurityEventType::PERMISSION_DENIED,
                 ar.user_id,
-                "pii:reveal",
+                "protected_operation",
                 {{"decision", ar.authorized ? "allowed" : "denied"}, {"reason", ar.reason}}
             );
         }
@@ -12500,7 +13091,7 @@ http::response<http::string_body> HttpServer::handlePiiRevealByUuid(
                     ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
                                   : themis::utils::SecurityEventType::PERMISSION_DENIED,
                     ar.user_id,
-                    "admin",
+                    "protected_operation",
                     {{"decision", ar.authorized ? "allowed" : "denied"}, {"reason", ar.reason}}
                 );
             }
@@ -12637,15 +13228,13 @@ http::response<http::string_body> HttpServer::handlePiiDeleteByUuid(
             res.prepare_payload();
             return res;
         }
-        THEMIS_INFO("PII Delete: Authorization header present, required_scope='pii:write'");
-         
         auto ar = auth_->authorize(*token, "pii:write");
         if (audit_logger_) {
             audit_logger_->logSecurityEvent(
                 ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
                               : themis::utils::SecurityEventType::PERMISSION_DENIED,
                 ar.user_id,
-                "pii:write",
+                "protected_operation",
                 {{"decision", ar.authorized ? "allowed" : "denied"}, {"reason", ar.reason}}
             );
         }
@@ -12656,7 +13245,7 @@ http::response<http::string_body> HttpServer::handlePiiDeleteByUuid(
                     ar.authorized ? themis::utils::SecurityEventType::LOGIN_SUCCESS
                                   : themis::utils::SecurityEventType::PERMISSION_DENIED,
                     ar.user_id,
-                    "admin",
+                    "protected_operation",
                     {{"decision", ar.authorized ? "allowed" : "denied"}, {"reason", ar.reason}}
                 );
             }
@@ -14840,6 +15429,13 @@ void HttpServer::Session::processRequest() {
     const themis::query::RequestContext connection_request(
         nullptr, std::nullopt, &peerDisconnected, &socket_);
     try {
+        // Stamp before any upgrade authorization; never retain a client value.
+        request_.erase("X-Themis-Peer-Addr");
+        boost::system::error_code peer_error;
+        const auto peer = socket_.remote_endpoint(peer_error);
+        if (!peer_error) {
+            request_.set("X-Themis-Peer-Addr", peer.address().to_string());
+        }
 #ifdef THEMIS_ENABLE_WEBSOCKET
         // Check for WebSocket upgrade request
         if (server_->config_.enable_websocket && 
@@ -14850,6 +15446,32 @@ void HttpServer::Session::processRequest() {
             const std::string ws_path = (ws_qpos == std::string::npos)
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
+
+            if (ws_path == "/mcp/ws") {
+                if (!server_->config_.enable_mcp || !server_->mcp_server_ ||
+                    !server_->mcp_server_->isRunning()) {
+                    response_.result(http::status::not_found);
+                    response_.set(http::field::content_type, "application/json");
+                    response_.body() = R"({"error":"MCP WebSocket transport is disabled"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (!server_->isMcpOriginAllowed(request_)) {
+                    response_.result(http::status::forbidden);
+                    response_.set(http::field::content_type, "application/json");
+                    response_.body() = R"({"error":"MCP Origin is not allowed"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (auto denied = server_->authorizeMcpRequest(request_, true)) {
+                    response_ = std::move(*denied);
+                    response_.keep_alive(false);
+                    doWrite();
+                    return;
+                }
+            }
 
             if (api::WsChangeHandler::isChangeStreamPath(ws_path)) {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
@@ -14974,20 +15596,40 @@ void HttpServer::Session::processRequest() {
             }
         }
 
-        // Inject the verified socket peer address so that extractClientIP can
-        // return a real IP for direct connections (no proxy headers present).
-        // Strip any client-supplied header first to prevent spoofing.
-        request_.erase("X-Themis-Peer-Addr");
-        try {
-            auto ep = socket_.remote_endpoint();
-            request_.set("X-Themis-Peer-Addr", ep.address().to_string());
-        } catch (...) {
-            THEMIS_WARN("http_server: unhandled exception caught");
-            // Ignore: best-effort; rate limiting falls back to empty key.
-        }
-
         // Route request to appropriate handler
-        response_ = server_->routeRequest(request_, connection_request);
+        response_ = server_->routeRequest(request_, connection_request, true);
+#ifdef THEMIS_ENABLE_MCP
+        if (response_.find("X-Themis-MCP-Internal-Subscribe") != response_.end()) {
+            const auto subscription = json::parse(response_.body());
+            auto manager = server_->mcp_subscriptions_;
+            const auto slot = manager ? manager->reserve() : 0;
+            if (slot == 0) {
+                response_ = server_->makeErrorResponse(
+                    http::status::service_unavailable, "MCP subscription capacity unavailable", request_);
+            } else {
+                auto mcp = server_->mcp_server_;
+                auto revisions = [mcp] {
+                    return std::array<std::uint64_t, 3>{
+                        mcp->tools_revision_.load(std::memory_order_acquire),
+                        mcp->resources_revision_.load(std::memory_order_acquire),
+                        mcp->prompts_revision_.load(std::memory_order_acquire)};
+                };
+                std::shared_ptr<detail::McpSubscriptionStream<tcp::socket>> stream;
+                try {
+                    stream = std::make_shared<detail::McpSubscriptionStream<tcp::socket>>(
+                        std::move(socket_), manager, slot, subscription["id"],
+                        subscription["filter"], std::move(revisions), request_, false);
+                } catch (...) {
+                    manager->release(slot);
+                    throw;
+                }
+                if (manager->attach(slot, stream)) {
+                    stream->start();
+                }
+                return;
+            }
+        }
+#endif
     } catch (const std::exception& e) {
         // Final safety net: catch any exception that escaped routeRequest
         THEMIS_ERROR("Exception in Session::processRequest: {}", e.what());
@@ -15247,6 +15889,13 @@ void HttpServer::SslSession::processRequest() {
     const themis::query::RequestContext connection_request(
         nullptr, std::nullopt, &peerDisconnected, &stream_.next_layer());
     try {
+        // The TLS stream's lowest socket is the accepted transport peer.
+        request_.erase("X-Themis-Peer-Addr");
+        boost::system::error_code peer_error;
+        const auto peer = stream_.next_layer().remote_endpoint(peer_error);
+        if (!peer_error) {
+            request_.set("X-Themis-Peer-Addr", peer.address().to_string());
+        }
 #ifdef THEMIS_ENABLE_WEBSOCKET
         // Check for WebSocket upgrade request
         if (server_->config_.enable_websocket && 
@@ -15257,6 +15906,32 @@ void HttpServer::SslSession::processRequest() {
             const std::string ws_path = (ws_qpos == std::string::npos)
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
+
+            if (ws_path == "/mcp/ws") {
+                if (!server_->config_.enable_mcp || !server_->mcp_server_ ||
+                    !server_->mcp_server_->isRunning()) {
+                    response_.result(http::status::not_found);
+                    response_.set(http::field::content_type, "application/json");
+                    response_.body() = R"({"error":"MCP WebSocket transport is disabled"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (!server_->isMcpOriginAllowed(request_)) {
+                    response_.result(http::status::forbidden);
+                    response_.set(http::field::content_type, "application/json");
+                    response_.body() = R"({"error":"MCP Origin is not allowed"})";
+                    response_.prepare_payload();
+                    doWrite();
+                    return;
+                }
+                if (auto denied = server_->authorizeMcpRequest(request_, true)) {
+                    response_ = std::move(*denied);
+                    response_.keep_alive(false);
+                    doWrite();
+                    return;
+                }
+            }
 
             if (api::WsChangeHandler::isChangeStreamPath(ws_path)) {
                 // Dedicated /v2/changes endpoint: validate auth and CDC params
@@ -15380,20 +16055,41 @@ void HttpServer::SslSession::processRequest() {
             }
         }
 
-        // Inject the verified socket peer address so that extractClientIP can
-        // return a real IP for direct connections (no proxy headers present).
-        // Strip any client-supplied header first to prevent spoofing.
-        request_.erase("X-Themis-Peer-Addr");
-        try {
-            auto ep = stream_.next_layer().remote_endpoint();
-            request_.set("X-Themis-Peer-Addr", ep.address().to_string());
-        } catch (...) {
-            THEMIS_WARN("http_server: unhandled exception caught");
-            // Ignore: best-effort; rate limiting falls back to empty key.
-        }
-
         // Route request to appropriate handler
-        response_ = server_->routeRequest(request_, connection_request);
+        response_ = server_->routeRequest(request_, connection_request, true);
+#ifdef THEMIS_ENABLE_MCP
+        if (response_.find("X-Themis-MCP-Internal-Subscribe") != response_.end()) {
+            const auto subscription = json::parse(response_.body());
+            auto manager = server_->mcp_subscriptions_;
+            const auto slot = manager ? manager->reserve() : 0;
+            if (slot == 0) {
+                response_ = server_->makeErrorResponse(
+                    http::status::service_unavailable, "MCP subscription capacity unavailable", request_);
+            } else {
+                auto mcp = server_->mcp_server_;
+                auto revisions = [mcp] {
+                    return std::array<std::uint64_t, 3>{
+                        mcp->tools_revision_.load(std::memory_order_acquire),
+                        mcp->resources_revision_.load(std::memory_order_acquire),
+                        mcp->prompts_revision_.load(std::memory_order_acquire)};
+                };
+                using TlsStream = beast::ssl_stream<tcp::socket>;
+                std::shared_ptr<detail::McpSubscriptionStream<TlsStream>> stream;
+                try {
+                    stream = std::make_shared<detail::McpSubscriptionStream<TlsStream>>(
+                        std::move(stream_), manager, slot, subscription["id"],
+                        subscription["filter"], std::move(revisions), request_, true);
+                } catch (...) {
+                    manager->release(slot);
+                    throw;
+                }
+                if (manager->attach(slot, stream)) {
+                    stream->start();
+                }
+                return;
+            }
+        }
+#endif
         
         // Add HSTS header for HTTPS connections
         if (server_->config_.enable_tls) {

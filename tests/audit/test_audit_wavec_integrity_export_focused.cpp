@@ -282,6 +282,29 @@ TEST_F(AuditWaveCProductionTest, EncryptedPkiDiagnosticRedactsExceptionPaths) {
               std::string::npos);
 }
 
+TEST_F(AuditWaveCProductionTest, EncryptionFailureNeverFallsBackToPlaintext) {
+    auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    auto encryption = std::make_shared<themis::FieldEncryption>(key_provider);
+
+    auto config = makeConfig(log_path_, chain_state_path_);
+    config.encrypt_then_sign = true;
+    config.key_id = "missing-audit-key";
+    AuditLogger logger(encryption, {}, std::move(config));
+
+    EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
+    EXPECT_FALSE(fs::exists(log_path_));
+}
+
+TEST_F(AuditWaveCProductionTest, MissingEncryptionProviderNeverFallsBackToPlaintext) {
+    auto config = makeConfig(log_path_, chain_state_path_);
+    config.encrypt_then_sign = true;
+    config.key_id = "audit";
+    AuditLogger logger({}, {}, std::move(config));
+
+    EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
+    EXPECT_FALSE(fs::exists(log_path_));
+}
+
 TEST_F(AuditWaveCProductionTest, TamperEvidenceChainRemainsIntactWithSingleWriter) {
     auto logger = makeLogger(true);
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,9 +59,15 @@ Exact model backend not verifiable from final document text alone.
   - Documentation with both code comments and test suite
 
 #### Remaining
+- [ ] Before enabling MCP entity/index operations over network transports, route entity CRUD through canonical operations and enforce authenticated caller, tenant, and collection policy for immediate and delayed approval execution; keep unscoped index DDL disabled until it has the same policy context. Test cross-tenant and cross-collection denial, approval replay, and revocation (Target: Q1 2027).
+- [x] Make the 64-slot MCP SSE capacity/disconnect-reuse regression repeatable and reduce its 84,199 ms runtime; investigate the unbounded parallel-establishment timeout at subscription 3; then test token/policy revocation and concurrent shutdown at full capacity. Assert stream closure, capacity release, off-I/O-thread authorization, and observed revocation within 10 seconds when callbacks complete normally (Target: Q1 2027 — completed 2026-11-27).
+  - Evidence: the network fixture now uses a thread-safe in-memory audit logger instead of synchronous file output. The 64-slot revocation/slot-reuse, simultaneous 64-client admission, and full-capacity shutdown tests passed together in 11.543 s; the complete `test_mcp_network_server_FocusedTests` CTest passed twice in the current Windows Release worktree (212.26 s and 141.77 s). This is focused fixture evidence, not production-profile or sustained-load evidence.
 - [ ] Complete route inventory for privileged endpoints and verify auth gate presence before handler dispatch.
 - [ ] Add regression tests for all special-case routes (early-routing blocks, admin paths, metrics/reporting paths).
 - [ ] Enforce a no-sensitive-data logging contract for token, scope, and auth failure diagnostics.
+  - Implemented but unverified: built-in operational auth logs and authorization audit records redact raw credential/scope values and provider exception details; audit records retain generic resource labels and sanitized outcomes.
+  - Regression coverage now also checks that the Session API authorization audit omits its required scope. Remaining: build and run the focused AuthMiddleware, logger, and HTTP authorization-audit regressions; add coverage for direct handler logs and validate audit persistence behavior before closing this item.
+- [ ] Load server-owned audit logger settings from `config/audit.yaml` with schema validation and edition-aware defaults; test startup selection, persisted plaintext/encrypted payload shape, and audit API reads. Encryption failures must remain fail-closed, while plaintext mode in builds without field-encryption support must be explicit and operator-visible (Target: Q1 2027).
 
 ### Protocol Reliability Hardening
 **Priority:** High

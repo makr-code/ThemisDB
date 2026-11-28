@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-20"
+Last Updated: "2026-11-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,12 +14,314 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/entity_api_handler.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/test_distributed_gateway.cpp`
+Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `include/server/mcp_server.h`, `include/utils/logger.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/mcp_server.cpp`, `src/server/entity_api_handler.cpp`, `src/utils/logger.cpp`, `src/gpu/gpu_error.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_mcp_graph_query.cpp`, `tests/test_distributed_gateway.cpp`
 Related issues: #7093, #7167
 
 # Server API contract
 
 ## Public surfaces
+
+- Legacy 19/19 evidence, where encountered, is a prior diagnostic snapshot
+  only. It does not validate this branch or establish MCP/TLS production
+  readiness.
+- Native `McpServer::handleRequest()` preserves string/integer request IDs in
+  JSON-RPC responses and returns JSON null for notifications; transport
+  callers must not send that value. The stateless protocol dispatcher also
+  returns null for JSON-RPC notifications with invalid or unsupported MCP
+  metadata, logging the rejection rather than emitting a response. HTTP and
+  custom WebSocket parse and invalid-request errors include a null ID when
+  no valid request ID is available. JSON numbers outside the parser's supported
+  range are reported as parse errors on HTTP and custom WebSocket, and do not
+  prevent a subsequent valid request. Stdio reports malformed JSON lines as
+  parse errors and does not append them to the next message. Remaining stdio
+  I/O, output-isolation, and interoperability limitations remain. Concurrent
+  StdioTransport responses are serialized with each other. When StdioTransport
+  is enabled, ThemisDB's Logger and GPU diagnostic
+  console sinks use stderr, and stdout sinks on the active default spdlog
+  logger are replaced with stderr sinks while non-console sinks are preserved.
+  This does not redirect unrelated `std::cout`/`printf` writers or custom
+  logger instances already held by callers; stdout must otherwise remain
+  exclusive to MCP frames.
+  On Windows, a closed stdin pipe or missing stdin handle stops the transport.
+  Windows pipe input is assembled incrementally, capped at 1 MiB per line, and
+  oversized lines receive JSON-RPC `-32600` after their newline; subsequent
+  lines remain usable. Stopping during a handler prevents dispatch of further
+  lines already buffered in that pipe read. Pipe polling uses bounded reads and
+  an Asio timer when idle; a strand serializes successive generations on the
+  same transport. On Windows `StdioTransport` must be shared-owned, its
+  `io_context` must outlive it, and its handler must be installed before
+  starting and not changed while callbacks may run. Only one transport may
+  claim a stdin pipe per process; a conflicting start leaves it stopped.
+  The borrowed stdin handle must remain open and be a synchronous byte-stream
+  pipe with no other readers or competing I/O until stop or EOF: otherwise `ReadFile`
+  following `PeekNamedPipe` can block. Stop does not drain a handler already
+  selected for dispatch; that handler may run or finish after stop returns,
+  but its response and remaining bytes already read by that generation are
+  discarded. On Windows, response frames are queued to a bounded process-wide
+  stdout broker instead of holding the stdin/lifecycle mutex during `WriteFile`.
+  Frames are capped at 16 MiB and the queue at 64 MiB; queue or frame overflow
+  throws synchronously and permanently poisons broker output. `send()` reports
+  queue acceptance, not delivery; a later asynchronous write failure is
+  reported through the Windows debugger channel and makes subsequent sends fail.
+  `stop()` invalidates only this transport's queued generation and attempts
+  cancellation of its active synchronous write for at most 250 ms, retrying
+  the cancellation request to cover the race before `WriteFile` begins. Any
+  active write permanently poisons broker output, preventing a new frame from
+  following a possibly partial old frame. A stopped transport's `send()`
+  remains a no-op. The broker does not isolate unrelated stdout writers, and
+  cancellation may not complete before the wait limit; in that case the
+  process-wide worker may remain blocked until the output handle is writable
+  or closed.
+  `tests/server/test_mcp_stdio_backpressure.py` verifies bounded stop behavior
+  using a subprocess with a full pipe and a timeout.
+  `tests/server/test_mcp_stdio_failed_frame.py` exercises normal pipe output,
+  EOF, and a real partial frame followed by a broken pipe and restart. On
+  Windows, these cases are registered with CTest when the MCP server tests
+  and a Python 3 interpreter are available.
+  Restart schedules a new generation
+  after any prior pipe callback on that transport. A partial line at stop/EOF
+  is discarded. Other stdout writers are not isolated. Console/file fallback
+  and POSIX input remain blocking and are outside this pipe contract.
+  Starting with any transport enabled requires `McpServer` to be owned by a
+  `std::shared_ptr`; an otherwise valid stack-owned server can still be started
+  with all transports disabled. Transport dispatch holds the server alive for
+  each in-flight handler. `stop()` does not drain those handlers. On Windows it
+  invalidates the output generation and bounds cancellation of an active stdout
+  write as described above.
+  When `features.mcp` is enabled, `HttpServer::start()` creates and starts the
+  MCP dispatcher and exposes `POST /mcp` plus the custom JSON-RPC WebSocket
+  endpoint `/mcp/ws`; stdio and the MCP-owned SSE/WebSocket transports remain
+  disabled in this server-owned configuration. Network exposure is opt-in,
+  requires authenticated `admin` access, accepts only configured Origins when
+  an Origin header is present, and requires TLS unless the listener is bound to
+  loopback. Configured policies also apply to action `mcp.request` on `/mcp`;
+  a non-admin user ID needs a matching allow policy when policies are present.
+  MCP IP policy evaluates the accepted socket peer, not `X-Forwarded-For`,
+  `X-Real-IP`, or a client-supplied internal peer header. Behind a reverse proxy
+  this is the proxy's address, not the original client's. Requests without a
+  verified peer fail closed, including HTTP/2 and HTTP/3 until their peer
+  context is propagated. SSE and WebSocket reauthorization retain the verified
+  peer from the original connection.
+  Tenant-scoped identities are rejected because MCP tool execution does not
+  yet propagate tenant policy.
+  MCP network authorization uses the normal `AuthMiddleware::authorize()`
+  decision and security-event audit. It skips the separate diagnostic
+  `token_validation` audit record to avoid duplicate validation and an extra
+  synchronous audit write on the listener path; normal security-event auditing
+  remains conditional on an audit logger being configured. This does not bypass
+  token, scope, or policy checks.
+  Operational authentication diagnostics redact credential values, raw scope
+  values, and provider exception details. HTTP authorization audit events use
+  generic resource labels and sanitized outcomes; they do not retain raw
+  credential or scope values. Session-management authorization events record
+  the endpoint and decision without including the required scope, and audit
+  write failures are logged without exception details.
+  The built-in `HttpServer` audit logger enables encrypted payloads only when
+  the build enables field encryption. Builds without that feature explicitly
+  store plaintext payloads (with the configured hash chain and PKI signature,
+  when available); this is not a fallback from a failed encryption attempt.
+  In editions with field encryption, missing providers, keys, or encryption
+  failures reject the event without writing plaintext. The initializer
+  currently hardcodes these settings and does not load `config/audit.yaml`;
+  operators must protect the audit-log directory, especially in Community
+  deployments.
+  The network-owned MCP registry removes the built-in `put_entity`,
+  `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
+  startup: those handlers bypass trusted tenant/collection authorization for
+  entity and index operations. They remain unavailable over network MCP until
+  that contract is implemented and tested; other tools remain subject to the
+  MCP admin gate.
+  `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
+  WebSocket close code 1003 using an asynchronous close handshake; the
+  connection read loop is not restarted while that handshake is in progress,
+  so a client that does not answer cannot synchronously block an HTTP worker.
+  MCP WebSocket accept and close handshakes have a five-second timeout; a peer
+  that does not answer the close frame is forcibly disconnected when that
+  deadline expires. `websocket_max_message_size` limits assembled message
+  payloads (default 1 MiB); oversized messages are closed with code 1009 and
+  do not disable the listener or affect other sessions.
+  The server process reads HTTPS settings from `server.enable_tls`,
+  `tls_cert_path`, `tls_key_path`, `tls_ca_cert_path`,
+  `tls_require_client_cert`, `tls_min_version`, and `tls_cipher_list`. TLS
+  setup fails closed for invalid versions, cipher lists, certificates or keys.
+  `TLSv1.2` sets a minimum and also permits TLS 1.3. The custom cipher list
+  applies to TLS 1.2; TLS 1.3 uses OpenSSL defaults. Requiring client
+  certificates also requires TLS and a configured CA.
+  `POST /mcp` implements the stateless 2026-07-28 request contract; ordinary
+  successes return finite request-scoped SSE events. The `Accept` headers must
+  permit both `application/json` and `text/event-stream` with nonzero quality.
+  HTTP/1.1
+  `subscriptions/listen` keeps the response open, acknowledges supported
+  list-change filters first, and sends coalesced tool, resource-list and prompt
+  changes with the request ID. It does not honor resource-update subscriptions.
+  Up to 64 subscriptions are accepted per server; disconnect releases capacity,
+  and shutdown attempts a completion event and TLS close-notify with a
+  bounded wait, after which the socket is closed. If shutdown races stream
+  startup, any completion follows the header and acknowledgment; if the
+  deadline expires before startup, the connection closes without a response.
+  A focused TCP test verifies completion delivery and server stop with all 64
+  slots active within the five-second test bound; this is not a production-load
+  SLA. A separate fixture admits 64 simultaneous TCP clients, validates each
+  acknowledgment, and rejects client 65; this likewise is not production-
+  profile or sustained-load evidence.
+  The original request is authorized before stream establishment, and the
+  acknowledgment uses that admission decision. Each data-bearing notification
+  is reauthorized asynchronously against current token and policy state; denial
+  closes the stream without the notification. Shutdown completion carries only
+  protocol lifecycle metadata and does not trigger another authorization lookup.
+  A TLS peer that sends close-notify while a subscription is idle receives a
+  bounded close-notify response; abrupt disconnects close immediately. A
+  complete final HTTP chunk remains the response boundary if the bounded TLS
+  shutdown deadline expires.
+  Idle streams recheck current token and policy state every five seconds on a
+  bounded pool of eight authorization workers, keeping checks off socket I/O
+  threads and preventing one slow audit/policy callback from serializing every
+  session. Authorizer dependencies must support concurrent calls. A denied
+  idle stream closes after its check completes; callback execution time is not
+  preemptible, so five seconds is the polling interval, not a strict
+  end-to-end revocation deadline.
+  `/mcp/ws` is a ThemisDB custom transport, not a standardized MCP transport,
+  and does not support `subscriptions/listen`. Each JSON-RPC message is
+  reauthorized using the handshake token and current MCP access policy;
+  denied requests with valid IDs receive JSON-RPC error `-32001`, while
+  notifications are dropped. These network paths are not yet a complete MCP
+  interoperability or production-readiness claim.
+  Stateless discovery and list responses use private, immediately stale cache
+  metadata; prompt JSON-schema properties are exposed as MCP prompt arguments.
+  Isolated HTTP and TLS probes with Python MCP SDK 2.3.0 exercised discovery, list,
+  ping, one tool call, one prompt, one resource read, and a subscription
+  acknowledgment, change notification and cancellation. The optional
+  `mcp_sdk_interop` and `mcp_sdk_tls_interop` CTests run these probes using
+  `mcp==2.3.0` from `tests/server/requirements-mcp-sdk.txt`; the TLS probe
+  verifies the certificate and hostname and rejects an untrusted certificate
+  and a hostname mismatch.   `mcp_sdk_server_startup` exercises discovery, a tool call and subscription
+  cancellation against the actual server process with the minimal profile and
+  development HSM override. The startup probes also use `websockets==15.0.1`
+  to test JSON-RPC discovery, tool listing and calls on the custom WebSocket
+  transport, verify notification response suppression, reject missing
+  authorization and an untrusted Origin, and, for WSS, reject an untrusted
+  certificate and a hostname mismatch. Configure
+  `THEMIS_MCP_SDK_PYTHON` to select that environment; a missing or different SDK
+  version or WebSocket dependency is reported as skipped, not passed. Focused
+  C++ network tests cover subscription streams over TCP and TLS.   The pinned SDK probes do not cover the production release preset or other
+  SDKs;
+  the separate WebSocket client is not an MCP SDK transport.
+  On the develop-based Windows diagnostic build, the 19 focused MCP and
+  operation-guard CTests passed, including HTTP/TLS SDK and process probes;
+  this used diagnostic and missing-RocksDB allowances, not a production profile.
+  A subsequent incremental Windows Release build enabled MCP and used
+  `THEMIS_RELEASE_BUILD=ON`, `THEMIS_DIAGNOSTIC_MODE=OFF` and
+  `THEMIS_ALLOW_MISSING_ROCKSDB=OFF`; the server, focused network tests and
+  four SDK/startup CTests passed. This build enabled tests and disabled Office
+  and the encrypted user-storage plugin, so it was not an unmodified clean
+  `windows-release` preset or production sign-off.
+  A separate build directory configured from `windows-release` also built
+  `themis_server` with MCP and Office enabled, release checks enabled, and
+  diagnostic mode and missing-RocksDB allowances disabled. It reused local
+  dependencies and compiler caches; manifest installation and network fetches
+  were disabled, tests were disabled, and the encrypted user-storage plugin was
+  effectively disabled. The pinned SDK process probe passed over HTTP and TLS
+  against that binary, including rejection of a missing TLS key. These probes
+  still used the minimal profile, development HSM override and
+  `--allow-degraded-build`, not production startup; this configuration is not
+  an unmodified preset or sign-off.
+  On 2026-11-27, the same Release build was started with the `standard` server
+  profile and without `--allow-stub-hsm` or `--allow-degraded-build`; `/health`
+  returned 200 and an authenticated HTTP `server/discover` request succeeded.
+  This one-shot smoke used a temporary database and test admin token. It is not
+  a `windows-release-production` preset run, a standard-profile TLS/SDK matrix,
+  sustained-load evidence, or release sign-off.
+  Switching the diagnostic build from Office-enabled to Office-disabled
+  required regeneration of the stale content-library export file. This is
+  not clean-build evidence for a production configuration.
+  The dispatcher answers `ping` and rejects malformed IDs or non-object request
+  parameters and tool arguments.
+  The read-only AQL validator normalizes whitespace before its mutation-keyword
+  scan while retaining the original byte offsets in violation reports.
+  The KG neighbours, shortest-path, and node-properties tools report backend
+  failures and unsupported query-result formats rather than treating them as
+  empty results. Their existing data access and authorization paths are not
+  yet production-ready. Graph string literals are escaped, and graph IDs
+  reject control characters and values over 1024 bytes; this is not a
+  substitute for parameter binding or authorization. Zero-hop shortest paths return an error until graph
+  node existence can be verified; they are not reported as found by default.
+  Approval claims are at-most-once and bind the original handler and arguments,
+  including dry-run and read-only flags. When automatic snapshots are enabled,
+  a failed pre-operation snapshot prevents execution and consumes the claim.
+  Concurrent tool, resource, and prompt registration or removal does not
+  replace an already dispatched handler or the handler retained by its
+  approval. Resource URIs and prompt names must be strings, and prompt
+  arguments must be objects.
+  At most 1024 pending or claimed approvals are retained; arguments larger
+  than 65536 serialized bytes are rejected rather than queued. Full queues
+  reject new approvals until a claim finishes, is denied, or expires.
+  `put_entity` and `create_index` also pass through the configured operation
+  guard before mutation, including collection blocks and approval thresholds.
+  Guarded operations fail when the guard is unavailable; an explicitly
+  disabled guard remains a configuration choice, not an authorization policy.
+  Their current raw storage access and caller-supplied collection information
+  are not a substitute for canonical storage and trusted authorization.
+  The HTTP approval, denial, pending-list and rollback routes require enabled
+  authentication, the admin scope, and a non-empty verified principal.
+  MCP HTTP and WebSocket tool dispatch carry the principal from the same
+  successful authorization decision into operation approvals. The pending
+  list, approval/denial responses and configured audit events distinguish
+  `requested_by` from the authenticated `approved_by`/`denied_by`; MCP arguments
+  cannot set the trusted requester. Direct or stdio dispatch has no network
+  principal and leaves `requested_by` empty. A token identity alone does not
+  prove a human performed the action. When an audit logger is attached, rejected
+  approve/deny attempts, snapshot or execution failures and approved dry runs
+  emit decision outcomes without tool arguments or execution results. Audit
+  events use distinct `AI_*` event types. Audit logging remains optional and
+  does not guarantee durable persistence.
+  Missing operations return HTTP 404, claimed
+  operations 409, snapshot failures 503, and execution failures 500.
+  Expired unclaimed operations cannot be approved or denied and return 404.
+  Expiration audit callbacks run after releasing the approval queue lock.
+  Initialization bookkeeping is synchronized but remains server-wide; it is
+  not a substitute for MCP per-client session isolation.
+  HTTP rollback returns 503 `ROLLBACK_UNAVAILABLE`: the current checkpoint
+  restore can delete the live database before the copy succeeds and is not
+  coordinated with concurrent users. A safe transactional restore is required
+  before enabling this route.
+  MCP `ai_cleanup_snapshots` returns `CLEANUP_UNAVAILABLE` with `isError` and
+  does not delete snapshots. It must not be re-enabled until trusted caller
+  authorization, snapshot ownership, cleanup error reporting and coordination
+  with snapshot creation and restore are established.
+  Approval previews and the pending list report the same UTC creation and
+  expiry times. The preview conservatively reports `reversible: false` even
+  when automatic snapshots are configured; snapshots do not prove that a safe
+  restore is available.
+  SQL and Cypher query calls apply the same guard and optional read-only
+  validator to their transpiled AQL; approval binds the transpiled AQL. The
+  guard recognizes whitespace-separated mutation keywords, but its string
+  classification is not a parser-based security boundary. The caller-supplied
+  read-only flag is not an authenticated policy.
+  `schema_validate` reports missing or unavailable schemas as errors. Its
+  `valid` result only covers required, non-null fields
+  (`validation_scope: required_fields`), not field types or other constraints.
+  `database_query_with_llm` propagates query failures and approval decisions
+  without attempting LLM analysis.
+  MCP `query` rejects nonempty or malformed `bind_vars` rather than silently
+  ignoring them. Semantic, hybrid and RAG searches propagate unavailable
+  backend and binding errors; semantic search no longer substitutes a
+  fabricated text-search score. These search paths remain unavailable until
+  safe parameter binding and real backend integration are implemented.
+  `vector_index_list` propagates index backend errors.
+  `tools/call` marks handler errors and exceptions with `isError`; malformed
+  requests remain JSON-RPC errors. The LLM bridge converts both kinds of
+  failure to the orchestrator's string-valued `error` convention while
+  retaining the original MCP error or result. A `requires_approval` tool
+  response is likewise reported as `APPROVAL_REQUIRED`, with the original
+  MCP result retained, rather than as an executed operation.
+  Stdio and the internal WebSocket transport distinguish JSON parse errors
+  from handler exceptions; the latter return a generic internal error with
+  the valid request ID and do not produce responses to notifications.
+  Exceptions escaping tool, resource, prompt, or request dispatch handlers
+  receive generic client-facing messages; diagnostic details are logged.
+  Exceptions during approved execution likewise return a generic failure;
+  the approval claim is consumed and the failure is audited when configured.
+  Tool-provided error payloads are passed through and are not sanitized.
 
 - `DistributedGateway::proposeConfig()` applies a configuration locally only after its Raft proposal commits. Multi-node proposals fail closed until a real peer transport and healthy local Raft journal are configured; an in-process callback is not counted as replication.
 
@@ -27,6 +329,7 @@ Related issues: #7093, #7167
 - `APIGateway::Config` controls optional routing/admission features, request limits/timeouts, metrics, and API version checks. Runtime behavior depends on these settings and the dependencies supplied at construction.
 - `AuthMiddleware` exposes configuration for JWT, Kerberos, mTLS, API-key, and token paths. Authorization returns `AuthResult`, including `authorized`, user/tenant context, and a reason.
 - `POST /entities/batch` accepts an `operations` array of 1–10,000 entity `put` or `delete` operations. Processed entity/index writes are submitted in one storage batch; invalid or failed operations can be excluded, and geo-index and CDC hooks are best effort. HTTP 200 and `success: true` may still include failed operations. Callers must inspect `total`, `succeeded`, `failed`, and any `errors`. This endpoint does not by itself establish RAID replication or a particular durability mode.
+- `GET /vector/index/config` reports `fallbackPersistenceSupported` in addition
 - `HttpServer` enables JWT validation when `THEMIS_JWT_JWKS_URL` is set. Both `THEMIS_JWT_EXPECTED_ISSUER` and `THEMIS_JWT_EXPECTED_AUDIENCE` are required; incomplete configuration fails server construction. `THEMIS_JWT_TENANT_CLAIM` optionally selects the signed claim mapped to `AuthResult.tenant_id` (default `tenant_id`). Without the JWKS URL, JWT validation is not enabled by this bootstrap.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.

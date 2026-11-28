@@ -46,12 +46,35 @@ json buildMcpToolCallRequest(const std::string& tool_name, const json& args) {
  */
 json extractMcpResult(const json& mcp_response) {
     if (mcp_response.contains("error")) {
-        return {{"error", mcp_response["error"]}};
+        const auto& error = mcp_response["error"];
+        return {{"error", error.is_object() && error.contains("message") && error["message"].is_string()
+                              ? error["message"].get<std::string>()
+                              : "MCP request failed"},
+                {"mcp_error", error}};
     }
     if (mcp_response.contains("result")) {
-        return mcp_response["result"];
+        const auto& result = mcp_response["result"];
+        if (result.is_object() && result.value("isError", false)) {
+            return {{"error", "MCP tool execution failed"}, {"mcp_result", result}};
+        }
+        if (result.is_object() && result.contains("content") &&
+            result["content"].is_array() && result["content"].size() == 1) {
+            const auto& content = result["content"][0];
+            if (content.is_object() && content.contains("type") &&
+                content["type"].is_string() && content["type"] == "text" &&
+                content.contains("text") && content["text"].is_string()) {
+                const auto payload = json::parse(content["text"].get<std::string>(), nullptr, false);
+                if (payload.is_object() && payload.contains("status") &&
+                    payload["status"].is_string() && payload["status"] == "requires_approval") {
+                    return {{"error", "MCP operation requires approval and has not been executed"},
+                            {"error_code", "APPROVAL_REQUIRED"},
+                            {"mcp_result", result}};
+                }
+            }
+        }
+        return result;
     }
-    return mcp_response;
+    return {{"error", "MCP response has neither result nor error"}, {"mcp_response", mcp_response}};
 }
 
 } // namespace

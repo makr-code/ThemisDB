@@ -19,7 +19,6 @@
 #include "config/config_path_resolver.h"
 #include <algorithm>
 #include <yaml-cpp/yaml.h>
-#include <sstream>
 #include <openssl/crypto.h>  // CRYPTO_memcmp
 #include <stdexcept>
 
@@ -58,8 +57,7 @@ void AuthMiddleware::enableJWT(const JWTConfig& config) {
         loadRoleScopeMapping();
     }
 
-    THEMIS_INFO("JWT validation enabled: issuer='{}', audience='{}', scope_claim='{}'",
-                config.expected_issuer, config.expected_audience, config.scope_claim);
+    THEMIS_INFO("JWT validation enabled");
 }
 
 /**
@@ -245,7 +243,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(mutex_);
-    THEMIS_INFO("AuthMiddleware::authorize called (required_scope='{}')", required_scope);
+    THEMIS_INFO("AuthMiddleware::authorize called");
     
     /**
      * @brief First try API token lookup.
@@ -273,27 +271,15 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
         }
 
         const auto& config = kv.second;
-        // Build scopes string for diagnostics
-        std::ostringstream scopes_oss = {};
-        bool first_scope = true;
-        for (const auto& s : config.scopes) {
-            if (!first_scope) {
-              scopes_oss << ",";
-            }
-            scopes_oss << s;
-            first_scope = false;
-        }
-        std::string scopes_list = scopes_oss.str();
-        THEMIS_INFO("Auth token matched for user='{}' tenant='{}' scopes='{}'", 
-                    config.user_id, config.tenant_id, scopes_list);
+        THEMIS_INFO("Auth token matched for user='{}' tenant='{}' (scope_count={})",
+                    config.user_id, config.tenant_id, config.scopes.size());
         
         // Check if token has required scope
         if (config.scopes.count(std::string(required_scope)) == 0) {
             metrics_.authz_denied_total++;
-            std::ostringstream oss = {};
-            oss << "Missing required scope: " << required_scope;
-            THEMIS_WARN("Authorization denied for user '{}': {}", config.user_id, oss.str());
-            return AuthResult::Denied(oss.str());
+            THEMIS_WARN("Authorization denied for user '{}': missing required scope",
+                        config.user_id);
+            return AuthResult::Denied("Missing required scope");
         }
         
         // If USB admin authentication is enabled and this is an admin scope, check USB
@@ -333,10 +319,10 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
 
     // No match found — GAP-013: log at WARN for audit trail (CWE-778).
     metrics_.authz_invalid_token_total++;
-    THEMIS_WARN("[SECURITY] authorize: token unrecognized for required_scope='{}' — "
+    THEMIS_WARN("[SECURITY] authorize: token unrecognized — "
                 "no matching static token, API key, JWT, Kerberos, or mTLS credential "
                 "(GAP-013/CWE-778). authz_invalid_token_total={}",
-                required_scope, metrics_.authz_invalid_token_total.load());
+                metrics_.authz_invalid_token_total.load());
     return AuthResult::Denied("Invalid token");
 }
 
@@ -354,7 +340,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
 
         metrics_.jwt_validation_success_total++;
 
-        THEMIS_INFO("JWT validated for user '{}' (sub: {}), tenant='{}', scopes: {}, groups: {}",
+        THEMIS_INFO("JWT validated for user '{}' (sub: {}), tenant='{}', scope_count={}, group_count={}",
                     claims.email, claims.sub, claims.tenant_id,
                     claims.scopes.size(),claims.groups.size());
 
@@ -395,10 +381,9 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
 
             if (!scope_granted) {
                 metrics_.authz_denied_total++;
-                THEMIS_WARN("JWT authorization denied for user '{}': missing scope '{}'",
-                            claims.sub, required_scope);
-                return AuthResult::Denied(
-                    std::string("JWT missing required scope: ") + std::string(required_scope));
+                THEMIS_WARN("JWT authorization denied for user '{}': missing required scope",
+                            claims.sub);
+                return AuthResult::Denied("JWT missing required scope");
             }
         }
 
@@ -425,7 +410,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
         }
         // If scope_claim is "scope" or "scp" the data is already in claims.scopes above.
 
-        THEMIS_INFO("JWT validated for user '{}' (sub: {}), tenant='{}', groups: {}, scopes: {}",
+        THEMIS_INFO("JWT validated for user '{}' (sub: {}), tenant='{}', group_count={}, scope_count={}",
                     claims.email, claims.sub, claims.tenant_id,claims.groups.size(),
                     granted_scopes.size());
 
@@ -448,20 +433,20 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
             }
 
             if (!scope_ok) {
-                THEMIS_WARN("JWT authorization denied for user '{}': missing scope '{}'",
-                            claims.sub, required_scope);
+                THEMIS_WARN("JWT authorization denied for user '{}': missing required scope",
+                            claims.sub);
                 metrics_.authz_denied_total++;
-                return AuthResult::Denied("Missing required scope: " + req);
+                return AuthResult::Denied("JWT missing required scope");
             }
         }
         
         metrics_.authz_success_total++;
         return AuthResult::OK(claims.sub, claims.tenant_id, claims.groups);
         
-    } catch (const std::exception& e) {
+    } catch (const std::exception&) {
         metrics_.jwt_validation_failed_total++;
-        THEMIS_WARN("JWT validation failed: {}", e.what());
-        return AuthResult::Denied(std::string("JWT validation failed: ") + e.what());
+        THEMIS_WARN("JWT validation failed (details redacted)");
+        return AuthResult::Denied("JWT validation failed");
     }
 }
 
@@ -621,21 +606,12 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
         auto result = kerberos_auth.authenticateToken(std::string(token));
 
         if (!result.success) {
-            THEMIS_WARN("Kerberos authentication failed: {}", result.error_message);
-            return AuthResult::Denied("Kerberos authentication failed: " + result.error_message);
+            THEMIS_WARN("Kerberos authentication failed (details redacted)");
+            return AuthResult::Denied("Kerberos authentication failed");
         }
 
-        // Build roles string manually (fmt::join not available in fmt 11.0.2)
-        std::ostringstream roles_oss = {};
-        for (size_t i = 0; i <result.roles.size(); ++i) {
-            if (i > 0) {
-              roles_oss << ", ";
-            }
-            roles_oss << result.roles[i];
-        }
-        std::string roles_str = roles_oss.str();
-        THEMIS_INFO("Kerberos authentication successful for principal '{}' with roles: [{}]",
-                   result.principal_name, roles_str);
+        THEMIS_INFO("Kerberos authentication successful for principal '{}' (role_count={})",
+                    result.principal_name, result.roles.size());
 
         // Check if any of the principal's roles grants the required_scope via role-to-scope mapping
         if (!required_scope.empty() && !role_scope_map_.empty()) {
@@ -651,11 +627,9 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
             if (!scope_granted) {
                 metrics_.authz_denied_total++;
                 THEMIS_WARN("Kerberos authorization denied for principal '{}': "
-                            "no role grants scope '{}'",
-                            result.principal_name, required_scope);
-                return AuthResult::Denied(
-                    std::string("Kerberos principal missing required scope: ") +
-                    std::string(required_scope));
+                            "no role grants the required scope",
+                            result.principal_name);
+                return AuthResult::Denied("Kerberos principal missing required scope");
             }
         }
 
@@ -690,19 +664,19 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
             }
             if (!scope_ok) {
                 THEMIS_WARN("Kerberos authorization denied for principal '{}': "
-                            "no role provides scope '{}'",
-                            result.principal_name, required_scope);
+                            "no role provides the required scope",
+                            result.principal_name);
                 metrics_.authz_denied_total++;
-                return AuthResult::Denied("Missing required scope: " + req);
+                return AuthResult::Denied("Kerberos principal missing required scope");
             }
         }
         
         metrics_.authz_success_total++;
         return AuthResult::OK(result.principal_name, "", result.roles);
         
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("Kerberos authentication error: {}", e.what());
-        return AuthResult::Denied(std::string("Kerberos authentication error: ") + e.what());
+    } catch (const std::exception&) {
+        THEMIS_ERROR("Kerberos authentication error (details redacted)");
+        return AuthResult::Denied("Kerberos authentication error");
     }
 }
 
@@ -728,13 +702,13 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaMTLS(
         metrics_.authz_success_total++;
         return AuthResult::OK(claims.principal, "", claims.roles);
 
-    } catch (const auth::AuthException& e) {
-        THEMIS_WARN("mTLS authentication failed: {}", e.what());
+    } catch (const auth::AuthException&) {
+        THEMIS_WARN("mTLS authentication failed (details redacted)");
         metrics_.authz_invalid_token_total++;
-        return AuthResult::Denied(std::string("mTLS authentication failed: ") + e.what());
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("mTLS authentication error: {}", e.what());
-        return AuthResult::Denied(std::string("mTLS authentication error: ") + e.what());
+        return AuthResult::Denied("mTLS authentication failed");
+    } catch (const std::exception&) {
+        THEMIS_ERROR("mTLS authentication error (details redacted)");
+        return AuthResult::Denied("mTLS authentication error");
     }
 }
 
@@ -752,27 +726,26 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaApiKey(
     try {
         auto claims = api_key_auth.authenticateCombined(std::string(combined_token));
 
-        THEMIS_INFO("API key authenticated: key_id='{}' principal='{}' tenant='{}'",
-                    claims.key_id, claims.principal, claims.tenant_id);
+        THEMIS_INFO("API key authenticated");
 
         // Scope check: if a scope is required, the key must carry it explicitly
         if (!required_scope.empty() &&
             !claims.hasScope(std::string(required_scope))) {
             metrics_.authz_denied_total++;
-            return AuthResult::Denied(
-                std::string("API key missing required scope: ") + std::string(required_scope));
+            THEMIS_WARN("API key authorization denied: missing required scope");
+            return AuthResult::Denied("API key missing required scope");
         }
 
         metrics_.authz_success_total++;
         return AuthResult::OK(claims.principal, claims.tenant_id, claims.roles);
 
-    } catch (const auth::AuthException& e) {
-        THEMIS_WARN("API key authentication failed: {}", e.what());
+    } catch (const auth::AuthException&) {
+        THEMIS_WARN("API key authentication failed (details redacted)");
         metrics_.authz_invalid_token_total++;
-        return AuthResult::Denied(std::string("API key authentication failed: ") + e.what());
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("API key authentication error: {}", e.what());
-        return AuthResult::Denied(std::string("API key authentication error: ") + e.what());
+        return AuthResult::Denied("API key authentication failed");
+    } catch (const std::exception&) {
+        THEMIS_ERROR("API key authentication error (details redacted)");
+        return AuthResult::Denied("API key authentication error");
     }
 }
 

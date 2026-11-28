@@ -9,7 +9,14 @@
 #include <openssl/bn.h>
 #include <openssl/obj_mac.h>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <spdlog/spdlog.h>
+#include <system_error>
 #include <thread>
+#include "utils/logger.h"
 
 using namespace themis;
 
@@ -1247,6 +1254,59 @@ TEST(AuthMiddlewareGap013Test, InsufficientScope_ReasonDoesNotEchoToken) {
         << "Reason should mention missing scope";
     EXPECT_EQ(result.reason.find(tc.token), std::string::npos)
         << "Reason must not contain the bearer token value";
+    EXPECT_EQ(result.reason.find("data:write"), std::string::npos)
+        << "Reason must not expose the requested scope";
+}
+
+TEST(AuthMiddlewareGap013Test, LogsDoNotExposeTokensOrScopeValues) {
+    const auto log_path = std::filesystem::temp_directory_path() /
+                          ("auth-redaction-" +
+                           std::to_string(std::chrono::steady_clock::now()
+                                              .time_since_epoch().count()) +
+                           ".log");
+
+    struct DefaultLoggerRestore {
+        std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
+        ~DefaultLoggerRestore() {
+            themis::utils::Logger::shutdown();
+            spdlog::set_default_logger(logger);
+        }
+    };
+
+    {
+        DefaultLoggerRestore restore;
+        themis::utils::Logger::init(log_path.string(), themis::utils::Logger::Level::TRACE);
+
+        AuthMiddleware auth;
+        AuthMiddleware::TokenConfig tc;
+        tc.token = "sensitive-bearer-value";
+        tc.user_id = "redaction-test-user";
+        tc.scopes = {"tenant:write:secret"};
+        auth.addToken(tc);
+
+        EXPECT_TRUE(auth.authorize(tc.token, "tenant:write:secret").authorized);
+        EXPECT_FALSE(auth.authorize(tc.token, "private:operation").authorized);
+        EXPECT_FALSE(auth.authorize("invalid-sensitive-token", "private:operation").authorized);
+    }
+
+    std::string log_text;
+    {
+        std::ifstream log_file(log_path);
+        EXPECT_TRUE(log_file.is_open());
+        if (log_file.is_open()) {
+            log_text.assign(std::istreambuf_iterator<char>(log_file),
+                            std::istreambuf_iterator<char>());
+        }
+    }
+
+    EXPECT_EQ(log_text.find("sensitive-bearer-value"), std::string::npos);
+    EXPECT_EQ(log_text.find("invalid-sensitive-token"), std::string::npos);
+    EXPECT_EQ(log_text.find("tenant:write:secret"), std::string::npos);
+    EXPECT_EQ(log_text.find("private:operation"), std::string::npos);
+
+    std::error_code error;
+    std::filesystem::remove(log_path, error);
+    EXPECT_FALSE(error);
 }
 
 // GAP-013-06: validateToken() returns a denied result whose reason does not

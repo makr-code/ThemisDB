@@ -207,6 +207,7 @@ private:
     std::string session_id_;
     std::string request_path_;   ///< Target path from the HTTP upgrade request
     std::string auth_token_;     ///< JWT extracted from the HTTP upgrade Authorization header
+    std::unique_ptr<http::request<http::string_body>> mcp_auth_request_;
     std::atomic<bool> active_;
     bool is_tls_;
     

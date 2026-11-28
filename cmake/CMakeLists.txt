@@ -5719,9 +5719,15 @@ endif()
 
 if(THEMIS_PLUGIN_SCRAPER)
     target_compile_definitions(themis_core ${_themis_core_plugin_scope} THEMIS_PLUGIN_SCRAPER)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_PLUGIN_SCRAPER)
+    endif()
 endif()
 if(THEMIS_PLUGIN_USER_STORAGE_ENCRYPTED AND TARGET themis_user_storage_encrypted)
     target_compile_definitions(themis_core ${_themis_core_plugin_scope} THEMIS_PLUGIN_USER_STORAGE_ENCRYPTED)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_PLUGIN_USER_STORAGE_ENCRYPTED)
+    endif()
 endif()
 
 target_link_libraries(themis_server

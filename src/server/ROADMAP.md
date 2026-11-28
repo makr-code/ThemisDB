@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-11-13"
+Last Updated: "2026-11-27"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Exact model backend not verifiable from final document text alone.
 # Server Module Roadmap
 
 ## Current Status
-Production-ready server stack with HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire protocol, gRPC, GraphQL, and MCP integration. Core API gateway, auth middleware, validation, and observability paths are available in production deployments.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire protocol, gRPC, and GraphQL components. Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** HTTP timeout patterns, graceful-shutdown drain semantics, wire-protocol retry
@@ -28,6 +28,59 @@ Production-ready server stack with HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, Po
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [~] Harden and wire native MCP end-to-end (Target: Q1 2027)
+  - The develop-based Windows diagnostic build passed 19/19 focused MCP and
+    operation-guard CTests. This used diagnostic and missing-RocksDB allowances
+    and does not establish a production-profile build or release readiness.
+  - Opt-in `features.mcp` startup wiring now creates the dispatcher and enables `POST /mcp` plus the ThemisDB-specific `/mcp/ws` JSON-RPC transport; network startup fails closed without authentication or safe TLS/loopback binding.
+  - HTTP `subscriptions/listen` streams filtered registry list changes over TCP and TLS with bounded capacity and disconnect cancellation; resource-update subscriptions remain open. Optional CTests pin Python MCP SDK 2.3.0, exercise calls and subscriptions against the network fixture, and check startup and SDK calls against the server process with the minimal profile and development HSM override. A separate pinned WebSocket client tests custom WS/WSS discovery, tool calls, notification response suppression, unauthorized and Origin rejection, and WSS certificate and hostname verification against the server process. Broader SDK coverage and production-preset interoperability remain open; this is a custom transport, not standard MCP WebSocket interoperability.
+  - On 2026-11-27, the current Windows Release worktree passed all four pinned SDK/process CTests: HTTP interop (7.69 s), TLS interop (8.84 s), HTTP startup (65.68 s), and TLS startup (66.32 s). These use the minimal profile and development HSM override; they do not establish production-profile interoperability.
+  - A separate 2026-11-27 process smoke started the Release binary with the `standard` server profile and no development overrides; `/health` returned 200 and an authenticated HTTP `server/discover` request succeeded. The build was test-enabled and was not the `windows-release-production` preset; standard-profile TLS/SDK matrix, sustained load, and release sign-off remain open.
+  - `/mcp/ws` rejects binary frames with close code 1003 using an asynchronous close handshake, with a five-second accept/close deadline. The configured assembled-message limit defaults to 1 MiB; the process probe verifies close code 1009 for oversized messages. It also holds two close handshakes open, verifies `/health` remains responsive over HTTP and HTTPS, and verifies stalled peers are disconnected; focused WebSocket auth and shutdown tests pass. This does not establish a production-profile load bound.
+  - SSE admission and WebSocket messages use the accepted socket peer rather
+    than forwarded IP headers. Notification events and idle SSE streams
+    reauthorize asynchronously on a bounded eight-worker pool; the initial
+    request authorizes the acknowledgment, and shutdown completion contains
+    no application data. Idle checks run every five seconds; callback runtime
+    is not preemptible, so this is not a strict end-to-end revocation deadline.
+    MCP requests without a verified peer fail closed, including HTTP/2 and
+    HTTP/3 until peer context is propagated.
+  - Network MCP authorization skips the redundant diagnostic token
+    validation/audit record while retaining the authoritative scope/policy
+    decision and normal security-event audit. The 64-slot regression starts
+    clients in batches of eight, checks capacity rejection and slot reuse, then
+    tests active-stream revocation within ten seconds; it passes with eight
+    authorization workers, whereas the serialized-worker
+    baseline exceeded the revocation bound by 4,243 ms. A separate test starts
+    all 64 clients concurrently, validates every acknowledgment and rejects
+    client 65. A 64-stream TCP shutdown test verifies all completion events
+    and a sub-five-second server stop. The complete
+    `test_mcp_network_server_FocusedTests` CTest passed twice in the current
+    Windows Release worktree (212.26 s and 141.77 s). These focused fixture
+    results are not production-profile or sustained-load evidence. Separate TCP/TLS
+    idle-revocation and subscription/WebSocket shutdown regressions pass.
+  - Built-in operational authentication logs now redact raw token/scope values
+    and provider exception details; authorization audit records use generic
+    resource labels and sanitized reasons rather than raw scope values. Focused
+    regression tests were added but have not yet been built or run in this
+    worktree.
+  - The pinned SDK interop fixture also runs over TLS with certificate and hostname verification, including rejection of untrusted certificates and hostname mismatches.
+  - The diagnostic minimal-profile server process also exercises verified HTTPS startup, TLS 1.2/1.3 negotiation and rejection of missing TLS credentials. A focused WSS fixture covers certificate verification and token revocation; this is not production-profile evidence.
+  - Windows byte-stream stdin pipes use bounded timer-driven polls with generation cancellation; console/file and POSIX readers and end-to-end production readiness remain open.
+  - [ ] Complete Windows stdio output ownership and establish a hard cancellation/lifetime contract (Target: Q1 2027).
+    - Interim implementation: the process-wide Windows stdout broker decouples `stop()` from synchronous writes, caps frames at 16 MiB and queued bytes at 64 MiB, and retries `CancelSynchronousIo` within the 250-ms stop-wait window; the stop/restart subprocess regression passes with a full stdout pipe.
+    - ThemisDB's standard and GPU logger console sinks use stderr. When stdio is enabled, stdout sinks on the active default spdlog logger are replaced while non-console sinks are retained; direct stdout writes and custom logger instances already held by callers remain outside this isolation boundary.
+    - Stop retries `CancelSynchronousIo` to cover the race between marking a write active and entering `WriteFile`, and waits at most 250 ms. This bounds the stop wait, not the underlying write: an uncancelled worker may remain blocked until stdout is writable or closed. An active write, write failure, or overflow permanently poisons broker output to avoid appending after a possibly partial frame.
+    - `send()` confirms queue acceptance, not delivery; queued stale generations are discarded. Logger routing does not isolate unrelated stdout writers or previously retained custom logger instances.
+    - Required contract: never append a new JSON-RPC frame to an incomplete old frame; if an interrupted frame cannot be repaired, permanently fail the stream closed, report the failure, and make stop return even under backpressure.
+    - Interim scope: fail closed process-wide for StdioTransport writes after a detected Windows stdout write failure. This does not cancel a blocked write or isolate other stdout writers.
+  - Network MCP removes the built-in raw `put_entity`, `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools because they lack trusted tenant/collection authorization. Re-enable them only after canonical operations and delayed approval execution enforce trusted caller context, with tenant and collection isolation tests.
+  - Default builds keep MCP disabled; existing CMake cache values are unchanged. Approval claims bind the handler and arguments, execute at most once, and fail if a required snapshot fails. Authenticated HTTP and WebSocket MCP dispatch now persist the verified requester separately from the approver; caller-supplied arguments cannot set that identity. Canonical entity/index access and tenant/collection authorization remain open.
+  - Rollback is unavailable until checkpoint restoration is transactional, coordinates active database users, validates snapshot paths against symlink escapes, and is verified under copy and reopen failures.
+  - MCP snapshot cleanup remains unavailable until trusted authorization, snapshot ownership, cleanup error propagation, and coordination with creation and restore are implemented and tested.
+  - Complete canonical entity/index access and trusted caller authorization, eliminate client-controlled policy bypasses, and validate graph, search, RAG, schema, and LLM results against real backends.
+  - Implement and test the selected MCP protocol revision, cancellation, production transports, startup wiring, authentication, and client interoperability before exposing an endpoint.
+  - Require focused and end-to-end positive, negative, concurrency, and security tests; the Windows release diagnostic tests are not a full clean build or production sign-off.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.
@@ -125,20 +178,13 @@ Production-ready server stack with HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, Po
 - [ ] Cluster-wide distributed rate-limit state hardening for mixed-node latency profiles (Target: Q4 2026)
 - [ ] GraphQL federation and schema governance hardening for multi-service deployments (Target: Q4 2026)
 - [ ] HTTP/3 congestion-control and connection migration tuning under production-like packet loss (Target: Q4 2026)
-- [x] MCP Tool Extension — Group 1: Knowledge Graph tools (kg_neighbours, kg_shortest_path, kg_subgraph, kg_node_properties) (Target: Q4 2026 → Completed 2026-08-26)
-  - Inputs: node_id, depth (1–5), edge_type filter, max_nodes; output: nodes/edges list + truncation flag
-  - Backend: graph_api_handler; cycle-safe traversal; max 1000 nodes per call
-  - Tests: 16 GTest cases (depth 1/2/3, cycles, non-existent nodes) in tests/server/test_mcp_kg_tools.cpp
-  - Perf: p99 ≤ 200ms at depth=3, fan-out ≤ 50
-- [x] MCP Tool Extension — Group 2: Vector/Hybrid/RAG tools (semantic_search, hybrid_search, rag_retrieve, vector_index_list) (Target: Q4 2026 → Completed 2026-08-26)
-  - Inputs: text query or raw float32 vector, top_k (max 200), collection, filter, threshold
-  - Backend: vector_api_handler + LLMPluginManager (auto-embed); rag_retrieve returns ranked chunks with sources
-  - Tests: 16 GTest cases in tests/server/test_mcp_search_tools.cpp
-  - Perf: p99 ≤ 500ms at top_k=10, 100k documents
-- [x] MCP Tool Extension — Group 7: Schema extensions (schema_diff, schema_validate, explain_query) (Target: Q4 2026 → Completed 2026-08-26)
-  - explain_query returns execution plan without executing; schema_diff compares two named versions
-  - Backend: schema_api_handler, query_api_handler
-  - Tests: integrated into existing schema test suite (test_mcp_search_tools.cpp)
+- [~] MCP Knowledge Graph tools (Target: Q1 2027)
+  - Implement safe parameter binding, real graph-result mapping and node-existence checks, including zero-hop paths, and connect authorized canonical data access.
+  - Verify found/missing nodes, cycles, shortest paths, limits and backend errors against real data. Target p99 ≤ 200ms at depth 3, fan-out ≤ 50, subject to benchmark evidence.
+- [~] MCP Vector/Hybrid/RAG tools (Target: Q1 2027)
+  - Validate embeddings, collection and filters through real backends and authenticated policy; verify returned results rather than synthetic JSON. Target p99 ≤ 500ms at top_k=10 and 100k documents, subject to benchmark evidence.
+- [~] MCP schema tools (Target: Q1 2027)
+  - Extend `schema_validate` beyond required non-null fields and verify schema diff and explain-query behavior against actual schema/query backends.
 
 ### Mid-term (6-12 months)
 - [~] Passwordless WebAuthn/FIDO2 auth integration for admin and API scopes (Target: Q1 2027)
@@ -179,7 +225,6 @@ Production-ready server stack with HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, Po
   — `captureSpecSnapshot()` + `detectDrift()` + `DriftReport` in `include/server/openapi_route_registry.h`; SOD-01..SOD-08 in `tests/server/test_server_openapi_drift_focused.cpp`
 - [~] Add stricter backward-compat checks for gRPC and REST versioning contracts (Target: Q4 2026)
   — `CompatPolicy` + `CompatChecker` + `SchemaFieldDescriptor` in `include/server/api_version.h`; SCC-01..SCC-07 in `tests/server/test_server_compat_contract_focused.cpp`
-
 ### Phase 4: Tests and Reliability Gates
 - [x] Expand integration and soak coverage for mixed protocol traffic (HTTP/gRPC/WebSocket/MQTT) — 20 deterministic GTest cases SCH-01..SCH-20 in `tests/server/test_server_contract_hardening_focused.cpp` covering auth, retry, timeout, rate-limit, and protocol contracts (Target: Q4 2026)
 - [x] Add deterministic fault-injection tests for distributed rate-limit and fallback behavior — SCH-15 (distributed backend fail-closed), SCH-17..SCH-20 (protocol/quorum fault injection) in `tests/server/test_server_contract_hardening_focused.cpp` (Target: Q4 2026)

@@ -1,5 +1,25 @@
 # Server module tests
 
+add_test(
+    NAME mcp_feature_default_off
+    COMMAND ${CMAKE_COMMAND} -DEXPECT_MCP=OFF
+        -P "${THEMIS_ROOT_DIR}/tests/cmake/test_mcp_feature_default.cmake"
+)
+add_test(
+    NAME mcp_feature_explicit_on
+    COMMAND ${CMAKE_COMMAND} -DTHEMIS_ENABLE_MCP=ON -DEXPECT_MCP=ON
+        -P "${THEMIS_ROOT_DIR}/tests/cmake/test_mcp_feature_default.cmake"
+)
+add_test(
+    NAME mcp_feature_explicit_off
+    COMMAND ${CMAKE_COMMAND} -DTHEMIS_ENABLE_MCP=OFF -DEXPECT_MCP=OFF
+        -P "${THEMIS_ROOT_DIR}/tests/cmake/test_mcp_feature_default.cmake"
+)
+set_tests_properties(
+    mcp_feature_default_off mcp_feature_explicit_on mcp_feature_explicit_off
+    PROPERTIES LABELS "module:server;server;mcp"
+)
+
 find_package(benchmark QUIET CONFIG)
 
 set(_server_benchmark_target "")
@@ -41,9 +61,19 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         continue()
     endif()
 
-    if(_stem STREQUAL "test_mcp_graph_query"
+    if((_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
+        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
        AND (NOT THEMIS_ENABLE_MCP OR NOT TARGET themis_network))
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_MCP or themis_network is unavailable")
+        continue()
+    endif()
+    if((_stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
+       AND NOT THEMIS_ENABLE_HTTP_SERVER)
+        message(STATUS "Skipping ${_target}: THEMIS_ENABLE_HTTP_SERVER is unavailable")
+        continue()
+    endif()
+    if(_stem STREQUAL "test_mcp_network" AND NOT THEMIS_ENABLE_WEBSOCKET)
+        message(STATUS "Skipping ${_target}: THEMIS_ENABLE_WEBSOCKET is unavailable")
         continue()
     endif()
 
@@ -59,7 +89,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     set(_server_test_libs ${TEST_LIBS})
-    if(_stem STREQUAL "test_api_integration" AND TEST_GMOCK_LIB)
+    # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
+    if((_stem STREQUAL "test_api_integration" OR _stem MATCHES "^test_mcp_")
+       AND TEST_GMOCK_LIB)
         list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()
     target_link_libraries(${_target} PRIVATE
@@ -69,7 +101,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
-    if(_stem STREQUAL "test_mcp_graph_query")
+    if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
+       _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
         target_link_libraries(${_target} PRIVATE themis_network)
     endif()
@@ -167,6 +200,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 120
             LABELS release_critical server phase2 performance
         )
+    elseif(_stem STREQUAL "test_mcp_network")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 600
+            LABELS server api mcp
+        )
     elseif(_stem STREQUAL "test_mcp_kg_tools")
         themis_register_module_focused_test(
             MODULE server
@@ -195,6 +237,11 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             LABELS server api
         )
     endif()
+    if(_stem MATCHES "^test_mcp_")
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases"
+        )
+    endif()
     if(_stem STREQUAL "test_api_gateway_enhancements")
         add_test(NAME APIGatewayEnhancementsFocusedTests
             COMMAND $<TARGET_FILE:${_target}>
@@ -205,3 +252,97 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         )
     endif()
 endforeach()
+
+set(THEMIS_MCP_SDK_PYTHON "" CACHE FILEPATH
+    "Python interpreter with the pinned MCP SDK for the optional interoperability test")
+if(TARGET module_server_test_mcp_network_focused AND
+   (THEMIS_MCP_SDK_PYTHON OR Python3_Interpreter_FOUND))
+    if(THEMIS_MCP_SDK_PYTHON)
+        set(_mcp_sdk_python "${THEMIS_MCP_SDK_PYTHON}")
+    else()
+        set(_mcp_sdk_python "${Python3_EXECUTABLE}")
+    endif()
+    add_test(
+        NAME mcp_sdk_interop
+        COMMAND "${_mcp_sdk_python}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_sdk_interop.py"
+            --binary "$<TARGET_FILE:module_server_test_mcp_network_focused>"
+    )
+    set_tests_properties(mcp_sdk_interop PROPERTIES
+        LABELS "module:server;server;mcp;interop"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 120
+    )
+    add_test(
+        NAME mcp_sdk_tls_interop
+        COMMAND "${_mcp_sdk_python}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_sdk_interop.py"
+            --binary "$<TARGET_FILE:module_server_test_mcp_network_focused>"
+            --tls
+    )
+    set_tests_properties(mcp_sdk_tls_interop PROPERTIES
+        LABELS "module:server;server;mcp;interop;tls"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 180
+    )
+    if(TARGET themis_server)
+        add_test(
+            NAME mcp_sdk_server_startup
+            COMMAND "${_mcp_sdk_python}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                --binary "$<TARGET_FILE:themis_server>"
+        )
+        set_tests_properties(mcp_sdk_server_startup PROPERTIES
+            LABELS "module:server;server;mcp;interop;integration"
+            WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 240
+        )
+        add_test(
+            NAME mcp_sdk_server_startup_tls
+            COMMAND "${_mcp_sdk_python}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                --binary "$<TARGET_FILE:themis_server>"
+                --tls
+        )
+        set_tests_properties(mcp_sdk_server_startup_tls PROPERTIES
+            LABELS "module:server;server;mcp;interop;integration;tls"
+            WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+            SKIP_RETURN_CODE 77
+            TIMEOUT 240
+        )
+    endif()
+    unset(_mcp_sdk_python)
+endif()
+
+if(WIN32 AND TARGET module_server_test_mcp_graph_query_focused)
+    if(Python3_Interpreter_FOUND)
+        foreach(_case normal partial concurrent overflow)
+            add_test(
+                NAME "mcp_stdio_frame_${_case}"
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_stdio_failed_frame.py"
+                    --binary "$<TARGET_FILE:module_server_test_mcp_graph_query_focused>"
+                    --case "${_case}"
+            )
+            set_tests_properties("mcp_stdio_frame_${_case}" PROPERTIES
+                LABELS "module:server;server;mcp;stdio"
+                TIMEOUT 120
+            )
+        endforeach()
+        add_test(
+            NAME mcp_stdio_backpressure
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_stdio_backpressure.py"
+                --binary "$<TARGET_FILE:module_server_test_mcp_graph_query_focused>"
+        )
+        set_tests_properties(mcp_stdio_backpressure PROPERTIES
+            LABELS "module:server;server;mcp;stdio"
+            TIMEOUT 60
+        )
+    else()
+        message(WARNING "MCP Windows stdio frame tests require a Python 3 interpreter and will not be registered")
+    endif()
+endif()

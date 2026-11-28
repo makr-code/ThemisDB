@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-11-10
+**Last Updated:** 2026-11-27
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
@@ -46,6 +46,7 @@ This document is the **root-level security and compliance audit record** for The
 The production audit stack is materially present in source code and is not merely a documentation placeholder:
 
 - `include/utils/audit_logger.h` and `src/utils/audit_logger.cpp` implement the canonical audit logger, including hash-chain state tracking, queue safeguards, log rotation, fsync support, encryption/signature metadata, SIEM forwarding, and fail-closed error handling.
+- Encrypted audit writes reject events when the provider/key is unavailable or encryption fails; the logger never falls back to plaintext. `HttpServer` selects plaintext mode explicitly only in builds compiled without field-encryption support, where hash chaining and configured PKI signing remain available. Its audit settings are currently hardcoded rather than loaded from `config/audit.yaml`.
 - The Wave-C focused harness in `tests/audit/test_audit_wavec_integrity_export_focused.cpp` now runs against the production `themis::utils::AuditLogger` path, including the JSONL sink and persisted chain-state file. It is therefore stronger source-backed evidence than the earlier mock-only harness, while broader release certification still depends on governance sign-off.
 - Current source-backed assessment: the audit subsystem is implemented and structurally strong, but the strongest Wave-C “all gates pass” wording remains provisional unless backed by an integration run against the real production sink and persistence path.
 

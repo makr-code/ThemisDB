@@ -36,13 +36,20 @@
 #endif
 #include <yaml-cpp/yaml.h>
 #include <spdlog/spdlog.h>
+#include <spdlog/sinks/stdout_color_sinks.h>
+#include <spdlog/sinks/stdout_sinks.h>
 #include <filesystem>
 #include <iostream>
 #include <thread>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <system_error>
 #include <fmt/format.h>
 #include <regex>
 #include <cctype>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -55,6 +62,380 @@
 namespace themis {
 namespace server {
 
+namespace {
+
+#ifdef _WIN32
+class WindowsStdoutBroker {
+public:
+    static constexpr std::size_t kMaxFrameBytes = 16 * 1024 * 1024;
+    static constexpr std::size_t kMaxQueueBytes = 64 * 1024 * 1024;
+    static constexpr DWORD kCancelWaitMs = 250;
+
+    WindowsStdoutBroker() {
+        write_done_event_ = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        if (write_done_event_ == nullptr) {
+            throw std::system_error(static_cast<int>(GetLastError()),
+                                    std::system_category(),
+                                    "Failed to create MCP stdout completion event");
+        }
+        worker_ = std::thread([this] { workerLoop(); });
+    }
+
+    [[nodiscard]] static std::uint64_t createOwner() {
+        return next_owner_id_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] std::uint64_t activate(std::uint64_t owner) {
+        std::lock_guard lock(mutex_);
+        if (output_handle_ == nullptr || output_handle_ == INVALID_HANDLE_VALUE) {
+            output_handle_ = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (output_handle_ == nullptr || output_handle_ == INVALID_HANDLE_VALUE) {
+                throw std::ios_base::failure("MCP stdout handle is unavailable");
+            }
+        }
+        const auto generation = next_generation_.fetch_add(1, std::memory_order_relaxed);
+        active_generations_[owner] = generation;
+        return generation;
+    }
+
+    void enqueue(std::uint64_t owner, std::uint64_t generation, std::string data) {
+        std::lock_guard lock(mutex_);
+        if (terminal_) {
+            throw std::ios_base::failure("MCP stdout stream is permanently failed");
+        }
+        const auto active = active_generations_.find(owner);
+        if (active == active_generations_.end() || generation != active->second) return;
+        if (data.size() > kMaxFrameBytes) {
+            failLocked();
+            throw std::invalid_argument("MCP stdout frame exceeds 16 MiB");
+        }
+        if (queued_bytes_ > kMaxQueueBytes - data.size()) {
+            failLocked();
+            throw std::overflow_error("MCP stdout queue exceeds 64 MiB");
+        }
+        try {
+            queue_.push_back(Frame{owner, generation, std::move(data)});
+        } catch (...) {
+            failLocked();
+            throw;
+        }
+        queued_bytes_ += queue_.back().data.size();
+        cv_.notify_one();
+    }
+
+    void fail() {
+        std::lock_guard lock(mutex_);
+        failLocked();
+    }
+
+    void cancel(std::uint64_t owner, std::uint64_t generation) {
+        bool cancel_active_write = false;
+        {
+            std::lock_guard lock(mutex_);
+            const auto active = active_generations_.find(owner);
+            if (active != active_generations_.end() && active->second == generation) {
+                active_generations_.erase(active);
+            }
+            for (auto item = queue_.begin(); item != queue_.end();) {
+                if (item->owner == owner) {
+                    queued_bytes_ -= item->data.size();
+                    item = queue_.erase(item);
+                } else {
+                    ++item;
+                }
+            }
+            cancel_active_write = write_in_progress_ && writing_owner_ == owner;
+            if (cancel_active_write) {
+                terminal_ = true;
+                cancellation_in_progress_ = true;
+                queue_.clear();
+                queued_bytes_ = 0;
+            }
+        }
+        cv_.notify_all();
+
+        if (cancel_active_write) {
+            OutputDebugStringA(
+                "MCP stdout: stopping during an active write; stream permanently closed\n");
+            const HANDLE thread = workerThreadHandle();
+            DWORD result = WAIT_FAILED;
+            if (thread != nullptr) {
+                const auto deadline = std::chrono::steady_clock::now() +
+                                      std::chrono::milliseconds{kCancelWaitMs};
+                bool cancellation_error_reported = false;
+                do {
+                    result = WaitForSingleObject(write_done_event_, 0);
+                    if (result != WAIT_TIMEOUT) break;
+
+                    // The worker marks the write active just before entering
+                    // WriteFile. Retry cancellation because the first call can
+                    // race ahead of the actual synchronous I/O request.
+                    if (!CancelSynchronousIo(thread)) {
+                        const DWORD error = GetLastError();
+                        if (error != ERROR_NOT_FOUND && !cancellation_error_reported) {
+                            OutputDebugStringA(
+                                "MCP stdout: synchronous write cancellation failed\n");
+                            cancellation_error_reported = true;
+                        }
+                    }
+
+                    const auto remaining = deadline - std::chrono::steady_clock::now();
+                    if (remaining <= std::chrono::steady_clock::duration::zero()) {
+                        result = WAIT_TIMEOUT;
+                        break;
+                    }
+                    const auto remaining_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+                    const DWORD wait_ms = static_cast<DWORD>(
+                        std::max<std::int64_t>(1, std::min<std::int64_t>(10, remaining_ms)));
+                    result = WaitForSingleObject(write_done_event_, wait_ms);
+                } while (result == WAIT_TIMEOUT);
+            }
+            {
+                std::lock_guard lock(mutex_);
+                if (result != WAIT_OBJECT_0) terminal_ = true;
+                cancellation_in_progress_ = false;
+            }
+            cv_.notify_all();
+        }
+    }
+
+private:
+    void failLocked() {
+        terminal_ = true;
+        queue_.clear();
+        queued_bytes_ = 0;
+    }
+
+    struct Frame {
+        std::uint64_t owner;
+        std::uint64_t generation;
+        std::string data;
+    };
+
+    HANDLE workerThreadHandle() {
+        return reinterpret_cast<HANDLE>(worker_.native_handle());
+    }
+
+    void workerLoop() {
+        for (;;) {
+            Frame frame;
+            {
+                std::unique_lock lock(mutex_);
+                cv_.wait(lock, [this] {
+                    return (!queue_.empty() && !cancellation_in_progress_) || !running_;
+                });
+                if (!running_) return;
+                if (queue_.empty()) continue;
+                frame = std::move(queue_.front());
+                queue_.pop_front();
+                queued_bytes_ -= frame.data.size();
+                const auto active = active_generations_.find(frame.owner);
+                if (active == active_generations_.end() ||
+                    frame.generation != active->second || terminal_) continue;
+                ResetEvent(write_done_event_);
+                writing_owner_ = frame.owner;
+                write_in_progress_ = true;
+            }
+
+            bool failed = false;
+            std::size_t written_total = 0;
+            while (written_total < frame.data.size()) {
+                DWORD written = 0;
+                const DWORD chunk = static_cast<DWORD>(
+                    std::min<std::size_t>(frame.data.size() - written_total, 64 * 1024));
+                if (!WriteFile(output_handle_, frame.data.data() + written_total, chunk,
+                               &written, nullptr)) {
+                    failed = true;
+                    break;
+                }
+                written_total += written;
+                if (written == 0) {
+                    failed = true;
+                    break;
+                }
+            }
+
+            bool log_failure = false;
+            {
+                std::lock_guard lock(mutex_);
+                write_in_progress_ = false;
+                writing_owner_ = 0;
+                if (failed || written_total != frame.data.size()) {
+                    terminal_ = true;
+                    log_failure = true;
+                }
+                if (terminal_) {
+                    queue_.clear();
+                    queued_bytes_ = 0;
+                }
+                SetEvent(write_done_event_);
+            }
+            if (log_failure) {
+                OutputDebugStringA("MCP stdout write failed; stream permanently closed\n");
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<Frame> queue_;
+    std::size_t queued_bytes_{0};
+    std::unordered_map<std::uint64_t, std::uint64_t> active_generations_;
+    std::uint64_t writing_owner_{0};
+    bool write_in_progress_{false};
+    bool cancellation_in_progress_{false};
+    bool terminal_{false};
+    bool running_{true};
+    std::thread worker_;
+    HANDLE write_done_event_{nullptr};
+    HANDLE output_handle_{nullptr};
+    inline static std::atomic<std::uint64_t> next_owner_id_{1};
+    inline static std::atomic<std::uint64_t> next_generation_{1};
+};
+
+WindowsStdoutBroker& windowsStdoutBroker() {
+    // Keep the single worker alive through process teardown: joining it could
+    // wait forever if the borrowed stdout handle is no longer being drained.
+    static WindowsStdoutBroker* broker = new WindowsStdoutBroker();
+    return *broker;
+}
+#endif
+
+struct ApprovedOperation {
+    const McpServer* server;
+    const std::string& tool;
+    const json& args;
+    std::string requester_id;
+    bool consumed = false;
+};
+
+thread_local ApprovedOperation* current_approval = nullptr;
+thread_local const std::string* current_request_principal = nullptr;
+
+class RequestPrincipalScope {
+public:
+    explicit RequestPrincipalScope(const std::string& principal)
+        : previous_(current_request_principal) {
+        current_request_principal = &principal;
+    }
+
+    ~RequestPrincipalScope() { current_request_principal = previous_; }
+    RequestPrincipalScope(const RequestPrincipalScope&) = delete;
+    RequestPrincipalScope& operator=(const RequestPrincipalScope&) = delete;
+
+private:
+    const std::string* previous_;
+};
+
+struct ToolDispatch {
+    const McpServer* server;
+    const std::string& tool;
+    const McpServer::ToolHandler& handler;
+    std::string requester_id;
+};
+
+thread_local const ToolDispatch* current_tool_dispatch = nullptr;
+
+class ToolDispatchScope {
+public:
+    explicit ToolDispatchScope(const ToolDispatch& dispatch)
+        : previous_(current_tool_dispatch) {
+        current_tool_dispatch = &dispatch;
+    }
+
+    ~ToolDispatchScope() { current_tool_dispatch = previous_; }
+    ToolDispatchScope(const ToolDispatchScope&) = delete;
+    ToolDispatchScope& operator=(const ToolDispatchScope&) = delete;
+
+private:
+    const ToolDispatch* previous_;
+};
+
+class ApprovalScope {
+public:
+    explicit ApprovalScope(ApprovedOperation& approval)
+        : previous_(current_approval) {
+        current_approval = &approval;
+    }
+
+    ~ApprovalScope() { current_approval = previous_; }
+    ApprovalScope(const ApprovalScope&) = delete;
+    ApprovalScope& operator=(const ApprovalScope&) = delete;
+
+private:
+    ApprovedOperation* previous_;
+};
+
+bool validGraphLiteral(const std::string& value) {
+    return value.size() <= 1024 &&
+        std::none_of(value.begin(), value.end(), [](unsigned char ch) {
+            return ch < 0x20 || ch == 0x7f;
+        });
+}
+
+void logTransportError(const char* context, const std::exception& error) {
+    static spdlog::logger logger(
+        "mcp_transport_errors", std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
+    logger.error("{}: {}", context, error.what());
+}
+
+json dispatchTransportMessage(const std::function<json(const json&)>& handler,
+                              const json& request) {
+    if (!handler) {
+        return nullptr;
+    }
+    try {
+        return handler(request);
+    } catch (const std::exception& e) {
+        logTransportError("MCP message handler failed", e);
+        const bool notification = request.is_object() &&
+            request.value("jsonrpc", json()) == "2.0" &&
+            request.contains("method") && request["method"].is_string() &&
+            !request.contains("id");
+        if (notification) {
+            return nullptr;
+        }
+        json id = nullptr;
+        if (request.is_object() && request.contains("id") &&
+            (request["id"].is_string() || request["id"].is_number_integer())) {
+            id = request["id"];
+        }
+        return {{"jsonrpc", "2.0"}, {"id", id},
+                {"error", {{"code", -32603}, {"message", "Internal error"}}}};
+    }
+}
+
+void routeStdoutLoggerSinksToStderr() {
+    const auto current_logger = spdlog::default_logger();
+    std::vector<spdlog::sink_ptr> sinks;
+    sinks.reserve(current_logger->sinks().size());
+
+    bool replaced_stdout_sink = false;
+    for (const auto& sink : current_logger->sinks()) {
+        if (std::dynamic_pointer_cast<spdlog::sinks::stdout_color_sink_mt>(sink)) {
+            sinks.emplace_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
+            replaced_stdout_sink = true;
+        } else if (std::dynamic_pointer_cast<spdlog::sinks::stdout_sink_mt>(sink)) {
+            sinks.emplace_back(std::make_shared<spdlog::sinks::stderr_sink_mt>());
+            replaced_stdout_sink = true;
+        } else {
+            sinks.emplace_back(sink);
+        }
+    }
+
+    if (!replaced_stdout_sink) {
+        return;
+    }
+
+    auto stderr_logger = std::make_shared<spdlog::logger>(
+        current_logger->name(), sinks.begin(), sinks.end());
+    stderr_logger->set_level(current_logger->level());
+    spdlog::set_default_logger(std::move(stderr_logger));
+}
+
+} // namespace
+
 // ============================================================================
 // McpServer Implementation
 // ============================================================================
@@ -65,6 +446,9 @@ McpServer::McpServer(asio::io_context& io_context)
 
 McpServer::McpServer(asio::io_context& io_context, const Config& config)
     : io_context_(io_context), config_(config) {
+    if (config_.enable_stdio) {
+        routeStdoutLoggerSinksToStderr();
+    }
     spdlog::info("MCP Server initializing with transports: stdio={}, sse={}, websocket={}",
                  config_.enable_stdio, config_.enable_sse, config_.enable_websocket);
 
@@ -251,6 +635,11 @@ McpServer::~McpServer() {
  * @details Calls: compare_exchange_strong(), spdlog::warn(), spdlog::info(), registerDefaultTools(), registerDefaultResources(), registerDefaultPrompts(), setMessageHandler(), handleRequest().
  */
 void McpServer::start() {
+    const auto weak_server = weak_from_this();
+    if ((config_.enable_stdio || config_.enable_sse || config_.enable_websocket) &&
+        weak_server.expired()) {
+        throw std::logic_error("MCP transports require a shared-owned server");
+    }
     bool expected = false;
     if (!is_running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         spdlog::warn("MCP Server already running");
@@ -264,6 +653,13 @@ void McpServer::start() {
     registerDefaultResources();
     registerDefaultPrompts();
 
+    const auto dispatch = [weak_server](const json& req) -> json {
+        if (const auto server = weak_server.lock()) {
+            return server->handleRequest(req);
+        }
+        return nullptr;
+    };
+
     // Initialize transports
     if (config_.enable_stdio) {
         stdio_transport_ = std::make_shared<StdioTransport>(io_context_, config_.stdio_buffer_size);
@@ -271,7 +667,7 @@ void McpServer::start() {
         // is always non-null here; the guard makes the invariant explicit for
         // static analyzers and future refactors.
         if (stdio_transport_) {
-            stdio_transport_->setMessageHandler([this](const json& req) { return handleRequest(req); });
+            stdio_transport_->setMessageHandler(dispatch);
             stdio_transport_->start();
             const auto stdio = std::static_pointer_cast<StdioTransport>(stdio_transport_);
             if (stdio->isRunning()) {
@@ -287,7 +683,7 @@ void McpServer::start() {
     if (config_.enable_sse) {
         sse_transport_ = std::make_shared<SseTransport>(io_context_, config_.sse_keepalive_ms);
         if (sse_transport_) {
-            sse_transport_->setMessageHandler([this](const json& req) { return handleRequest(req); });
+            sse_transport_->setMessageHandler(dispatch);
             sse_transport_->start();
             spdlog::info("MCP SSE transport started");
         } else {
@@ -298,7 +694,7 @@ void McpServer::start() {
     if (config_.enable_websocket) {
         ws_transport_ = std::make_shared<WebSocketTransport>(io_context_, config_.websocket_ping_interval_ms);
         if (ws_transport_) {
-            ws_transport_->setMessageHandler([this](const json& req) { return handleRequest(req); });
+            ws_transport_->setMessageHandler(dispatch);
             ws_transport_->start();
             spdlog::info("MCP WebSocket transport started");
         } else {
@@ -497,7 +893,11 @@ void McpServer::attachOrchestrator(std::shared_ptr<themis::llm::AIOrchestrator> 
  */
 void McpServer::registerTool(const std::string& name, const std::string& description,
                               const json& input_schema, ToolHandler handler) {
-    tools_[name] = {description, input_schema, std::move(handler)};
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        tools_[name] = {description, input_schema, std::move(handler)};
+        tools_revision_.fetch_add(1, std::memory_order_release);
+    }
     spdlog::debug("Registered MCP tool: {}", name);
 }
 
@@ -507,7 +907,12 @@ void McpServer::registerTool(const std::string& name, const std::string& descrip
  * @details Calls: erase(), spdlog::debug().
  */
 void McpServer::unregisterTool(const std::string& name) {
-    tools_.erase(name);
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (tools_.erase(name) != 0) {
+            tools_revision_.fetch_add(1, std::memory_order_release);
+        }
+    }
     spdlog::debug("Unregistered MCP tool: {}", name);
 }
 
@@ -525,7 +930,11 @@ void McpServer::unregisterTool(const std::string& name) {
  */
 void McpServer::registerResource(const std::string& uri, const std::string& description,
                                   const std::string& mime_type, ResourceHandler handler) {
-    resources_[uri] = {description, mime_type, std::move(handler)};
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        resources_[uri] = {description, mime_type, std::move(handler)};
+        resources_revision_.fetch_add(1, std::memory_order_release);
+    }
     spdlog::debug("Registered MCP resource: {}", uri);
 }
 
@@ -535,7 +944,12 @@ void McpServer::registerResource(const std::string& uri, const std::string& desc
  * @details Calls: erase(), spdlog::debug().
  */
 void McpServer::unregisterResource(const std::string& uri) {
-    resources_.erase(uri);
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (resources_.erase(uri) != 0) {
+            resources_revision_.fetch_add(1, std::memory_order_release);
+        }
+    }
     spdlog::debug("Unregistered MCP resource: {}", uri);
 }
 
@@ -553,7 +967,11 @@ void McpServer::unregisterResource(const std::string& uri) {
  */
 void McpServer::registerPrompt(const std::string& name, const std::string& description,
                                 const json& arguments_schema, PromptHandler handler) {
-    prompts_[name] = {description, arguments_schema, std::move(handler)};
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        prompts_[name] = {description, arguments_schema, std::move(handler)};
+        prompts_revision_.fetch_add(1, std::memory_order_release);
+    }
     spdlog::debug("Registered MCP prompt: {}", name);
 }
 
@@ -563,7 +981,12 @@ void McpServer::registerPrompt(const std::string& name, const std::string& descr
  * @details Calls: erase(), spdlog::debug().
  */
 void McpServer::unregisterPrompt(const std::string& name) {
-    prompts_.erase(name);
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        if (prompts_.erase(name) != 0) {
+            prompts_revision_.fetch_add(1, std::memory_order_release);
+        }
+    }
     spdlog::debug("Unregistered MCP prompt: {}", name);
 }
 
@@ -578,41 +1001,187 @@ void McpServer::unregisterPrompt(const std::string& name) {
  * @details Calls: contains(), createError(), json::object(), handleInitialize(), handleToolsList(), handleToolsCall(), handleResourcesList(), handleResourcesRead().
  */
 json McpServer::handleRequest(const json& request) {
-    try {
-        // Validate JSON-RPC 2.0 request
-        if (!request.contains("jsonrpc") || request["jsonrpc"] != "2.0") {
-            return createError(-32600, "Invalid Request: missing or invalid 'jsonrpc' field");
-        }
+    json id = nullptr;
+    auto respond = [&id](json response) {
+        response["id"] = id;
+        return response;
+    };
 
-        if (!request.contains("method")) {
-            return createError(-32600, "Invalid Request: missing 'method' field");
+    try {
+        if (!request.is_object() || !request.contains("jsonrpc") || request["jsonrpc"] != "2.0") {
+            return respond(createError(-32600, "Invalid Request: missing or invalid 'jsonrpc' field"));
+        }
+        if (request.contains("id")) {
+            if (!request["id"].is_string() && !request["id"].is_number_integer()) {
+                return respond(createError(-32600, "Invalid Request: invalid 'id' field"));
+            }
+            id = request["id"];
+        }
+        if (!request.contains("method") || !request["method"].is_string()) {
+            return respond(createError(-32600, "Invalid Request: missing or invalid 'method' field"));
         }
 
         std::string method = request["method"];
-        json params = request.contains("params") ? request["params"] : json::object();
+        if (!request.contains("id")) {
+            return nullptr;
+        }
 
-        // Route to appropriate handler
+        json params = request.contains("params") ? request["params"] : json::object();
+        if (!params.is_object()) {
+            return respond(createError(-32602, "Invalid params: expected an object"));
+        }
+
         if (method == "initialize") {
-            return handleInitialize(params);
+            return respond(handleInitialize(params));
+        } else if (method == "server/discover") {
+            return respond(createSuccessResponse({
+                {"supportedVersions", {kProtocolVersion}},
+                {"capabilities", {
+                    {"tools", json::object()},
+                    {"resources", json::object()},
+                    {"prompts", json::object()}
+                }},
+                {"_meta", {
+                    {"io.modelcontextprotocol/serverInfo", {
+                        {"name", config_.server_name},
+                        {"version", config_.server_version}
+                    }}
+                }}
+            }));
+        } else if (method == "ping") {
+            return respond(createSuccessResponse(json::object()));
         } else if (method == "tools/list") {
-            return handleToolsList(params);
+            return respond(handleToolsList(params));
         } else if (method == "tools/call") {
-            return handleToolsCall(params);
+            return respond(handleToolsCall(params));
         } else if (method == "resources/list") {
-            return handleResourcesList(params);
+            return respond(handleResourcesList(params));
         } else if (method == "resources/read") {
-            return handleResourcesRead(params);
+            return respond(handleResourcesRead(params));
         } else if (method == "prompts/list") {
-            return handlePromptsList(params);
+            return respond(handlePromptsList(params));
         } else if (method == "prompts/get") {
-            return handlePromptsGet(params);
+            return respond(handlePromptsGet(params));
         } else {
-            return createError(-32601, "Method not found: " + method);
+            return respond(createError(-32601, "Method not found: " + method));
         }
     } catch (const std::exception& e) {
-        errors::logError(errors::ErrorCode::ERR_MCP_TRANSPORT_FAILED, e.what());
-        return createError(-32603, std::string("Internal error: ") + e.what());
+        logTransportError("MCP request dispatch failed", e);
+        return respond(createError(-32603, "Internal error"));
     }
+}
+
+json McpServer::handleProtocolRequest(const json& request) {
+    return handleProtocolRequest(request, std::string{});
+}
+
+json McpServer::handleProtocolRequest(
+    const json& request, const std::string& authenticated_principal) {
+    const RequestPrincipalScope principal_scope(authenticated_principal);
+    json id = nullptr;
+    const bool has_id = request.is_object() && request.contains("id");
+    if (has_id && (request["id"].is_string() || request["id"].is_number_integer())) {
+        id = request["id"];
+    }
+    const bool notification = !has_id && request.is_object() &&
+        request.contains("jsonrpc") && request["jsonrpc"] == "2.0" &&
+        request.contains("method") && request["method"].is_string() &&
+        (!request.contains("params") || request["params"].is_structured());
+
+    auto error_response = [this, &id, notification](int code, const std::string& message,
+                                json data = nullptr) {
+        if (notification) {
+            spdlog::warn("MCP notification rejected: {}", message);
+            return json(nullptr);
+        }
+        json response = createError(code, message);
+        response["id"] = id;
+        if (!data.is_null()) {
+            response["error"]["data"] = std::move(data);
+        }
+        return response;
+    };
+
+    if (!request.is_object() || !request.contains("jsonrpc") ||
+        !request["jsonrpc"].is_string() || request["jsonrpc"] != "2.0" ||
+        !request.contains("method") || !request["method"].is_string()) {
+        return error_response(-32600, "Invalid Request");
+    }
+    if (has_id && id.is_null()) {
+        return error_response(-32600, "Invalid Request: invalid 'id' field");
+    }
+
+    const json params = request.value("params", json::object());
+    if (!params.is_object() || !params.contains("_meta") ||
+        !params["_meta"].is_object()) {
+        return error_response(-32600, "Invalid Request: missing request metadata");
+    }
+    const auto& meta = params["_meta"];
+    constexpr auto kProtocolVersionKey = "io.modelcontextprotocol/protocolVersion";
+    constexpr auto kClientInfoKey = "io.modelcontextprotocol/clientInfo";
+    constexpr auto kClientCapabilitiesKey = "io.modelcontextprotocol/clientCapabilities";
+    if (!meta.contains(kProtocolVersionKey) ||
+        !meta[kProtocolVersionKey].is_string()) {
+        return error_response(-32600, "Invalid Request: missing protocol version metadata");
+    }
+    const std::string requested_version = meta[kProtocolVersionKey].get<std::string>();
+    if (requested_version != kProtocolVersion) {
+        return error_response(
+            -32022, "Unsupported protocol version",
+            {{"supportedVersions", {kProtocolVersion}}});
+    }
+    if (!meta.contains(kClientCapabilitiesKey) ||
+        !meta[kClientCapabilitiesKey].is_object() ||
+        (meta.contains(kClientInfoKey) && !meta[kClientInfoKey].is_object())) {
+        return error_response(-32600, "Invalid Request: invalid client metadata");
+    }
+
+    if (request["method"] == "initialize") {
+        return error_response(-32601, "Method not found: initialize");
+    }
+
+    json response = handleRequest(request);
+    if (response.is_object() && response.contains("result") &&
+        response["result"].is_object()) {
+        response["result"]["resultType"] = "complete";
+        const auto& method = request["method"];
+        if (method == "server/discover" || method == "tools/list" ||
+            method == "resources/list" || method == "prompts/list") {
+            response["result"]["ttlMs"] = 0;
+            response["result"]["cacheScope"] = "private";
+        }
+        if (method == "prompts/list") {
+            for (auto& prompt : response["result"]["prompts"]) {
+                auto& schema = prompt["arguments"];
+                if (schema.is_array()) {
+                    continue;
+                }
+                if (!schema.is_object() ||
+                    (schema.contains("properties") && !schema["properties"].is_object()) ||
+                    (schema.contains("required") && !schema["required"].is_array())) {
+                    spdlog::error("Invalid MCP prompt argument schema for {}", prompt["name"].dump());
+                    return error_response(-32603, "Invalid prompt argument schema");
+                }
+                json arguments = json::array();
+                if (schema.contains("properties")) {
+                    for (auto it = schema["properties"].begin(); it != schema["properties"].end(); ++it) {
+                        json argument = {{"name", it.key()}};
+                        if (it.value().is_object() && it.value().contains("description") &&
+                            it.value()["description"].is_string()) {
+                            argument["description"] = it.value()["description"];
+                        }
+                        if (schema.contains("required")) {
+                            argument["required"] = std::find(schema["required"].begin(),
+                                schema["required"].end(), json(it.key())) != schema["required"].end();
+                        }
+                        arguments.push_back(std::move(argument));
+                    }
+                }
+                schema = std::move(arguments);
+            }
+        }
+    }
+    return response;
 }
 
 /**
@@ -622,11 +1191,14 @@ json McpServer::handleRequest(const json& request) {
  * @details Calls: store(), contains(), dump(), spdlog::info(), createSuccessResponse().
  */
 json McpServer::handleInitialize(const json& params) {
-    initialized_.store(true, std::memory_order_release);
-    
-    if (params.contains("clientInfo")) {
-        client_info_ = params["clientInfo"].dump();
+    const std::string client_info = params.contains("clientInfo")
+        ? params["clientInfo"].dump()
+        : std::string{};
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        client_info_ = client_info;
     }
+    initialized_.store(true, std::memory_order_release);
 
     json capabilities = {
         {"tools", {{"listChanged", false}}},
@@ -643,7 +1215,7 @@ json McpServer::handleInitialize(const json& params) {
         }}
     };
 
-    spdlog::info("MCP initialized for client: {}", client_info_);
+    spdlog::info("MCP initialized for client: {}", client_info);
     return createSuccessResponse(result);
 }
 
@@ -655,7 +1227,7 @@ json McpServer::handleInitialize(const json& params) {
  */
 json McpServer::handleToolsList(const json& params) {
     json tools_list = json::array();
-    
+    std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [name, info] : tools_) {
         tools_list.push_back({
             {"name", name},
@@ -674,31 +1246,54 @@ json McpServer::handleToolsList(const json& params) {
  * @details Calls: contains(), createError(), find(), end(), json::object(), handler(), createSuccessResponse(), dump().
  */
 json McpServer::handleToolsCall(const json& params) {
-    if (!params.contains("name")) {
-        return createError(-32602, "Invalid params: missing 'name'");
+    if (!params.contains("name") || !params["name"].is_string()) {
+        return createError(-32602, "Invalid params: missing or invalid 'name'");
     }
 
     std::string name = params["name"];
-    auto it = tools_.find(name);
-    
-    if (it == tools_.end()) {
-        return createError(-32602, "Tool not found: " + name);
+    ToolHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto it = tools_.find(name);
+        if (it == tools_.end()) {
+            return createError(-32602, "Tool not found: " + name);
+        }
+        handler = it->second.handler;
     }
 
     json args = params.contains("arguments") ? params["arguments"] : json::object();
+    if (!args.is_object()) {
+        return createError(-32602, "Invalid params: 'arguments' must be an object");
+    }
     
     // Guard against an empty/null std::function stored for this tool.
     // Calling an empty std::function throws std::bad_function_call; we
     // catch that below, but making the guard explicit surfaces registration
     // bugs as a distinct, unambiguous error code.
-    if (!it->second.handler) {
+    if (!handler) {
         return createError(-32601, "Tool handler not available: " + name);
     }
     try {
-        json result = it->second.handler(args);
-        return createSuccessResponse({{"content", {{{"type", "text"}, {"text", result.dump()}}}}});
+        const ToolDispatch dispatch{
+            this, name, handler,
+            current_request_principal ? *current_request_principal : std::string{}};
+        const ToolDispatchScope scope(dispatch);
+        json result = handler(args);
+        const bool is_error = result.is_object() &&
+            (result.value("status", json()) == "error" ||
+             result.value("status", json()) == "blocked" ||
+             (result.contains("error") && !result["error"].is_null() &&
+              result["error"] != ""));
+        return createSuccessResponse({
+            {"content", {{{"type", "text"}, {"text", result.dump()}}}},
+            {"isError", is_error}
+        });
     } catch (const std::exception& e) {
-        return createError(-32000, std::string("Tool execution failed: ") + e.what());
+        logTransportError("MCP tool handler failed", e);
+        return createSuccessResponse({
+            {"content", {{{"type", "text"}, {"text", "Tool execution failed"}}}},
+            {"isError", true}
+        });
     }
 }
 
@@ -710,7 +1305,7 @@ json McpServer::handleToolsCall(const json& params) {
  */
 json McpServer::handleResourcesList(const json& params) {
     json resources_list = json::array();
-    
+    std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [uri, info] : resources_) {
         resources_list.push_back({
             {"uri", uri},
@@ -730,32 +1325,37 @@ json McpServer::handleResourcesList(const json& params) {
  * @details Calls: contains(), createError(), find(), end(), handler(), createSuccessResponse(), dump(), std::string().
  */
 json McpServer::handleResourcesRead(const json& params) {
-    if (!params.contains("uri")) {
-        return createError(-32602, "Invalid params: missing 'uri'");
+    if (!params.contains("uri") || !params["uri"].is_string()) {
+        return createError(-32602, "Invalid params: missing or invalid 'uri'");
     }
 
     std::string uri = params["uri"];
-    auto it = resources_.find(uri);
-    
-    if (it == resources_.end()) {
-        return createError(-32602, "Resource not found: " + uri);
+    ResourceInfo resource;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto it = resources_.find(uri);
+        if (it == resources_.end()) {
+            return createError(-32602, "Resource not found: " + uri);
+        }
+        resource = it->second;
     }
 
     // Guard against an empty/null std::function stored for this resource.
-    if (!it->second.handler) {
+    if (!resource.handler) {
         return createError(-32601, "Resource handler not available: " + uri);
     }
     try {
-        json content = it->second.handler(uri);
+        json content = resource.handler(uri);
         return createSuccessResponse({
             {"contents", {{
                 {"uri", uri},
-                {"mimeType", it->second.mime_type},
+                {"mimeType", resource.mime_type},
                 {"text", content.dump()}
             }}}
         });
     } catch (const std::exception& e) {
-        return createError(-32000, std::string("Resource read failed: ") + e.what());
+        logTransportError("MCP resource handler failed", e);
+        return createError(-32000, "Resource read failed");
     }
 }
 
@@ -767,7 +1367,7 @@ json McpServer::handleResourcesRead(const json& params) {
  */
 json McpServer::handlePromptsList(const json& params) {
     json prompts_list = json::array();
-    
+    std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [name, info] : prompts_) {
         prompts_list.push_back({
             {"name", name},
@@ -786,28 +1386,35 @@ json McpServer::handlePromptsList(const json& params) {
  * @details Calls: contains(), createError(), find(), end(), json::object(), handler(), createSuccessResponse(), std::string().
  */
 json McpServer::handlePromptsGet(const json& params) {
-    if (!params.contains("name")) {
-        return createError(-32602, "Invalid params: missing 'name'");
+    if (!params.contains("name") || !params["name"].is_string()) {
+        return createError(-32602, "Invalid params: missing or invalid 'name'");
     }
 
     std::string name = params["name"];
-    auto it = prompts_.find(name);
-    
-    if (it == prompts_.end()) {
-        return createError(-32602, "Prompt not found: " + name);
+    PromptHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto it = prompts_.find(name);
+        if (it == prompts_.end()) {
+            return createError(-32602, "Prompt not found: " + name);
+        }
+        handler = it->second.handler;
     }
 
     json args = params.contains("arguments") ? params["arguments"] : json::object();
-    
+    if (!args.is_object()) {
+        return createError(-32602, "Invalid params: 'arguments' must be an object");
+    }
     // Guard against an empty/null std::function stored for this prompt.
-    if (!it->second.handler) {
+    if (!handler) {
         return createError(-32601, "Prompt handler not available: " + name);
     }
     try {
-        json messages = it->second.handler(name, args);
+        json messages = handler(name, args);
         return createSuccessResponse({{"messages", messages}});
     } catch (const std::exception& e) {
-        return createError(-32000, std::string("Prompt execution failed: ") + e.what());
+        logTransportError("MCP prompt handler failed", e);
+        return createError(-32000, "Prompt execution failed");
     }
 }
 
@@ -913,8 +1520,8 @@ void McpServer::registerDefaultTools() {
 
     // ASL-11: AI snapshot cleanup tool
     registerTool("ai_cleanup_snapshots",
-        "Delete expired AI pre-operation snapshots (retention policy enforcement)",
-        json::object(),
+        "Snapshot cleanup is unavailable until authorization and safe coordination are implemented",
+        {{"type", "object"}, {"properties", json::object()}},
         [this](const json& args) { return toolAiCleanupSnapshots(args); });
 
     // ========================================================================
@@ -1180,6 +1787,10 @@ void McpServer::registerDefaultTools() {
 json McpServer::toolQuery(const json& args) {
     std::string query = args["query"];
     std::string language = args.value("language", "aql");
+    if (args.contains("bind_vars") && (!args["bind_vars"].is_object() || !args["bind_vars"].empty())) {
+        return {{"status", "error"}, {"error_code", "BIND_VARIABLES_UNSUPPORTED"},
+                {"message", "MCP query execution does not support bind variables"}};
+    }
     // AI Safety Layer (Schicht 3): enforce_read_only flag carried in args
     // when this tool is called from the `agentic` mode with aql_execute.
     // The flag is set by the MCP tool spec (enforce_read_only: true in YAML).
@@ -1217,29 +1828,15 @@ json McpServer::toolQuery(const json& args) {
             }
         }
         
-        // Execute AQL queries using the query engine
-        if (language == "aql") {
-            if (!query_engine_) {
-                return {
-                    {"status", "error"},
-                    {"message", "Query engine not initialized"},
-                    {"query", query},
-                    {"language", language}
-                };
-            }
-
-            // AI Safety Layer — Schicht 3: AQL Read-Only Enforcer (ASL-3)
-            // Activated when enforce_read_only=true is carried in the tool args
-            // (set by the `aql_execute` MCP tool spec in the agentic LLM mode).
-            // Docs: docs/de/security/ai_safety/AI_SAFETY_AQL_VALIDATOR.md
+        const auto checkAqlSafety = [&](const std::string& effective_query,
+                                        const json& guard_args) -> std::optional<json> {
             if (enforce_read_only) {
                 themis::query::AqlSafetyValidator aql_validator;
-                auto violation = aql_validator.validate(query);
-                if (violation.has_value()) {
+                if (const auto violation = aql_validator.validate(effective_query)) {
                     spdlog::warn("AI Safety Layer (ASL-3): AQL read-only violation "
-                                 "blocked: keyword='{}' pos={} query='{}'",
-                                 violation->keyword, violation->position, query);
-                    return {
+                                 "blocked: keyword='{}' pos={}",
+                                 violation->keyword, violation->position);
+                    return json{
                         {"status", "error"},
                         {"error_code", "AQL_READ_ONLY_VIOLATION"},
                         {"message", violation->message},
@@ -1251,13 +1848,23 @@ json McpServer::toolQuery(const json& args) {
                     };
                 }
             }
+            return checkOperationGuard("query", guard_args,
+                                       /*ai_session_id=*/"", /*caller_role=*/"");
+        };
 
-            // AI Safety Layer — Schichten 1 & 2: DOG + HILG (ASL-4/5)
-            // For AQL write/delete operations: require approval before execution.
-            if (const auto guard_resp = checkOperationGuard(
-                    "query", args,
-                    /*ai_session_id=*/"", /*caller_role=*/"")) {
-                return *guard_resp;
+        // Execute AQL queries using the query engine
+        if (language == "aql") {
+            if (!query_engine_) {
+                return {
+                    {"status", "error"},
+                    {"message", "Query engine not initialized"},
+                    {"query", query},
+                    {"language", language}
+                };
+            }
+
+            if (const auto safety_response = checkAqlSafety(query, args)) {
+                return *safety_response;
             }
 
             // Execute AQL query
@@ -1340,6 +1947,13 @@ json McpServer::toolQuery(const json& args) {
                 aql_query = *transpile_result;
             }
 
+            json translated_args = args;
+            translated_args["query"] = aql_query;
+            translated_args["language"] = "aql";
+            if (const auto safety_response = checkAqlSafety(aql_query, translated_args)) {
+                return *safety_response;
+            }
+
             // Execute the transpiled AQL query
             auto result = executeAql(aql_query, *query_engine_);
             if (!result) {
@@ -1402,6 +2016,11 @@ json McpServer::toolPutEntity(const json& args) {
             {"message", "Database not attached or not open"},
             {"key", key}
         };
+    }
+
+    if (const auto guard_resp = checkOperationGuard(
+            "put_entity", args, /*ai_session_id=*/"", /*caller_role=*/"")) {
+        return *guard_resp;
     }
 
     try {
@@ -1598,7 +2217,12 @@ json McpServer::toolCreateIndex(const json& args) {
             {"message", "Missing required parameter: column"}
         };
     }
-    
+
+    if (const auto guard_resp = checkOperationGuard(
+            "create_index", args, /*ai_session_id=*/"", /*caller_role=*/"")) {
+        return *guard_resp;
+    }
+
     try {
         SecondaryIndexManager::Status status;
         
@@ -2075,8 +2699,10 @@ json McpServer::toolDatabaseQueryWithLLM(const json& args) {
         std::string query = args.at("query");
         std::string analysis_prompt = args.at("analysis_prompt");
         
-        // Execute query (simplified - would use actual query engine)
         json query_results = toolQuery({{"query", query}, {"language", "cypher"}});
+        if (query_results.value("status", "") != "success") {
+            return query_results;
+        }
         
         // Analyze results with LLM
         std::string llm_prompt = analysis_prompt + "\n\nQuery Results:\n" + query_results.dump(2);
@@ -2832,8 +3458,17 @@ std::optional<json> McpServer::checkOperationGuard(
     const std::string& ai_session_id,
     const std::string& caller_role
 ) {
+    std::string requester_id;
+    if (current_tool_dispatch && current_tool_dispatch->server == this) {
+        requester_id = current_tool_dispatch->requester_id;
+    } else if (current_approval && current_approval->server == this) {
+        requester_id = current_approval->requester_id;
+    }
+
     if (!operation_guard_) {
-        return std::nullopt;  // Guard not initialised — pass through
+        spdlog::error("AI Safety DOG: operation guard unavailable for tool='{}'", tool_name);
+        return json{{"status", "error"}, {"error_code", "OPERATION_GUARD_UNAVAILABLE"},
+                    {"message", "Operation guard is unavailable"}};
     }
     auto& operation_guard = *operation_guard_;
 
@@ -2844,17 +3479,33 @@ std::optional<json> McpServer::checkOperationGuard(
     if (!decision.block_reason.empty()) {
         spdlog::warn("AI Safety DOG: HARD BLOCK tool='{}' reason='{}'",
                      tool_name, decision.block_reason);
+        json details{
+            {"reason", decision.block_reason},
+            {"op_class", themis::security::operationClassName(decision.op_class)}};
+        if (!requester_id.empty()) {
+            details["requested_by"] = requester_id;
+        }
         logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_DENIED,
-                   tool_name, ai_session_id,
-                   {{"reason", decision.block_reason}, {"op_class", themis::security::operationClassName(decision.op_class)}});
+                   tool_name, ai_session_id, details);
         return operation_guard.buildBlockedResponse(decision);
     }
 
     // READ_ONLY / WRITE_SAFE: no interception needed
     if (!decision.requires_approval) {
+        json details{
+            {"op_class", themis::security::operationClassName(decision.op_class)}};
+        if (!requester_id.empty()) {
+            details["requested_by"] = requester_id;
+        }
         logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL,
-                   tool_name, ai_session_id,
-                   {{"op_class", themis::security::operationClassName(decision.op_class)}});
+                   tool_name, ai_session_id, details);
+        return std::nullopt;
+    }
+
+    if (current_approval && !current_approval->consumed &&
+        current_approval->server == this && current_approval->tool == tool_name &&
+        current_approval->args == args) {
+        current_approval->consumed = true;
         return std::nullopt;
     }
 
@@ -2864,35 +3515,81 @@ std::optional<json> McpServer::checkOperationGuard(
                  themis::security::operationClassName(decision.op_class),
                  decision.operation_id);
 
-    // Build the approval response before locking
-    const json approval_resp = operation_guard.buildRequiresApprovalResponse(decision);
+    if (args.dump().size() > kMaxApprovalArgumentsBytes) {
+        spdlog::warn("AI Safety HILG: approval arguments too large for tool='{}'", tool_name);
+        return json{{"status", "error"}, {"error_code", "APPROVAL_ARGUMENTS_TOO_LARGE"},
+                    {"message", "Approval arguments exceed the maximum size"}};
+    }
 
+    // Build the approval response before locking
+    const auto created_at = std::chrono::system_clock::now();
+    const json approval_resp = operation_guard.buildRequiresApprovalResponse(decision, created_at);
+    ToolHandler handler;
+    if (current_tool_dispatch && current_tool_dispatch->server == this &&
+        current_tool_dispatch->tool == tool_name) {
+        handler = current_tool_dispatch->handler;
+    } else if (tool_name == "query" && current_tool_dispatch &&
+               current_tool_dispatch->server == this) {
+        handler = [this](const json& query_args) { return toolQuery(query_args); };
+    } else {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto tool_it = tools_.find(tool_name);
+        if (tool_it != tools_.end()) {
+            handler = tool_it->second.handler;
+        }
+    }
+    if (!handler) {
+        spdlog::error("AI Safety HILG: no handler for queued tool '{}'", tool_name);
+        return json{{"status", "error"}, {"message", "Approval handler unavailable"}};
+    }
+
+    std::vector<ExpiredApproval> expired;
+    std::optional<json> queue_error;
     {
         std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
 
-        // Purge stale entries to keep the map bounded
-        purgeExpiredApprovals();
+        // Expired entries cannot consume the queue's capacity.
+        expired = purgeExpiredApprovals();
+        if (pending_approvals_.size() >= kMaxPendingApprovals) {
+            spdlog::warn("AI Safety HILG: approval queue is full");
+            queue_error = json{{"status", "error"}, {"error_code", "APPROVAL_QUEUE_FULL"},
+                               {"message", "Approval queue is full"}};
+        } else {
+            PendingApproval pa;
+            pa.operation_id      = decision.operation_id;
+            pa.ai_session_id     = ai_session_id;
+            pa.requester_id      = requester_id;
+            pa.tool_name         = tool_name;
+            pa.operation_args    = args;
+            pa.handler           = std::move(handler);
+            pa.classification    =
+                themis::security::operationClassName(decision.op_class);
+            pa.approval_response = approval_resp;
+            pa.created_at        = created_at;
+            pa.expires_at        = pa.created_at +
+                std::chrono::seconds(operation_guard.config().approval_timeout_s);
+            pa.is_executed       = false;
 
-        PendingApproval pa;
-        pa.operation_id      = decision.operation_id;
-        pa.ai_session_id     = ai_session_id;
-        pa.tool_name         = tool_name;
-        pa.operation_args    = args;
-        pa.classification    =
-            themis::security::operationClassName(decision.op_class);
-        pa.approval_response = approval_resp;
-        pa.created_at        = std::chrono::system_clock::now();
-        pa.expires_at        = pa.created_at +
-            std::chrono::seconds(operation_guard.config().approval_timeout_s);
-        pa.is_executed       = false;
-
-        pending_approvals_.emplace(decision.operation_id, std::move(pa));
+            if (!pending_approvals_.emplace(decision.operation_id, std::move(pa)).second) {
+                spdlog::error("AI Safety HILG: duplicate operation id '{}'", decision.operation_id);
+                queue_error = json{{"status", "error"}, {"message", "Could not queue approval"}};
+            }
+        }
     }
 
+    logExpiredApprovals(expired);
+    if (queue_error) {
+        return *queue_error;
+    }
+
+    json approval_details{
+        {"operation_id", decision.operation_id},
+        {"op_class", themis::security::operationClassName(decision.op_class)}};
+    if (!requester_id.empty()) {
+        approval_details["requested_by"] = requester_id;
+    }
     logAiEvent(themis::utils::SecurityEventType::AI_APPROVAL_REQUIRED,
-               tool_name, ai_session_id,
-               {{"operation_id", decision.operation_id},
-                {"op_class", themis::security::operationClassName(decision.op_class)}});
+               tool_name, ai_session_id, approval_details);
 
     return approval_resp;
 }
@@ -2903,99 +3600,145 @@ std::optional<json> McpServer::checkOperationGuard(
  * @return Return value.
  * @details Calls: lock(), purgeExpiredApprovals(), find(), end(), fmt::format(), spdlog::info(), config(), createCheckpoint().
  */
-json McpServer::handleAiApprove(const std::string& operation_id) {
-    std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
-    purgeExpiredApprovals();
-
-    auto it = pending_approvals_.find(operation_id);
-    if (it == pending_approvals_.end()) {
-        return {
-            {"status",  "error"},
-            {"error_code", "OPERATION_NOT_FOUND"},
-            {"message", fmt::format(
-                "Operation '{}' not found. It may have expired or already been executed.",
-                operation_id)}
-        };
+json McpServer::handleAiApprove(const std::string& operation_id, const std::string& approved_by) {
+    std::string requester_id;
+    const auto auditFailure = [&](const char* error_code) {
+        json details{{"operation_id", operation_id}, {"operator_id", approved_by},
+                     {"outcome", error_code}};
+        if (!requester_id.empty()) {
+            details["requested_by"] = requester_id;
+        }
+        logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL, "ai_approve", "", details);
+    };
+    if (approved_by.empty()) {
+        auditFailure("IDENTITY_REQUIRED");
+        return {{"status", "error"}, {"error_code", "IDENTITY_REQUIRED"},
+                {"message", "An authenticated approver identity is required"}};
+    }
+    PendingApproval approval;
+    const char* rejection = nullptr;
+    std::vector<ExpiredApproval> expired;
+    {
+        std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
+        expired = purgeExpiredApprovals();
+        auto it = pending_approvals_.find(operation_id);
+        if (it == pending_approvals_.end()) {
+            rejection = "OPERATION_NOT_FOUND";
+        } else if (it->second.is_executed) {
+            rejection = "ALREADY_EXECUTED";
+        } else {
+            approval = it->second;
+            requester_id = approval.requester_id;
+            it->second.is_executed = true;
+        }
+    }
+    if (rejection) {
+        logExpiredApprovals(expired);
+        auditFailure(rejection);
+        const auto message = std::string_view(rejection) == "OPERATION_NOT_FOUND"
+            ? fmt::format("Operation '{}' not found. It may have expired or already been executed.",
+                          operation_id)
+            : fmt::format("Operation '{}' was already claimed.", operation_id);
+        return {{"status", "error"}, {"error_code", rejection}, {"message", message}};
     }
 
-    if (it->second.is_executed) {
-        return {
-            {"status",  "error"},
-            {"error_code", "ALREADY_EXECUTED"},
-            {"message", fmt::format("Operation '{}' was already executed.", operation_id)}
-        };
-    }
-
-    // Retrieve cached operation details
-    const std::string tool   = it->second.tool_name;
-    const json        op_args = it->second.operation_args;
-    it->second.is_executed = true;
+    const auto finish = [this, &operation_id]() {
+        std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
+        pending_approvals_.erase(operation_id);
+    };
+    struct ClaimCleanup {
+        const decltype(finish)& callback;
+        ~ClaimCleanup() { callback(); }
+    } cleanup{finish};
+    logExpiredApprovals(expired);
+    const std::string& tool = approval.tool_name;
 
     spdlog::info("AI Safety HILG: APPROVED tool='{}' op_id='{}'", tool, operation_id);
 
-    // ASL-8: Pre-operation snapshot for DESTRUCTIVE/CRITICAL operations.
-    // Docs: src/security/ROADMAP.md § Phase 3 (ASL-8)
     std::string pre_snapshot_path = {};
-    const bool needs_snapshot = db_ && operation_guard_ &&
-        (it->second.classification == "DESTRUCTIVE" || it->second.classification == "CRITICAL");
+    const bool needs_snapshot = operation_guard_ && operation_guard_->config().auto_snapshot &&
+        (approval.classification == "DESTRUCTIVE" || approval.classification == "CRITICAL");
     if (needs_snapshot) {
         pre_snapshot_path = operation_guard_->config().snapshot_dir +
                             "/" + operation_id + "_pre_op";
+        bool snapshot_created = false;
         try {
-            if (db_->createCheckpoint(pre_snapshot_path)) {
-                it->second.pre_snapshot_path = pre_snapshot_path;
-                spdlog::info("AI Safety ASL-8: pre-op snapshot created at '{}' for op_id='{}'",
-                             pre_snapshot_path, operation_id);
-                logAiEvent(themis::utils::SecurityEventType::AI_SNAPSHOT_CREATED,
-                           tool, it->second.ai_session_id,
-                           {{"operation_id", operation_id}, {"snapshot_path", pre_snapshot_path}});
-            } else {
-                pre_snapshot_path.clear();
-                spdlog::warn("AI Safety ASL-8: createCheckpoint returned false for op_id='{}'",
-                             operation_id);
-            }
+            snapshot_created = db_ && db_->isOpen() && db_->createCheckpoint(pre_snapshot_path);
         } catch (const std::exception& ex) {
-            pre_snapshot_path.clear();
             spdlog::error("AI Safety ASL-8: snapshot failed for op_id='{}': {}", operation_id, ex.what());
         }
+        if (!snapshot_created) {
+            spdlog::error("AI Safety ASL-8: snapshot unavailable for op_id='{}'", operation_id);
+            auditFailure("SNAPSHOT_FAILED");
+            return {{"status", "error"}, {"error_code", "SNAPSHOT_FAILED"},
+                    {"message", "Required pre-operation snapshot failed"}};
+        }
+        spdlog::info("AI Safety ASL-8: pre-op snapshot created at '{}' for op_id='{}'",
+                     pre_snapshot_path, operation_id);
+        logAiEvent(themis::utils::SecurityEventType::AI_SNAPSHOT_CREATED,
+                   tool, approval.ai_session_id,
+                   {{"operation_id", operation_id}, {"snapshot_path", pre_snapshot_path}});
     }
-
-    // Execute the originally queued operation by re-dispatching through the
-    // normal tool handlers (with enforce_read_only=false, dry_run=false).
-    json mutable_args = op_args;
-    mutable_args["dry_run"]         = false;
-    mutable_args["enforce_read_only"] = false;
 
     json exec_result;
     try {
-        const auto tool_it = tools_.find(tool);
-        if (tool_it == tools_.end()) {
-            exec_result = {{"status","error"},{"message","Tool not found after approval"}};
-        } else if (!tool_it->second.handler) {
-            // Guard: handler stored as empty std::function — indicates a registration bug.
-            exec_result = {{"status","error"},{"message","Tool handler not available after approval: " + tool}};
+        if (!approval.handler) {
+            exec_result = {{"status","error"},{"message","Approval handler unavailable"}};
         } else {
-            exec_result = tool_it->second.handler(mutable_args);
+            ApprovedOperation context{
+                this, tool, approval.operation_args, approval.requester_id};
+            ApprovalScope scope(context);
+            exec_result = approval.handler(approval.operation_args);
         }
     } catch (const std::exception& e) {
-        exec_result = {{"status","error"},{"message", std::string("Execution failed: ") + e.what()}};
+        spdlog::error("AI Safety HILG: execution failed for op_id='{}': {}", operation_id, e.what());
+        exec_result = {{"status","error"},{"message", "Execution failed"}};
     }
 
-    // Remove from pending map
-    const std::string approved_session = it->second.ai_session_id;
-    pending_approvals_.erase(it);
+    std::string result_status;
+    if (exec_result.is_object() && exec_result.contains("status") &&
+        exec_result["status"].is_string()) {
+        result_status = exec_result["status"].get<std::string>();
+    }
+    if ((result_status != "success" && result_status != "dry_run") ||
+        (exec_result.is_object() && exec_result.contains("error"))) {
+        spdlog::warn("AI Safety HILG: approved operation failed for op_id='{}'", operation_id);
+        auditFailure("EXECUTION_FAILED");
+        return {{"status", "error"}, {"error_code", "EXECUTION_FAILED"},
+                {"operation_id", operation_id}, {"result", exec_result}};
+    }
 
-    logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_EXECUTED,
-               tool, approved_session,
-               {{"operation_id", operation_id}, {"pre_snapshot", pre_snapshot_path}});
+    if (result_status != "dry_run") {
+        json execution_details{
+            {"operation_id", operation_id}, {"pre_snapshot", pre_snapshot_path},
+            {"approved_by", approved_by}};
+        if (!requester_id.empty()) {
+            execution_details["requested_by"] = requester_id;
+        }
+        logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_EXECUTED,
+                   tool, approval.ai_session_id, execution_details);
+    } else {
+        json dry_run_details{
+            {"operation_id", operation_id}, {"operator_id", approved_by},
+            {"outcome", "dry_run"}};
+        if (!requester_id.empty()) {
+            dry_run_details["requested_by"] = requester_id;
+        }
+        logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL, "ai_approve",
+                   approval.ai_session_id, dry_run_details);
+    }
 
-    return {
-        {"status",                  "executed"},
+    json response{
+        {"status",                  result_status == "dry_run" ? "dry_run" : "executed"},
         {"operation_id",            operation_id},
-        {"approved_by",             "(http-approval-endpoint)"},
+        {"approved_by",             approved_by},
         {"pre_operation_snapshot",  pre_snapshot_path},
         {"result",                  exec_result}
     };
+    if (!requester_id.empty()) {
+        response["requested_by"] = requester_id;
+    }
+    return response;
 }
 
 /**
@@ -3004,33 +3747,67 @@ json McpServer::handleAiApprove(const std::string& operation_id) {
  * @return Return value.
  * @details Calls: lock(), find(), end(), fmt::format(), spdlog::info(), erase(), logAiEvent().
  */
-json McpServer::handleAiDeny(const std::string& operation_id) {
-    std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
-
-    auto it = pending_approvals_.find(operation_id);
-    if (it == pending_approvals_.end()) {
-        return {
-            {"status",     "error"},
-            {"error_code", "OPERATION_NOT_FOUND"},
-            {"message",    fmt::format("Operation '{}' not found.", operation_id)}
-        };
+json McpServer::handleAiDeny(const std::string& operation_id, const std::string& denied_by) {
+    std::string requester_id;
+    const auto auditFailure = [&](const char* error_code) {
+        json details{{"operation_id", operation_id}, {"operator_id", denied_by},
+                     {"outcome", error_code}};
+        if (!requester_id.empty()) {
+            details["requested_by"] = requester_id;
+        }
+        logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL, "ai_deny", "", details);
+    };
+    if (denied_by.empty()) {
+        auditFailure("IDENTITY_REQUIRED");
+        return {{"status", "error"}, {"error_code", "IDENTITY_REQUIRED"},
+                {"message", "An authenticated operator identity is required"}};
     }
+    std::string denied_tool;
+    std::string denied_session;
+    const char* rejection = nullptr;
+    std::vector<ExpiredApproval> expired;
+    {
+        std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
+        expired = purgeExpiredApprovals();
+        auto it = pending_approvals_.find(operation_id);
+        if (it == pending_approvals_.end()) {
+            rejection = "OPERATION_NOT_FOUND";
+        } else if (it->second.is_executed) {
+            rejection = "ALREADY_EXECUTED";
+        } else {
+            denied_tool = it->second.tool_name;
+            denied_session = it->second.ai_session_id;
+            requester_id = it->second.requester_id;
+            pending_approvals_.erase(it);
+        }
+    }
+    logExpiredApprovals(expired);
+    if (rejection) {
+        auditFailure(rejection);
+        const auto message = std::string_view(rejection) == "OPERATION_NOT_FOUND"
+            ? fmt::format("Operation '{}' not found.", operation_id)
+            : "Operation has already been claimed.";
+        return {{"status", "error"}, {"error_code", rejection}, {"message", message}};
+    }
+    spdlog::info("AI Safety HILG: DENIED tool='{}' op_id='{}'", denied_tool, operation_id);
 
-    spdlog::info("AI Safety HILG: DENIED tool='{}' op_id='{}'",
-                 it->second.tool_name, operation_id);
-    const std::string denied_tool    = it->second.tool_name;
-    const std::string denied_session = it->second.ai_session_id;
-    pending_approvals_.erase(it);
-
+    json denial_details{{"operation_id", operation_id}, {"denied_by", denied_by}};
+    if (!requester_id.empty()) {
+        denial_details["requested_by"] = requester_id;
+    }
     logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_DENIED,
-               denied_tool, denied_session,
-               {{"operation_id", operation_id}});
+               denied_tool, denied_session, denial_details);
 
-    return {
+    json response{
         {"status",       "denied"},
         {"operation_id", operation_id},
+        {"denied_by",    denied_by},
         {"message",      "Operation was denied by operator."}
     };
+    if (!requester_id.empty()) {
+        response["requested_by"] = requester_id;
+    }
+    return response;
 }
 
 /**
@@ -3039,24 +3816,28 @@ json McpServer::handleAiDeny(const std::string& operation_id) {
  * @details Calls: lock(), purgeExpiredApprovals(), json::array(), push_back(), value(), fmt::format(), size().
  */
 json McpServer::handleAiPendingApprovals() {
-    std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
-    purgeExpiredApprovals();
-
     json list = json::array();
-    for (const auto& [op_id, pa] : pending_approvals_) {
-        if (!pa.is_executed) {
-            list.push_back({
-                {"operation_id",  pa.operation_id},
-                {"tool_name",     pa.tool_name},
-                {"classification",pa.classification},
-                {"ai_session_id", pa.ai_session_id},
-                {"created_at",    pa.approval_response.value("expires_at", "")},
-                {"expires_at",    pa.approval_response.value("expires_at", "")},
-                {"approve_url",   fmt::format("/v1/ai/approve/{}", pa.operation_id)},
-                {"deny_url",      fmt::format("/v1/ai/deny/{}", pa.operation_id)}
-            });
+    std::vector<ExpiredApproval> expired;
+    {
+        std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
+        expired = purgeExpiredApprovals();
+        for (const auto& [op_id, pa] : pending_approvals_) {
+            if (!pa.is_executed) {
+                list.push_back({
+                    {"operation_id",  pa.operation_id},
+                    {"tool_name",     pa.tool_name},
+                    {"classification",pa.classification},
+                    {"ai_session_id", pa.ai_session_id},
+                    {"requested_by",  pa.requester_id},
+                    {"created_at",    pa.approval_response.value("created_at", "")},
+                    {"expires_at",    pa.approval_response.value("expires_at", "")},
+                    {"approve_url",   fmt::format("/v1/ai/approve/{}", pa.operation_id)},
+                    {"deny_url",      fmt::format("/v1/ai/deny/{}", pa.operation_id)}
+                });
+            }
         }
     }
+    logExpiredApprovals(expired);
 
     return {
         {"status",  "success"},
@@ -3067,22 +3848,32 @@ json McpServer::handleAiPendingApprovals() {
 
 /**
  * @brief Purge Expired Approvals.
- * @details Calls: std::chrono::system_clock::now(), begin(), end(), spdlog::debug(), logAiEvent(), erase().
+ * @details Returns audit details for delivery after releasing the queue mutex.
  */
-void McpServer::purgeExpiredApprovals() {
+std::vector<McpServer::ExpiredApproval> McpServer::purgeExpiredApprovals() {
     // Caller holds pending_approvals_mutex_.
+    std::vector<ExpiredApproval> expired;
     const auto now = std::chrono::system_clock::now();
     for (auto it = pending_approvals_.begin(); it != pending_approvals_.end(); ) {
-        if (now >= it->second.expires_at) {
-            spdlog::debug("AI Safety HILG: expired op_id='{}' tool='{}'",
-                          it->second.operation_id, it->second.tool_name);
-            logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_EXPIRED,
-                       it->second.tool_name, it->second.ai_session_id,
-                       {{"operation_id", it->second.operation_id}});
+        if (!it->second.is_executed && now >= it->second.expires_at) {
+            expired.push_back({it->second.operation_id, it->second.tool_name,
+                               it->second.ai_session_id, it->second.requester_id});
             it = pending_approvals_.erase(it);
         } else {
             ++it;
         }
+    }
+    return expired;
+}
+
+void McpServer::logExpiredApprovals(const std::vector<ExpiredApproval>& expired) {
+    for (const auto& item : expired) {
+        spdlog::debug("AI Safety HILG: expired op_id='{}' tool='{}'",
+                      item.operation_id, item.tool_name);
+        logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_EXPIRED,
+                   item.tool_name, item.ai_session_id,
+                   {{"operation_id", item.operation_id},
+                    {"requested_by", item.requester_id}});
     }
 }
 
@@ -3093,7 +3884,11 @@ void McpServer::purgeExpiredApprovals() {
  * @details md § Phase 3 (ASL-10) ============================================================================ Calls: size(), std::isalpha(), empty(), std::iscntrl(), std::isalnum(), lexically_relative(), is_absolute(), isOpen().
  */
 
-json McpServer::handleAiRollback(const std::string& snapshot_id) {
+json McpServer::handleAiRollback(const std::string& snapshot_id, const std::string& operator_id) {
+    if (operator_id.empty()) {
+        return {{"status", "error"}, {"error_code", "IDENTITY_REQUIRED"},
+                {"message", "An authenticated operator identity is required"}};
+    }
     auto hasWindowsDrivePrefix = [](const std::string& value) {
         return value.size() >= 2 &&
                std::isalpha(static_cast<unsigned char>(value[0])) &&
@@ -3188,78 +3983,27 @@ json McpServer::handleAiRollback(const std::string& snapshot_id) {
         };
     }
 
-    // Verify the resolved path stays within the snapshot directory.
-    const std::string snap_str = snapshot_abs.string();
-
-    spdlog::info("AI Safety ASL-10: restoring checkpoint snapshot_id='{}' path='{}'",
-                 snapshot_id, snap_str);
-
-    try {
-        if (db_->restoreFromCheckpoint(snap_str)) {
-            spdlog::info("AI Safety ASL-10: restore succeeded for snapshot_id='{}'", snapshot_id);
-            logAiEvent(themis::utils::SecurityEventType::AI_ROLLBACK_EXECUTED,
-                       "ai_rollback", "",
-                       {{"snapshot_id", snapshot_id}, {"snapshot_path", snap_str}});
-            return {
-                {"status",      "success"},
-                {"snapshot_id", snapshot_id},
-                {"message",     "Database restored from checkpoint"}
-            };
-        }
-        spdlog::error("AI Safety ASL-10: restoreFromCheckpoint returned false for snapshot_id='{}'",
-                      snapshot_id);
-        return {
-            {"status",  "error"},
-            {"error_code", "RESTORE_FAILED"},
-            {"message", "Checkpoint restore failed"}
-        };
-    } catch (const std::exception& ex) {
-        spdlog::error("AI Safety ASL-10: restore threw exception for snapshot_id='{}': {}",
-                      snapshot_id, ex.what());
-        return {
-            {"status",  "error"},
-            {"error_code", "RESTORE_EXCEPTION"},
-            {"message", std::string("Checkpoint restore failed: ") + ex.what()}
-        };
-    }
+    spdlog::warn("AI Safety ASL-10: rollback unavailable for snapshot_id='{}' operator='{}'",
+                 snapshot_id, operator_id);
+    logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL, "ai_rollback", "",
+               {{"snapshot_id", snapshot_id}, {"operator_id", operator_id},
+                {"outcome", "unavailable"}});
+    return {{"status", "error"}, {"error_code", "ROLLBACK_UNAVAILABLE"},
+            {"message", "Rollback requires a safe, coordinated checkpoint restore"}};
 }
 
 /**
- * @brief ============================================================================ ASL-11: Snapshot cleanup tool Docs: src/security/ROADMAP.
- * @param[in] param Input parameter.
- * @return Return value.
- * @details md § Phase 3 (ASL-11) ============================================================================ Calls: config(), themis::security::themisDefaultSnapshotDir(), job(), runCleanup(), spdlog::info(), logAiEvent(), spdlog::error(), what().
+ * @brief Reject MCP snapshot cleanup until safe authorization and coordination exist.
+ * @param[in] args Unused tool arguments.
+ * @return CLEANUP_UNAVAILABLE without deleting snapshots.
  */
 
 json McpServer::toolAiCleanupSnapshots(const json& /*args*/) {
-    const std::string snap_dir = operation_guard_
-        ? operation_guard_->config().snapshot_dir
-        : themisDefaultSnapshotDir();
-
-    const int safe_retention_days = (snapshot_retention_days_ > 0) ? snapshot_retention_days_ : 7;
-    const int safe_max_gb         = (snapshot_max_total_gb_ > 0) ? snapshot_max_total_gb_ : 100;
-
-    themis::security::AiSnapshotCleanupJob job({
-        snap_dir,
-        safe_retention_days,
-        static_cast<std::uint64_t>(safe_max_gb)
-    });
-
-    try {
-        const int deleted = job.runCleanup();
-        spdlog::info("AI Safety ASL-11: snapshot cleanup complete, deleted={}", deleted);
-        logAiEvent(themis::utils::SecurityEventType::AI_CLEANUP_EXECUTED,
-                   "ai_cleanup_snapshots", "",
-                   {{"deleted_count", deleted}, {"snapshot_dir", snap_dir}});
-        return {{"status", "success"}, {"deleted_count", deleted}};
-    } catch (const std::exception& ex) {
-        spdlog::error("AI Safety ASL-11: snapshot cleanup failed: {}", ex.what());
-        return {
-            {"status",  "error"},
-            {"error_code", "CLEANUP_FAILED"},
-            {"message", std::string("Snapshot cleanup failed: ") + ex.what()}
-        };
-    }
+    spdlog::warn("AI Safety ASL-11: MCP snapshot cleanup unavailable");
+    logAiEvent(themis::utils::SecurityEventType::AI_TOOL_CALL,
+               "ai_cleanup_snapshots", "", {{"outcome", "unavailable"}});
+    return {{"status", "error"}, {"error_code", "CLEANUP_UNAVAILABLE"},
+            {"message", "Snapshot cleanup requires authorization and safe coordination"}};
 }
 
 // ============================================================================
@@ -3291,8 +4035,47 @@ void StdioTransport::setStdioReadFn(StdioReadFn fn) {
     stdioReadFnStorage() = std::move(fn);
 }
 
+#ifdef _WIN32
+struct StdioTransport::WindowsStdinState {
+    explicit WindowsStdinState(asio::io_context& io, HANDLE input)
+        : timer(io), handle(input) {}
+    asio::steady_timer timer;
+    HANDLE handle; // Borrowed; the caller must keep stdin open and exclusive.
+    std::string line;
+    bool discard_line = false;
+};
+
+namespace {
+std::mutex& windowsPipeOwnerMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+std::weak_ptr<void>& windowsPipeOwner() {
+    static std::weak_ptr<void> owner;
+    return owner;
+}
+bool claimWindowsPipe(const std::shared_ptr<void>& state) {
+    std::lock_guard lock(windowsPipeOwnerMutex());
+    if (!windowsPipeOwner().expired()) return false;
+    windowsPipeOwner() = state;
+    return true;
+}
+void releaseWindowsPipe(const std::shared_ptr<void>& state) {
+    std::lock_guard lock(windowsPipeOwnerMutex());
+    if (windowsPipeOwner().lock() == state) windowsPipeOwner().reset();
+}
+}
+#endif
+
 StdioTransport::StdioTransport(asio::io_context& io_context, int buffer_size)
-    : io_context_(io_context), buffer_size_(buffer_size), read_buffer_(buffer_size) {
+    : io_context_(io_context), buffer_size_(buffer_size), read_buffer_(buffer_size)
+#ifdef _WIN32
+    , stdin_strand_(asio::make_strand(io_context))
+#endif
+{
+#ifdef _WIN32
+    output_owner_id_ = WindowsStdoutBroker::createOwner();
+#endif
 }
 
 StdioTransport::~StdioTransport() {
@@ -3304,15 +4087,43 @@ StdioTransport::~StdioTransport() {
  * @details Calls: compare_exchange_strong(), defined(), spdlog::info(), readStdin(), lk(), stdioReadFnMutex(), stdioReadFnStorage(), fn().
  */
 void StdioTransport::start() {
+#ifdef _WIN32
+    std::lock_guard lock(stdin_mutex_);
+#endif
     bool expected = false;
     if (!is_running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
       return;
     }
+#ifdef _WIN32
+    if (weak_from_this().expired()) {
+        is_running_.store(false, std::memory_order_release);
+        throw std::logic_error("Windows MCP stdio transport requires shared ownership");
+    }
+    try {
+        output_generation_ = windowsStdoutBroker().activate(output_owner_id_);
+    } catch (...) {
+        is_running_.store(false, std::memory_order_release);
+        throw;
+    }
+#endif
     
 #if defined(_WIN32) || defined(__unix__) || defined(__APPLE__)
     // Start async stdin reading
+#ifdef _WIN32
+    OutputDebugStringA("MCP stdio transport started\n");
+#else
     spdlog::info("MCP stdio transport started");
-    readStdin();
+#endif
+    try {
+        readStdin();
+    } catch (...) {
+#ifdef _WIN32
+        if (stdin_state_) releaseWindowsPipe(stdin_state_);
+        stdin_state_.reset();
+#endif
+        is_running_.store(false, std::memory_order_release);
+        throw;
+    }
 #else
     // PERMANENT HARDWARE FALLBACK NOTE (MCP StdioTransport — exotic platform):
     // Purpose: Allow McpServer StdioTransport to be compiled and linked on
@@ -3348,10 +4159,31 @@ void StdioTransport::start() {
  * @details Calls: exchange(), spdlog::info().
  */
 void StdioTransport::stop() {
-    if (!is_running_.exchange(false, std::memory_order_acq_rel)) {
-      return;
+#ifdef _WIN32
+    std::lock_guard lock(stdin_mutex_);
+#endif
+    const bool was_running = is_running_.exchange(false, std::memory_order_acq_rel);
+#ifdef _WIN32
+    const auto output_generation = output_generation_.exchange(0, std::memory_order_acq_rel);
+    if (output_generation != 0) {
+        windowsStdoutBroker().cancel(output_owner_id_, output_generation);
     }
-    spdlog::info("MCP stdio transport stopped");
+    if (!was_running && !stdin_state_) return;
+    if (stdin_state_) {
+        // Destroying the generation cancels its timer; callbacks hold only weak references.
+        releaseWindowsPipe(stdin_state_);
+        stdin_state_.reset();
+    }
+#else
+    if (!was_running) return;
+#endif
+    if (was_running) {
+#ifdef _WIN32
+        OutputDebugStringA("MCP stdio transport stopped\n");
+#else
+        spdlog::info("MCP stdio transport stopped");
+#endif
+    }
 }
 
 /**
@@ -3366,109 +4198,215 @@ void StdioTransport::send(const json& message) {
     writeStdout(message.dump() + "\n");
 }
 
+void StdioTransport::handleInputLine(const std::string& line) {
+    const json response = inputLineResponse(line);
+    if (!response.is_null()) {
+        send(response);
+    }
+}
+
+json StdioTransport::inputLineResponse(const std::string& line) {
+    json request;
+    try {
+        request = json::parse(line);
+    } catch (const json::exception& e) {
+        logTransportError("MCP stdio parse failed", e);
+        return {{"jsonrpc", "2.0"}, {"id", nullptr},
+                {"error", {{"code", -32700}, {"message", "Parse error"}}}};
+    }
+
+    return dispatchTransportMessage(message_handler_, request);
+}
+
+#ifdef _WIN32
+bool StdioTransport::isCurrentWindowsStdin(const std::shared_ptr<WindowsStdinState>& state) {
+    std::lock_guard lock(stdin_mutex_);
+    return stdin_state_ == state && is_running_.load(std::memory_order_acquire);
+}
+
+void StdioTransport::finishWindowsStdin(const std::shared_ptr<WindowsStdinState>& state) {
+    std::lock_guard lock(stdin_mutex_);
+    if (stdin_state_ == state) {
+        is_running_.store(false, std::memory_order_release);
+        releaseWindowsPipe(state);
+        stdin_state_.reset();
+    }
+}
+
+void StdioTransport::pollWindowsPipe(const std::shared_ptr<WindowsStdinState>& state) {
+    char buffer[4096];
+    DWORD bytes_read = 0;
+    {
+        // No other generation can start a read between PeekNamedPipe and ReadFile.
+        // The stdin handle must also have no readers outside this transport.
+        std::lock_guard lock(stdin_mutex_);
+        if (stdin_state_ != state || !is_running_.load(std::memory_order_acquire)) {
+            return;
+        }
+        DWORD available = 0;
+        if (!PeekNamedPipe(state->handle, nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error != ERROR_BROKEN_PIPE && error != ERROR_HANDLE_EOF && error != ERROR_NO_DATA) {
+                errors::logError(errors::ErrorCode::ERR_MCP_TRANSPORT_FAILED,
+                                 "Failed to inspect MCP stdin pipe");
+            }
+            is_running_.store(false, std::memory_order_release);
+            releaseWindowsPipe(state);
+            stdin_state_.reset();
+            return;
+        }
+        if (available != 0) {
+            const DWORD requested = std::min(available, static_cast<DWORD>(sizeof(buffer)));
+            const BOOL read_ok = ReadFile(state->handle, buffer, requested, &bytes_read, nullptr);
+            if (!read_ok || bytes_read == 0) {
+                const DWORD error = read_ok ? ERROR_HANDLE_EOF : GetLastError();
+                if (error != ERROR_BROKEN_PIPE && error != ERROR_HANDLE_EOF && error != ERROR_NO_DATA) {
+                    errors::logError(errors::ErrorCode::ERR_MCP_TRANSPORT_FAILED,
+                                     "Failed to read MCP stdin pipe");
+                }
+                is_running_.store(false, std::memory_order_release);
+                releaseWindowsPipe(state);
+                stdin_state_.reset();
+                return;
+            }
+        }
+    }
+
+    for (DWORD i = 0; i < bytes_read; ++i) {
+        if (!isCurrentWindowsStdin(state)) {
+            return;
+        }
+        if (buffer[i] == '\n') {
+            json response;
+            if (state->discard_line) {
+                response = {{"jsonrpc", "2.0"}, {"id", nullptr},
+                            {"error", {{"code", -32600}, {"message", "Request line too large"}}}};
+            } else {
+                response = inputLineResponse(state->line);
+            }
+            state->line.clear();
+            state->discard_line = false;
+            if (!response.is_null()) {
+                bool send_failed = false;
+                {
+                    std::lock_guard lock(stdin_mutex_);
+                    if (stdin_state_ == state && is_running_.load(std::memory_order_acquire)) {
+                        try {
+                            send(response);
+                        } catch (const std::exception& e) {
+                            windowsStdoutBroker().fail();
+                            logTransportError("MCP stdio response enqueue failed", e);
+                            send_failed = true;
+                        }
+                    }
+                }
+                if (send_failed) {
+                    finishWindowsStdin(state);
+                    return;
+                }
+            }
+        } else if (!state->discard_line) {
+            if (state->line.size() == kMaxPipeLineBytes) {
+                state->line.clear();
+                state->discard_line = true;
+            } else {
+                state->line.push_back(buffer[i]);
+            }
+        }
+    }
+
+    std::lock_guard lock(stdin_mutex_);
+    if (stdin_state_ != state || !is_running_.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::weak_ptr<StdioTransport> weak_self = weak_from_this();
+    std::weak_ptr<WindowsStdinState> weak_state = state;
+    auto next = [weak_self, weak_state]() {
+        const auto self = weak_self.lock();
+        const auto current = weak_state.lock();
+        if (self && current) {
+            try {
+                self->pollWindowsPipe(current);
+            } catch (...) {
+                self->finishWindowsStdin(current);
+                throw;
+            }
+        }
+    };
+    if (bytes_read != 0) {
+        asio::post(stdin_strand_, std::move(next));
+    } else {
+        state->timer.expires_after(std::chrono::milliseconds(10));
+        state->timer.async_wait(asio::bind_executor(stdin_strand_,
+            [next = std::move(next)](const boost::system::error_code& error) {
+                if (!error) next();
+            }));
+    }
+}
+#endif
+
 /**
  * @brief Read Stdin.
  * @details Calls: defined(), weak_from_this(), asio::post(), lock(), GetStdHandle(), errors::logError(), load(), PeekNamedPipe().
  */
 void StdioTransport::readStdin() {
 #if defined(_WIN32)
-    // Windows implementation using PeekNamedPipe for non-blocking stdin
+    // start() holds stdin_mutex_ while publishing this generation.
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    auto state = std::make_shared<WindowsStdinState>(io_context_, input);
+    stdin_state_ = state;
     std::weak_ptr<StdioTransport> weak_self = weak_from_this();
-    asio::post(io_context_, [weak_self]() {
+    std::weak_ptr<WindowsStdinState> weak_state = state;
+    if (input != nullptr && input != INVALID_HANDLE_VALUE && GetFileType(input) == FILE_TYPE_PIPE) {
+        if (!claimWindowsPipe(state)) {
+            stdin_state_.reset();
+            is_running_.store(false, std::memory_order_release);
+            OutputDebugStringA("MCP stdin pipe already has a StdioTransport reader\n");
+            return;
+        }
+        asio::post(stdin_strand_, [weak_self, weak_state]() {
+            const auto self = weak_self.lock();
+            const auto current = weak_state.lock();
+            if (self && current) {
+                try {
+                    self->pollWindowsPipe(current);
+                } catch (...) {
+                    self->finishWindowsStdin(current);
+                    throw;
+                }
+            }
+        });
+        return;
+    }
+
+    // Legacy console/file fallback remains blocking and outside the pipe contract.
+    asio::post(io_context_, [weak_self, weak_state]() {
         auto self = weak_self.lock();
-        if (!self) {
+        auto current = weak_state.lock();
+        if (!self || !current || !self->isCurrentWindowsStdin(current)) {
           return;
         }
-
-        HANDLE h_stdin = GetStdHandle(STD_INPUT_HANDLE);
-        if (h_stdin == INVALID_HANDLE_VALUE) {
+        HANDLE h_stdin = current->handle;
+        if (h_stdin == INVALID_HANDLE_VALUE || h_stdin == nullptr) {
             errors::logError(errors::ErrorCode::ERR_MCP_STDIO_INIT_FAILED, "stdin handle");
+            self->finishWindowsStdin(current);
             return;
         }
 
-        while (self->is_running_.load(std::memory_order_acquire)) {
-            // Check if data is available
-            DWORD bytes_available = 0;
-            BOOL peek_result = PeekNamedPipe(h_stdin, NULL, 0, NULL, &bytes_available, NULL);
-            
-            if (!peek_result) {
-                // PeekNamedPipe fails on console handles, use alternative approach
-                // Use _kbhit() for console or just do blocking read with timeout via thread
-                DWORD bytes_read = 0;
-                char buffer[4096];
-                
-                // Set read to timeout by using asynchronous pattern
-                DWORD mode = 0;
-                GetConsoleMode(h_stdin, &mode);
-                
-                if (ReadFile(h_stdin, buffer, 1, &bytes_read, NULL) && bytes_read > 0) {
-                    // Read rest of line
-                    std::string line = {};
-                    line += buffer[0];
-                    
-                    while (std::cin.peek() != '\n' && std::cin.peek() != EOF) {
-                        char ch = 0;
-                        if (std::cin.get(ch)) {
-                            line += ch;
-                        } else {
-                            break;
-                        }
-                    }
-                    
-                    // Consume the newline
-                    if (std::cin.peek() == '\n') {
-                        std::cin.get();
-                    }
-                    
-                    self->partial_message_ += line;
-                    
-                    // Try to parse as JSON
-                    try {
-                        json request = json::parse(self->partial_message_);
-                        
-                        // Call message handler
-                        if (self->message_handler_) {
-                            json response = self->message_handler_(request);
-                            self->send(response);
-                        }
-                        
-                        // Clear partial message
-                        self->partial_message_.clear();
-                    } catch (const json::parse_error&) {
-                        // Incomplete JSON, wait for more input
-                    }
-                } else if (!self->is_running_.load(std::memory_order_acquire)) {
-                    break;
+        while (self->isCurrentWindowsStdin(current)) {
+            DWORD bytes_read = 0;
+            char buffer[1];
+            DWORD mode = 0;
+            GetConsoleMode(h_stdin, &mode);
+            if (ReadFile(h_stdin, buffer, 1, &bytes_read, nullptr) && bytes_read > 0) {
+                std::string line(1, buffer[0]);
+                while (std::cin.peek() != '\n' && std::cin.peek() != EOF) {
+                    char ch = 0;
+                    if (std::cin.get(ch)) line += ch;
+                    else break;
                 }
-            } else if (bytes_available > 0) {
-                // Data available, read it
-                std::string line = {};
-                if (std::getline(std::cin, line)) {
-                    self->partial_message_ += line;
-                    
-                    // Try to parse as JSON
-                    try {
-                        json request = json::parse(self->partial_message_);
-                        
-                        // Call message handler
-                        if (self->message_handler_) {
-                            json response = self->message_handler_(request);
-                            self->send(response);
-                        }
-                        
-                        // Clear partial message
-                        self->partial_message_.clear();
-                    } catch (const json::parse_error&) {
-                        // Incomplete JSON, wait for more input
-                    }
-                } else {
-                    // EOF on stdin
-                    self->is_running_.store(false, std::memory_order_release);
-                    break;
-                }
-            } else {
-                // No data, sleep briefly
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (std::cin.peek() == '\n') std::cin.get();
+                if (self->isCurrentWindowsStdin(current)) self->handleInputLine(line);
             }
         }
     });
@@ -3497,23 +4435,7 @@ void StdioTransport::readStdin() {
                 // Read available data
                 std::string line = {};
                 if (std::getline(std::cin, line)) {
-                    self->partial_message_ += line;
-                    
-                    // Try to parse as JSON
-                    try {
-                        json request = json::parse(self->partial_message_);
-                        
-                        // Call message handler
-                        if (self->message_handler_) {
-                            json response = self->message_handler_(request);
-                            self->send(response);
-                        }
-                        
-                        // Clear partial message
-                        self->partial_message_.clear();
-                    } catch (const json::parse_error&) {
-                        // Incomplete JSON, wait for more input
-                    }
+                    self->handleInputLine(line);
                 } else {
                     // EOF on stdin
                     self->is_running_.store(false, std::memory_order_release);
@@ -3533,7 +4455,14 @@ void StdioTransport::readStdin() {
  * @details Implements writeStdout without additional internal calls.
  */
 void StdioTransport::writeStdout(const std::string& data) {
+#ifdef _WIN32
+    windowsStdoutBroker().enqueue(
+        output_owner_id_, output_generation_.load(std::memory_order_acquire), data);
+#else
+    static std::mutex stdout_mutex;
+    std::lock_guard lock(stdout_mutex);
     std::cout << data << std::flush;
+#endif
 }
 
 // ============================================================================
@@ -3832,26 +4761,19 @@ void WebSocketTransport::handleMessage(const std::string& session_id, const std:
       return;
     }
     
+    json request;
     try {
-        json request = json::parse(message);
-        if (message_handler_) {
-            // Process request and send response to the specific session
-            json response = message_handler_(request);
-            sendToSession(session_id, response);
-        }
-    } catch (const std::exception& e) {
-        errors::logError(errors::ErrorCode::ERR_MCP_TRANSPORT_FAILED, e.what());
-        
-        // Send error response
-        json error_response = {
-            {"jsonrpc", "2.0"},
-            {"error", {
-                {"code", -32700},
-                {"message", std::string("Parse error: ") + e.what()}
-            }},
-            {"id", nullptr}
-        };
-        sendToSession(session_id, error_response);
+        request = json::parse(message);
+    } catch (const json::exception& e) {
+        logTransportError("MCP WebSocket parse failed", e);
+        sendToSession(session_id, {{"jsonrpc", "2.0"}, {"id", nullptr},
+                                   {"error", {{"code", -32700}, {"message", "Parse error"}}}});
+        return;
+    }
+
+    const json response = dispatchTransportMessage(message_handler_, request);
+    if (!response.is_null()) {
+        sendToSession(session_id, response);
     }
 }
 
@@ -3924,39 +4846,47 @@ json McpServer::toolKgNeighbours(const json& args) {
         const int         depth     = std::min(std::max(args.value("depth", 1), 1), 5);
         const int         max_nodes = std::min(std::max(args.value("max_nodes", 100), 1), 1000);
         const std::string collection = args.value("collection", "");
+        if (!validGraphLiteral(node_id) || !validGraphLiteral(collection)) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "Graph identifiers must be at most 1024 bytes and contain no control characters"}};
+        }
 
         // Build AQL graph traversal
-        std::string graph_clause = collection.empty() ? "GRAPH \"default\"" : ("GRAPH \"" + collection + "\"");
+        std::string graph_clause = "GRAPH " + json(collection.empty() ? "default" : collection).dump();
         std::string aql = fmt::format(
-            "FOR v, e IN 1..{} ANY \"{}\" {} RETURN {{v: v, e: e}}",
-            depth, node_id, graph_clause);
+            "FOR v, e IN 1..{} ANY {} {} RETURN {{v: v, e: e}}",
+            depth, json(node_id).dump(), graph_clause);
 
         json query_args = {{"query", aql}, {"language", "aql"}};
         json qresult = toolQuery(query_args);
+        if (qresult.value("status", "") != "success") {
+            return qresult;
+        }
+        if (!qresult.contains("results") || !qresult["results"].is_array()) {
+            return {{"status", "error"}, {"message", "Invalid graph query result"}};
+        }
 
         json nodes = json::array();
         json edges = json::array();
         bool truncated = false;
 
-        if (qresult.value("status", "") == "success" && qresult.contains("results")) {
-            for (auto& row : qresult["results"]) {
-                if (nodes.size() >= max_nodes) {
-                    truncated = true;
-                    break;
-                }
-                if (row.contains("v") && !row["v"].is_null()) {
-                    json node = {{"id", row["v"].value("_id", "")}, {"properties", row["v"]}};
-                    nodes.push_back(node);
-                }
-                if (row.contains("e") && !row["e"].is_null()) {
-                    json edge = {
-                        {"from",   row["e"].value("_from", "")},
-                        {"to",     row["e"].value("_to", "")},
-                        {"type",   row["e"].value("type", "")},
-                        {"weight", row["e"].value("weight", 1.0)}
-                    };
-                    edges.push_back(edge);
-                }
+        for (auto& row : qresult["results"]) {
+            if (nodes.size() >= max_nodes) {
+                truncated = true;
+                break;
+            }
+            if (row.contains("v") && !row["v"].is_null()) {
+                json node = {{"id", row["v"].value("_id", "")}, {"properties", row["v"]}};
+                nodes.push_back(node);
+            }
+            if (row.contains("e") && !row["e"].is_null()) {
+                json edge = {
+                    {"from",   row["e"].value("_from", "")},
+                    {"to",     row["e"].value("_to", "")},
+                    {"type",   row["e"].value("type", "")},
+                    {"weight", row["e"].value("weight", 1.0)}
+                };
+                edges.push_back(edge);
             }
         }
 
@@ -3994,26 +4924,38 @@ json McpServer::toolKgShortestPath(const json& args) {
         const std::string to_node    = args["to_node"].get<std::string>();
         const std::string collection = args.value("collection", "");
         const int         max_hops   = args.value("max_hops", 10);
-
-        if (from_node == to_node) {
-            // Trivial path: same node
-            return {
-                {"path",      json::array({{{"id", from_node}, {"properties", json::object()}}})},
-                {"edges",     json::array()},
-                {"hop_count", 0},
-                {"found",     true}
-            };
+        if (!validGraphLiteral(from_node) || !validGraphLiteral(to_node) ||
+            !validGraphLiteral(collection)) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "Graph identifiers must be at most 1024 bytes and contain no control characters"}};
+        }
+        if (max_hops < 0) {
+            return {{"status", "error"}, {"message", "max_hops must be non-negative"}};
         }
 
-        std::string graph_clause = collection.empty() ? "GRAPH \"default\"" : ("GRAPH \"" + collection + "\"");
+        if (from_node == to_node) {
+            if (!db_ || !db_->isOpen()) {
+                return {{"status", "error"}, {"message", "Database not attached or not open"}};
+            }
+            return {{"status", "error"},
+                    {"message", "Cannot verify graph node existence for a zero-hop path"}};
+        }
+
+        std::string graph_clause = "GRAPH " + json(collection.empty() ? "default" : collection).dump();
         std::string aql = fmt::format(
-            "FOR v, e IN ANY SHORTEST_PATH \"{}\" TO \"{}\" {} RETURN {{v: v, e: e}}",
-            from_node, to_node, graph_clause);
+            "FOR v, e IN ANY SHORTEST_PATH {} TO {} {} RETURN {{v: v, e: e}}",
+            json(from_node).dump(), json(to_node).dump(), graph_clause);
 
         json query_args = {{"query", aql}, {"language", "aql"}};
         json qresult = toolQuery(query_args);
 
-        if (qresult.value("status", "") != "success" || !qresult.contains("results") || qresult["results"].empty()) {
+        if (qresult.value("status", "") != "success") {
+            return qresult;
+        }
+        if (!qresult.contains("results") || !qresult["results"].is_array()) {
+            return {{"status", "error"}, {"message", "Invalid graph query result"}};
+        }
+        if (qresult["results"].empty()) {
             return {{"path", json::array()}, {"edges", json::array()}, {"hop_count", 0}, {"found", false}};
         }
 
@@ -4062,9 +5004,16 @@ json McpServer::toolKgNodeProperties(const json& args) {
 
         const std::string node_id    = args["node_id"].get<std::string>();
         const std::string collection = args.value("collection", "");
+        if (!validGraphLiteral(node_id) || !validGraphLiteral(collection)) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "Graph identifiers must be at most 1024 bytes and contain no control characters"}};
+        }
 
         // Delegate to get_entity first; fall back to AQL lookup
         json entity_result = toolGetEntity({{"key", node_id}});
+        if (entity_result.value("status", "") != "success") {
+            return entity_result;
+        }
 
         if (entity_result.value("status", "") == "success" && !entity_result["value"].is_null()) {
             spdlog::info("kg_node_properties: node={} found via get_entity", node_id);
@@ -4076,10 +5025,16 @@ json McpServer::toolKgNodeProperties(const json& args) {
         }
 
         // Fallback: AQL document lookup
-        std::string aql = fmt::format("RETURN DOCUMENT(\"{}\")", node_id);
+        std::string aql = fmt::format("RETURN DOCUMENT({})", json(node_id).dump());
         json qresult = toolQuery({{"query", aql}, {"language", "aql"}});
 
-        if (qresult.value("status", "") == "success" && qresult.contains("results") && !qresult["results"].empty()) {
+        if (qresult.value("status", "") != "success") {
+            return qresult;
+        }
+        if (!qresult.contains("results") || !qresult["results"].is_array()) {
+            return {{"status", "error"}, {"message", "Invalid document query result"}};
+        }
+        if (!qresult["results"].empty()) {
             auto& doc = qresult["results"][0];
             if (!doc.is_null()) {
                 spdlog::info("kg_node_properties: node={} found via AQL DOCUMENT()", node_id);
@@ -4115,68 +5070,58 @@ json McpServer::toolSemanticSearch(const json& args) {
             spdlog::warn("semantic_search: missing required parameter query");
             return {{"error", "missing parameter: query"}};
         }
+        if (!db_ || !db_->isOpen()) {
+            return {{"status", "error"}, {"message", "Database not attached or not open"}};
+        }
 
         const std::string query_text = args["query"].get<std::string>();
         const int         top_k      = std::min(std::max(args.value("top_k", 10), 1), 200);
         const std::string collection = args.value("collection", "");
         const double      threshold  = args.value("threshold", 0.0);
 
-        // Obtain query embedding via llm_embed
-        json embed_result;
         std::string embedding_model = "default";
         json query_vec = json::array();
 
 #ifdef THEMIS_ENABLE_LLM
-        embed_result = toolLLMEmbed({{"text", query_text}});
-        if (embed_result.value("status", "") == "success" && embed_result.contains("embedding")) {
-            query_vec = embed_result["embedding"];
+        const auto embed_result = toolLLMEmbed({{"text", query_text}});
+        if (embed_result.value("status", "") != "success") {
+            return embed_result;
         }
+        if (!embed_result.contains("embedding") || !embed_result["embedding"].is_array() ||
+            embed_result["embedding"].empty()) {
+            return {{"status", "error"}, {"message", "Embedding backend returned no vector"}};
+        }
+        query_vec = embed_result["embedding"];
+#else
+        return {{"status", "error"}, {"message", "Embedding backend is not available"}};
 #endif
 
-        // Build AQL kNN query using the obtained embedding or a text-search fallback
-        json results = json::array();
-        int  candidates_scanned = 0;
-
-        if (!query_vec.empty()) {
-            // Vector index kNN search via AQL approximation
-            std::string coll_name = collection.empty() ? "documents" : collection;
-            std::string aql = fmt::format(
-                "FOR doc IN {} "
-                "  LET score = COSINE_SIMILARITY(doc.embedding, @qvec) "
-                "  FILTER score >= @threshold "
-                "  SORT score DESC "
-                "  LIMIT @k "
-                "  RETURN {{id: doc._id, score: score, content: doc.content, metadata: doc.metadata}}",
-                coll_name);
-
-            json bind_vars = {{"qvec", query_vec}, {"threshold", threshold}, {"k", top_k}};
-            json qresult = toolQuery({{"query", aql}, {"language", "aql"}});
-
-            if (qresult.value("status", "") == "success" && qresult.contains("results")) {
-                results = qresult["results"];
-                candidates_scanned = results.size();
-            }
-        } else {
-            // Fallback: full-text keyword search
-            std::string coll_name = collection.empty() ? "documents" : collection;
-            std::string aql = fmt::format(
-                "FOR doc IN {} "
-                "  FILTER CONTAINS(LOWER(doc.content), LOWER(@q)) "
-                "  LIMIT @k "
-                "  RETURN {{id: doc._id, score: 0.5, content: doc.content, metadata: doc.metadata}}",
-                coll_name);
-
-            json qresult = toolQuery({{"query", aql}, {"language", "aql"}, {"bind_vars", {{"q", query_text}, {"k", top_k}}}});
-            if (qresult.value("status", "") == "success" && qresult.contains("results")) {
-                results = qresult["results"];
-                candidates_scanned = results.size();
-            }
+        const std::string coll_name = collection.empty() ? "documents" : collection;
+        const std::string aql = fmt::format(
+            "FOR doc IN {} "
+            "  LET score = COSINE_SIMILARITY(doc.embedding, @qvec) "
+            "  FILTER score >= @threshold "
+            "  SORT score DESC "
+            "  LIMIT @k "
+            "  RETURN {{id: doc._id, score: score, content: doc.content, metadata: doc.metadata}}",
+            coll_name);
+        const json qresult = toolQuery({
+            {"query", aql}, {"language", "aql"},
+            {"bind_vars", {{"qvec", query_vec}, {"threshold", threshold}, {"k", top_k}}}
+        });
+        if (qresult.value("status", "") != "success") {
+            return qresult;
         }
+        if (!qresult.contains("results") || !qresult["results"].is_object() ||
+            !qresult["results"].contains("results") || !qresult["results"]["results"].is_array()) {
+            return {{"status", "error"}, {"message", "Invalid semantic search query result"}};
+        }
+        const auto& results = qresult["results"]["results"];
 
         spdlog::info("semantic_search: query='{}' top_k={} results={}", query_text, top_k,results.size());
         return {
             {"results",                  results},
-            {"total_candidates_scanned", candidates_scanned},
+            {"total_candidates_scanned", results.size()},
             {"query_embedding_model",    embedding_model}
         };
     } catch (const std::exception& e) {
@@ -4209,6 +5154,9 @@ json McpServer::toolHybridSearch(const json& args) {
           vec_args["collection"] = collection;
         }
         json vec_result = toolSemanticSearch(vec_args);
+        if (vec_result.contains("error") || vec_result.value("status", "") == "error") {
+            return vec_result;
+        }
 
         // 2. BM25 leg via full-text AQL
         json bm25_results = json::array();
@@ -4219,7 +5167,13 @@ json McpServer::toolHybridSearch(const json& args) {
             "  LIMIT @k "
             "  RETURN {{id: doc._id, bm25_score: 0.5, content: doc.content, metadata: doc.metadata}}",
             coll_name);
-        json bm25_qresult = toolQuery({{"query", bm25_aql}, {"language", "aql"}});
+        json bm25_qresult = toolQuery({
+            {"query", bm25_aql}, {"language", "aql"},
+            {"bind_vars", {{"q", query_text}, {"k", top_k}}}
+        });
+        if (bm25_qresult.value("status", "") != "success") {
+            return bm25_qresult;
+        }
         if (bm25_qresult.value("status", "") == "success" && bm25_qresult.contains("results")) {
             bm25_results = bm25_qresult["results"];
         }
@@ -4311,6 +5265,9 @@ json McpServer::toolRagRetrieve(const json& args) {
           sem_args["collection"] = collection;
         }
         json sem_result = toolSemanticSearch(sem_args);
+        if (sem_result.contains("error") || sem_result.value("status", "") == "error") {
+            return sem_result;
+        }
 
         json raw_results = sem_result.value("results", json::array());
 
@@ -4379,6 +5336,9 @@ json McpServer::toolVectorIndexList(const json& args) {
 
         // Delegate to list_indexes and filter for vector index type
         json idx_result = toolListIndexes(json::object());
+        if (idx_result.value("status", "") != "success") {
+            return idx_result;
+        }
 
         json vector_indexes = json::array();
         if (idx_result.value("status", "") == "success" && idx_result.contains("indexes")) {
@@ -4473,46 +5433,31 @@ json McpServer::toolSchemaValidate(const json& args) {
 
         json validation_errors = json::array();
 
-        if (schema_mgr_) {
-            auto& schema_mgr = *schema_mgr_;
-            try {
-                auto table_info = schema_mgr.getTable(collection);
-                // Validate required properties are present in document
-                if (table_info.has_value()) {
-                    for (const auto& col : table_info->properties) {
-                        if (!col.nullable && !document.contains(col.name)) {
-                            validation_errors.push_back({
-                                {"field",   col.name},
-                                {"message", fmt::format("Required field '{}' is missing", col.name)}
-                            });
-                        }
-                    }
-                } else {
-                    return {
-                        {"valid",  true},
-                        {"errors", json::array()},
-                        {"note",   fmt::format("Collection '{}' not found in schema; document accepted", collection)}
-                    };
-                }
-            } catch (const std::exception& schema_err) {
-                // Collection not found in schema — treat as unvalidated
-                spdlog::warn("schema_validate: collection '{}' not found in schema: {}", collection, schema_err.what());
-                return {
-                    {"valid",  true},
-                    {"errors", json::array()},
-                    {"note",   fmt::format("Collection '{}' not found in schema; document accepted", collection)}
-                };
+        if (!schema_mgr_) {
+            return {{"status", "error"}, {"error_code", "SCHEMA_UNAVAILABLE"},
+                    {"message", "SchemaManager not initialized; document not validated"}};
+        }
+        const auto table_info = schema_mgr_->getTable(collection);
+        if (!table_info) {
+            return {{"status", "error"}, {"error_code", "SCHEMA_NOT_FOUND"},
+                    {"message", fmt::format("Schema for collection '{}' not found", collection)}};
+        }
+        for (const auto& col : table_info->properties) {
+            if (!col.nullable && (!document.contains(col.name) || document[col.name].is_null())) {
+                validation_errors.push_back({
+                    {"field", col.name},
+                    {"message", fmt::format("Required field '{}' is missing or null", col.name)}
+                });
             }
-        } else {
-            // No schema manager: accept the document
-            return {{"valid", true}, {"errors", json::array()}, {"note", "SchemaManager not initialized; no validation applied"}};
         }
 
         bool valid = validation_errors.empty();
         spdlog::info("schema_validate: collection={} valid={} errors={}", collection, valid,validation_errors.size());
-        return {{"valid", valid}, {"errors", validation_errors}};
+        return {{"valid", valid}, {"errors", validation_errors}, {"validation_scope", "required_fields"}};
     } catch (const std::exception& e) {
-        return {{"error", e.what()}};
+        spdlog::error("schema_validate failed: {}", e.what());
+        return {{"status", "error"}, {"error_code", "SCHEMA_VALIDATION_FAILED"},
+                {"message", e.what()}};
     }
 }
 

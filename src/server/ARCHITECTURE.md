@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-13"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,45 @@ The server module composes gateway routing, middleware enforcement, endpoint dis
 
 3. Session and protocol plane
 - WebSocket, MQTT, PostgreSQL-wire, and gRPC service behavior owned by the server runtime
+- Opt-in MCP networking is owned by `HttpServer`: `POST /mcp` uses the
+  2026-07-28 stateless request contract, and `/mcp/ws` is a ThemisDB-specific
+  JSON-RPC WebSocket transport. Both require admin authentication and apply
+  configured `mcp.request` policies on `/mcp` using the accepted socket peer,
+  never forwarded IP headers. Missing verified peer context fails closed;
+  behind a proxy the policy sees the proxy address. Requests
+  with an Origin header require an exact configured allowlist match, and
+  non-TLS exposure is restricted to loopback. Ordinary HTTP responses use finite
+  SSE; `subscriptions/listen` streams supported registry list changes, with a
+  64-session bound, disconnect cancellation and bounded shutdown. Stream events
+  are reauthorized against current token and policy state before sending.
+  Idle streams also recheck authorization every five seconds on a bounded
+  worker pool; callback runtime is not preemptible, so this is not a strict
+  revocation deadline. Resource-update subscriptions are not supported.
+  Graceful TLS closure attempts close-notify
+  within the shutdown deadline. These paths are not a production-readiness or
+  standard-WebSocket interoperability claim.
+  HTTP TLS configuration is loaded from the `server` configuration object.
+  `tls_min_version` sets a protocol floor; the optional `tls_cipher_list`
+  configures TLS 1.2 ciphers, not TLS 1.3 ciphersuites. TLS credential reload
+  retains the active context when the replacement cannot be initialized.
+- Windows MCP stdio pipe input uses one bounded poll per Asio handler, an idle
+  timer, and a per-transport strand. A generation owns its timer and line
+  buffer; pending callbacks hold weak references and stop invalidates the
+  generation. A process-wide claim excludes competing StdioTransport pipe
+  readers. Callers must also exclude external readers of the borrowed handle.
+  An already selected handler can outlive stop; new polls on the same
+  transport follow it on the strand. Windows responses use a process-wide
+  stdout broker with a 16 MiB frame limit and 64 MiB queued-byte limit, so
+  `send()` confirms queue acceptance rather than delivery. Stop removes queued
+  frames for that transport generation and attempts to cancel an active
+  synchronous write, waiting up to 250 ms; cancellation is not guaranteed to
+  complete within that interval. An active-write cancellation, write failure,
+  or queue/frame overflow permanently fails broker output to prevent a new
+  frame from following a possibly partial frame. The broker does not isolate
+  unrelated stdout writers. Console/file input and POSIX readers remain
+  separate blocking paths; this is not an MCP production-readiness claim.
+  Prior 19/19 evidence is retained only as a prior diagnostic snapshot and is
+  not a validation of the new branch or MCP/TLS production readiness.
 
 ## Schnittstellen
 

@@ -1914,6 +1914,19 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         server::HttpServer::Config server_config(host, port, num_threads);
         server_config.raid_local_shard_id = local_shard_id;
+        if (cfg && cfg->contains("server")) {
+            const auto& server = (*cfg)["server"];
+            if (!server.is_object()) {
+                throw std::runtime_error("Server configuration must be an object");
+            }
+            server_config.enable_tls = server.value("enable_tls", false);
+            server_config.tls_cert_path = server.value("tls_cert_path", std::string{});
+            server_config.tls_key_path = server.value("tls_key_path", std::string{});
+            server_config.tls_ca_cert_path = server.value("tls_ca_cert_path", std::string{});
+            server_config.tls_require_client_cert = server.value("tls_require_client_cert", false);
+            server_config.tls_min_version = server.value("tls_min_version", std::string("TLSv1.3"));
+            server_config.tls_cipher_list = server.value("tls_cipher_list", std::string{});
+        }
         if (const char* cert = std::getenv("THEMIS_WAL_GRPC_CERT_PATH")) {
             server_config.shard_rpc_tls_cert_path = cert;
         }
@@ -1937,6 +1950,10 @@ int main(int argc, char* argv[]) {
             server_config.feature_llm_store = f.value("llm_store", false);
             server_config.feature_cdc = f.value("cdc", false);
             server_config.feature_timeseries = f.value("timeseries", false);
+            server_config.enable_mcp = f.value("mcp", false);
+            if (server_config.enable_mcp) {
+                server_config.enable_websocket = true;
+            }
         }
         // SSE/CDC streaming config
         if (cfg && cfg->contains("sse")) {
@@ -3401,7 +3418,11 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("");
         
         THEMIS_INFO("🔐 SECURITY & ENCRYPTION:");
-        THEMIS_INFO("  TLS/HTTPS:               {}", (cfg && cfg->contains("server") && (*cfg)["server"].contains("tls") ? "✅ ENABLED" : "ℹ️  plaintext mode"));
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        THEMIS_INFO("  TLS/HTTPS:               {}", server_config.enable_tls ? "✅ ENABLED" : "ℹ️  plaintext mode");
+#else
+        THEMIS_INFO("  TLS/HTTPS:               unavailable (HTTP server disabled)");
+#endif
         THEMIS_INFO("  mTLS (mutual TLS):       SUPPORTED (client authentication)");
         THEMIS_INFO("  End-to-End Encryption:   ✅ supported (client-side)");
         THEMIS_INFO("  PKI Integration:         ✅ VCCPKI client ready");
