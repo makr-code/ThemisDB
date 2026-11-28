@@ -92,6 +92,7 @@ namespace rocksdb {
 namespace themis {
 
 class BaseEntity;
+class SecondaryIndexMetadataCache;
 
 /**
  * @brief High-level wrapper around RocksDB TransactionDB for MVCC support.
@@ -812,6 +813,14 @@ public:
     /// @brief Get the current configuration.
     const Config& getConfig() const { return config_; }
 
+    /// @brief Access the secondary-index metadata cache for this DB instance.
+    /// @return Borrowed cache shared by managers of this wrapper; invalid after
+    ///         moving, assigning, or destroying the wrapper. Closing clears it.
+    /// @throws std::logic_error if called on a moved-from wrapper.
+    /// @note Close, move and destruction must be externally serialized with
+    ///       users of this reference and with index operations.
+    [[nodiscard]] SecondaryIndexMetadataCache& secondaryIndexMetadataCache();
+
     /// @brief Get the latest RocksDB sequence number.
     /// @return Sequence number, or 0 if the database is not open.
     uint64_t getLatestSequenceNumber() const;
@@ -944,6 +953,7 @@ private:
     mutable std::atomic<bool> closing_{false};
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)
     std::unique_ptr<storage::NVMeManager> nvme_manager_;
+    std::unique_ptr<SecondaryIndexMetadataCache> secondary_index_metadata_cache_;
 
     #ifdef THEMIS_DEBUG_THREADING
     // Track if object is being moved (debug only)

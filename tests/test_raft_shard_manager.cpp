@@ -4,6 +4,7 @@
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_state.h"
 #include <gtest/gtest.h>
+#include <filesystem>
 #include <thread>
 #include <chrono>
 
@@ -26,9 +27,15 @@ protected:
     
     void TearDown() override {
         manager_.reset();
+        if (!temporary_directory_.empty()) {
+            std::error_code error;
+            std::filesystem::remove_all(temporary_directory_, error);
+            EXPECT_FALSE(error);
+        }
     }
     
     std::unique_ptr<RaftShardManager> manager_;
+    std::filesystem::path temporary_directory_;
 };
 
 TEST_F(RaftShardManagerTest, InitializeShard) {
@@ -243,20 +250,34 @@ TEST_F(RaftShardManagerTest, GetShardRaftInfoDetails) {
 }
 
 TEST_F(RaftShardManagerTest, CommittedIndexDoesNotImplyDatabaseApplication) {
-    ASSERT_TRUE(manager_->initializeShard(
+    temporary_directory_ = std::filesystem::temp_directory_path() /
+        ("themis_raft_manager_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(temporary_directory_);
+    RaftShardManager::Config config;
+    config.replication_factor = 3;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "shard_001";
+    config.raft_config.raft_config.persistence_path =
+        (temporary_directory_ / "raft.wal").string();
+    {
+        RaftLog log(config.raft_config.raft_config.persistence_path);
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "committed"}), 1u);
+        log.setCommitIndex(1);
+    }
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard(
         "group_alpha", {"shard_001", "shard_002", "shard_003"}));
-    const auto raft = manager_->getRaftInstance("group_alpha");
+    const auto raft = manager.getRaftInstance("group_alpha");
     ASSERT_NE(raft, nullptr);
-    auto& log = raft->getRaftState().getLog();
-    ASSERT_EQ(log.append(LogEntry{1, 1, "committed"}), 1u);
-    log.setCommitIndex(1);
 
-    const auto info = manager_->getShardRaftInfo("group_alpha");
+    const auto info = manager.getShardRaftInfo("group_alpha");
     ASSERT_TRUE(info.has_value());
     EXPECT_EQ(info->commit_index, 1u);
     EXPECT_FALSE(info->last_applied.has_value());
 
-    const auto all_info = manager_->getAllShardRaftInfo();
+    const auto all_info = manager.getAllShardRaftInfo();
     ASSERT_EQ(all_info.size(), 1u);
     EXPECT_EQ(all_info.at("group_alpha").commit_index, 1u);
     EXPECT_FALSE(all_info.at("group_alpha").last_applied.has_value());

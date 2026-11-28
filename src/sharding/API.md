@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-26"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,8 @@ Exact model backend not verifiable from final document text alone.
 Source level: 1
 SOT domain: api-contract
 Canonical references: `include/sharding/sharding_api_contract.h`, `include/sharding/shard_router.h`, `include/sharding/consistent_hash.h`, `include/sharding/epoch_fencing.h`, `include/sharding/raft_consensus.h`, `include/sharding/raft_shard_manager.h`, `include/sharding/raft_state.h`, `include/sharding/raft_log.h`, `include/sharding/raft_two_phase_commit_decision_store.h`, `include/sharding/two_phase_commit_coordinator.h`, `include/sharding/two_phase_commit_participant.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client_adapter.h`, `proto/sharding/shard_rpc.proto`, `include/sharding/distributed_transaction.h`, `include/sharding/cross_shard_transaction.h`, `include/sharding/mtls_client.h`, `include/sharding/remote_executor.h`, `include/storage/mvcc_store.h`, `include/storage/rocksdb_wrapper.h`, `src/sharding/consistent_hash.cpp`, `src/storage/mvcc_store.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/remote_executor.cpp`, `src/sharding/raft_consensus.cpp`, `src/sharding/raft_shard_manager.cpp`, `src/sharding/raft_state.cpp`, `src/sharding/raft_log.cpp`, `src/sharding/raft_two_phase_commit_decision_store.cpp`, `tests/sharding/test_dis03_routing_contract_focused.cpp`, `tests/storage/test_mvcc_range_export.cpp`, `tests/sharding/test_mtls_client_cancellation.cpp`, `tests/test_raft_persistence_focused.cpp`, `tests/test_two_phase_commit.cpp`, `src/sharding/epoch_fencing.cpp`, `src/sharding/two_phase_commit_coordinator.cpp`, `src/sharding/two_phase_commit_participant.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `src/sharding/distributed_transaction.cpp`, `src/sharding/cross_shard_transaction.cpp`, `tests/test_epoch_fencing.cpp`
+Additional canonical references for DB apply: `include/sharding/raft_db_state_machine.h`, `src/sharding/raft_db_state_machine.cpp`, `tests/sharding/test_raft_db_state_machine.cpp`, `tests/sharding/CMakeLists.txt`
+Additional canonical references for membership validation: `include/sharding/raft_configuration.h`, `src/sharding/raft_configuration.cpp`, `include/sharding/raft_consensus_adapter.h`, `src/sharding/raft_consensus_adapter.cpp`, `tests/test_raft_configuration.cpp`, `tests/test_raft_consensus_adapter.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W45
 
@@ -34,9 +36,10 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 
 `RaftConsensusAdapter::propose` returns the index assigned by the Raft proposal only
 when the existing quorum mechanism reports commit; it no longer guesses the next
-index or reports a failed proposal as successful. A missing result does not prove an
-operation can never commit after leadership changes. This synchronous path can block
-in its replication callback and does not establish durable network replication.
+index or reports a failed proposal as successful. Except for reserved operations
+rejected before append, a missing result does not prove an operation can never
+commit after leadership changes. This synchronous path can block in its replication
+callback and does not establish durable network replication.
 `RaftState` promotes a candidate on its self-vote only when membership contains
 exactly that one node. Multi-node elections now send `VoteRequest` values through
 the configured `VoteRequestCallback`; only responses with the expected voter ID
@@ -45,7 +48,86 @@ after durable hard-state persistence. Candidates retry after an election timeout
 The vote handler rejects candidates outside the configured membership and
 candidates with a stale log, and requires a healthy durable journal before a
 multi-node vote can be granted. A multi-node candidate also refuses to start
-elections without its own healthy durable journal. The shard gRPC service now
+elections without its own healthy durable journal, including through direct
+`RaftState::becomeCandidate()` and `startElection()` calls; those methods throw
+before changing election state if the journal is missing or unhealthy. Volatile
+single-node elections remain supported.
+Vote requests and AppendEntries now reject local peer IDs and zero request
+terms; standalone heartbeats reject zero terms. Vote log anchors must have
+index and term both zero or both positive, and AppendEntries rejects zero-term
+entries and invalid previous-log anchors. These are behavioral restrictions
+for malformed requests; callers must supply authenticated remote identities and
+valid Raft terms. An authenticated configured remote peer's higher term is
+still persisted before rejecting a malformed log anchor or entries. These
+checks do not repair previously persisted malformed journal data.
+On reconstruction, `RaftState` rejects journals whose retained log or snapshot
+term exceeds durable hard state, a nonempty log entry or snapshot with term
+zero, retained terms that regress or conflict with the snapshot anchor, or a
+persisted vote in term zero. It checks the retained entries after journal
+replay, not branches removed by truncation. This is a startup behavior change:
+callers must repair or replace inconsistent journals through an independently
+verified recovery procedure; no automatic migration or repair is provided.
+This term validation does not prove that recovered membership, DB state, and
+2PC projections agree. `RaftLog` used independently does not perform this
+`RaftState` recovery validation.
+`RaftState::receiveVote()` now requires the originating election request's
+term, checks it against the current candidate term under the state mutex,
+ignores unknown or local voter IDs, and promotes under that same mutex. A peer
+contributes at most one vote. Callers must authenticate peers and validate the
+response term before passing the original request term. The signature change is
+source- and ABI-incompatible: consumers must rebuild and must not substitute a
+freshly read current term for the originating request term.
+`RaftState::becomeFollower()` ignores older terms. Heartbeats accepted through
+`RaftConsensus::receiveHeartbeat()` must identify a configured remote member,
+carry a non-stale term, and have a healthy durable journal. Membership and term
+checks, follower transition, leader identification, and timeout reset occur
+under the state mutex; higher terms are persisted first. The transport caller
+must authenticate and bind the sender identity. AppendEntries responses from
+non-members are rejected even if separately tracked as replicas; a strictly
+higher peer term is checked atomically and persisted before step-down.
+Delayed vote responses can likewise advance the term even if the original
+election has ended. Multi-node higher-term response handling requires a healthy
+durable journal. Separate from a transient partition restriction, persistence
+and leader-side committed-apply failures latch `isReadOnly()` for the lifetime of the consensus
+instance, including stop/start, and cannot be cleared by heartbeats, partition
+updates, or callback replacement. Transient partition restrictions can still
+clear after quorum recovery. Proposal append, commit, success reporting, and
+local-failure latching are synchronized: a proposal cannot newly commit or
+report success after the failure latch is set. An in-flight entry can already
+have been appended or committed, so failure remains an indeterminate outcome.
+Follower AppendEntries requests are serialized through committed-prefix apply
+and acknowledgement. While follower apply is pending, elections and votes are
+deferred; a higher authenticated peer term is still persisted. Failure latches
+the follower read-only, prevents subsequent votes, elections, AppendEntries
+acknowledgements, and `RaftState::installSnapshotFromLeader`, and is not
+cleared by replacing the callback. Previously, retrying after callback replacement
+could succeed on the same instance; callers must now reconstruct and recover it.
+The callback must not re-enter follower `handleAppendEntries`; slow callback
+execution delays other AppendEntries and has no built-in deadline. These
+in-memory latches are not persisted across reconstruction. A consensus-side
+failure also steps down and latches `RaftState`, blocking its election, vote,
+AppendEntries acknowledgement, and snapshot-install entry points. Already
+running follower apply cannot acknowledge after that latch. `RaftState::getLog()`
+now returns only a borrowed `const RaftLog&`; individual reads are synchronized
+but sequences of reads are not atomic. Removing its mutable overload breaks
+C++ source and binary compatibility: callers must migrate mutations to the
+appropriate state-owned operation and rebuild. Snapshot metadata updates and
+local compaction throw before changing the journal while follower apply is
+pending or a local failure is latched. Local snapshot publication never replaces
+an existing file at the same index: a valid file with matching boundary, payload
+checksum, size and extensions may be reused; conflicts fail. Transferred files
+also use no-replace publication, and a publication race may require retry.
+Directory ownership and retention still require external coordination between
+managers. This does not make snapshot creation crash-atomic: a failed operation
+can leave a newly published file without advancing the journal boundary.
+Recovery must select the journal's installed boundary rather than the newest
+file. `RaftShardManager` replays the committed prefix
+before publishing a reconstructed instance when its DB
+state-machine resolver is configured; other construction paths must provide
+their own validated recovery before production operation. The changed
+`RaftState` and `RaftConsensus` object layouts are ABI-incompatible; C++
+consumers must rebuild.
+The shard gRPC service now
 exposes `RequestVote` and `AppendEntries`; `ShardRPCClient` requires verified
 mTLS, a configured local node ID, an expected remote member ID, a verified DNS
 SAN for the server certificate, and a positive timeout capped at five seconds.
@@ -64,6 +146,55 @@ Existing configurations must set this local node ID; no group-ID fallback is app
 Membership must
 contain that non-empty local ID exactly once, and all member IDs must be unique
 and non-empty. The group ID is never substituted for a node identity.
+`RaftConsensusAdapter::initialize()` also rejects an empty local ID, empty or
+duplicate member lists, blank member IDs, and a member list that omits the local
+node before constructing Raft state. `RaftConfiguration` rejects empty initial
+sets, malformed stable/joint configurations, duplicate additions, absent
+removals, and removal of the final voter without changing its prior state.
+These checks validate local configuration input only; they do not authenticate
+the node, perform leader admission, or replicate committed membership changes.
+`RaftConfiguration::getQuorumSize()` now throws `std::logic_error` for a joint
+or uninitialized configuration instead of returning a misleading scalar. This
+is a behavioral incompatibility for callers using those states. Use
+`hasQuorum()` with authenticated voter IDs to check both majorities in one
+local configuration snapshot; it ignores nonmembers. Neither method proves
+that configuration is committed, and separately synchronized calls can observe
+different configurations. Actual election and commit paths do not yet apply
+joint-consensus membership.
+The lower-level `RaftState` constructor also requires a non-empty local ID and
+a non-empty list of unique, non-empty voters containing that ID. It throws
+`std::invalid_argument` before opening the journal when this contract is
+violated; `RaftConsensus` propagates the same error. Callers that previously
+supplied invalid configurations must fix them. This is structural validation,
+not proof that the supplied voters match the durable configuration on restart.
+`RaftConsensusAdapter::addNode()` and `removeNode()` now log and return false
+without changing membership or appending configuration entries, including on
+the leader. Previously the adapter could report success and change its local
+voter set before the final configuration was committed. This is an intentional
+behavioral restriction: callers must handle failure; no automatic reconfiguration
+or migration is supplied. Its generic `propose()` also rejects the exact reserved
+operation names `CONFIG_JOINT` and `CONFIG_NEW` before append; other operations
+are unaffected by this check. These adapter guards do not validate or repair
+membership entries left by earlier versions and do not guard lower-level APIs.
+`RaftState::setClusterMembers()` now always throws `std::logic_error` without
+changing state or the log, including for an unchanged list. Previously it
+replaced the local voter list without durable joint-consensus application;
+callers must handle this intentional behavioral incompatibility. No supported
+dynamic-membership migration is supplied. This guard does not validate the
+persisted membership against `RaftConfig`, inspect old entries, or protect
+other lower-level APIs.
+On 2026-11-28, the Windows MSVC modular Release build passed
+`RaftPersistenceFocusedTests` (43 cases),
+`RaftConfigurationFocusedTests` (21 cases) and
+`RaftConsensusAdapterFocusedTests` (28 cases) with strict CTest evidence.
+The leader regression checks rejection without changing the log indices,
+cluster size, or local joint-consensus status, and verifies a subsequent ordinary
+proposal still commits in the single-node test. The state regression checks that
+direct replacement cannot shrink the election quorum or bypass a peer vote, and
+that invalid initial membership fails before creating a journal directory.
+Additional election regressions reject non-members, stale terms, and volatile
+multi-node elections without counting a vote or changing the term.
+These unit tests are not evidence of distributed membership or recovery.
 The Raft proposal path checks the original term and leader state when advancing
 the commit index; a quorum failure leaves the log entry for Raft recovery instead
 of truncating the tail. A failed result can therefore become committed later.
@@ -84,11 +215,106 @@ Heartbeat AppendEntries responses with a higher term cause the leader to persist
 that term and step down; delayed successful responses cannot regress tracked
 replica progress.
 
-`ShardRaftInfo::last_applied` is now an optional database applied index and is
+On 2026-11-28, an isolated Windows MSVC Release test binary compiled the current
+Raft state, consensus, and test sources and linked existing build archives:
+48 persistence, 28 adapter, 12 DB state-machine, 93 two-phase commit, and
+4 proposal-recovery cases passed. The persistence cases include remote-member,
+stale-term, volatile-journal, delayed-response, and term-recovery regressions.
+These mixed-artifact runs are not a clean CMake/CTest build or distributed evidence.
+After the read-only latch change, the Windows MSVC modular Release build and
+strict CTest passed 53 persistence, 28 adapter, 12 DB state-machine, and 93
+two-phase commit cases on 2026-11-28. The persistence regressions cover
+heartbeat and partition updates after apply failure, stop/start, and recovery
+of a partition-only restriction, plus in-flight commit and result fencing;
+they do not prove restart recovery.
+After follower apply fencing, the same Release targets and strict CTest passed
+56 persistence, 28 adapter, 12 DB state-machine, and 93 two-phase commit cases.
+The DB test verifies manager reconstruction and replay before a new follower
+acknowledgement; it is not a process-crash or distributed recovery test.
+After extending the latch to direct Raft-state entry points, the same Release
+targets and strict CTest passed 57 persistence, 28 adapter, 12 DB state-machine,
+and 93 two-phase commit cases. This includes a concurrent leader-failure and
+follower-apply acknowledgement regression.
+
+`ShardRaftInfo::last_applied` is an optional database applied index and is
 unavailable until a durable DB state machine supplies it. It no longer reports
-the Raft commit index as an applied-index proxy. This is a C++ source and ABI
-change: consumers must rebuild and handle an empty value, including at index
-zero, rather than substituting the commit index or using it for snapshots.
+the Raft commit index as an applied-index proxy. When
+`RaftShardManager::Config::raft_db_state_machine_resolver` is configured, the
+manager retains the resolved state machine, validates its persisted watermark,
+replays the committed prefix before starting Raft, and reports the durable
+watermark; lag or a watermark-read failure makes shard health false. This is a
+C++ source and ABI change: consumers must rebuild and handle an empty value,
+including at index zero, rather than substituting the commit index or using it
+for snapshots.
+The new callback setters and optional manager resolver also change the C++ class
+and configuration layouts; consumers must rebuild against these headers.
+`RaftDbStateMachine` provides a local apply primitive for versioned entity
+PUT/DELETE commands and validated `themisdb.2pc.decision.v1` entries. Entity
+commands mutate entity/index state; a valid decision for the configured shard
+group is a DB no-op that advances the applied watermark so it remains aligned
+with the shared Raft log. Malformed, foreign-group, and unsupported commands
+fail closed without advancing the watermark. Entity/index updates and the
+watermark use one synchronous-WAL transaction. Repeating
+`initializeEmptyDatabase()` now succeeds only when the matching genesis marker
+is the sole database key; other keys are rejected without mutation, including
+previously accepted retries after external writes or index creation. This scan
+requires exclusive startup; manager replay and direct apply do not themselves
+establish that no external writer or untracked data exists. The manager-level hooks invoke
+this primitive when configured; it does not apply the 2PC decision store's own
+projection. Its committed-prefix
+drain reads the Raft commit index, applies only available committed entries in
+order, and resumes from the durable DB watermark after a partial failure. Before
+any replay or caught-up result, a nonzero watermark must match the retained
+log entry's term and stored command SHA-256. A conflict is rejected; a missing
+or inaccessible entry is a storage error. This behavior also blocks replay
+when the watermark entry has been compacted, until a coordinated snapshot
+recovery mechanism can prove the DB/log boundary; matching snapshot index and
+term alone are not such proof. Callers must coordinate compaction and snapshot
+installation with replay. This checks only the last applied entry, not the
+entire DB contents or earlier log history. The
+drain uses `RaftLog::getCommitIndexChecked()` so a lock timeout is reported as a
+storage error rather than mistaken for an empty committed prefix. With the
+manager resolver configured, leaders apply after durable quorum commit and
+followers apply before returning a successful AppendEntries acknowledgement.
+Leader apply failure makes the node read-only and returns no proposal index even
+though the command may already be committed; follower apply failure withholds
+the acknowledgement and latches the instance. A manager reconstruction with
+the DB resolver must successfully replay from the durable watermark before
+publishing the new instance; direct callback replacement is not recovery.
+`RaftDbStateMachine::getShardId()` is a documented const accessor for its
+configured logical group ID; this identity does not prove database ownership or
+generation identity. During `initializeShard()`, a resolver result for a
+different group is rejected with an explicit logged mismatch before watermark
+validation or committed-prefix replay.
+This manager-level DB apply/replay wiring is implemented but opt-in. Production
+server resolver wiring is blocked specifically by the absence of durable,
+distinct shard-to-database ownership and a stable database-generation lifecycle.
+`src/main_server.cpp` opens one RocksDB at the server `db_path` and creates one
+`SecondaryIndexManager` for that same DB; its sharding startup path handles
+shard IDs and metrics but does not initialize a Raft manager or DB resolver.
+Do not bind the resolver to that global DB: independent shard groups could
+otherwise share data and applied watermarks. Safe wiring requires a durable
+per-shard DB mapping with stable generation identity, startup committed-prefix
+replay, and readiness gating until recovery completes. Coordinated DB/Raft/2PC
+snapshot activation and crash-atomic recovery, multi-process recovery evidence,
+and RAID/Raft writes remain open; `enable_raft_consensus` stays fail-closed.
+Secondary-index metadata is scoped to the DB wrapper. Same-wrapper managers
+share invalidations; close clears the cache and move transfers ownership.
+Schema changes still need external serialization against writes and
+transactions. Focused in-process tests cover two DBs with different schemas,
+including direct and transactional writes; the three-replica test uses
+identical pre-provisioned indexes and does not prove authenticated,
+multi-process recovery.
+`ManagerRejectsStateMachineForDifferentGroupBeforeReplay` asserts that rejection
+installs no Raft instance, mutates no entity, and leaves the watermark
+unchanged. The Windows Debug build passed with
+`cmake --build build-msvc-windows-debug --target test_raft_db_state_machine --parallel 2`;
+`ctest --test-dir build-msvc-windows-debug -R '^RaftDbStateMachineTests$' --output-on-failure`
+passed (1/1; `LastTest.log` records 11.78 seconds at 2026-11-27 10:09).
+Separately, the CMake Tools build adapter returned code -1 with no output in
+the benchmark configuration; CMake diagnostics reported no problems. This
+adapter result is not a build success. Multi-process recovery evidence remains
+open.
 `RedundancyConfig::enable_raft_consensus=true` is rejected at strategy
 construction, strategy update and collection configuration: the RAID write path
 does not currently execute through a durable Raft-backed database state
@@ -121,7 +347,12 @@ the snapshot file. Concurrent streams fail with `RESOURCE_EXHAUSTED`. A success
 response is sent only after a configured installer reports success and the
 durable Raft boundary matches the requested index/term. `RaftShardManager` can
 send that snapshot automatically when tracked peer progress falls behind
-compaction, then resume AppendEntries.
+compaction, then resume AppendEntries. `ShardRPCClient::installRaftSnapshot`
+requires the sender's expected snapshot term and checks the loaded source
+boundary against it before opening the stream; the manager passes its journal
+anchor term. This C++ signature change requires callers to pass that term and
+rebuild; the protobuf wire format is unchanged. Concurrent directory mutation
+and snapshot retention still require external coordination.
 Both paths remain fail-closed without their explicit snapshot-manager and
 application-restorer callbacks. After the receiver has durably installed the
 matching Raft journal anchor, `RaftShardManager::restoreActiveTwoPhaseCommitDecisionStores()`
@@ -355,8 +586,10 @@ validate and durably store the snapshot payload before calling this method, and
 restore the application state before serving requests. This primitive does not
 transfer snapshot bytes, apply the application snapshot, or provide the mTLS
 RPC path; follower catch-up is therefore not yet end-to-end.
-`ShardRaftInfo::last_applied` is unavailable until a durable database applied
-watermark exists; it cannot currently establish a DB snapshot boundary.
+`ShardRaftInfo::last_applied` remains unavailable unless the manager has an
+initialized or snapshot-restored DB state machine, in which case it reports
+that machine's durable watermark. The value alone does not establish a
+crash-atomic DB/Raft/2PC snapshot boundary.
 The separate payload boundary `RaftSnapshotManager::installTransferredSnapshot()`
 validates a complete serialized snapshot file, enforces
 `Config::max_transfer_bytes`, and installs it atomically. The RPC caller must

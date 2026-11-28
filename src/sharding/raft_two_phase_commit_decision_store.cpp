@@ -6,6 +6,7 @@
 
 #include "sharding/raft_consensus.h"
 #include "sharding/raft_log.h"
+#include "raft_two_phase_commit_decision_internal.h"
 
 #include <nlohmann/json.hpp>
 
@@ -261,6 +262,31 @@ std::string encodeDecision(
 }
 
 } // namespace
+
+bool detail::hasRaftTwoPhaseCommitDecisionPrefix(
+    std::string_view command) noexcept {
+    return command.starts_with(kDecisionPrefix);
+}
+
+bool detail::validateRaftTwoPhaseCommitDecisionEntry(
+    const themisdb::sharding::LogEntry& entry,
+    std::string_view expected_group,
+    std::string& error) {
+    try {
+        if (!hasRaftTwoPhaseCommitDecisionPrefix(entry.command)) {
+            error = "Raft log entry is not a 2PC decision command";
+            return false;
+        }
+        if (!parseDecision(entry, std::string(expected_group)).has_value()) {
+            error = "Raft 2PC decision belongs to a different group";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& validation_error) {
+        error = validation_error.what();
+        return false;
+    }
+}
 
 struct RaftTwoPhaseCommitDecisionStore::State {
     State(std::shared_ptr<themisdb::sharding::RaftConsensus> consensus,

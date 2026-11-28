@@ -34,6 +34,8 @@ class RaftTwoPhaseCommitDecisionStore;
 namespace themisdb {
 namespace sharding {
 
+class RaftDbStateMachine;
+
 /**
  * @brief Raft instance information per shard
  */
@@ -101,6 +103,22 @@ public:
 
         /// Deadline used when streaming a snapshot to a lagging peer; must be 1–300000 ms.
         uint32_t raft_snapshot_timeout_ms{300000};
+
+        /**
+         * @brief Resolve an initialized or snapshot-restored DB state machine for a shard.
+         * @param shard_id Logical Raft group whose local database is being applied.
+         * @return Shared state machine, or null to reject shard initialization.
+         * @note When configured, initialization validates the persisted watermark
+         *       and replays the committed prefix before Raft starts. The same
+         *       state machine applies leader commits and follower AppendEntries.
+         *       The manager rejects a state machine whose configured shard/group
+         *       ID differs from `initializeShard()`'s ID before watermark
+         *       validation or replay. This check does not establish DB ownership.
+         *       The caller must initialize genesis only for an empty database or
+         *       restore a coordinated application snapshot before returning it.
+         */
+        std::function<std::shared_ptr<RaftDbStateMachine>(
+            const std::string& shard_id)> raft_db_state_machine_resolver;
     };
 
     /**
@@ -249,6 +267,8 @@ private:
     
     // Map of shard_id to Raft consensus instance
     std::map<std::string, std::shared_ptr<RaftConsensus>> raft_instances_; ///< Managed Raft instances per shard.
+    std::map<std::string, std::shared_ptr<RaftDbStateMachine>>
+        db_state_machines_; ///< Optional local DB appliers retained per shard.
     mutable std::map<std::string, std::vector<std::weak_ptr<
         themis::sharding::RaftTwoPhaseCommitDecisionStore>>> active_decision_stores_;
     mutable std::mutex mutex_;                                              ///< Protects instance map and lifecycle operations.
@@ -261,6 +281,8 @@ private:
      */
     RaftConsensus::Config createRaftConfig(const std::string& shard_id,
                                           const std::vector<std::string>& replica_ids);
+    void populateAppliedWatermark(const std::string& shard_id,
+                                  ShardRaftInfo& info) const;
 };
 
 }  // namespace sharding

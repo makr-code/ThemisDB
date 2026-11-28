@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-26
+Last Updated: 2026-11-28
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -12,10 +12,23 @@ Source_Level: level1
 SOT_Domain: module-behavior
 Canonical_References:
   - ../../include/sharding/sharding_api_contract.h
+  - ../../include/sharding/raft_consensus.h
+  - ../../include/sharding/raft_shard_manager.h
+  - ../../include/sharding/raft_state.h
+  - ../../include/sharding/raft_db_state_machine.h
+  - ../../src/sharding/raft_shard_manager.cpp
+  - ../../src/sharding/raft_consensus.cpp
+  - ../../src/sharding/raft_state.cpp
+  - ../../src/sharding/raft_db_state_machine.cpp
+  - ../../src/sharding/raft_two_phase_commit_decision_store.cpp
+  - ../../src/main_server.cpp
+  - ../../docker/hyperscaler/docker-compose.hyperscaler-sharding.yml
+  - ../../deployment/kubernetes/crds/themisdb.vcc.io_themisdbs.yaml
+  - ../../tests/sharding/test_raft_db_state_machine.cpp
   - ../../tests/sharding/CMakeLists.txt
   - ../../benchmarks/sharding/CMakeLists.txt
 Related_Issue: "#7381, #7493"
-Related_Milestone: DOC-WEEKLY-2026-W44
+Related_Milestone: DOC-WEEKLY-2026-W48
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -46,6 +59,9 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - migration/repair behavior remains bounded and diagnosable.
 - all non-production paths must be explicitly marked and documented.
 - no fallback may silently route to an arbitrary shard when valid latency evidence is absent.
+- Raft replicas follow a shared-nothing storage model: each member owns a
+  separate local DB/index and data root; no peer shares an authoritative
+  database or writable volume.
 
 ## Required Interfaces
 
@@ -54,6 +70,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 | routing interfaces | deterministic key-to-shard and adaptive routing semantics |
 | coordination interfaces | explicit distributed decision and quorum behavior |
 | Raft peer transport | Keep logical Raft group IDs distinct from member node IDs; authenticate each RPC peer against the configured member ID before durable vote or append handling |
+| replica storage ownership | Server/storage composition injects one distinct local DB/index handle and durable generation per `(raft_group_id,node_id)`; storage roots must not be shared between peers |
 | transaction interfaces | stable cross-shard commit/abort contracts |
 | operations interfaces | bounded repair/rebalance/migration with observable states |
 
@@ -65,6 +82,8 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - broaden benchmark depth for multi-DC and topology-failure scenarios.
 - keep the latency fallback semantics fail-closed when no measured RTT is valid under the timeout budget.
 - GSI stale-entry invalidation must remain deterministic after shard migration or shard removal.
+- Replicate committed commands and verified snapshots between independent
+  local stores; never use shared writable storage as a substitute for Raft.
 
 ### Raft peer transport delivery boundary
 
@@ -98,7 +117,13 @@ quorum-backed 2PC decision state machine. `RaftSnapshotManager` now has a
 `createAndInstall(RaftState&, ...)` overload that keeps local snapshot metadata
 aligned with the compacted log anchor. It retains the legacy snapshot encoding
 when no extensions are supplied and supports versioned, independently
-checksummed extensions otherwise. `RaftTwoPhaseCommitDecisionStore` can capture
+checksummed extensions otherwise. Publication refuses conflicting same-index
+files and reuses a verified matching local snapshot, including after a prior
+compaction failure. A failed operation may still leave a published, unactivated
+file; recovery must follow the journal boundary, and directory ownership and
+retention require external coordination. Windows-focused tests cover these
+paths; POSIX and multi-process crash recovery remain unverified.
+`RaftTwoPhaseCommitDecisionStore` can capture
 and restore committed decisions through that boundary, including the previous
 snapshot state and checks for conflicts with the retained log.
 `createAndInstallSnapshot()` on the decision store now captures and persists
@@ -123,7 +148,9 @@ inconsistent ordering/counts, incorrect final-chunk markers, empty/oversized
 chunks, and SHA-256 mismatches before file mutation. Bounded mTLS
 `InstallRaftSnapshot` streaming and automatic tracked-peer catch-up are now
 implemented behind explicit server restore and local snapshot-source
-callbacks. `RaftShardManager` tracks its factory-created active 2PC stores
+callbacks. The sender checks that the source snapshot term matches the Raft
+journal boundary before streaming; the C++ client requires that expected term.
+`RaftShardManager` tracks its factory-created active 2PC stores
 weakly and exposes `restoreActiveTwoPhaseCommitDecisionStores()` to refresh each
 live store from the installed snapshot extension. It fails on an anchor mismatch
 or a missing extension when live stores exist. The receiver still fails closed
@@ -131,21 +158,119 @@ unless the configured installer restores application state, installs the durable
 Raft boundary, invokes the 2PC refresh, and only then acknowledges. The helper
 does not make application-state activation crash-atomic, and production
 application wiring plus multi-process runtime proof remain acceptance blockers.
-`RaftShardManager` reports `last_applied` as unavailable rather than substituting
-the commit index; it does not track a durable database applied index. An
-unavailable value must not select or certify a database snapshot boundary.
-Production snapshot
-creation requires a shard state-machine apply path that durably binds its
-database state to the exact Raft index and term. Activation must recover as one
-consistent database, Raft-anchor, and 2PC-decision generation after failure at
-every persistence boundary, with reads and writes gated until recovery finishes.
-The main server does not yet configure this lifecycle.
+`RaftShardManager` has opt-in DB apply/replay hooks through a configured
+`RaftDbStateMachine` resolver; it reports the durable DB watermark when supplied
+and does not substitute the commit index. Replay requires the nonzero DB
+watermark's term and command digest to match its retained Raft entry; it fails
+closed if that entry is missing or compacted. A coordinated snapshot proof
+and recovery mechanism is still required to reopen compacted DB boundaries.
+This last-entry check does not prove complete DB/history consistency.
+Production server resolver wiring is
+blocked specifically by the missing durable ownership mapping between each
+shard group and its distinct database, including stable database-generation
+lifecycle. The server opens one RocksDB at `db_path` and one
+`SecondaryIndexManager` for that same DB; its sharding startup path handles
+shard IDs and metrics but does not start a Raft manager or configure the DB
+resolver. Do not bind that resolver to the global DB, since separate shard
+groups could share application data and watermarks. Safe wiring requires a
+durable per-shard DB mapping with stable generation identity, startup
+committed-prefix replay, and readiness gating until recovery completes.
+`SecondaryIndexMetadataCache` is now owned by the database wrapper rather than
+the process. Focused in-process tests cover different schemas, shared
+invalidation, stale cache publication, move, close/reopen and address reuse.
+Index schema changes still require external serialization with writes and
+transactions; the cache generation check alone does not provide that barrier.
+An isolated Windows Release build recompiled all 174 storage-module objects and
+linked a new storage DLL; 101 Raft DB, secondary-index and schema-manager cases
+passed against it. Other dependent modules were reused, not fully rebuilt;
+complete application rebuild and multi-process validation are still required.
+A three-replica in-process test with separate
+DB roots uses identical pre-provisioned schemas; it is not evidence for
+different schemas, authenticated transport, or process-crashes.
+Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
+multi-process recovery evidence, and RAID/Raft writes remain open; keep
+`enable_raft_consensus` fail-closed.
+`RaftDbStateMachine::getShardId()` is a documented const accessor for the
+configured logical group ID; it does not prove database ownership or generation
+identity. `RaftShardManager::initializeShard()` now rejects a resolver result
+whose group ID differs from the requested shard ID, logs the explicit mismatch,
+and does so before watermark validation or committed-prefix replay.
+`ManagerRejectsStateMachineForDifferentGroupBeforeReplay` asserts that no Raft
+instance is installed, no entity is mutated, and the watermark is unchanged.
+The Windows Debug
+build passed with
+`cmake --build build-msvc-windows-debug --target test_raft_db_state_machine --parallel 2`;
+`ctest --test-dir build-msvc-windows-debug -R '^RaftDbStateMachineTests$' --output-on-failure`
+passed (1/1; `LastTest.log` records 11.78 seconds at 2026-11-27 10:09).
+Separately, the CMake Tools build adapter returned code -1 with no output in
+the benchmark configuration; CMake diagnostics reported no problems. This
+adapter result is not a build success. These focused tests do not provide
+multi-process recovery evidence, which remains open.
 Older binaries cannot read
 extension-bearing version-2 snapshots, so downgrade requires explicit state
 reconciliation. CockroachDB Parallel Commits remain out of scope until the full
 gate passes.
 Installing a snapshot on a follower that has fallen behind the compacted log is
 tracked separately in [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
+
+## Proposed decentralized peer network (open; not implemented)
+
+The proposed direction is dynamic formation/reconfiguration/dissolution
+without a fixed operator-maintained group roster. Active groups still require
+a durable, stable `raft_group_id`, configuration epoch, and quorum-committed
+membership through the lifetime of logs, snapshots, and in-doubt transactions.
+Keep `data_shard_id`, `raft_group_id`, mTLS-bound `node_id`, and
+`raid_group_id` separate; do not infer them from existing `SHARD_ID`,
+`RAID_GROUP`, or `RAID_MEMBER_INDEX`.
+
+Seed/rendezvous, gossip, and optional DHT discovery find candidates only.
+Explicit admin-controlled bootstrap trust, certificate/identity policy, and
+registration with the currently elected group leader are required. Admission
+is a request, not unilateral leader authority: a learner must verify/catch up
+from snapshot and log before a quorum-committed joint-consensus change can
+make it a voter. Removal/revocation also needs committed configuration and
+fencing; expiry and timeouts cannot alter quorum. Tor's signed directory
+consensus and BitTorrent BEP 5 contact discovery inform protocol boundaries
+only, not ThemisDB protocol adoption or a permissionless trust model. Onion or
+anonymous quorum transport is not the default and would require separate
+latency/failure measurement.
+
+The target is shared-nothing: each `(raft_group_id,node_id)` replica owns a
+distinct local DB/index instance and non-overlapping data root. Peers never
+share an authoritative DB or writable volume; Raft entries and verified
+snapshots replicate state between local copies. Durable group/config/database
+generation, server/storage-composition ownership and injected DB dependencies,
+readiness gated on coordinated DB/Raft/2PC restore and committed-prefix replay,
+and epoch-pinned 2PC recovery across membership changes are required. The DB
+state machine's 2PC decision no-op does not apply the separate decision-store
+projection.
+First E2E scope is full-copy MIRROR only; parity/striping and
+`enable_raft_consensus` remain fail-closed until all proposed roadmap gates
+pass.
+
+This is not current behavior: the server opens one global RocksDB/index
+manager and does not wire the Raft DB resolver; Entity API writes use the
+global `SecondaryIndexManager` before the RAID branch and entity/index keys
+lack a shard prefix. The Raft manager seeds initial membership from caller
+replica IDs; the adapter rejects add/remove requests until a shared durable
+committed-configuration apply path exists. Direct voter-list replacement through
+`RaftState::setClusterMembers()` also throws; it does not validate initial
+configuration against durable membership, protect all lower-level APIs, or
+repair earlier entries. `RaftState` validates initial voter-list shape before
+opening the journal, but that does not establish durable identity or membership.
+Dynamic membership is incomplete and not production-safe.
+Hyperscaler compose does
+not map its `SHARD_ID`/`RAID_GROUP`/`RAID_MEMBER_INDEX` values to a Raft group;
+the Kubernetes CRD exposes shard count, replication factor, and gossip
+discovery without DB ownership mapping. The complete phased plan, measurable
+acceptance, and protocol references are in
+[the module roadmap](ROADMAP.md#proposed-decentralized-peer-network-and-dynamic-raft-groups-open-not-implemented)
+and [architecture](ARCHITECTURE.md#proposed-target-dynamically-formed-authenticated-raft-groups-open).
+
+**Wiki coverage gap:** the Developer LLM Wiki status dated 2026-11-26 reports
+8,128 sources, one unrelated delta, and no curated sharding page. This is a
+follow-up coverage item only; generated `WIKI_STATUS.json` is not hand-edited
+and no wiki sync is claimed.
 
 ## Test Strategy
 

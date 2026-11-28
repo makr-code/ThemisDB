@@ -14,6 +14,11 @@ foreach(_src IN LISTS AUTH_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    set(_auth_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_auth_audit_logger" OR _stem STREQUAL "test_auth_middleware")
+        list(REMOVE_ITEM _auth_test_libs GTest::gtest_main)
+        target_sources(${_target} PRIVATE ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+    endif()
     if(_stem STREQUAL "test_auth_rate_limiter_distributed")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/auth/rate_limiter_backend.cpp
@@ -24,7 +29,7 @@ foreach(_src IN LISTS AUTH_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_auth_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads

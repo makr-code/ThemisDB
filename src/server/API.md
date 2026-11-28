@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-27"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -77,7 +77,8 @@ Related issues: #7093, #7167
   `tests/server/test_mcp_stdio_failed_frame.py` exercises normal pipe output,
   EOF, and a real partial frame followed by a broken pipe and restart. On
   Windows, these cases are registered with CTest when the MCP server tests
-  and a Python 3 interpreter are available.
+  and a Python 3 interpreter are available. On 2026-11-28, all four frame
+  cases and the backpressure CTest passed in the Windows Debug modular build.
   Restart schedules a new generation
   after any prior pipe callback on that transport. A partial line at stop/EOF
   is discarded. Other stdout writers are not isolated. Console/file fallback
@@ -231,6 +232,13 @@ Related issues: #7093, #7167
   This one-shot smoke used a temporary database and test admin token. It is not
   a `windows-release-production` preset run, a standard-profile TLS/SDK matrix,
   sustained-load evidence, or release sign-off.
+  On 2026-11-28, the Windows Debug modular build passed all four pinned SDK
+  interoperability and server-startup CTests over HTTP and TLS using the
+  configured `mcp==2.3.0` and `websockets==15.0.1` virtual environment. The
+  probes cover the SDK HTTP flow and process-level HTTP/WebSocket checks,
+  including TLS verification and rejection of missing TLS credentials. They
+  use the minimal profile, development HSM override and
+  `--allow-degraded-build`; this is not production-profile evidence.
   Switching the diagnostic build from Office-enabled to Office-disabled
   required regeneration of the stale content-library export file. This is
   not clean-build evidence for a production configuration.

@@ -15,11 +15,6 @@ foreach(_src IN LISTS INCREMENTAL_MODULE_TEST_SOURCES)
 
     add_executable(${_target} "${_src}")
     if(_stem STREQUAL "test_incremental_lora_trainer")
-        gtest_discover_tests(${_target}
-            DISCOVERY_MODE POST_BUILD
-            WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
-            EXTRA_ARGS --gtest_color=yes
-        )
         if(THEMIS_ENABLE_LLM)
             target_sources(${_target} PRIVATE
                 ${THEMIS_ROOT_DIR}/src/training/incremental_lora_trainer.cpp
@@ -66,4 +61,12 @@ foreach(_src IN LISTS INCREMENTAL_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS incremental
     )
+
+    if(_stem STREQUAL "test_incremental_lora_trainer")
+        gtest_discover_tests(${_target}
+            DISCOVERY_MODE POST_BUILD
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
+            EXTRA_ARGS --gtest_color=yes
+        )
+    endif()
 endforeach()

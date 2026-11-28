@@ -952,7 +952,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 	}
 	
 	// v1.3.4: Invalidate cache when index structure changes
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	
 	THEMIS_INFO("Index erstellt: {}.{} (unique={})", table, column, unique);
 	return Status::OK();
@@ -985,7 +985,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
 	if (!db_.put(metaKey, marker)) {
 		return Status::Error("createCompositeIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(std::string(table));
+	db_.secondaryIndexMetadataCache().invalidate(std::string(table));
 	std::string colList = {};
 	for (size_t i = 0; i < columns.size(); ++i) {
 		if (i > 0) {
@@ -1002,7 +1002,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1014,7 +1014,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropIndex(std::string_view 
 	}
 	
 	// v1.3.4: Invalidate cache when index structure changes
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	
 	THEMIS_INFO("Index gelöscht: {}.{}", table, column);
 	return Status::OK();
@@ -1025,7 +1025,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropIndex(std::string_view 
  * @param[in] table Input parameter.
  * @param[in] columns Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeCompositeIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), size(), THEMIS_INFO().
+ * @details Calls: empty(), Status::Error(), makeCompositeIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), size(), THEMIS_INFO().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropCompositeIndex(std::string_view table, const std::vector<std::string>& columns) {
 	if (table.empty() || columns.empty()) {
@@ -1037,7 +1037,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropCompositeIndex(std::str
 	}
 	
 	// v1.3.4: Invalidate cache when index structure changes
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	
 	std::string colList = {};
 	for (size_t i = 0; i < columns.size(); ++i) {
@@ -1065,7 +1065,7 @@ bool SecondaryIndexManager::hasCompositeIndex(std::string_view table, const std:
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), std::string(), find(), makeRangeIndexMetaKey(), put(), SecondaryIndexMetadataCache::instance(), invalidate().
+ * @details Calls: empty(), Status::Error(), std::string(), find(), makeRangeIndexMetaKey(), put(), db_.secondaryIndexMetadataCache(), invalidate().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1115,7 +1115,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 	if (!batch->commit()) {
 	  return Status::Error("createRangeIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Range Index erstellt: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1125,7 +1125,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeRangeIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeRangeIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropRangeIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1151,7 +1151,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropRangeIndex(std::string_
 	if (!batch->commit()) {
 	  return Status::Error("dropRangeIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Range Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1189,7 +1189,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
 	if (!db_.put(metaKey, markerBytes)) {
 	  return Status::Error("createSparseIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Sparse Index erstellt: {}.{} (unique={})", table, column, unique);
 	return Status::OK();
 }
@@ -1199,7 +1199,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeSparseIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeSparseIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropSparseIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1209,7 +1209,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropSparseIndex(std::string
 	if (!db_.del(metaKey)) {
 	  return Status::Error("dropSparseIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Sparse Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1240,7 +1240,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createGeoIndex(std::string_
 	if (!db_.put(metaKey, markerBytes)) {
 	  return Status::Error("createGeoIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Geo Index erstellt: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1250,7 +1250,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createGeoIndex(std::string_
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeGeoIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeGeoIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropGeoIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1260,7 +1260,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropGeoIndex(std::string_vi
 	if (!db_.del(metaKey)) {
 	  return Status::Error("dropGeoIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Geo Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1298,7 +1298,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createTTLIndex(std::string_
 	if (!db_.put(metaKey, ttlBytes)) {
 	  return Status::Error("createTTLIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("TTL Index erstellt: {}.{} (TTL={}s)", table, column, ttl_seconds);
 	return Status::OK();
 }
@@ -1308,7 +1308,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createTTLIndex(std::string_
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeTTLIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeTTLIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropTTLIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1318,7 +1318,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropTTLIndex(std::string_vi
 	if (!db_.del(metaKey)) {
 	  return Status::Error("dropTTLIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("TTL Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1369,7 +1369,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createFulltextIndex(
 		return Status::Error("createFulltextIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
 	
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	
 		THEMIS_INFO("Fulltext Index erstellt: {}.{} (stemming={}, lang={}, stopwords_enabled={}, stopwords={}, normalize_umlauts={})", 
 			table, column, config.stemming_enabled, config.language, config.stopwords_enabled,config.stopwords.size(), config.normalize_umlauts);
@@ -1392,7 +1392,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createFulltextIndex(std::st
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makeFulltextIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makeFulltextIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropFulltextIndex(std::string_view table, std::string_view column) {
 	if (table.empty() || column.empty()) {
@@ -1402,7 +1402,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropFulltextIndex(std::stri
 	if (!db_.del(metaKey)) {
 	  return Status::Error("dropFulltextIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 	}
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Fulltext Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -1726,7 +1726,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createPartialIndex(
 	if (!db_.put(metaKey, marker))
 		return Status::Error("createPartialIndex: Schreiben des Metaschlüssels fehlgeschlagen: " + metaKey);
 
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Partial Index erstellt: {}.{} predicate='{}' (unique={})", table, column, predicate, unique);
 	return Status::OK();
 }
@@ -1736,7 +1736,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::createPartialIndex(
  * @param[in] table Input parameter.
  * @param[in] column Input parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), makePartialIndexMetaKey(), del(), SecondaryIndexMetadataCache::instance(), invalidate(), THEMIS_INFO(), Status::OK().
+ * @details Calls: empty(), Status::Error(), makePartialIndexMetaKey(), del(), db_.secondaryIndexMetadataCache(), invalidate(), THEMIS_INFO(), Status::OK().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::dropPartialIndex(
 		std::string_view table, std::string_view column) {
@@ -1746,7 +1746,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::dropPartialIndex(
 	if (!db_.del(metaKey))
 		return Status::Error("dropPartialIndex: Löschen des Metaschlüssels fehlgeschlagen: " + metaKey);
 
-	SecondaryIndexMetadataCache::instance().invalidate(table);
+	db_.secondaryIndexMetadataCache().invalidate(table);
 	THEMIS_INFO("Partial Index gelöscht: {}.{}", table, column);
 	return Status::OK();
 }
@@ -2029,15 +2029,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::putBatch(std::string_view t
  * @param[in] newEntity Input parameter.
  * @param[in,out] batch Input/output parameter.
  * @return Return value.
- * @details Calls: SecondaryIndexMetadataCache::instance(), get(), has_value(), loadIndexedColumns_(), loadRangeIndexedColumns_(), begin(), end(), isUniqueIndex_().
+ * @details Calls: db_.secondaryIndexMetadataCache(), get(), has_value(), loadIndexedColumns_(), loadRangeIndexedColumns_(), begin(), end(), isUniqueIndex_().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::string_view table,
 																		  std::string_view pk,
 																		  const BaseEntity& newEntity,
 																		  RocksDBWrapper::WriteBatchWrapper& batch) {
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
-	auto& cache = SecondaryIndexMetadataCache::instance();
-	auto cachedMetadata = cache.get(table);
+	auto& cache = db_.secondaryIndexMetadataCache();
+	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
 	const bool hasCachedMetadata = cachedMetadata.has_value();
 
 	std::unordered_map<std::string, bool> regularUniqueCache;
@@ -2145,7 +2145,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 			}
 		}
 
-		cache.set(table, metadata);
+		(void)cache.setIfGeneration(table, metadata, cacheGeneration);
 		indexedColsPtr = &indexedColsMiss;
 		rangeColsPtr   = &rangeColsMiss;
 	}
@@ -2527,14 +2527,14 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
  * @param[in] oldEntityOpt Input parameter.
  * @param[in,out] batch Input/output parameter.
  * @return Return value.
- * @details Calls: SecondaryIndexMetadataCache::instance(), get(), has_value(), begin(), end(), find(), loadIndexedColumns_(), loadRangeIndexedColumns_().
+ * @details Calls: db_.secondaryIndexMetadataCache(), get(), has_value(), begin(), end(), find(), loadIndexedColumns_(), loadRangeIndexedColumns_().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std::string_view table,
 																			 std::string_view pk,
 																			 const BaseEntity* oldEntityOpt,
 																			 RocksDBWrapper::WriteBatchWrapper& batch) {
 	// Use metadata cache to avoid repeated DB meta-scans on every delete/upsert.
-	auto& cache = SecondaryIndexMetadataCache::instance();
+	auto& cache = db_.secondaryIndexMetadataCache();
 	auto cachedMetadata = cache.get(table);
 	const bool hasCachedMetadata = cachedMetadata.has_value();
 
@@ -5289,7 +5289,7 @@ void SecondaryIndexManager::reindexTable(const std::string& table) {
  * @param[in] entity Input parameter.
  * @param[in,out] txn Input/output parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), getPrimaryKey(), isOpen(), isActive(), KeySchema::makeRelationalKey(), get(), BaseEntity::deserialize().
+ * @details Calls: empty(), Status::Error(), getPrimaryKey(), isOpen(), isActive(), KeySchema::makeRelationalKey(), getChecked(), BaseEntity::deserialize().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::put(
 	std::string_view table, 
@@ -5313,20 +5313,28 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
 
 	// Alte Entity lesen (mit MVCC Snapshot)
-	std::optional<std::vector<uint8_t>> oldBlob = txn.get(relKey);
+	auto old_blob_result = txn.getChecked(relKey);
+	if (!old_blob_result) {
+		return Status::Error("put(mvcc): failed to read existing entity: " +
+		                     old_blob_result.error().message());
+	}
+	const auto& oldBlob = old_blob_result.value();
 	std::unique_ptr<BaseEntity> oldEntity = {};
 
 	if (oldBlob) {
 		try { 
 			oldEntity = std::make_unique<BaseEntity>(BaseEntity::deserialize(pk, *oldBlob)); 
 		}
-		catch (...) { 
-			THEMIS_WARN("put(mvcc): alte Entity für PK={} nicht deserialisierbar", pk); 
+		catch (const std::exception& error) {
+			return Status::Error("put(mvcc): existing entity is corrupt: " +
+			                     std::string(error.what()));
 		}
 	}
 
 	// Neue Entity schreiben
-	txn.put(relKey, entity.serialize());
+	if (!txn.put(relKey, entity.serialize())) {
+		return Status::Error("put(mvcc): failed to stage entity write");
+	}
 
 	// Indexes aktualisieren
 	if (oldEntity) {
@@ -5344,7 +5352,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
  * @param[in] pk Input parameter.
  * @param[in,out] txn Input/output parameter.
  * @return Return value.
- * @details Calls: empty(), Status::Error(), isOpen(), isActive(), KeySchema::makeRelationalKey(), get(), BaseEntity::deserialize(), std::string().
+ * @details Calls: empty(), Status::Error(), isOpen(), isActive(), KeySchema::makeRelationalKey(), getChecked(), BaseEntity::deserialize(), std::string().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::erase(
 	std::string_view table, 
@@ -5367,19 +5375,27 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
 	
 	// Alte Entity lesen (mit MVCC Snapshot)
-	std::optional<std::vector<uint8_t>> oldBlob = txn.get(relKey);
+	auto old_blob_result = txn.getChecked(relKey);
+	if (!old_blob_result) {
+		return Status::Error("erase(mvcc): failed to read existing entity: " +
+		                     old_blob_result.error().message());
+	}
+	const auto& oldBlob = old_blob_result.value();
 	std::unique_ptr<BaseEntity> oldEntity = {};
 
 	if (oldBlob) {
 		try { 
 			oldEntity = std::make_unique<BaseEntity>(BaseEntity::deserialize(std::string(pk), *oldBlob)); 
 		}
-		catch (...) { 
-			THEMIS_WARN("erase(mvcc): alte Entity für PK={} nicht deserialisierbar", pk); 
+		catch (const std::exception& error) {
+			return Status::Error("erase(mvcc): existing entity is corrupt: " +
+			                     std::string(error.what()));
 		}
 	}
 
-	txn.del(relKey);
+	if (!txn.del(relKey)) {
+		return Status::Error("erase(mvcc): failed to stage entity deletion");
+	}
 	return updateIndexesForDelete_(table, pk, oldEntity.get(), txn);
 }
 
@@ -5394,17 +5410,22 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
  * @param[in] newEntity Input parameter.
  * @param[in,out] txn Input/output parameter.
  * @return Return value.
- * @details Calls: SecondaryIndexMetadataCache::instance(), get(), has_value(), begin(), end(), loadIndexedColumns_(), loadRangeIndexedColumns_(), isUniqueIndex_().
+ * @details Calls: db_.secondaryIndexMetadataCache(), get(), has_value(), begin(), end(), loadIndexedColumns_(), loadRangeIndexedColumns_(), isUniqueIndex_().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 	std::string_view table,
 	std::string_view pk,
 	const BaseEntity& newEntity,
 	RocksDBWrapper::TransactionWrapper& txn) {
+
+	auto stageIndexPut = [&txn](std::string_view key,
+	                           const std::vector<uint8_t>& value) {
+		return txn.put(key, value);
+	};
     
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
-	auto& cache = SecondaryIndexMetadataCache::instance();
-	auto cachedMetadata = cache.get(table);
+	auto& cache = db_.secondaryIndexMetadataCache();
+	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
 	const bool hasCachedMetadata = cachedMetadata.has_value();
 
 	std::unordered_map<std::string, bool> regularUniqueCache;
@@ -5511,7 +5532,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				metadata.composite_unique[col] = isUniqueCompositeIndex_(table, columns);
 			}
 		}
-		cache.set(table, metadata);
+		(void)cache.setIfGeneration(table, metadata, cacheGeneration);
 		indexedColsPtr = &indexedColsMiss;
 		rangeColsPtr   = &rangeColsMiss;
 	}
@@ -5571,12 +5592,16 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 			}
 			
 			const std::string idxKey = KeySchema::makeSecondaryIndexKey(table, col, encodedVal, pk);
-			txn.put(idxKey, pkBytes);
+			if (!stageIndexPut(idxKey, pkBytes)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage equality index entry");
+			}
 			
 			// Falls Range-Index für diese Spalte existiert, ebenfalls pflegen
 			if (rangeCols.find(col) != rangeCols.end()) {
 				const std::string rkey = makeRangeIndexKey(table, col, *maybe, pk);
-				txn.put(rkey, pkBytes);
+				if (!stageIndexPut(rkey, pkBytes)) {
+					return Status::Error("updateIndexesForPut_(mvcc): failed to stage range index entry");
+				}
 			}
 		} else {
 			// Composite: col = "col1+col2+..."
@@ -5660,7 +5685,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 			}
 			
 			const std::string idxKey = makeCompositeIndexKey(table, columns, values, pk);
-			txn.put(idxKey, pkBytes);
+			if (!stageIndexPut(idxKey, pkBytes)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage composite index entry");
+			}
 		}
 	}
 
@@ -5676,7 +5703,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 		  continue;
 		}
 		const std::string rkey = makeRangeIndexKey(table, rcol, *maybe, pk);
-		txn.put(rkey, pkBytes);
+		if (!stageIndexPut(rkey, pkBytes)) {
+			return Status::Error("updateIndexesForPut_(mvcc): failed to stage range index entry");
+		}
 	}
 
 	// Sparse-Indizes pflegen (v1.3.4: use cache)
@@ -5721,7 +5750,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 		}
 		
 		const std::string sidxKey = makeSparseIndexKey(table, scol, encodedVal, pk);
-		txn.put(sidxKey, pkBytes);
+		if (!stageIndexPut(sidxKey, pkBytes)) {
+			return Status::Error("updateIndexesForPut_(mvcc): failed to stage sparse index entry");
+		}
 	}
 
 	// Geo-Indizes pflegen (v1.3.4: use cache)
@@ -5749,7 +5780,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 			
 			std::string geohash = encodeGeohash(lat, lon);
 			const std::string gidxKey = makeGeoIndexKey(table, gcol, geohash, pk);
-			txn.put(gidxKey, pkBytes);
+			if (!stageIndexPut(gidxKey, pkBytes)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage geo index entry");
+			}
 		} catch (...) {
 			THEMIS_WARN("updateIndexesForPut_(mvcc): Ungültige Geo-Koordinaten für {}.{}: lat={}, lon={}", 
 					   table, gcol, *maybeLat, *maybeLon);
@@ -5790,7 +5823,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 		
 		int64_t expireTimestamp = currentTimestamp + ttlSeconds;
 		const std::string ttlKey = makeTTLIndexKey(table, tcol, expireTimestamp, pk);
-		txn.put(ttlKey, pkBytes);
+		if (!stageIndexPut(ttlKey, pkBytes)) {
+			return Status::Error("updateIndexesForPut_(mvcc): failed to stage TTL index entry");
+		}
 	}
 
 	// Fulltext-Indizes pflegen (v1.3.4: use cache)
@@ -5831,15 +5866,21 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 		{
 			std::string s = std::to_string(tokens.size());
 			std::vector<uint8_t> val(s.begin(), s.end());
-			txn.put(dkey, val);
+			if (!stageIndexPut(dkey, val)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage fulltext document metadata");
+			}
 		}
 		for (const auto& [token, count] : tf) {
 			const std::string ftKey = makeFulltextIndexKey(table, fcol, token, pk);
-			txn.put(ftKey, pkBytes);
+			if (!stageIndexPut(ftKey, pkBytes)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage fulltext index entry");
+			}
 			const std::string tfKey = makeFulltextTFKey(table, fcol, token, pk);
 			std::string s = std::to_string(count);
 			std::vector<uint8_t> tfVal(s.begin(), s.end());
-			txn.put(tfKey, tfVal);
+			if (!stageIndexPut(tfKey, tfVal)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage fulltext term-frequency entry");
+			}
 		}
 	}
 
@@ -5892,7 +5933,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 			}
 
 			const std::string pidxKey = makePartialIndexKey(table, pcol, encodedVal, pk);
-			txn.put(pidxKey, pkBytes);
+			if (!stageIndexPut(pidxKey, pkBytes)) {
+				return Status::Error("updateIndexesForPut_(mvcc): failed to stage partial index entry");
+			}
 		}
 	}
 
@@ -5906,7 +5949,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
  * @param[in] oldEntityOpt Input parameter.
  * @param[in,out] txn Input/output parameter.
  * @return Return value.
- * @details Calls: SecondaryIndexMetadataCache::instance(), get(), has_value(), begin(), end(), find(), loadIndexedColumns_(), loadRangeIndexedColumns_().
+ * @details Calls: db_.secondaryIndexMetadataCache(), get(), has_value(), begin(), end(), find(), loadIndexedColumns_(), loadRangeIndexedColumns_().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 	std::string_view table,
@@ -5914,8 +5957,17 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 	const BaseEntity* oldEntityOpt,
 	RocksDBWrapper::TransactionWrapper& txn) {
 
+	std::string write_error;
+	auto stageIndexDelete = [&txn, &write_error](std::string_view key) {
+		if (!txn.del(key)) {
+			write_error = "updateIndexesForDelete_(mvcc): failed to stage index deletion";
+			return false;
+		}
+		return true;
+	};
+
 	// Use metadata cache to avoid repeated DB meta-scans on every delete/upsert.
-	auto& cache = SecondaryIndexMetadataCache::instance();
+	auto& cache = db_.secondaryIndexMetadataCache();
 	auto cachedMetadata = cache.get(table);
 	const bool hasCachedMetadata = cachedMetadata.has_value();
 
@@ -5965,43 +6017,58 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			}
 			// W5: Snapshot pk locally; eliminate [this] capture to avoid manager state closure
 			const std::string_view pk_snapshot = pk;
-			db_.scanPrefix(prefix, [&pk_snapshot, &txn](std::string_view key, [[maybe_unused]] std::string_view val){
+			db_.scanPrefix(prefix, [&pk_snapshot, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val){
 				// Prüfen, ob PK am Ende passt (endet mit :PK)
 				std::string_view keyView(key);
 				size_t lastColon = keyView.rfind(':');
 				if (lastColon != std::string_view::npos) {
 					std::string_view extractedPK = keyView.substr(lastColon + 1);
 					if (extractedPK == pk_snapshot) {
-						txn.del(std::string(key));
+						if (!stageIndexDelete(key)) {
+							return false;
+						}
 					}
 				}
 				return true;
 			});
+			if (!write_error.empty()) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 		// Auch alle Range-Index-Einträge mit diesem PK für diese Tabelle entfernen
 		for (const auto& rcol : rangeCols) {
 			std::string rprefix = std::string("ridx:") + std::string(table) + ":" + rcol + ":";
-			db_.scanPrefix(rprefix, [&pk, &txn](std::string_view key, [[maybe_unused]] std::string_view val){
+			db_.scanPrefix(rprefix, [&pk, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val){
 				size_t lastColon = key.rfind(':');
 				if (lastColon != std::string_view::npos) {
 					std::string_view existingPK = key.substr(lastColon + 1);
 					if (existingPK == pk) {
-						txn.del(std::string(key));
+						if (!stageIndexDelete(key)) {
+							return false;
+						}
 					}
 				}
 				return true;
 			});
+			if (!write_error.empty()) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 		// Partial index entries löschen (via Scan, da Wert unbekannt)
 		for (const auto& [pcol, ppred] : partialCols) {
 			std::string pprefix = makePartialIndexPrefix(table, pcol);
-			db_.scanPrefix(pprefix, [&pk, &txn](std::string_view key, std::string_view) {
+			db_.scanPrefix(pprefix, [&pk, &stageIndexDelete](std::string_view key, std::string_view) {
 				size_t lastColon = key.rfind(':');
 				if (lastColon != std::string_view::npos && key.substr(lastColon + 1) == pk) {
-					txn.del(std::string(key));
+					if (!stageIndexDelete(key)) {
+						return false;
+					}
 				}
 				return true;
 			});
+			if (!write_error.empty()) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 		return Status::OK();
 	}
@@ -6018,11 +6085,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			}
 			const std::string encodedVal = encodeKeyComponent(*maybe);
 			const std::string idxKey = KeySchema::makeSecondaryIndexKey(table, col, encodedVal, pk);
-			txn.del(idxKey);
+			if (!stageIndexDelete(idxKey)) {
+				return Status::Error(std::move(write_error));
+			}
 			// Auch Range-Index-Eintrag löschen, falls vorhanden
 			if (rangeCols.find(col) != rangeCols.end()) {
 				const std::string rkey = makeRangeIndexKey(table, col, *maybe, pk);
-				txn.del(rkey);
+				if (!stageIndexDelete(rkey)) {
+					return Status::Error(std::move(write_error));
+				}
 			}
 		} else {
 			// Composite
@@ -6056,7 +6127,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			}
 			
 			const std::string idxKey = makeCompositeIndexKey(table, columns, values, pk);
-			txn.del(idxKey);
+			if (!stageIndexDelete(idxKey)) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 
@@ -6069,7 +6142,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			  continue;
 			}
 			const std::string rkey = makeRangeIndexKey(table, rcol, *maybe, pk);
-			txn.del(rkey);
+			if (!stageIndexDelete(rkey)) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 
@@ -6080,7 +6155,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			if (!maybe || isNullOrEmpty_(*maybe)) continue; // War nicht im Index
 			const std::string encodedVal = encodeKeyComponent(*maybe);
 			const std::string sidxKey = makeSparseIndexKey(table, scol, encodedVal, pk);
-			txn.del(sidxKey);
+			if (!stageIndexDelete(sidxKey)) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 
@@ -6103,7 +6180,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 				
 				std::string geohash = encodeGeohash(lat, lon);
 				const std::string gidxKey = makeGeoIndexKey(table, gcol, geohash, pk);
-				txn.del(gidxKey);
+				if (!stageIndexDelete(gidxKey)) {
+					return Status::Error(std::move(write_error));
+				}
 			} catch (...) {
 				// Koordinaten waren ungültig, wahrscheinlich war kein Index-Eintrag vorhanden
 				continue;
@@ -6122,18 +6201,23 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			// We need to find the TTL index entry, but we don't know the exact timestamp
 			// Scan the TTL index prefix and delete matching PKs
 			std::string prefix = makeTTLIndexPrefix(table, tcol);
-			db_.scanPrefix(prefix, [&pk, &txn](std::string_view key, [[maybe_unused]] std::string_view val) {
+			db_.scanPrefix(prefix, [&pk, &stageIndexDelete](std::string_view key, [[maybe_unused]] std::string_view val) {
 				// Extract PK from ttlidx:table:column:timestamp:PK
 				size_t lastColon = key.rfind(':');
 				if (lastColon != std::string_view::npos) {
 					std::string_view extractedPK = key.substr(lastColon + 1);
 					if (extractedPK == pk) {
-						txn.del(std::string(key));
+						if (!stageIndexDelete(key)) {
+							return false;
+						}
 						return false; // Stop after finding the matching entry
 					}
 				}
 				return true;
 			});
+			if (!write_error.empty()) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 
@@ -6168,13 +6252,19 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 				  continue;
 				}
 				const std::string ftKey = makeFulltextIndexKey(table, fcol, token, pk);
-				txn.del(ftKey);
+				if (!stageIndexDelete(ftKey)) {
+					return Status::Error(std::move(write_error));
+				}
 				const std::string tfKey = makeFulltextTFKey(table, fcol, token, pk);
-				txn.del(tfKey);
+				if (!stageIndexDelete(tfKey)) {
+					return Status::Error(std::move(write_error));
+				}
 			}
 			// DocLength löschen
 			const std::string dkey = makeFulltextDocLenKey(table, fcol, pk);
-			txn.del(dkey);
+			if (!stageIndexDelete(dkey)) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 
@@ -6187,7 +6277,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 			}
 			const std::string encodedVal = encodeKeyComponent(*maybe);
 			const std::string pidxKey = makePartialIndexKey(table, pcol, encodedVal, pk);
-			txn.del(pidxKey);
+			if (!stageIndexDelete(pidxKey)) {
+				return Status::Error(std::move(write_error));
+			}
 		}
 	}
 

@@ -4,6 +4,7 @@
 #include <vector>
 #include <thread>
 #include <atomic>
+#include <stdexcept>
 
 #include "storage/rocksdb_wrapper.h"
 
@@ -37,27 +38,47 @@ void runContentionBench(benchmark::State& state, bool overlapping_keys) {
         return;
     }
 
-    std::atomic<int64_t> counter{0};
-    const std::string value(64, 'x');
+    const std::vector<uint8_t> value(64, 'x');
+    std::atomic<int64_t> retries{0};
 
     for (auto _ : state) {
         std::vector<std::thread> workers;
         workers.reserve(threads);
         std::atomic<bool> failed{false};
+        std::vector<std::string> errors(threads);
 
         for (int t = 0; t < threads; ++t) {
             workers.emplace_back([&, t]() {
                 try {
-                    auto txn = db.beginTransaction();
-                    for (int i = 0; i < 64; ++i) {
-                        int64_t id = counter.fetch_add(1, std::memory_order_relaxed);
-                        int key_id = overlapping_keys ? (id % key_domain) : (t * 1000000 + i);
-                        std::string key = "lc_" + std::to_string(key_id);
-                        txn->put(key, std::vector<uint8_t>(value.begin(), value.end()));
+                    bool committed = false;
+                    for (int attempt = 0; attempt < 64 && !committed; ++attempt) {
+                        auto txn = db.beginTransaction();
+                        if (!txn || !txn->isActive()) {
+                            throw std::runtime_error("Failed to begin transaction");
+                        }
+                        bool written = true;
+                        for (int i = 0; i < 64; ++i) {
+                            // Use a common lock order; a concurrent commit can still
+                            // invalidate this transaction's snapshot.
+                            int key_id = overlapping_keys ? (i % key_domain) : (t * 1000000 + i);
+                            std::string key = "lc_" + std::to_string(key_id);
+                            if (!txn->put(key, value)) {
+                                written = false;
+                                break;
+                            }
+                        }
+                        // The wrapper uses single-phase commit (skip_prepare=true).
+                        committed = written && txn->commit();
+                        if (!committed) {
+                            txn->rollback();
+                            retries.fetch_add(1, std::memory_order_relaxed);
+                        }
                     }
-                    txn->prepare();
-                    txn->commit();
-                } catch (...) {
+                    if (!committed) {
+                        throw std::runtime_error("Transaction failed after 64 attempts");
+                    }
+                } catch (const std::exception& error) {
+                    errors[t] = error.what();
                     failed.store(true);
                 }
             });
@@ -66,11 +87,18 @@ void runContentionBench(benchmark::State& state, bool overlapping_keys) {
           w.join();
         }
         if (failed.load()) {
-          state.SkipWithError("Thread failed");
+          for (const auto& error : errors) {
+              if (!error.empty()) {
+                  state.SkipWithError(error);
+                  break;
+              }
+          }
+          break;
         }
     }
 
     state.SetItemsProcessed(state.iterations() * threads * 64);
+    state.counters["transaction_retries"] = static_cast<double>(retries.load());
     db.close();
     fs::remove_all(db_path);
 }

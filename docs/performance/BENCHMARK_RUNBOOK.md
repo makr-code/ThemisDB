@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-02"
-Last Updated: "2026-11-24"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Human_Author: "ThemisDB Team"
 
 **Version:** 2.0.0  
 **Status:** ✅ Produktionsreif  
-**Letzte Aktualisierung:** 2026-11-24<br>
+**Letzte Aktualisierung:** 2026-11-28<br>
 **Sprache:** Deutsch
 
 > **Zentrale Referenz** für alle Benchmark- und Performance-Tests in ThemisDB
@@ -56,6 +56,69 @@ ThemisDB verwendet mehrere Benchmark-Frameworks:
 - **Google Benchmark**: C++ Mikro-Benchmarks für einzelne Komponenten
 - **Python Benchmarks**: HTTP/REST API Performance-Tests
 - **Docker Benchmarks**: End-to-End Integrationstests
+
+### Windows CTest: Messung und Laufzeitbudget
+
+Der Benchmark-Preset `vscode-windows-benchmark-smokes` verwendet
+`build-msvc-windows-bench` und fuehrt die registrierten Benchmark-Tests seriell aus.
+Das Sammelziel `themis_benchmarks_all_eligible` baut nur die zugelassenen
+Benchmark-Executables statt aller Unit-Tests. Der lokale Build-Preset
+`windows-bench-release` verwendet dieses Sammelziel. CMake Tools kann jedoch eine
+gespeicherte Zielauswahl `all` vorziehen. Der lokale Configure-Preset setzt deshalb
+`THEMIS_TESTS_EXCLUDE_FROM_ALL=ON`: Unit-Tests bleiben registriert und explizit
+baubar, gehoeren aber nicht mehr zum Default-Build dieses Benchmark-Profils.
+Normale Test-/Release-Profile behalten den Default `OFF`.
+
+Die Workspace-Einstellungen kombinieren `cmake.ctest.allowParallelJobs=true`
+mit `cmake.ctest.parallelJobs=1`. Damit uebergibt CMake Tools die gesamte
+Auswahl an einen CTest-Prozess, der die Faelle weiterhin seriell ausfuehrt.
+Mit `allowParallelJobs=false` startet der Test-Explorer dagegen einen neuen
+CTest-Prozess pro Fall; die Result-Lease-Fixture archiviert dann jeden Teil-Lauf
+einzeln und es entsteht kein gemeinsamer Gesamtbericht.
+
+Bei aktivierten Unit-Tests baut `bench_lora_training` seinen fokussierten
+Gradienten-/Zufallsstromtest als Abhaengigkeit. CTest zieht dessen
+`lora_gradient_validation`-Fixture auch bei Benchmark-Label-Filtern automatisch
+hinzu. Ein fehlgeschlagener Referenztest verhindert die Performance-Abnahme.
+Die LoRA-Konstruktion verwendet 10000 unveraenderte Konstruktionen pro Fall statt
+100, um einen stabileren Mittelwert statt eines millisekundenkurzen
+CPU-Anlaufzeitfensters zu messen. Zufallsverteilung, Adapterzahl und Gates bleiben
+unveraendert; jede Konstruktion initialisiert frische Gewichte.
+
+Access-Coordinator-, Tensor-Compression/Routing-, Timeseries-, LDM- und
+LoRA-Trainingsdatenpfad-Raten verwenden
+`UseRealTime()`. Kurze Windows-CPU-Zeitmessungen koennen auf null gerundet werden;
+CPU-basierte Raten erzeugen dann ungueltige `Infinity`-Werte. Die Wandzeitbasis
+erhaelt den gemessenen Durchsatz, statt Zaehler zu entfernen oder JSON nachtraeglich
+zu ersetzen.
+
+LoRA-Matrixprodukte fuer acht Ausgabespalten oder hoechstens acht
+Reduktionsschritte halten auf AVX2 unabhaengige Ausgabesummen in Registern.
+Die Reduktionsreihenfolge pro Element bleibt unveraendert; der fokussierte
+Referenztest prueft exakte Ergebnisse einschliesslich leerer Dimensionen und
+SIMD-Restspalten. Andere Matrixformen behalten den bisherigen Rechenpfad.
+
+Lock-Contention misst erfolgreiche Single-Phase-Transaktionen mit aktiviertem WAL.
+Ueberlappende Transaktionen erwerben die Schluessel in derselben Reihenfolge.
+Snapshot-Konflikte werden mit einer neuen Transaktion bis zu 64 Mal versucht;
+Rollback- und Retry-Kosten bleiben in der Messung und werden als
+`transaction_retries` ausgewiesen. Ein ausgeschoepftes Retry-Budget bricht den Fall
+ab; fehlgeschlagene Writes oder Commits zaehlen nicht als erfolgreiche Operationen.
+Explizites `prepare()` passt nicht zum
+`skip_prepare=true`-Vertrag des verwendeten Wrappers.
+
+Observability Block B hat fuer seine sechs Faelle mit je fuenf Wiederholungen ein
+CTest-Prozessbudget von 300 Sekunden. Dieses Budget ist keine Lockerung eines
+Latenz- oder Durchsatz-Gates. Teil-Laeufe benoetigen ebenfalls die
+Result-Lease-Setup- und Cleanup-Fixtures; die Setup-Fixture archiviert den vorherigen
+Gesamtlauf. Ein erfolgreicher CTest-Smoke ersetzt weder die Erwartungspruefung noch
+den Nachweis aller optionalen Hardware-/Modellpfade.
+
+W7A Release-Critical Sign-Off hat ein Prozessbudget von 1200 Sekunden.
+Der Gesamtlauf vom 2026-11-28 erreichte unter dem vorherigen 420-Sekunden-Limit
+nur sieben der acht Workloadfamilien. Datasetgroessen, Warmup und fuenf
+Wiederholungen pro Familie bleiben unveraendert; das Prozessbudget ist kein
+Latenz-/Durchsatz-Gate und belegt keine Release-Abnahme.
 
 ### Projektstruktur
 

@@ -97,6 +97,7 @@ public:
         const std::string& voter_id, const VoteRequest& request)>;
     using HeartbeatCallback = std::function<bool(const std::string& node_id,
                                                  const Heartbeat& heartbeat)>;
+    using CommittedEntriesCallback = RaftState::CommittedEntriesCallback;
     
     /**
      * @brief Consensus configuration
@@ -113,7 +114,14 @@ public:
 
     /**
      * @brief Construct enhanced Raft consensus engine.
-     * @param config Consensus configuration and timing thresholds.
+     * @param config Consensus configuration and timing thresholds. The initial
+     *        Raft membership must contain unique, non-empty IDs including the
+     *        non-empty local node ID.
+     * @throws std::invalid_argument for invalid initial membership, before opening
+     *         the Raft journal.
+     * @throws std::runtime_error if the configured journal cannot be opened or replayed.
+     * @note Initial membership is caller-supplied and is not authenticated or
+     *       verified against durable committed membership.
      */
     explicit RaftConsensus(const Config& config);
 
@@ -180,8 +188,13 @@ public:
     PartitionStatus getPartitionStatus() const;
     
     /**
-     * @brief Check if node is in read-only mode (minority partition)
-        * @return True when write operations should be refused.
+     * @brief Check whether proposals and background elections are blocked.
+     * @return True for a minority partition, pending follower apply, or a latched
+     *         local failure.
+     * @note Persistence and committed-apply failures remain latched for this
+     *       instance, including across stop/start. The latches are not persisted
+     *       and reconstructing an instance is not proof of recovery. The mutable
+     *       log exposed by RaftState remains a lower-level bypass.
      */
     bool isReadOnly() const;
     
@@ -245,10 +258,32 @@ public:
      *       transport.
      */
     void setHeartbeatCallback(HeartbeatCallback callback);
+
+    /**
+     * @brief Install committed-prefix application for this replica.
+     * @param callback Applies the durable committed prefix in log order and
+     *        returns false with a diagnostic on failure. An empty callback
+     *        disables application dispatch.
+     * @note Followers invoke it before successful AppendEntries acknowledgements.
+     *       Leaders invoke it after durable commit; failure makes the leader
+     *       read-only and the proposal result is empty even though quorum commit
+     *       may already have occurred. Leader-side failures are latched for the
+     *       lifetime of this consensus instance. Followers also latch failures
+     *       and serialize AppendEntries through apply and acknowledgement.
+     *       The callback runs outside Raft state/replica mutexes; follower
+     *       callbacks must not re-enter handleAppendEntries. In-flight entries
+     *       may already have been appended or committed before failure is latched.
+     */
+    void setCommittedEntriesCallback(CommittedEntriesCallback callback);
     
     /**
-     * @brief Handle incoming heartbeat from leader
-        * @param heartbeat Incoming heartbeat payload.
+     * @brief Handle an authenticated configured peer's leader heartbeat.
+     * @param heartbeat Leader ID and term; non-members, the local ID, zero or
+     *        stale terms, and unavailable or unhealthy durable journals are rejected.
+     * @note Membership and term are checked atomically with the follower
+     *       transition and timeout update. The caller must authenticate the
+     *       sender and bind it to the leader ID. Persistence errors put this
+     *       consensus instance in read-only mode.
      */
     void receiveHeartbeat(const Heartbeat& heartbeat);
     
@@ -256,9 +291,10 @@ public:
      * @brief Process an AppendEntries response from a configured follower.
      * @param node_id Follower identifier.
      * @param response AppendEntries RPC response from the follower.
-     * @note A higher response term is durably persisted before this node steps
-     *       down. Unknown peers and stale-term responses cannot advance replica
-     *       progress; delayed successful responses never regress match/next index.
+     * @note A response term strictly higher than the current term is durably
+     *       persisted before this node steps down. Multi-node groups require a
+     *       healthy durable journal. Unknown peers and stale-term responses cannot
+     *       advance replica progress; delayed successes never regress match/next index.
      *       The caller must bind @p node_id to the authenticated peer identity.
      */
     void receiveAppendEntriesResponse(const std::string& node_id,
@@ -318,6 +354,7 @@ private:
     SnapshotInstallCallback snapshot_install_callback_; ///< Authenticated snapshot transfer callback.
     VoteRequestCallback vote_request_callback_;  ///< Peer vote-request transport callback.
     HeartbeatCallback heartbeat_callback_;       ///< Heartbeat transport callback.
+    CommittedEntriesCallback committed_entries_callback_; ///< Local committed-prefix application callback.
     
     // Replica tracking
     mutable std::mutex replica_mutex_;
@@ -326,7 +363,8 @@ private:
     // Partition detection
     mutable std::mutex partition_mutex_;
     PartitionStatus partition_status_;               ///< Latest detected partition status.
-    std::atomic<bool> read_only_mode_{false};        ///< True when writes must be rejected.
+    std::atomic<bool> read_only_mode_{false};        ///< Transient partition-related restriction.
+    std::atomic<bool> failure_read_only_{false};     ///< Instance-lifetime local failure latch.
     
     // Background threads
     std::atomic<bool> running_{false};               ///< Lifecycle flag shared by background threads.
@@ -337,6 +375,9 @@ private:
     // Thread synchronization
     std::condition_variable cv_ = {};
     std::mutex cv_mutex_;                            ///< Wait mutex for worker thread sleep/wake.
+
+    void latchLocalFailureLocked();
+    void latchLocalFailure();
     
     /**
      * @brief Heartbeat loop (for leader)

@@ -726,7 +726,7 @@ std::vector<SchemaManager::PropertyInfo> SchemaManager::discoverProperties(
  * @brief Discover Indexes.
  * @param[in] table_name Name of the table.
  * @return Return value.
- * @details Calls: spdlog::debug(), SecondaryIndexMetadataCache::instance(), get(), push_back(), find(), end(), size(), spdlog::error().
+ * @details Calls: spdlog::debug(), db_.secondaryIndexMetadataCache(), get(), push_back(), find(), end(), size(), spdlog::error().
  */
 std::vector<SchemaManager::IndexInfo> SchemaManager::discoverIndexes(
     std::string_view table_name
@@ -740,7 +740,7 @@ std::vector<SchemaManager::IndexInfo> SchemaManager::discoverIndexes(
     
     try {
         // Try to get from metadata cache
-        auto& cache = SecondaryIndexMetadataCache::instance();
+        auto& cache = db_.secondaryIndexMetadataCache();
         auto metadata_opt = cache.get(table_name);
         
         if (metadata_opt) {

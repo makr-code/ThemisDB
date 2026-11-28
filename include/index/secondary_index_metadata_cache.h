@@ -12,6 +12,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -19,17 +20,19 @@
 #include <shared_mutex>
 #include <optional>
 #include <mutex>
+#include <cstdint>
+#include <utility>
 
 namespace themis {
 
-/// SecondaryIndexMetadataCache - In-Memory Cache für Index-Konfigurationen
-/// 
-/// Optimierung für v1.3.4:
-/// Cached Index-Metadaten um DB-Scans bei jedem Insert zu vermeiden
-/// Expected Improvement: +60-200x für Metadata-Lookups (600-2000 µs → <10 µs)
-///
+/// @brief Thread-safe metadata cache for one database lifetime.
+/// @note Index schema changes must be externally serialized with index writes.
+///       An invalidation prevents an older metadata scan from repopulating the
+///       cache, but does not stop a write already using an older snapshot.
 class SecondaryIndexMetadataCache {
 public:
+    /// @brief Construct an empty, independent metadata cache.
+    SecondaryIndexMetadataCache() = default;
     /// Mirrors SecondaryIndexManager::FulltextConfig — stored here to avoid a
     /// circular include dependency between this header and secondary_index.h.
     struct CachedFulltextConfig {
@@ -68,12 +71,6 @@ public:
         std::unordered_map<std::string, bool>                 composite_unique; // "c1+c2" -> unique flag
     };
 
-    /// Singleton instance
-    static SecondaryIndexMetadataCache& instance() {
-        static SecondaryIndexMetadataCache cache;
-        return cache;
-    }
-
     /// Cache Statistiken
     struct CacheStats {
         size_t total_lookups = 0;
@@ -87,6 +84,14 @@ public:
     /// Get cached metadata für Tabelle
     /// Returns: IndexMetadata if cached, std::nullopt if cache miss
     std::optional<IndexMetadata> get(std::string_view table) {
+        return getWithGeneration(table).first;
+    }
+
+    /// @brief Read cached metadata and the current invalidation generation.
+    /// @param table Table name, including an empty name if supplied by the caller.
+    /// @return Metadata on a valid hit and the generation observed atomically.
+    [[nodiscard]] std::pair<std::optional<IndexMetadata>, uint64_t>
+    getWithGeneration(std::string_view table) {
         // get() updates cache statistics; therefore it must not run under a
         // shared/read lock while mutating stats_.
         std::unique_lock<std::shared_mutex> lock(cache_mutex_);
@@ -99,12 +104,12 @@ public:
             auto now = std::chrono::steady_clock::now();
             if (now - it->second.timestamp < cache_ttl_) {
                 stats_.cache_hits++;
-                return it->second.metadata;
+                return {it->second.metadata, generation_};
             }
         }
         
         stats_.cache_misses++;
-        return std::nullopt;
+        return {std::nullopt, generation_};
     }
 
     /// Set cached metadata für Tabelle
@@ -118,15 +123,32 @@ public:
         metadata_cache_[std::string(table)] = entry;
     }
 
+    /// @brief Publish metadata only if no invalidation occurred since its scan began.
+    /// @param table Table whose metadata was scanned.
+    /// @param metadata Complete scanned metadata.
+    /// @param generation Generation returned by getWithGeneration before the scan.
+    /// @return False without mutation if the generation is no longer current.
+    [[nodiscard]] bool setIfGeneration(std::string_view table, const IndexMetadata& metadata,
+                                       uint64_t generation) {
+        std::unique_lock<std::shared_mutex> lock(cache_mutex_);
+        if (generation != generation_) {
+            return false;
+        }
+        metadata_cache_[std::string(table)] = CacheEntry{metadata, std::chrono::steady_clock::now()};
+        return true;
+    }
+
     /// Invalidate cache für Tabelle (z.B. nach createIndex/dropIndex)
     void invalidate(std::string_view table) {
         std::unique_lock<std::shared_mutex> lock(cache_mutex_);
+        ++generation_;
         metadata_cache_.erase(std::string(table));
     }
 
     /// Clear entire cache
     void clear() {
         std::unique_lock<std::shared_mutex> lock(cache_mutex_);
+        ++generation_;
         metadata_cache_.clear();
         stats_.total_lookups = 0;
         stats_.cache_hits = 0;
@@ -141,12 +163,11 @@ public:
 
     /// Set cache TTL (default: 60 seconds)
     void set_ttl(std::chrono::seconds ttl) {
+        std::unique_lock<std::shared_mutex> lock(cache_mutex_);
         cache_ttl_ = ttl;
     }
 
 private:
-    SecondaryIndexMetadataCache() = default;
-    
     struct CacheEntry {
         IndexMetadata metadata;
         std::chrono::steady_clock::time_point timestamp;
@@ -155,6 +176,7 @@ private:
     std::unordered_map<std::string, CacheEntry> metadata_cache_;
     mutable std::shared_mutex cache_mutex_;
     std::chrono::seconds cache_ttl_ = std::chrono::seconds(60);
+    uint64_t generation_ = 0;
     mutable CacheStats stats_;
 };
 

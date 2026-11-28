@@ -19,6 +19,9 @@ Status: Active
 
 ## Curated module contexts
 
+- Secondary-index metadata is scoped to each `RocksDBWrapper`; schema changes
+  still require external serialization with writes and transactions. See
+  `src/index/API.md` for lifecycle and API migration details.
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
@@ -62,6 +65,11 @@ Status: Active
   200 and authenticated HTTP `server/discover` succeeded. The build was
   test-enabled, not the `windows-release-production` preset; standard-profile
   TLS/SDK matrix, sustained load, and release sign-off remain open.
+- On 2026-11-28, the Windows Debug modular build passed all four pinned SDK
+  interoperability and server-startup CTests over HTTP and TLS using the
+  configured `mcp==2.3.0` and `websockets==15.0.1` environment. The probes use
+  the minimal profile and development HSM override; they are not production-
+  profile or release-sign-off evidence.
 - A separate `windows-release`-based server build and SDK process probes over
   HTTP and TLS passed with MCP and Office enabled. Process probes also exercised
   custom WebSocket discovery, tool calls, notification response suppression,
@@ -98,7 +106,9 @@ Status: Active
   events and server stop under five seconds. The complete MCP TCP/TLS network
   fixture CTest `test_mcp_network_server_FocusedTests` passed twice in the
   current Windows Release worktree (212.26 s and 141.77 s). These fixture
-  results are not production-profile or sustained-load evidence.
+  results are not production-profile or sustained-load evidence. On
+  2026-11-28 the Debug modular CTest passed 33 cases with strict evidence;
+  its two disabled SDK probe fixtures did not run in that CTest.
 - Windows stdio output cancellation now retries `CancelSynchronousIo` within
   the 250-ms stop-wait window to cover the race before `WriteFile` begins. The
   focused network target rebuilt successfully; all four stdio frame/EOF CTests
@@ -108,7 +118,9 @@ Status: Active
   closed. ThemisDB's Logger and GPU diagnostic console sinks use stderr; stdio
   startup also reroutes stdout sinks on the active default spdlog logger while
   retaining non-console sinks. Direct stdout writes and previously held custom
-  logger instances remain outside this isolation boundary.
+  logger instances remain outside this isolation boundary. On 2026-11-28,
+  all four stdio frame cases and the backpressure CTest passed in the Windows
+  Debug modular build.
 - HTTP and custom WebSocket MCP dispatch pass the principal returned by the
   successful network authorization decision into delayed operation approvals.
   Pending approvals, approval/denial responses and configured audit events
@@ -118,98 +130,104 @@ Status: Active
 - Built-in operational authentication logs redact raw credential/scope values
   and provider exception details. Authorization audit records use generic
   resource labels and sanitized outcomes, not raw credential/scope values.
-  Focused regression tests have been added but remain unverified until the
-  active-worktree AuthMiddleware and logger targets build and pass.
+  On 2026-11-28 the Windows Debug modular AuthMiddleware (70 cases), auth
+  audit logger (43 cases), and MCP HTTP approval (2 cases) CTests passed with
+  strict evidence enabled. Direct handler logging coverage remains open.
 - `HttpServer` selects encrypted audit payloads only when the build enables
   field encryption. Builds without that feature explicitly use plaintext
   payload mode with hash chaining and optional PKI signing; encryption failures in editions
-  with that feature still reject events without plaintext fallback. The server
+  with that feature still reject events without plaintext fallback. Encryption
+  failure diagnostics go to stderr rather than the unencrypted, unchained audit
+  log path. Audit chain state advances after a serialized primary append, but
+  the log and chain-state files are not an atomic crash transaction. The server
   currently hardcodes these settings instead of loading `config/audit.yaml`.
+- Modular builds register the audit integrity suite as separate focused and
+  `soak` CTests. The latter runs concurrent and high-volume cases.
 
 
 ## include/acceleration/ai_hardware_dispatcher.h
 - Kategorie: modules_and_api
-- Hash: `8bc387f785588675`
+- Hash: `9ded277956ff475c`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/batch_validator.h
 - Kategorie: modules_and_api
-- Hash: `55efab38ef468cf7`
+- Hash: `c5acdfb907f27ed0`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/break_even_validator.h
 - Kategorie: modules_and_api
-- Hash: `50fb6d0e555a21cf`
+- Hash: `b9cfca072b47a842`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_backend.h
 - Kategorie: modules_and_api
-- Hash: `5ff2ba20ae8a3aed`
+- Hash: `3d2015eecd4b6cf6`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_future.h
 - Kategorie: modules_and_api
-- Hash: `eafdc8fd81b007c6`
+- Hash: `bf0a8d611a6da167`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_graph.h
 - Kategorie: modules_and_api
-- Hash: `e97a1a68c4a61ee8`
+- Hash: `f790afc3b77f058d`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/cpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `989b540fc9d84f03`
+- Hash: `b862b4b7d05faa81`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/cuda_backend.h
 - Kategorie: modules_and_api
-- Hash: `e17c1f5159d5f551`
+- Hash: `a2e219e7f4790fc5`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/device_manager.h
 - Kategorie: modules_and_api
-- Hash: `cf1580b0e35c0489`
+- Hash: `09ff17cb8fa48e05`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/error_codes.h
 - Kategorie: modules_and_api
-- Hash: `ca96dc5e6789dd4d`
+- Hash: `8e9f401a9bd61216`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/error_context.h
 - Kategorie: modules_and_api
-- Hash: `c81193b4ff3bbfb4`
+- Hash: `b51c0f986b3c38bd`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/faiss_gpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `aa540c54d4b05d73`
+- Hash: `68b037b67ecd9946`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/fp16_vector_kernels.h
 - Kategorie: modules_and_api
-- Hash: `ea6049fe6eed8ea6`
+- Hash: `d967fab8304c8466`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/geo_acceleration_bridge.h
 - Kategorie: modules_and_api
-- Hash: `3fa350950dde91c3`
+- Hash: `f9d309c844153744`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/graph_kernel_classification.h
 - Kategorie: modules_and_api
-- Hash: `feda34dbfecf9d8b`
+- Hash: `004baf5766ec8eda`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/graphics_backends.h
 - Kategorie: modules_and_api
-- Hash: `7e70645e9125c044`
+- Hash: `dc29daf9e967a577`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/hip_backend.h
 - Kategorie: modules_and_api
-- Hash: `077e8bbae5119e50`
+- Hash: `f450cfb7a8f77e9f`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/kernel_fallback_dispatcher.h
@@ -219,7 +237,7 @@ Status: Active
 
 ## include/acceleration/kernel_invocation.h
 - Kategorie: modules_and_api
-- Hash: `a0a2fbd3c390290b`
+- Hash: `e6f0c563429353e5`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/kernel_registry.h
@@ -229,27 +247,27 @@ Status: Active
 
 ## include/acceleration/metrics/backend_metrics.h
 - Kategorie: modules_and_api
-- Hash: `dc88679841bcaec1`
+- Hash: `d4cb5774193a7833`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/metrics/metrics_collector.h
 - Kategorie: modules_and_api
-- Hash: `1087181861acc594`
+- Hash: `4983ccefff0c28b8`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/multi_gpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `85b547a905748ccb`
+- Hash: `79bbd889ea4fc42d`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/nccl_vector_backend.h
 - Kategorie: modules_and_api
-- Hash: `072faea9d9c9b871`
+- Hash: `b5f0a349f28550d3`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/opencl_backend.h
 - Kategorie: modules_and_api
-- Hash: `1e9c5ab8e79b440a`
+- Hash: `75013ffd8fb584af`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/plugin_loader.h
@@ -264,62 +282,62 @@ Status: Active
 
 ## include/acceleration/quantized_backend.h
 - Kategorie: modules_and_api
-- Hash: `9c965a8cfb3f82f6`
+- Hash: `27add24a15f75b3e`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/cuda_raii.h
 - Kategorie: modules_and_api
-- Hash: `20d9c2af7b431376`
+- Hash: `aeb6eb52140c845b`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/hip_raii.h
 - Kategorie: modules_and_api
-- Hash: `4c314569215de785`
+- Hash: `cf0c721b1563be9a`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/opencl_raii.h
 - Kategorie: modules_and_api
-- Hash: `6135da1115dd7ec5`
+- Hash: `030f0ba838c178dc`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/vulkan_raii.h
 - Kategorie: modules_and_api
-- Hash: `1d2433f6fd5c4c5a`
+- Hash: `c69316917e378897`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/rccl_vector_backend.h
 - Kategorie: modules_and_api
-- Hash: `2bf57c8792690e8b`
+- Hash: `e26bc97cdb5c33a0`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/shader_integrity.h
 - Kategorie: modules_and_api
-- Hash: `3af1ff3d9ee801a8`
+- Hash: `2b551446cd8a622f`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/tensor_core_matmul.h
 - Kategorie: modules_and_api
-- Hash: `c30446d271b0d574`
+- Hash: `cb373064a51b6e73`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vec_knn.h
 - Kategorie: modules_and_api
-- Hash: `b3d25d6e233f95b4`
+- Hash: `f883a9f705f215f3`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vllm_resource_manager.h
 - Kategorie: modules_and_api
-- Hash: `4ba45e95cf2fba44`
+- Hash: `d263fca11564dccc`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vulkan_backend.h
 - Kategorie: modules_and_api
-- Hash: `2781ec30c3c6f292`
+- Hash: `225aa9d1b6a1df23`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/zluda_backend.h
 - Kategorie: modules_and_api
-- Hash: `8e1f7364c1de4788`
+- Hash: `87f78bd45bceb0c8`
 - Titel: (binary or unreadable)
 
 ## include/access_model/access_coordinator.h
@@ -369,7 +387,7 @@ Status: Active
 
 ## include/analytics/aggregation.h
 - Kategorie: modules_and_api
-- Hash: `b2e467444085e683`
+- Hash: `849a2e1ad977cd5e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/analytics_api_contract.h
@@ -384,37 +402,37 @@ Status: Active
 
 ## include/analytics/analytics_export.h
 - Kategorie: modules_and_api
-- Hash: `71a4e1b6b3187a41`
+- Hash: `06195b731a43f68b`
 - Titel: (binary or unreadable)
 
 ## include/analytics/anomaly_detection.h
 - Kategorie: modules_and_api
-- Hash: `3595a3c7c52fc182`
+- Hash: `df30ab9f72cfe3f2`
 - Titel: (binary or unreadable)
 
 ## include/analytics/arrow_export.h
 - Kategorie: modules_and_api
-- Hash: `b0849764e05947a7`
+- Hash: `6388988c127d80c9`
 - Titel: (binary or unreadable)
 
 ## include/analytics/arrow_flight.h
 - Kategorie: modules_and_api
-- Hash: `67caf72c8c3c872e`
+- Hash: `3aca4b0d04e35ce6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/automl.h
 - Kategorie: modules_and_api
-- Hash: `b25ca554c4fc9a8e`
+- Hash: `b91ddce2abeb7b0e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/cep_engine.h
 - Kategorie: modules_and_api
-- Hash: `de9fac3c60e491c0`
+- Hash: `f6bd2b0a2e239e4d`
 - Titel: (binary or unreadable)
 
 ## include/analytics/columnar_execution.h
 - Kategorie: modules_and_api
-- Hash: `36a4f45cfe2a6c81`
+- Hash: `03fde147aeac6c39`
 - Titel: (binary or unreadable)
 
 ## include/analytics/connection_guard.h
@@ -424,7 +442,7 @@ Status: Active
 
 ## include/analytics/detail/lru_cache.h
 - Kategorie: modules_and_api
-- Hash: `cd53dc43990ac809`
+- Hash: `fa20c9fdc1cb6a30`
 - Titel: (binary or unreadable)
 
 ## include/analytics/detail/memory_pool.h
@@ -434,17 +452,17 @@ Status: Active
 
 ## include/analytics/detail/ring_buffer.h
 - Kategorie: modules_and_api
-- Hash: `e6b43e78f0d2c504`
+- Hash: `23447572ceeabdba`
 - Titel: (binary or unreadable)
 
 ## include/analytics/detail/stats.h
 - Kategorie: modules_and_api
-- Hash: `e747288d4e30b7be`
+- Hash: `61120425903874a6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/diff_engine.h
 - Kategorie: modules_and_api
-- Hash: `f3cfb745250625af`
+- Hash: `87ac07d7fb7425a6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/distributed_analytics.h
@@ -454,27 +472,27 @@ Status: Active
 
 ## include/analytics/expert_system_engine.h
 - Kategorie: modules_and_api
-- Hash: `24abe1f6a0038d12`
+- Hash: `78121c564dd71def`
 - Titel: (binary or unreadable)
 
 ## include/analytics/forecasting.h
 - Kategorie: modules_and_api
-- Hash: `fc922e99bdee835a`
+- Hash: `839be65d1e032360`
 - Titel: (binary or unreadable)
 
 ## include/analytics/incremental_view.h
 - Kategorie: modules_and_api
-- Hash: `65cce7e6e2821602`
+- Hash: `d2a9d078af8a1270`
 - Titel: (binary or unreadable)
 
 ## include/analytics/jit_aggregation.h
 - Kategorie: modules_and_api
-- Hash: `654de7eca31b74b2`
+- Hash: `44e0ab6c6374258a`
 - Titel: (binary or unreadable)
 
 ## include/analytics/knowledge_base.h
 - Kategorie: modules_and_api
-- Hash: `69ebd1b4ad5d1749`
+- Hash: `3175752c4f7a0b6e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/llm_process_analyzer.h
@@ -484,37 +502,37 @@ Status: Active
 
 ## include/analytics/lora_pattern_classifier.h
 - Kategorie: modules_and_api
-- Hash: `7338f63565917698`
+- Hash: `b745144de43a1310`
 - Titel: (binary or unreadable)
 
 ## include/analytics/ml_serving.h
 - Kategorie: modules_and_api
-- Hash: `17a3cd230258673f`
+- Hash: `9c3f5abc96a99b08`
 - Titel: (binary or unreadable)
 
 ## include/analytics/model_serving.h
 - Kategorie: modules_and_api
-- Hash: `424d84e921e18e3b`
+- Hash: `579b76e7ce760072`
 - Titel: (binary or unreadable)
 
 ## include/analytics/nlp_text_analyzer.h
 - Kategorie: modules_and_api
-- Hash: `8fc404cddd329061`
+- Hash: `7cf645626f75630c`
 - Titel: (binary or unreadable)
 
 ## include/analytics/olap.h
 - Kategorie: modules_and_api
-- Hash: `b8827cbf54e486cf`
+- Hash: `73b84887e37722c1`
 - Titel: (binary or unreadable)
 
 ## include/analytics/process_mining.h
 - Kategorie: modules_and_api
-- Hash: `d96c1880492d7a8a`
+- Hash: `eaa1f7ecbcb09b3e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/process_pattern_matcher.h
 - Kategorie: modules_and_api
-- Hash: `2c6f18783b3a0ac5`
+- Hash: `6f1474086e2a0fde`
 - Titel: (binary or unreadable)
 
 ## include/analytics/result_aggregator.h
@@ -524,5 +542,5 @@ Status: Active
 
 ## include/analytics/streaming_join.h
 - Kategorie: modules_and_api
-- Hash: `3a6d3f94c8a1c9f6`
+- Hash: `86f5d96c701010d4`
 - Titel: (binary or unreadable)

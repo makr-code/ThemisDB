@@ -35,6 +35,49 @@ TEST_F(RaftConsensusAdapterTest, ConvertStateFollower) {
     EXPECT_EQ(state, ConsensusState::FOLLOWER);
 }
 
+TEST_F(RaftConsensusAdapterTest, InitializeRejectsInvalidMembershipIdentity) {
+    RaftConsensusAdapter adapter(config_);
+
+    EXPECT_FALSE(adapter.initialize("", {"node1", "node2"}));
+    EXPECT_FALSE(adapter.initialize("node1", {}));
+    EXPECT_FALSE(adapter.initialize("node1", {"node1", "node1"}));
+    EXPECT_FALSE(adapter.initialize("node1", {"node1", ""}));
+    EXPECT_FALSE(adapter.initialize("missing", {"node1", "node2"}));
+}
+
+TEST_F(RaftConsensusAdapterTest, LeaderRejectsMembershipChangesWithoutMutation) {
+    config_.cluster_nodes = {"node1"};
+    config_.heartbeat_interval = 20ms;
+    config_.election_timeout_min = 50ms;
+    config_.election_timeout_max = 100ms;
+    RaftConsensusAdapter adapter(config_);
+    ASSERT_TRUE(adapter.initialize(config_.node_id, config_.cluster_nodes));
+    ASSERT_TRUE(adapter.start());
+
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!adapter.isLeader() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_TRUE(adapter.isLeader());
+
+    const auto initial_index = adapter.getLastLogIndex();
+    const auto initial_commit = adapter.getCommitIndex();
+    EXPECT_FALSE(adapter.addNode("node2", "localhost:8002"));
+    EXPECT_FALSE(adapter.removeNode("node1"));
+    EXPECT_FALSE(adapter.propose("CONFIG_JOINT", nlohmann::json::object()).has_value());
+    EXPECT_FALSE(adapter.propose("CONFIG_NEW", nlohmann::json::object()).has_value());
+    EXPECT_EQ(adapter.getLastLogIndex(), initial_index);
+    EXPECT_EQ(adapter.getCommitIndex(), initial_commit);
+    EXPECT_EQ(adapter.getStats().cluster_size, 1u);
+    EXPECT_FALSE(adapter.getStatus()["is_joint_consensus"].get<bool>());
+    EXPECT_TRUE(adapter.isLeader());
+    const auto normal_index = adapter.propose("PUT", {{"key", "value"}});
+    ASSERT_TRUE(normal_index.has_value());
+    EXPECT_EQ(*normal_index, initial_index + 1);
+    EXPECT_EQ(adapter.getCommitIndex(), *normal_index);
+    adapter.stop();
+}
+
 TEST_F(RaftConsensusAdapterTest, ConvertStateLeader) {
     RaftConsensusAdapter adapter(config_);
     ASSERT_TRUE(adapter.initialize(config_.node_id, config_.cluster_nodes));

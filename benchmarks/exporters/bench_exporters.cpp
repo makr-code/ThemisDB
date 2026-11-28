@@ -94,7 +94,8 @@ BENCHMARK(BM_JsonlExport_BatchThroughput)
     ->Arg(100)
     ->Arg(1000)
     ->Arg(10000)
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 // ============================================================================
 // JSONL LLM Exporter — format template throughput
@@ -139,7 +140,8 @@ BENCHMARK(BM_JsonlExport_FormatTemplate)
     ->Arg(static_cast<int>(FormatTemplateType::SHAREGPT))
     ->Arg(static_cast<int>(FormatTemplateType::CHATML))
     ->Arg(static_cast<int>(FormatTemplateType::OPENAI_FINETUNING))
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 // ============================================================================
 // JSONL LLM Exporter — with GZIP compression
@@ -169,7 +171,8 @@ static void BM_JsonlExport_Compressed(benchmark::State& state) {
 }
 
 BENCHMARK(BM_JsonlExport_Compressed)
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 // ============================================================================
 // StreamingExporter — throughput with progress callbacks
@@ -202,7 +205,8 @@ static void BM_StreamingExport_Throughput(benchmark::State& state) {
 BENCHMARK(BM_StreamingExport_Throughput)
     ->Arg(1000)
     ->Arg(5000)
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 // ============================================================================
 // IncrementalExporter — full vs delta export speedup
@@ -236,7 +240,8 @@ static void BM_IncrementalExport_Full(benchmark::State& state) {
 BENCHMARK(BM_IncrementalExport_Full)
     ->Arg(1000)
     ->Arg(5000)
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 /// Delta export: watermark already set to seq N-10; only ~10 new entities are exported.
 static void BM_IncrementalExport_Delta(benchmark::State& state) {
@@ -291,7 +296,8 @@ static void BM_IncrementalExport_Delta(benchmark::State& state) {
 BENCHMARK(BM_IncrementalExport_Delta)
     ->Arg(1000)
     ->Arg(5000)
-    ->Unit(benchmark::kMillisecond);
+    ->Unit(benchmark::kMillisecond)
+    ->UseRealTime();
 
 // ============================================================================
 // Large-Scale Export — 1M rows throughput (Wave-2 P1, AN-3/AN-4)
@@ -330,7 +336,8 @@ static void BM_Export_Parquet_1M(benchmark::State& state) {
 }
 
 BENCHMARK(BM_Export_Parquet_1M)
-    ->Unit(benchmark::kSecond);
+    ->Unit(benchmark::kSecond)
+    ->UseRealTime();
 
 /// CSV-target 1M row export throughput (CSV proxy benchmark).
 static void BM_Export_CSV_1M(benchmark::State& state) {
@@ -362,6 +369,7 @@ static void BM_Export_CSV_1M(benchmark::State& state) {
 }
 
 BENCHMARK(BM_Export_CSV_1M)
-    ->Unit(benchmark::kSecond);
+    ->Unit(benchmark::kSecond)
+    ->UseRealTime();
 
 BENCHMARK_MAIN();

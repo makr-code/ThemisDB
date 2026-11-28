@@ -1,4 +1,10 @@
 #include "sharding/raft_consensus.h"
+#if defined(THEMIS_TEST_HAS_SHARD_GRPC)
+#include "sharding/shard_rpc_client.h"
+#include "sharding/shard_rpc_server.h"
+#include "test_crypto_material_utils.h"
+#include <boost/asio.hpp>
+#endif
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <atomic>
@@ -6,11 +12,18 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <memory>
 #include <stdexcept>
+#include <thread>
+#include <type_traits>
+#include <utility>
 
 using namespace themisdb::sharding;
 
 namespace {
+
+static_assert(std::is_same_v<decltype(std::declval<RaftState&>().getLog()),
+                             const RaftLog&>);
 
 class RaftPersistenceTest : public ::testing::Test {
 protected:
@@ -36,6 +49,49 @@ AppendEntriesResponse acknowledgeAppendEntries(const AppendEntriesRequest& reque
         ? request.prev_log_index
         : request.entries.back().index;
     return AppendEntriesResponse{request.term, true, match_index};
+}
+
+TEST_F(RaftPersistenceTest, InvalidInitialMembershipFailsBeforeOpeningJournal) {
+    const std::vector<std::pair<std::string, std::vector<std::string>>> invalid = {
+        {"", {"node1"}},
+        {"node1", {}},
+        {"node1", {"node1", ""}},
+        {"node1", {"node1", "node2", "node2"}},
+        {"node1", {"node2", "node3"}},
+    };
+
+    for (size_t i = 0; i < invalid.size(); ++i) {
+        SCOPED_TRACE(i);
+        RaftConfig config;
+        config.node_id = invalid[i].first;
+        config.cluster_members = invalid[i].second;
+        const auto journal_dir = directory_ / ("invalid-" + std::to_string(i));
+        config.persistence_path = (journal_dir / "node.wal").string();
+        EXPECT_THROW((void)RaftState(config), std::invalid_argument);
+        EXPECT_FALSE(std::filesystem::exists(journal_dir));
+    }
+
+    RaftConsensus::Config consensus_config;
+    consensus_config.raft_config.node_id = "outsider";
+    consensus_config.raft_config.cluster_members = {"node1"};
+    consensus_config.raft_config.persistence_path = journal_path_.string();
+    EXPECT_THROW((void)RaftConsensus(consensus_config), std::invalid_argument);
+    EXPECT_FALSE(std::filesystem::exists(journal_path_.string() + ".lock"));
+}
+
+TEST_F(RaftPersistenceTest, ValidInitialMembershipPreservesVotersAndQuorum) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node2", "node1", "node3"};
+    config.persistence_path = journal_path_.string();
+
+    RaftState state(config);
+    EXPECT_EQ(state.getClusterMembers(), config.cluster_members);
+    EXPECT_EQ(state.getQuorumSize(), 2u);
+    state.startElection();
+    EXPECT_TRUE(state.isCandidate());
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    EXPECT_TRUE(state.isLeader());
 }
 
 TEST_F(RaftPersistenceTest, LogAndCommitIndexRecoverAfterReopen) {
@@ -82,6 +138,144 @@ TEST_F(RaftPersistenceTest, HardStateRecoversBeforeVoteDecisions) {
     EXPECT_EQ(recovered.getVotedFor(), "node1");
 }
 
+TEST_F(RaftPersistenceTest, RecoveryRejectsLogOrSnapshotAheadOfHardState) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+
+    for (const bool snapshot : {false, true}) {
+        SCOPED_TRACE(snapshot);
+        config.persistence_path = (directory_ /
+            (snapshot ? "snapshot-ahead.wal" : "log-ahead.wal")).string();
+        {
+            RaftLog log(config.persistence_path);
+            log.persistHardState(1, {});
+            log.append(LogEntry{2, 1, "ahead"});
+            if (snapshot) {
+                log.setCommitIndex(1);
+                log.compactUpTo(1, 2);
+            }
+        }
+        EXPECT_THROW((void)RaftState(config), std::runtime_error);
+        RaftLog unchanged(config.persistence_path);
+        EXPECT_EQ(unchanged.getHardState().first, 1u);
+        EXPECT_EQ(unchanged.getLastLogTerm(), 2u);
+    }
+}
+
+TEST_F(RaftPersistenceTest, RecoveryRejectsZeroTermVoteButAcceptsOlderLogTerm) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = (directory_ / "zero-vote.wal").string();
+    {
+        RaftLog log(config.persistence_path);
+        log.persistHardState(0, "node2");
+    }
+    EXPECT_THROW((void)RaftState(config), std::runtime_error);
+
+    config.persistence_path = (directory_ / "zero-log-term.wal").string();
+    {
+        RaftLog log(config.persistence_path);
+        log.persistHardState(1, {});
+        log.append(LogEntry{0, 1, "invalid"});
+    }
+    EXPECT_THROW((void)RaftState(config), std::runtime_error);
+
+    config.persistence_path = (directory_ / "valid-recovery.wal").string();
+    {
+        RaftLog log(config.persistence_path);
+        log.persistHardState(3, "node2");
+        log.append(LogEntry{2, 1, "older"});
+        log.setCommitIndex(1);
+    }
+    RaftState recovered(config);
+    EXPECT_EQ(recovered.getCurrentTerm(), 3u);
+    EXPECT_EQ(recovered.getVotedFor(), "node2");
+    EXPECT_EQ(recovered.getLog().getCommitIndex(), 1u);
+}
+
+TEST_F(RaftPersistenceTest, RecoveryRejectsInvalidRetainedTermSequences) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    const std::vector<std::vector<uint64_t>> invalid_terms = {
+        {0, 2},
+        {3, 2},
+        {1, 4, 3},
+    };
+    for (size_t i = 0; i < invalid_terms.size(); ++i) {
+        SCOPED_TRACE(i);
+        config.persistence_path = (directory_ / ("invalid-retained-" + std::to_string(i))).string();
+        {
+            RaftLog log(config.persistence_path);
+            log.persistHardState(3, {});
+            for (size_t j = 0; j < invalid_terms[i].size(); ++j) {
+                log.append(LogEntry{invalid_terms[i][j], j + 1, "entry"});
+            }
+        }
+        EXPECT_THROW((void)RaftState(config), std::runtime_error);
+        RaftLog unchanged(config.persistence_path);
+        EXPECT_EQ(unchanged.size(), invalid_terms[i].size());
+    }
+}
+
+TEST_F(RaftPersistenceTest, RecoveryChecksSnapshotAgainstRetainedEntries) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    for (const bool compact : {false, true}) {
+        SCOPED_TRACE(compact);
+        config.persistence_path = (directory_ /
+            (compact ? "compacted-snapshot.wal" : "retained-snapshot.wal")).string();
+        {
+            RaftLog log(config.persistence_path);
+            log.persistHardState(3, {});
+            log.append(LogEntry{3, 1, "snapshot"});
+            log.setCommitIndex(1);
+            if (compact) {
+                log.compactUpTo(1, 3);
+            } else {
+                log.setSnapshotMeta(1, 3);
+            }
+            log.append(LogEntry{2, 2, "invalid-suffix"});
+            log.append(LogEntry{3, 3, "valid-tail"});
+        }
+        EXPECT_THROW((void)RaftState(config), std::runtime_error);
+    }
+}
+
+TEST_F(RaftPersistenceTest, RecoveryAcceptsValidRetainedTermsAfterTruncationAndSnapshot) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    for (const bool compact : {false, true}) {
+        SCOPED_TRACE(compact);
+        config.persistence_path = (directory_ /
+            (compact ? "valid-compacted.wal" : "valid-retained.wal")).string();
+        {
+            RaftLog log(config.persistence_path);
+            log.persistHardState(4, {});
+            log.append(LogEntry{1, 1, "first"});
+            log.append(LogEntry{3, 2, "discarded"});
+            log.truncateFrom(2);
+            log.append(LogEntry{2, 2, "replacement"});
+            log.setCommitIndex(2);
+            if (compact) {
+                log.compactUpTo(2, 2);
+            } else {
+                log.setSnapshotMeta(2, 2);
+            }
+            log.append(LogEntry{2, 3, "same-term"});
+            log.append(LogEntry{3, 4, "later-term"});
+        }
+        RaftState recovered(config);
+        EXPECT_EQ(recovered.getCurrentTerm(), 4u);
+        EXPECT_EQ(recovered.getLog().getSnapshotIndex(), 2u);
+        EXPECT_EQ(recovered.getLog().getLastLogIndex(), 4u);
+    }
+}
+
 TEST_F(RaftPersistenceTest, SuccessfulSingleNodeProposalRecoversCommittedAfterRestart) {
     RaftConsensus::Config config;
     config.raft_config.node_id = "node1";
@@ -115,6 +309,934 @@ TEST_F(RaftPersistenceTest, SingleNodeElectionPromotesTheSelfVoteToLeader) {
 
     EXPECT_TRUE(state.isLeader());
     EXPECT_EQ(state.getLeaderId(), "node1");
+}
+
+TEST_F(RaftPersistenceTest, DirectMembershipReplacementCannotChangeElectionQuorum) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = journal_path_.string();
+
+    RaftState state(config);
+    state.becomeCandidate();
+    ASSERT_TRUE(state.isCandidate());
+    ASSERT_EQ(state.getQuorumSize(), 2u);
+    const auto term = state.getCurrentTerm();
+    const auto last_index = state.getLog().getLastLogIndex();
+    const auto commit_index = state.getLog().getCommitIndex();
+
+    EXPECT_THROW(state.setClusterMembers({"node1"}), std::logic_error);
+    EXPECT_EQ(state.getClusterMembers(), config.cluster_members);
+    EXPECT_EQ(state.getQuorumSize(), 2u);
+    state.becomeLeader();
+    EXPECT_TRUE(state.isCandidate());
+
+    EXPECT_THROW(state.setClusterMembers({"node1", "node2", "node3", "node4"}),
+                 std::logic_error);
+    EXPECT_THROW(state.setClusterMembers({}), std::logic_error);
+    EXPECT_THROW(state.setClusterMembers(config.cluster_members), std::logic_error);
+    EXPECT_EQ(state.getClusterMembers(), config.cluster_members);
+    EXPECT_EQ(state.getQuorumSize(), 2u);
+    EXPECT_EQ(state.getCurrentTerm(), term);
+    EXPECT_EQ(state.getLog().getLastLogIndex(), last_index);
+    EXPECT_EQ(state.getLog().getCommitIndex(), commit_index);
+
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    EXPECT_TRUE(state.isLeader());
+}
+
+TEST_F(RaftPersistenceTest, ElectionCountsOnlyDistinctConfiguredPeerVotes) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3", "node4", "node5"};
+    config.persistence_path = journal_path_.string();
+
+    RaftState state(config);
+    state.becomeCandidate();
+    ASSERT_EQ(state.getVotesReceived(), 1u);
+    state.receiveVote("", true, state.getCurrentTerm());
+    state.receiveVote("outsider", true, state.getCurrentTerm());
+    state.receiveVote("node1", false, state.getCurrentTerm());
+    EXPECT_EQ(state.getVotesReceived(), 1u);
+    EXPECT_TRUE(state.isCandidate());
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    EXPECT_EQ(state.getVotesReceived(), 2u);
+    EXPECT_TRUE(state.isCandidate());
+    state.receiveVote("node3", true, state.getCurrentTerm());
+    EXPECT_TRUE(state.isLeader());
+}
+
+TEST_F(RaftPersistenceTest, PriorElectionVoteCannotElectNewCandidate) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = journal_path_.string();
+
+    RaftState state(config);
+    state.becomeCandidate();
+    const auto old_term = state.getCurrentTerm();
+    state.becomeCandidate();
+    const auto new_term = state.getCurrentTerm();
+    ASSERT_GT(new_term, old_term);
+
+    state.receiveVote("node2", true, old_term);
+    EXPECT_TRUE(state.isCandidate());
+    EXPECT_EQ(state.getVotesReceived(), 1u);
+    state.receiveVote("node2", true, new_term + 1);
+    EXPECT_TRUE(state.isCandidate());
+    state.receiveVote("node2", true, new_term);
+    EXPECT_TRUE(state.isLeader());
+}
+
+TEST_F(RaftPersistenceTest, StaleFollowerTransitionDoesNotDeposeLeader) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1"};
+    config.persistence_path = journal_path_.string();
+    RaftState state(config);
+    state.becomeCandidate();
+    ASSERT_TRUE(state.isLeader());
+    const auto term = state.getCurrentTerm();
+
+    state.becomeFollower(term - 1);
+    EXPECT_TRUE(state.isLeader());
+    EXPECT_EQ(state.getCurrentTerm(), term);
+    state.becomeFollower(term);
+    EXPECT_TRUE(state.isFollower());
+}
+
+TEST_F(RaftPersistenceTest, HeartbeatRequiresCurrentRemoteMember) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    {
+        RaftConsensus consensus(config);
+        auto& state = consensus.getRaftState();
+        state.becomeCandidate();
+        state.receiveVote("node2", true, state.getCurrentTerm());
+        ASSERT_TRUE(state.isLeader());
+        const auto term = state.getCurrentTerm();
+        Heartbeat heartbeat{};
+        heartbeat.leader_id = "outsider";
+        heartbeat.term = term + 10;
+        consensus.receiveHeartbeat(heartbeat);
+        EXPECT_TRUE(state.isLeader());
+        EXPECT_EQ(state.getCurrentTerm(), term);
+
+        heartbeat.leader_id = "node1";
+        heartbeat.term = term + 1;
+        consensus.receiveHeartbeat(heartbeat);
+        EXPECT_TRUE(state.isLeader());
+        EXPECT_EQ(state.getCurrentTerm(), term);
+
+        heartbeat.leader_id = "node2";
+        heartbeat.term = term - 1;
+        consensus.receiveHeartbeat(heartbeat);
+        EXPECT_TRUE(state.isLeader());
+        EXPECT_EQ(state.getCurrentTerm(), term);
+
+        heartbeat.term = term + 1;
+        consensus.receiveHeartbeat(heartbeat);
+        EXPECT_TRUE(state.isFollower());
+        EXPECT_EQ(state.getCurrentTerm(), term + 1);
+        EXPECT_EQ(state.getLeaderId(), "node2");
+    }
+    RaftConsensus recovered(config);
+    EXPECT_EQ(recovered.getCurrentTerm(), 2u);
+}
+
+TEST_F(RaftPersistenceTest, HeartbeatRejectsVolatileMultiNodeState) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    RaftConsensus consensus(config);
+    Heartbeat heartbeat{};
+    heartbeat.leader_id = "node2";
+    heartbeat.term = 1;
+    consensus.receiveHeartbeat(heartbeat);
+    EXPECT_EQ(consensus.getCurrentTerm(), 0u);
+    EXPECT_TRUE(consensus.getRaftState().isFollower());
+    EXPECT_TRUE(consensus.getLeaderId().empty());
+}
+
+TEST_F(RaftPersistenceTest, HeartbeatRejectsZeroTermBeforeLeaderDiscovery) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    RaftConsensus consensus(config);
+    Heartbeat heartbeat{};
+    heartbeat.leader_id = "node2";
+    heartbeat.term = 0;
+    consensus.receiveHeartbeat(heartbeat);
+    EXPECT_TRUE(consensus.getLeaderId().empty());
+    EXPECT_EQ(consensus.getCurrentTerm(), 0u);
+}
+
+TEST_F(RaftPersistenceTest, VoteRejectsZeroTermLocalCandidateAndMalformedLogAnchor) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = journal_path_.string();
+    {
+        RaftState state(config);
+        VoteRequest vote{};
+        vote.candidate_id = "node2";
+        EXPECT_FALSE(state.handleVoteRequest(vote).vote_granted);
+        EXPECT_TRUE(state.getVotedFor().empty());
+
+        vote.candidate_id = "node1";
+        vote.term = 9;
+        EXPECT_FALSE(state.handleVoteRequest(vote).vote_granted);
+        EXPECT_EQ(state.getCurrentTerm(), 0u);
+
+        vote.candidate_id = "node2";
+        vote.term = 2;
+        vote.last_log_index = 1;
+        vote.last_log_term = 0;
+        EXPECT_FALSE(state.handleVoteRequest(vote).vote_granted);
+        EXPECT_EQ(state.getCurrentTerm(), 2u);
+        EXPECT_TRUE(state.getVotedFor().empty());
+
+        vote.last_log_index = 0;
+        vote.last_log_term = 1;
+        EXPECT_FALSE(state.handleVoteRequest(vote).vote_granted);
+        vote.last_log_term = 0;
+        EXPECT_TRUE(state.handleVoteRequest(vote).vote_granted);
+    }
+    RaftState recovered(config);
+    EXPECT_EQ(recovered.getCurrentTerm(), 2u);
+    EXPECT_EQ(recovered.getVotedFor(), "node2");
+}
+
+TEST_F(RaftPersistenceTest, AppendEntriesRejectsZeroTermLocalLeaderAndZeroTermEntries) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = journal_path_.string();
+    {
+        RaftState state(config);
+        AppendEntriesRequest append;
+        append.leader_id = "node2";
+        append.entries = {LogEntry{0, 1, "invalid"}};
+        append.leader_commit = 1;
+        EXPECT_FALSE(state.handleAppendEntries(append).success);
+        EXPECT_EQ(state.getLog().getLastLogIndex(), 0u);
+
+        append.leader_id = "node1";
+        append.term = 9;
+        append.entries = {LogEntry{9, 1, "local"}};
+        EXPECT_FALSE(state.handleAppendEntries(append).success);
+        EXPECT_EQ(state.getCurrentTerm(), 0u);
+
+        append.leader_id = "node2";
+        append.term = 2;
+        append.prev_log_index = 1;
+        append.prev_log_term = 0;
+        append.entries.clear();
+        EXPECT_FALSE(state.handleAppendEntries(append).success);
+        EXPECT_EQ(state.getCurrentTerm(), 2u);
+        append.prev_log_index = 0;
+        append.entries = {LogEntry{0, 1, "zero-term"}};
+        EXPECT_FALSE(state.handleAppendEntries(append).success);
+        EXPECT_EQ(state.getCurrentTerm(), 2u);
+        EXPECT_EQ(state.getLog().getLastLogIndex(), 0u);
+        EXPECT_EQ(state.getLog().getCommitIndex(), 0u);
+
+        append.entries = {LogEntry{1, 1, "valid"}};
+        EXPECT_TRUE(state.handleAppendEntries(append).success);
+        EXPECT_EQ(state.getLog().getCommitIndex(), 1u);
+    }
+    RaftState recovered(config);
+    ASSERT_TRUE(recovered.getLog().getEntry(1).has_value());
+    EXPECT_EQ(recovered.getLog().getEntry(1)->command, "valid");
+    EXPECT_EQ(recovered.getLog().getCommitIndex(), 1u);
+    EXPECT_EQ(recovered.getCurrentTerm(), 2u);
+}
+
+TEST_F(RaftPersistenceTest, HigherTermResponseRejectsVolatileMultiNodeState) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    RaftConsensus consensus(config);
+
+    consensus.receiveAppendEntriesResponse("node2", AppendEntriesResponse{1, false, 0});
+    EXPECT_EQ(consensus.getCurrentTerm(), 0u);
+    EXPECT_TRUE(consensus.getRaftState().isFollower());
+    EXPECT_TRUE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, HeartbeatCannotClearCommittedApplyFailure) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    auto& state = consensus.getRaftState();
+    state.becomeCandidate();
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    ASSERT_TRUE(state.isLeader());
+    consensus.setReplicationCallback(
+        [](const std::string&, const AppendEntriesRequest& request) {
+            return acknowledgeAppendEntries(request);
+        });
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string& error) {
+            error = "injected apply failure";
+            return false;
+        });
+    EXPECT_FALSE(consensus.proposeWithIndex("committed").has_value());
+    ASSERT_EQ(state.getLog().getCommitIndex(), 1u);
+    ASSERT_TRUE(consensus.isReadOnly());
+    EXPECT_FALSE(state.isLeader());
+    EXPECT_THROW(state.setSnapshotMeta(1, 1), std::runtime_error);
+    EXPECT_THROW(state.compactLogForSnapshot(1, 1), std::runtime_error);
+    EXPECT_EQ(state.getSnapshotIndex(), 0u);
+    EXPECT_TRUE(state.getLog().getEntry(1).has_value());
+
+    Heartbeat heartbeat{};
+    heartbeat.leader_id = "node2";
+    heartbeat.term = state.getCurrentTerm() + 1;
+    consensus.receiveHeartbeat(heartbeat);
+    EXPECT_EQ(state.getLeaderId(), "node2");
+    EXPECT_TRUE(consensus.isReadOnly());
+
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string&) { return true; });
+    EXPECT_THROW(state.becomeCandidate(), std::runtime_error);
+    VoteRequest vote{};
+    vote.candidate_id = "node3";
+    vote.term = state.getCurrentTerm() + 1;
+    vote.last_log_index = 1;
+    vote.last_log_term = 1;
+    const auto vote_response = state.handleVoteRequest(vote);
+    EXPECT_FALSE(vote_response.vote_granted);
+    EXPECT_EQ(vote_response.term, vote.term);
+    AppendEntriesRequest request{};
+    request.term = vote.term;
+    request.leader_id = "node3";
+    request.prev_log_index = 1;
+    request.prev_log_term = 1;
+    request.leader_commit = 1;
+    EXPECT_FALSE(state.handleAppendEntries(request).success);
+    EXPECT_FALSE(consensus.proposeWithIndex("must-not-append").has_value());
+    EXPECT_EQ(state.getLog().getLastLogIndex(), 1u);
+}
+
+TEST_F(RaftPersistenceTest, FailedSnapshotCompactionPreservesInstalledPayload) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    auto& state = consensus.getRaftState();
+    state.becomeCandidate();
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    ASSERT_TRUE(state.isLeader());
+    consensus.setReplicationCallback(
+        [](const std::string&, const AppendEntriesRequest& request) {
+            return acknowledgeAppendEntries(request);
+        });
+    ASSERT_TRUE(consensus.proposeWithIndex("first").has_value());
+    RaftSnapshotManager::Config snapshot_config;
+    snapshot_config.snapshot_directory = (directory_ / "snapshot-guard").string();
+    RaftSnapshotManager snapshots(snapshot_config);
+    ASSERT_TRUE(snapshots.createAndInstall(state, 1, 1, {'o', 'l', 'd'}));
+    const auto original = snapshots.loadSnapshot(1);
+    ASSERT_TRUE(original.has_value());
+
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string& error) {
+            error = "injected apply failure";
+            return false;
+        });
+    EXPECT_FALSE(consensus.proposeWithIndex("second").has_value());
+    ASSERT_TRUE(consensus.isReadOnly());
+    EXPECT_FALSE(snapshots.createAndInstall(state, 1, 1, {'n', 'e', 'w'}));
+    const auto after_failure = snapshots.loadSnapshot(1);
+    ASSERT_TRUE(after_failure.has_value());
+    EXPECT_EQ(after_failure->checksum, original->checksum);
+    EXPECT_EQ(state.getSnapshotIndex(), 1u);
+}
+
+#if defined(THEMIS_TEST_HAS_SHARD_GRPC)
+TEST_F(RaftPersistenceTest, SnapshotTransportRejectsMismatchedSourceTermBeforeRpc) {
+    const auto material =
+        themis::tests::generateSelfSignedPemMaterial("7E570010", "localhost");
+    const auto cert_path = directory_ / "client-cert.pem";
+    const auto key_path = directory_ / "client-key.pem";
+    {
+        std::ofstream cert(cert_path, std::ios::binary);
+        std::ofstream key(key_path, std::ios::binary);
+        cert << material.certificate_pem;
+        key << material.private_key_pem;
+        ASSERT_TRUE(cert.good());
+        ASSERT_TRUE(key.good());
+    }
+
+    RaftSnapshotManager::Config snapshot_config;
+    snapshot_config.snapshot_directory = (directory_ / "source").string();
+    RaftSnapshotManager snapshots(snapshot_config);
+    RaftLog log(journal_path_.string());
+    log.append(LogEntry{1, 1, "committed", 1});
+    log.setCommitIndex(1);
+    ASSERT_TRUE(snapshots.createAndInstall(log, 1, 1, {'s'}));
+
+    themis::sharding::ShardRPCClient::Config client_config;
+    client_config.endpoint = "127.0.0.1:1";
+    client_config.tls_cert_path = cert_path.string();
+    client_config.tls_key_path = key_path.string();
+    client_config.tls_ca_cert_path = cert_path.string();
+    client_config.local_node_id = "node1";
+    client_config.expected_peer_node_id = "node2";
+    client_config.expected_peer_identity_property = "x509_subject_alternative_name";
+    client_config.expected_peer_identity_value = "localhost";
+    themis::sharding::ShardRPCClient client(client_config);
+    try {
+        (void)client.installRaftSnapshot("group", "node2", snapshots, 2, 1, 2, 1000);
+        FAIL() << "snapshot with a different source term was accepted";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "Raft snapshot source is missing or has invalid metadata");
+    }
+}
+
+TEST_F(RaftPersistenceTest, SnapshotTransportTermMismatchDoesNotChangeFollower) {
+    const auto server_pem =
+        themis::tests::generateSelfSignedPemMaterial("7E570011", "localhost", {"localhost"});
+    const auto client_pem =
+        themis::tests::generateSelfSignedPemMaterial("7E570012", "node1.test", {"node1.test"});
+    const auto write_pem = [this](const std::string& name, const std::string& content) {
+        const auto path = directory_ / name;
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+        if (!out.good()) {
+            throw std::runtime_error("cannot write test certificate");
+        }
+        return path.string();
+    };
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node2";
+    config.raft_config.cluster_members = {"node1", "node2"};
+    config.raft_config.persistence_path = (directory_ / "receiver.wal").string();
+    auto receiver = std::make_shared<RaftConsensus>(config);
+    RaftSnapshotManager::Config target_config;
+    target_config.snapshot_directory = (directory_ / "target").string();
+    auto target = std::make_shared<RaftSnapshotManager>(target_config);
+    std::atomic<int> installs{0};
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::acceptor port(io, {boost::asio::ip::tcp::v4(), 0});
+    const auto server_port = port.local_endpoint().port();
+    port.close();
+    themis::sharding::ShardRPCServer::Config server_config;
+    server_config.listen_address = "127.0.0.1:" + std::to_string(server_port);
+    server_config.tls_cert_path = write_pem("server.pem", server_pem.certificate_pem);
+    server_config.tls_key_path = write_pem("server-key.pem", server_pem.private_key_pem);
+    server_config.tls_ca_cert_path = write_pem("client-ca.pem", client_pem.certificate_pem);
+    server_config.raft_identity_bindings = {
+        {"x509_subject_alternative_name", "node1.test", "node1"}
+    };
+    server_config.raft_group_resolver = [receiver](const std::string& group) {
+        return group == "group" ? receiver : nullptr;
+    };
+    server_config.raft_snapshot_manager_resolver = [target](const std::string& group) {
+        return group == "group" ? target : nullptr;
+    };
+    server_config.raft_snapshot_install_handler =
+        [&installs](RaftConsensus& consensus, RaftSnapshotManager&,
+                    const std::string& leader, uint64_t term,
+                    const RaftSnapshot& snapshot) {
+            ++installs;
+            return consensus.getRaftState().installSnapshotFromLeader(
+                leader, term, snapshot.snapshot_index, snapshot.snapshot_term);
+        };
+    themis::sharding::ShardRPCServer server(server_config);
+    ASSERT_TRUE(server.start());
+    themis::sharding::ShardRPCClient::Config client_config;
+    client_config.endpoint = server_config.listen_address;
+    client_config.tls_cert_path = write_pem("client.pem", client_pem.certificate_pem);
+    client_config.tls_key_path = write_pem("client-key.pem", client_pem.private_key_pem);
+    client_config.tls_ca_cert_path = write_pem("server-ca.pem", server_pem.certificate_pem);
+    client_config.local_node_id = "node1";
+    client_config.expected_peer_node_id = "node2";
+    client_config.expected_peer_identity_property = "x509_subject_alternative_name";
+    client_config.expected_peer_identity_value = "localhost";
+    themis::sharding::ShardRPCClient client(client_config);
+    RaftSnapshotManager::Config source_config;
+    source_config.snapshot_directory = (directory_ / "source").string();
+    RaftSnapshotManager source(source_config);
+    RaftLog log(journal_path_.string());
+    log.append(LogEntry{1, 1, "committed", 1});
+    log.setCommitIndex(1);
+    ASSERT_TRUE(source.createAndInstall(log, 1, 1, {'s'}));
+    try {
+        (void)client.installRaftSnapshot("group", "node2", source, 2, 1, 2, 5000);
+        FAIL() << "mismatched snapshot term was accepted";
+    } catch (const std::runtime_error& error) {
+        EXPECT_STREQ(error.what(), "Raft snapshot source is missing or has invalid metadata");
+    }
+    EXPECT_EQ(installs.load(), 0);
+    EXPECT_EQ(receiver->getCurrentTerm(), 0u);
+    EXPECT_EQ(receiver->getRaftState().getSnapshotIndex(), 0u);
+    EXPECT_FALSE(target->loadSnapshot(1).has_value());
+    const auto result = client.installRaftSnapshot("group", "node2", source, 1, 1, 1, 5000);
+    EXPECT_TRUE(result.installed);
+    EXPECT_EQ(installs.load(), 1);
+    EXPECT_EQ(receiver->getCurrentTerm(), 1u);
+    EXPECT_EQ(receiver->getRaftState().getSnapshotIndex(), 1u);
+    EXPECT_TRUE(target->loadSnapshot(1).has_value());
+}
+#endif
+
+TEST_F(RaftPersistenceTest, PartitionChecksCannotClearCommittedApplyException) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.partition_detection_interval = std::chrono::milliseconds(10);
+    RaftConsensus consensus(config);
+    consensus.getRaftState().becomeCandidate();
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string&) -> bool {
+            throw std::runtime_error("injected apply failure");
+        });
+    EXPECT_FALSE(consensus.proposeWithIndex("committed").has_value());
+    ASSERT_TRUE(consensus.isReadOnly());
+
+    consensus.start();
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(3);
+    while (consensus.getPartitionStatus().detected_at ==
+               std::chrono::steady_clock::time_point{} &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto first_check = consensus.getPartitionStatus().detected_at;
+    while (consensus.getPartitionStatus().detected_at == first_check &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    consensus.stop();
+    ASSERT_NE(first_check, std::chrono::steady_clock::time_point{});
+    EXPECT_NE(consensus.getPartitionStatus().detected_at, first_check);
+    EXPECT_TRUE(consensus.isReadOnly());
+    EXPECT_FALSE(consensus.proposeWithIndex("must-not-append").has_value());
+    EXPECT_EQ(consensus.getRaftState().getLog().getLastLogIndex(), 1u);
+    consensus.start();
+    consensus.stop();
+    EXPECT_TRUE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, PartitionReadOnlyStillClearsAfterQuorumRecovery) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.raft_config.election_timeout_min_ms = 10000;
+    config.raft_config.election_timeout_max_ms = 10000;
+    config.partition_detection_interval = std::chrono::milliseconds(10);
+    config.max_consecutive_failures = 1;
+    RaftConsensus consensus(config);
+    consensus.receiveAppendEntriesResponse("node2", AppendEntriesResponse{0, false, 0});
+    consensus.receiveAppendEntriesResponse("node3", AppendEntriesResponse{0, false, 0});
+    consensus.start();
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(3);
+    while (!consensus.isReadOnly() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool partition_read_only = consensus.isReadOnly();
+    consensus.receiveAppendEntriesResponse("node2", AppendEntriesResponse{0, true, 0});
+    while (consensus.isReadOnly() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    consensus.stop();
+    EXPECT_TRUE(partition_read_only);
+    EXPECT_FALSE(consensus.isReadOnly());
+    EXPECT_TRUE(consensus.getPartitionStatus().has_quorum);
+}
+
+TEST_F(RaftPersistenceTest, InFlightProposalCannotCommitAfterApplyFailure) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    auto& state = consensus.getRaftState();
+    state.becomeCandidate();
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    ASSERT_TRUE(state.isLeader());
+
+    std::promise<void> apply_entered;
+    auto apply_ready = apply_entered.get_future();
+    std::promise<void> allow_apply_failure;
+    auto apply_release = allow_apply_failure.get_future().share();
+    std::promise<void> replication_entered;
+    auto replication_ready = replication_entered.get_future();
+    std::promise<void> allow_replication;
+    auto replication_release = allow_replication.get_future().share();
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string& error) {
+            apply_entered.set_value();
+            apply_release.wait();
+            error = "injected apply failure";
+            return false;
+        });
+    consensus.setReplicationCallback(
+        [&](const std::string&, const AppendEntriesRequest& request) {
+            if (!request.entries.empty() &&
+                request.entries.back().command == "second") {
+                replication_entered.set_value();
+                replication_release.wait();
+            }
+            return acknowledgeAppendEntries(request);
+        });
+
+    auto first = std::async(std::launch::async, [&] {
+        return consensus.proposeWithIndex("first");
+    });
+    const auto apply_status = apply_ready.wait_for(std::chrono::seconds(3));
+    if (apply_status != std::future_status::ready) {
+        allow_apply_failure.set_value();
+        allow_replication.set_value();
+        first.wait();
+        FAIL() << "first committed apply did not start";
+    }
+
+    auto second = std::async(std::launch::async, [&] {
+        return consensus.proposeWithIndex("second");
+    });
+    const auto replication_status =
+        replication_ready.wait_for(std::chrono::seconds(3));
+    allow_apply_failure.set_value();
+    const auto first_result = first.get();
+    allow_replication.set_value();
+    const auto second_result = second.get();
+    ASSERT_EQ(replication_status, std::future_status::ready);
+    EXPECT_FALSE(first_result.has_value());
+    EXPECT_FALSE(second_result.has_value());
+    EXPECT_TRUE(consensus.isReadOnly());
+    EXPECT_EQ(state.getLog().getLastLogIndex(), 2u);
+    EXPECT_EQ(state.getLog().getCommitIndex(), 1u);
+}
+
+TEST_F(RaftPersistenceTest, InFlightAppliedProposalIsNotReportedAfterFailure) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    consensus.getRaftState().becomeCandidate();
+
+    std::promise<void> first_entered;
+    auto first_ready = first_entered.get_future();
+    std::promise<void> second_entered;
+    auto second_ready = second_entered.get_future();
+    std::promise<void> fail_first;
+    auto first_release = fail_first.get_future().share();
+    std::promise<void> finish_second;
+    auto second_release = finish_second.get_future().share();
+    std::atomic<int> apply_count{0};
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string& error) {
+            if (apply_count.fetch_add(1) == 0) {
+                first_entered.set_value();
+                first_release.wait();
+                error = "injected apply failure";
+                return false;
+            }
+            second_entered.set_value();
+            second_release.wait();
+            return true;
+        });
+    auto first = std::async(std::launch::async, [&] {
+        return consensus.proposeWithIndex("first");
+    });
+    const auto first_status = first_ready.wait_for(std::chrono::seconds(3));
+    if (first_status != std::future_status::ready) {
+        fail_first.set_value();
+        finish_second.set_value();
+        first.wait();
+        FAIL() << "first committed apply did not start";
+    }
+
+    auto second = std::async(std::launch::async, [&] {
+        return consensus.proposeWithIndex("second");
+    });
+    const auto second_status = second_ready.wait_for(std::chrono::seconds(3));
+    fail_first.set_value();
+    const auto first_result = first.get();
+    finish_second.set_value();
+    const auto second_result = second.get();
+    ASSERT_EQ(second_status, std::future_status::ready);
+    EXPECT_FALSE(first_result.has_value());
+    EXPECT_FALSE(second_result.has_value());
+    EXPECT_TRUE(consensus.isReadOnly());
+    EXPECT_EQ(consensus.getRaftState().getLog().getCommitIndex(), 2u);
+}
+
+TEST_F(RaftPersistenceTest, LeaderFailureFencesConcurrentFollowerApplyAck) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    auto& state = consensus.getRaftState();
+    state.becomeCandidate();
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    ASSERT_TRUE(state.isLeader());
+    consensus.setReplicationCallback(
+        [](const std::string&, const AppendEntriesRequest& request) {
+            return acknowledgeAppendEntries(request);
+        });
+
+    std::promise<void> leader_entered;
+    auto leader_ready = leader_entered.get_future();
+    std::promise<void> follower_entered;
+    auto follower_ready = follower_entered.get_future();
+    std::promise<void> fail_leader;
+    auto leader_release = fail_leader.get_future().share();
+    std::promise<void> finish_follower;
+    auto follower_release = finish_follower.get_future().share();
+    std::atomic<int> apply_count{0};
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string& error) {
+            if (apply_count.fetch_add(1) == 0) {
+                leader_entered.set_value();
+                leader_release.wait();
+                error = "injected leader apply failure";
+                return false;
+            }
+            follower_entered.set_value();
+            follower_release.wait();
+            return true;
+        });
+    auto leader_proposal = std::async(std::launch::async, [&] {
+        return consensus.proposeWithIndex("committed");
+    });
+    const auto leader_status = leader_ready.wait_for(std::chrono::seconds(3));
+    if (leader_status != std::future_status::ready) {
+        fail_leader.set_value();
+        finish_follower.set_value();
+        leader_proposal.wait();
+        FAIL() << "leader apply did not start";
+    }
+
+    AppendEntriesRequest request{};
+    request.term = 2;
+    request.leader_id = "node2";
+    request.prev_log_index = 1;
+    request.prev_log_term = 1;
+    request.leader_commit = 1;
+    auto follower_request = std::async(std::launch::async, [&] {
+        return state.handleAppendEntries(request);
+    });
+    const auto follower_status = follower_ready.wait_for(std::chrono::seconds(3));
+    fail_leader.set_value();
+    const auto leader_result = leader_proposal.get();
+    finish_follower.set_value();
+    const auto follower_result = follower_request.get();
+    ASSERT_EQ(follower_status, std::future_status::ready);
+    EXPECT_FALSE(leader_result.has_value());
+    EXPECT_FALSE(follower_result.success);
+    EXPECT_TRUE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, FollowerApplyFailureBlocksVotesElectionsAndFurtherAcks) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string& error) {
+            error = "injected follower apply failure";
+            return false;
+        });
+    AppendEntriesRequest request{};
+    request.term = 1;
+    request.leader_id = "node2";
+    request.entries.emplace_back(1, 1, "committed");
+    request.leader_commit = 1;
+    auto& state = consensus.getRaftState();
+    EXPECT_FALSE(state.handleAppendEntries(request).success);
+    ASSERT_EQ(state.getLog().getCommitIndex(), 1u);
+    EXPECT_TRUE(consensus.isReadOnly());
+
+    VoteRequest vote{};
+    vote.candidate_id = "node3";
+    vote.term = 2;
+    vote.last_log_index = 1;
+    vote.last_log_term = 1;
+    const auto response = state.handleVoteRequest(vote);
+    EXPECT_FALSE(response.vote_granted);
+    EXPECT_EQ(response.term, 2u);
+    EXPECT_THROW(state.becomeCandidate(), std::runtime_error);
+    consensus.setCommittedEntriesCallback(
+        [](const RaftLog&, std::string&) { return true; });
+    request.term = 2;
+    EXPECT_FALSE(state.handleAppendEntries(request).success);
+    EXPECT_TRUE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, ConcurrentFollowerAckWaitsForPriorApplyFailure) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    std::promise<void> first_entered;
+    auto first_ready = first_entered.get_future();
+    std::promise<void> release_failure;
+    auto failure_ready = release_failure.get_future().share();
+    std::atomic<int> apply_count{0};
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string& error) {
+            if (apply_count.fetch_add(1) == 0) {
+                first_entered.set_value();
+                failure_ready.wait();
+                error = "injected follower apply failure";
+                return false;
+            }
+            return true;
+        });
+    AppendEntriesRequest request{};
+    request.term = 1;
+    request.leader_id = "node2";
+    request.entries.emplace_back(1, 1, "committed");
+    request.leader_commit = 1;
+    auto& state = consensus.getRaftState();
+    auto first = std::async(std::launch::async, [&] {
+        return state.handleAppendEntries(request);
+    });
+    const auto first_status = first_ready.wait_for(std::chrono::seconds(3));
+    if (first_status != std::future_status::ready) {
+        release_failure.set_value();
+        first.wait();
+        FAIL() << "first follower apply did not start";
+    }
+
+    auto second = std::async(std::launch::async, [&] {
+        return state.handleAppendEntries(request);
+    });
+    const auto before_failure = second.wait_for(std::chrono::milliseconds(100));
+    release_failure.set_value();
+    const auto first_result = first.get();
+    const auto second_result = second.get();
+    EXPECT_EQ(before_failure, std::future_status::timeout);
+    EXPECT_FALSE(first_result.success);
+    EXPECT_FALSE(second_result.success);
+    EXPECT_EQ(apply_count.load(), 1);
+    EXPECT_TRUE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, PendingFollowerApplyDefersVotesAndElections) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.enable_partition_detection = false;
+    RaftConsensus consensus(config);
+    std::promise<void> apply_entered;
+    auto apply_ready = apply_entered.get_future();
+    std::promise<void> release_apply;
+    auto release = release_apply.get_future().share();
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string&) {
+            apply_entered.set_value();
+            release.wait();
+            return true;
+        });
+    AppendEntriesRequest request{};
+    request.term = 1;
+    request.leader_id = "node2";
+    request.entries.emplace_back(1, 1, "committed");
+    request.leader_commit = 1;
+    auto& state = consensus.getRaftState();
+    auto pending = std::async(std::launch::async, [&] {
+        return state.handleAppendEntries(request);
+    });
+    const auto status = apply_ready.wait_for(std::chrono::seconds(3));
+    if (status != std::future_status::ready) {
+        release_apply.set_value();
+        pending.wait();
+        FAIL() << "follower apply did not start";
+    }
+
+    VoteRequest vote{};
+    vote.candidate_id = "node3";
+    vote.term = 2;
+    vote.last_log_index = 1;
+    vote.last_log_term = 1;
+    const auto refused = state.handleVoteRequest(vote);
+    const bool read_only_during_apply = consensus.isReadOnly();
+    EXPECT_THROW(state.setSnapshotMeta(1, 1), std::runtime_error);
+    EXPECT_THROW(state.compactLogForSnapshot(1, 1), std::runtime_error);
+    EXPECT_EQ(state.getSnapshotIndex(), 0u);
+    EXPECT_TRUE(state.getLog().getEntry(1).has_value());
+    state.becomeCandidate();
+    const auto deferred_term = state.getCurrentTerm();
+    release_apply.set_value();
+    const auto appended = pending.get();
+    const auto granted = state.handleVoteRequest(vote);
+    EXPECT_TRUE(read_only_during_apply);
+    EXPECT_FALSE(refused.vote_granted);
+    EXPECT_EQ(refused.term, 2u);
+    EXPECT_EQ(deferred_term, 2u);
+    EXPECT_TRUE(appended.success);
+    EXPECT_EQ(appended.term, 2u);
+    EXPECT_TRUE(granted.vote_granted);
+    EXPECT_FALSE(consensus.isReadOnly());
+}
+
+TEST_F(RaftPersistenceTest, DelayedVoteResponseStillAdoptsNewerPeerTerm) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node1";
+    config.raft_config.cluster_members = {"node1", "node2", "node3"};
+    config.raft_config.persistence_path = journal_path_.string();
+    config.raft_config.election_timeout_min_ms = 500;
+    config.raft_config.election_timeout_max_ms = 500;
+    config.enable_partition_detection = false;
+
+    {
+        RaftConsensus consensus(config);
+        std::promise<void> response_ready;
+        auto ready = response_ready.get_future();
+        std::atomic<bool> first{true};
+        consensus.setVoteRequestCallback(
+            [&](const std::string& peer, const VoteRequest&) {
+                if (first.exchange(false)) {
+                    consensus.getRaftState().becomeCandidate();
+                    response_ready.set_value();
+                    return VoteResponse{peer, 5, false, {}};
+                }
+                return VoteResponse{peer, 0, false, {}};
+            });
+        consensus.start();
+        const auto ready_status = ready.wait_for(std::chrono::seconds(3));
+        if (ready_status == std::future_status::ready) {
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::milliseconds(250);
+            while (consensus.getCurrentTerm() < 5 &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        consensus.stop();
+        ASSERT_EQ(ready_status, std::future_status::ready);
+        EXPECT_EQ(consensus.getCurrentTerm(), 5u);
+        EXPECT_TRUE(consensus.getRaftState().isFollower());
+    }
+    RaftConsensus recovered(config);
+    EXPECT_EQ(recovered.getCurrentTerm(), 5u);
 }
 
 TEST_F(RaftPersistenceTest, ProposalIndexMatchesPersistedEntry) {
@@ -152,9 +1274,15 @@ TEST_F(RaftPersistenceTest, HigherTermAppendEntriesResponseStepsDownAndPersists)
         RaftConsensus consensus(config);
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("node2", true);
+        state.receiveVote("node2", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
 
+        consensus.receiveAppendEntriesResponse(
+            "unknown-peer", AppendEntriesResponse{9, false, 0});
+        EXPECT_EQ(consensus.getCurrentTerm(), 1u);
+        EXPECT_TRUE(consensus.isLeader());
+
+        consensus.addReplicaNode("unknown-peer");
         consensus.receiveAppendEntriesResponse(
             "unknown-peer", AppendEntriesResponse{9, false, 0});
         EXPECT_EQ(consensus.getCurrentTerm(), 1u);
@@ -184,7 +1312,7 @@ TEST_F(RaftPersistenceTest, HigherTermHeartbeatResponseStopsFurtherPeerSends) {
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
     state.becomeCandidate();
-    state.receiveVote("node2", true);
+    state.receiveVote("node2", true, state.getCurrentTerm());
     ASSERT_TRUE(state.isLeader());
 
     std::promise<void> heartbeat_received;
@@ -219,7 +1347,7 @@ TEST_F(RaftPersistenceTest, DelayedAppendEntriesAckDoesNotRegressReplicaProgress
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
     state.becomeCandidate();
-    state.receiveVote("node2", true);
+    state.receiveVote("node2", true, state.getCurrentTerm());
     ASSERT_TRUE(state.isLeader());
 
     consensus.receiveAppendEntriesResponse(
@@ -249,7 +1377,7 @@ TEST_F(RaftPersistenceTest, ProposalIndexIsAbsentWithoutQuorum) {
         EXPECT_FALSE(consensus.proposeWithIndex("not-leader").has_value());
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("node2", true);
+        state.receiveVote("node2", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
 
         EXPECT_FALSE(consensus.proposeWithIndex("no-transport").has_value());
@@ -270,7 +1398,7 @@ TEST_F(RaftPersistenceTest, ProposalIndexIsAbsentWithoutQuorum) {
     EXPECT_EQ(entry->command, "unreplicated");
     auto& recovered_state = recovered.getRaftState();
     recovered_state.becomeCandidate();
-    recovered_state.receiveVote("node2", true);
+    recovered_state.receiveVote("node2", true, recovered_state.getCurrentTerm());
     ASSERT_TRUE(recovered_state.isLeader());
     recovered.setReplicationCallback([](const std::string&,
                                          const AppendEntriesRequest& request) {
@@ -283,16 +1411,19 @@ TEST_F(RaftPersistenceTest, ProposalIndexIsAbsentWithoutQuorum) {
     EXPECT_EQ(recovered_state.getLog().getCommitIndex(), 0u);
 }
 
-TEST_F(RaftPersistenceTest, MultiNodeProposalRejectsVolatileLeaderBeforeReplication) {
+TEST_F(RaftPersistenceTest, MultiNodeElectionRejectsVolatileStateBeforeReplication) {
     RaftConsensus::Config config;
     config.raft_config.node_id = "node1";
     config.raft_config.cluster_members = {"node1", "node2", "node3"};
 
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
-    state.becomeCandidate();
-    state.receiveVote("node2", true);
-    ASSERT_TRUE(state.isLeader());
+    EXPECT_THROW(state.becomeCandidate(), std::runtime_error);
+    EXPECT_THROW(state.startElection(), std::runtime_error);
+    state.receiveVote("node2", true, state.getCurrentTerm());
+    EXPECT_TRUE(state.isFollower());
+    EXPECT_EQ(state.getCurrentTerm(), 0u);
+    EXPECT_TRUE(state.getVotedFor().empty());
 
     int replication_calls = 0;
     consensus.setReplicationCallback([&](const std::string&,
@@ -316,7 +1447,7 @@ TEST_F(RaftPersistenceTest, ProposalRejectsAckThatDoesNotMatchTheRequestedPrefix
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
     state.becomeCandidate();
-    state.receiveVote("node2", true);
+    state.receiveVote("node2", true, state.getCurrentTerm());
     ASSERT_TRUE(state.isLeader());
     consensus.setReplicationCallback([](const std::string&,
                                         const AppendEntriesRequest& request) {
@@ -338,7 +1469,7 @@ TEST_F(RaftPersistenceTest, ProposalCannotCommitAfterLeaderStepsDown) {
         RaftConsensus consensus(config);
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("node2", true);
+        state.receiveVote("node2", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
         consensus.setReplicationCallback([&](const std::string&,
                                               const AppendEntriesRequest& request) {
@@ -363,7 +1494,7 @@ TEST_F(RaftPersistenceTest, SameTermStepDownAlsoFencesProposal) {
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
     state.becomeCandidate();
-    state.receiveVote("node2", true);
+    state.receiveVote("node2", true, state.getCurrentTerm());
     ASSERT_TRUE(state.isLeader());
     consensus.setReplicationCallback([&](const std::string&,
                                           const AppendEntriesRequest& request) {
@@ -384,7 +1515,7 @@ TEST_F(RaftPersistenceTest, ConcurrentProposalsReturnTheirOwnIndices) {
     RaftConsensus consensus(config);
     auto& state = consensus.getRaftState();
     state.becomeCandidate();
-    state.receiveVote("node2", true);
+    state.receiveVote("node2", true, state.getCurrentTerm());
     ASSERT_TRUE(state.isLeader());
 
     RaftConfig follower_config = config.raft_config;
@@ -446,7 +1577,7 @@ TEST_F(RaftPersistenceTest, LaterQuorumCommitsRetainedPrefixAfterEarlierAttemptF
         RaftConsensus consensus(config);
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("node2", true);
+        state.receiveVote("node2", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
 
         RaftConfig follower_config = config.raft_config;
@@ -503,7 +1634,7 @@ TEST_F(RaftPersistenceTest, LaterQuorumCommitsRetainedPrefixAfterEarlierAttemptF
     EXPECT_EQ(entry->command, "first");
     auto& recovered_state = recovered.getRaftState();
     recovered_state.becomeCandidate();
-    recovered_state.receiveVote("node2", true);
+    recovered_state.receiveVote("node2", true, recovered_state.getCurrentTerm());
     ASSERT_TRUE(recovered_state.isLeader());
     recovered.setReplicationCallback([](const std::string&,
                                          const AppendEntriesRequest& request) {
@@ -706,14 +1837,17 @@ TEST_F(RaftPersistenceTest, RemoteSnapshotInstallPreservesMatchingSuffixAcrossRe
     config.persistence_path = journal_path_.string();
 
     {
-        RaftState state(config);
-        auto& log = state.getLog();
+        RaftLog log(config.persistence_path);
+        log.persistHardState(3, {});
         log.append(LogEntry{1, 1, "entry-1", 1});
         log.append(LogEntry{2, 2, "entry-2", 2});
         log.append(LogEntry{2, 3, "entry-3", 3});
         log.append(LogEntry{3, 4, "entry-4", 4});
         log.setCommitIndex(3);
-
+    }
+    {
+        RaftState state(config);
+        const auto& log = state.getLog();
         ASSERT_TRUE(state.installSnapshotFromLeader("node1", 3, 2, 2));
         EXPECT_EQ(state.getSnapshotIndex(), 2u);
         EXPECT_EQ(state.getSnapshotTerm(), 2u);
@@ -742,12 +1876,15 @@ TEST_F(RaftPersistenceTest, RemoteSnapshotInstallCanAdvancePastLocalTail) {
     config.persistence_path = journal_path_.string();
 
     {
-        RaftState state(config);
-        auto& log = state.getLog();
+        RaftLog log(config.persistence_path);
+        log.persistHardState(1, {});
         log.append(LogEntry{1, 1, "committed", 1});
         log.append(LogEntry{1, 2, "uncommitted", 2});
         log.setCommitIndex(1);
-
+    }
+    {
+        RaftState state(config);
+        const auto& log = state.getLog();
         ASSERT_TRUE(state.installSnapshotFromLeader("node1", 3, 5, 3));
         EXPECT_EQ(state.getSnapshotIndex(), 5u);
         EXPECT_EQ(state.getSnapshotTerm(), 3u);
@@ -773,11 +1910,15 @@ TEST_F(RaftPersistenceTest, RemoteSnapshotInstallRejectsCommittedConflictWithout
     config.persistence_path = journal_path_.string();
 
     {
-        RaftState state(config);
-        auto& log = state.getLog();
+        RaftLog log(config.persistence_path);
+        log.persistHardState(2, {});
         log.append(LogEntry{1, 1, "entry-1", 1});
         log.append(LogEntry{2, 2, "entry-2", 2});
         log.setCommitIndex(2);
+    }
+    {
+        RaftState state(config);
+        const auto& log = state.getLog();
         state.compactLogForSnapshot(1, 1);
 
         EXPECT_THROW(
@@ -786,7 +1927,7 @@ TEST_F(RaftPersistenceTest, RemoteSnapshotInstallRejectsCommittedConflictWithout
             std::runtime_error);
         EXPECT_FALSE(state.installSnapshotFromLeader("node1", 3, 0, 0));
         EXPECT_FALSE(state.installSnapshotFromLeader("node1", 3, 1, 2));
-        EXPECT_EQ(state.getCurrentTerm(), 0u);
+        EXPECT_EQ(state.getCurrentTerm(), 2u);
         EXPECT_EQ(state.getSnapshotIndex(), 1u);
         EXPECT_EQ(state.getSnapshotTerm(), 1u);
         EXPECT_EQ(log.getCommitIndex(), 2u);
@@ -898,6 +2039,10 @@ TEST_F(RaftPersistenceTest, SnapshotPayloadAndCompactedJournalRecoverTogether) {
         log.setCommitIndex(2);
         RaftSnapshotManager snapshots(snapshot_config);
         ASSERT_TRUE(snapshots.createAndInstall(log, 1, 1, snapshot_payload));
+        EXPECT_TRUE(snapshots.createAndInstall(log, 1, 1, snapshot_payload));
+        EXPECT_FALSE(snapshots.createAndInstall(log, 1, 1, {'o', 't', 'h', 'e', 'r'}));
+        EXPECT_FALSE(snapshots.createAndInstall(
+            log, 1, 1, snapshot_payload, {{"extra", {'x'}}}));
     }
 
     RaftLog recovered(journal_path_.string());
@@ -914,6 +2059,80 @@ TEST_F(RaftPersistenceTest, SnapshotPayloadAndCompactedJournalRecoverTogether) {
     EXPECT_EQ(snapshot->uncompressed_size, snapshot_payload.size());
     EXPECT_EQ(snapshot->checksum,
               "4ba69735ca53765ed6a709edb56c6ea236b7193a3b29a6b390c346f0f4340e4e");
+}
+
+TEST_F(RaftPersistenceTest, ConcurrentSnapshotManagersCannotReplaceSameIndex) {
+    RaftSnapshotManager::Config config;
+    config.snapshot_directory = (directory_ / "concurrent-snapshots").string();
+    RaftSnapshotManager first(config);
+    RaftSnapshotManager second(config);
+    RaftLog first_log((directory_ / "first.wal").string());
+    RaftLog second_log((directory_ / "second.wal").string());
+    first_log.append(LogEntry{1, 1, "first", 1});
+    second_log.append(LogEntry{1, 1, "second", 1});
+    first_log.setCommitIndex(1);
+    second_log.setCommitIndex(1);
+    std::promise<void> start;
+    auto ready = start.get_future().share();
+    auto first_result = std::async(std::launch::async, [&] {
+        ready.wait();
+        return first.createAndInstall(first_log, 1, 1, {'o', 'n', 'e'});
+    });
+    auto second_result = std::async(std::launch::async, [&] {
+        ready.wait();
+        return second.createAndInstall(second_log, 1, 1, {'t', 'w', 'o', '!'});
+    });
+    start.set_value();
+    const bool first_installed = first_result.get();
+    const bool second_installed = second_result.get();
+    EXPECT_NE(first_installed, second_installed);
+    const auto installed = first.loadSnapshot(1);
+    ASSERT_TRUE(installed.has_value());
+    EXPECT_EQ(installed->uncompressed_size, first_installed ? 3u : 4u);
+    EXPECT_EQ(first_log.getSnapshotIndex(), first_installed ? 1u : 0u);
+    EXPECT_EQ(second_log.getSnapshotIndex(), second_installed ? 1u : 0u);
+}
+
+TEST_F(RaftPersistenceTest, SnapshotPublishedDuringPendingApplyCanBeRetried) {
+    RaftConfig config;
+    config.node_id = "node1";
+    config.cluster_members = {"node1", "node2", "node3"};
+    config.persistence_path = journal_path_.string();
+    RaftState state(config);
+    RaftSnapshotManager::Config snapshot_config;
+    snapshot_config.snapshot_directory = (directory_ / "snapshot-retry").string();
+    RaftSnapshotManager snapshots(snapshot_config);
+    const std::vector<uint8_t> payload{'s', 't', 'a', 't', 'e'};
+    std::promise<void> entered;
+    auto apply_ready = entered.get_future();
+    std::promise<void> release;
+    auto release_apply = release.get_future().share();
+    state.setCommittedEntriesCallback([&](const RaftLog&, std::string&) {
+        entered.set_value();
+        release_apply.wait();
+        return true;
+    });
+    AppendEntriesRequest request{};
+    request.term = 1;
+    request.leader_id = "node2";
+    request.entries.emplace_back(1, 1, "committed");
+    request.leader_commit = 1;
+    auto pending = std::async(std::launch::async, [&] {
+        return state.handleAppendEntries(request);
+    });
+    if (apply_ready.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
+        release.set_value();
+        pending.wait();
+        FAIL() << "follower apply did not start";
+    }
+
+    EXPECT_FALSE(snapshots.createAndInstall(state, 1, 1, payload));
+    EXPECT_TRUE(snapshots.loadSnapshot(1).has_value());
+    EXPECT_EQ(state.getSnapshotIndex(), 0u);
+    release.set_value();
+    EXPECT_TRUE(pending.get().success);
+    EXPECT_TRUE(snapshots.createAndInstall(state, 1, 1, payload));
+    EXPECT_EQ(state.getSnapshotIndex(), 1u);
 }
 
 TEST_F(RaftPersistenceTest, TransferredSnapshotIsValidatedAndInstalledIdempotently) {
@@ -961,6 +2180,13 @@ TEST_F(RaftPersistenceTest, TransferredSnapshotIsValidatedAndInstalledIdempotent
     EXPECT_EQ(installed->snapshot_term, 1u);
     ASSERT_EQ(installed->extensions.size(), 1u);
     EXPECT_EQ(installed->extensions.at("decision-state"), extensions.at("decision-state"));
+
+    RaftLog target_log((directory_ / "target.wal").string());
+    target_log.append(LogEntry{1, 1, "committed", 1});
+    target_log.setCommitIndex(1);
+    EXPECT_FALSE(target.createAndInstall(target_log, 1, 1, {'b', 'a', 'd'}, extensions));
+    EXPECT_TRUE(target.createAndInstall(target_log, 1, 1, payload, extensions));
+    EXPECT_EQ(target_log.getSnapshotIndex(), 1u);
 
     auto corrupted_file = snapshot_file;
     corrupted_file.back() ^= 0xFF;

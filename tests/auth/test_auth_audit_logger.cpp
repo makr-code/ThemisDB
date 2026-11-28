@@ -24,6 +24,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 using namespace themis::auth;
@@ -305,35 +306,23 @@ TEST_F(AuthAuditLoggerTest, GSSAPIAuthenticator_FailureLogged_WhenNotInitialized
 // ============================================================================
 
 TEST_F(AuthAuditLoggerTest, SAMLAuthenticator_SetAuditLogger_AcceptsNull) {
-    // Build a minimal valid SAMLConfig (validation is not exercised here)
     SAMLConfig cfg;
     cfg.sp_entity_id = "https://sp.example.com";
     cfg.sp_acs_url   = "https://sp.example.com/acs";
     cfg.idp_sso_url  = "https://idp.example.com/sso";
     cfg.idp_entity_id = "https://idp.example.com";
-    // Use a self-signed dummy PEM so the constructor succeeds
-    cfg.idp_certificate_pem =
-        "-----BEGIN CERTIFICATE-----\n"
-        "MIIBpDCCAQ2gAwIBAgIUYvK2iU4Yr/HxcnAXqGJ3LBpqyNowDQYJKoZIhvcNAQEL\n"
-        "BQAwETEPMA0GA1UEAxMGZHVtbXkwHhcNMjQwMTAxMDAwMDAwWhcNMjUwMTAxMDAw\n"
-        "MDAwWjARMQ8wDQYDVQQDEwZkdW1teTCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkC\n"
-        "gYEA2a2rwplBQLF29amygykEMmYz0+Kcj3bKBp29rNT5O2alM/bfPlTzFVEHFqg7\n"
-        "tHYkCi9bYZcv0FDh11N8HJ38TYwUMrVgTMFw6OBEfMm0v4mhRnaXPqvJBMJmqFDE\n"
-        "8VhCGfFyZGnkKEBSbKxBNXK5HuZH2qSjNaCbNVGlHaMCAwEAAaMTMBEwDwYDVR0T\n"
-        "AQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOBgQB9R3qnF8VsxNkGHClydvkLg2HC\n"
-        "DUMMY+PADsYVZ9lRX3ATQv1xKkjxFdddPXfmHm5+DUMMY==\n"
-        "-----END CERTIFICATE-----\n";
+    const auto cert_path = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path()
+        / "certs" / "test" / "test-ca.crt";
+    std::ifstream cert(cert_path, std::ios::binary);
+    ASSERT_TRUE(cert.is_open()) << cert_path;
+    cfg.idp_certificate_pem.assign(std::istreambuf_iterator<char>(cert),
+                                   std::istreambuf_iterator<char>());
+    ASSERT_FALSE(cfg.idp_certificate_pem.empty()) << cert_path;
 
-    // Constructor may throw if the cert is invalid – that's fine for API tests
-    try {
-        SAMLAuthenticator saml(cfg);
-        EXPECT_NO_THROW(saml.setAuditLogger(nullptr));
-        EXPECT_NO_THROW(saml.setAuditLogger(logger_.get()));
-        EXPECT_NO_THROW(saml.setAuditLogger(nullptr));
-    } catch (const std::exception&) {
-        // cert parsing failed – setAuditLogger API test skipped
-        GTEST_SKIP() << "SAMLAuthenticator construction failed (invalid test cert)";
-    }
+    SAMLAuthenticator saml(cfg);
+    EXPECT_NO_THROW(saml.setAuditLogger(nullptr));
+    EXPECT_NO_THROW(saml.setAuditLogger(logger_.get()));
+    EXPECT_NO_THROW(saml.setAuditLogger(nullptr));
 }
 
 // ============================================================================

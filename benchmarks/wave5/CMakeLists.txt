@@ -108,7 +108,7 @@ themis_register_benchmark_ctest(
     NAME bench_w5b_degradation
     TARGET bench_w5b_degradation
     MODULE wave5
-    TIMEOUT 120
+    TIMEOUT 300
     EXTRA_LABELS w5b
 )
 

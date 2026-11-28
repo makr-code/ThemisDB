@@ -11,16 +11,34 @@
 
 #include "sharding/raft_configuration.h"
 #include <stdexcept>
-#include <algorithm>
 
 namespace themis {
 namespace sharding {
+
+namespace {
+
+void validateMemberIds(
+    const std::set<std::string>& members,
+    const char* configuration_name) {
+    if (members.empty()) {
+        throw std::invalid_argument(
+            std::string(configuration_name) + " membership must not be empty");
+    }
+    if (members.count("") != 0) {
+        throw std::invalid_argument(
+            std::string(configuration_name) + " membership contains an empty node ID");
+    }
+}
+
+}  // namespace
 
 RaftConfiguration::RaftConfiguration()
     : is_joint_consensus_(false) {}
 
 RaftConfiguration::RaftConfiguration(const std::set<std::string>& members)
-    : new_members_(members), is_joint_consensus_(false) {}
+    : new_members_(members), is_joint_consensus_(false) {
+    validateMemberIds(new_members_, "initial");
+}
 
 /**
  * @brief Add Node.
@@ -29,9 +47,19 @@ RaftConfiguration::RaftConfiguration(const std::set<std::string>& members)
  * @details Calls: lock(), insert().
  */
 void RaftConfiguration::addNode(const std::string& node_id) {
+    if (node_id.empty()) {
+        throw std::invalid_argument("Cannot add a node with an empty ID");
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (is_joint_consensus_) {
         throw std::runtime_error("Membership change already in progress");
+    }
+    if (new_members_.empty()) {
+        throw std::invalid_argument(
+            "Cannot change membership before the initial configuration is applied");
+    }
+    if (new_members_.count(node_id) != 0) {
+        throw std::invalid_argument("Node is already a member");
     }
     old_members_ = new_members_;
     new_members_.insert(node_id);
@@ -45,9 +73,18 @@ void RaftConfiguration::addNode(const std::string& node_id) {
  * @details Calls: lock(), erase().
  */
 void RaftConfiguration::removeNode(const std::string& node_id) {
+    if (node_id.empty()) {
+        throw std::invalid_argument("Cannot remove a node with an empty ID");
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (is_joint_consensus_) {
         throw std::runtime_error("Membership change already in progress");
+    }
+    if (new_members_.count(node_id) == 0) {
+        throw std::invalid_argument("Cannot remove a node that is not a member");
+    }
+    if (new_members_.size() == 1) {
+        throw std::invalid_argument("Cannot remove the final Raft voter");
     }
     old_members_ = new_members_;
     new_members_.erase(node_id);
@@ -60,6 +97,18 @@ void RaftConfiguration::removeNode(const std::string& node_id) {
  * @details Calls: lock().
  */
 void RaftConfiguration::applyConfiguration(const ConfigurationEntry& entry) {
+    validateMemberIds(entry.new_members, "new");
+    if (entry.is_joint_consensus) {
+        validateMemberIds(entry.old_members, "old");
+        if (entry.old_members == entry.new_members) {
+            throw std::invalid_argument(
+                "Joint consensus requires distinct old and new configurations");
+        }
+    } else if (!entry.old_members.empty()) {
+        throw std::invalid_argument(
+            "Stable configuration must not contain old members");
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     old_members_ = entry.old_members;
     new_members_ = entry.new_members;
@@ -183,9 +232,11 @@ size_t RaftConfiguration::getQuorumSize() const {
      */
     std::lock_guard<std::mutex> lock(mutex_);
     if (is_joint_consensus_) {
-        // Return the larger of the two quorums
-        return std::max(calculateQuorum(old_members_.size()),
-                       calculateQuorum(new_members_.size()));
+        throw std::logic_error(
+            "Joint consensus requires quorum checks against both member sets");
+    }
+    if (new_members_.empty()) {
+        throw std::logic_error("Cannot calculate quorum for an empty configuration");
     }
     return calculateQuorum(new_members_.size());
 }

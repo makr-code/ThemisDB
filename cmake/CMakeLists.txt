@@ -476,6 +476,7 @@ endif()
 
 # Build options
 option(THEMIS_BUILD_TESTS "Build unit tests" ON)
+option(THEMIS_TESTS_EXCLUDE_FROM_ALL "Keep unit tests available but exclude them from the default build" OFF)
 option(THEMIS_BUILD_BENCHMARKS "Build performance benchmarks" OFF)
 option(THEMIS_BUILD_CHIMERA "Build CHIMERA adapters, focused tests, and benchmark integration" OFF)
 
@@ -2972,6 +2973,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
+    ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
     ../src/sharding/quorum_manager.cpp
     ../src/sharding/partition_detector.cpp
@@ -5811,7 +5813,11 @@ endif()
 if(THEMIS_BUILD_TESTS)
     enable_testing()
     find_package(GTest CONFIG REQUIRED)
-    add_subdirectory(${THEMIS_ROOT_DIR}/tests tests)
+    if(THEMIS_TESTS_EXCLUDE_FROM_ALL)
+        add_subdirectory(${THEMIS_ROOT_DIR}/tests tests EXCLUDE_FROM_ALL)
+    else()
+        add_subdirectory(${THEMIS_ROOT_DIR}/tests tests)
+    endif()
     if(NOT TARGET themis_release_critical_tests)
         get_property(_themis_release_critical_targets GLOBAL PROPERTY THEMIS_RELEASE_CRITICAL_TARGETS)
         if(_themis_release_critical_targets)

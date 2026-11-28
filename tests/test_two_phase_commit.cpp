@@ -1223,11 +1223,6 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
         (raft_log.logPath().parent_path() / "raft.journal").string();
     raft_config.enable_partition_detection = false;
 
-    auto consensus = std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
-    auto& state = consensus->getRaftState();
-    state.becomeCandidate();
-    state.becomeLeader();
-
     const nlohmann::json payload = {
         {"schema", "themisdb.2pc.decision.v1"},
         {"raft_group_id", "coord-test-raft-group"},
@@ -1237,8 +1232,15 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
         {"commit_timestamp_ns", 123456789}
     };
     const auto command = std::string(kRaft2PCDecisionPrefix) + payload.dump();
-    state.getLog().append(themisdb::sharding::LogEntry{
-        state.getCurrentTerm(), 1, command});
+    {
+        themisdb::sharding::RaftLog log(raft_config.raft_config.persistence_path);
+        log.persistHardState(1, {});
+        log.append(themisdb::sharding::LogEntry{1, 1, command});
+    }
+    auto consensus = std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
+    auto& state = consensus->getRaftState();
+    state.becomeCandidate();
+    state.becomeLeader();
 
     RaftTwoPhaseCommitDecisionStore decision_store(
         consensus, "coord-test-raft-group");
@@ -2201,7 +2203,7 @@ TEST(CrossShardTwoPhaseCommitContractTest,
     ASSERT_NE(consensus, nullptr);
     auto& raft_state = consensus->getRaftState();
     raft_state.becomeCandidate();
-    raft_state.receiveVote("peer-a", true);
+    raft_state.receiveVote("peer-a", true, raft_state.getCurrentTerm());
     ASSERT_TRUE(raft_state.isLeader());
 
     themisdb::sharding::RaftSnapshotManager::Config snapshot_config;

@@ -27,7 +27,6 @@ static std::string makeTempDbPath(const std::string& name) {
 class SchemaManagerTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        SecondaryIndexMetadataCache::instance().clear();
 
         // Create temporary database
         RocksDBWrapper::Config cfg;
@@ -45,8 +44,6 @@ protected:
         if (db_) {
             db_->close();
         }
-
-        SecondaryIndexMetadataCache::instance().clear();
         
         // Clean up temporary files
         // (filesystem cleanup is automatic on temp directory)

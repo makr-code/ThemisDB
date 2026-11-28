@@ -41,7 +41,7 @@ protected:
     void electLeader(RaftConsensus& consensus) {
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("node2", true);
+        state.receiveVote("node2", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
     }
 

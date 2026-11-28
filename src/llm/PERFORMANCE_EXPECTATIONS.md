@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-09"
-Last Updated: "2026-11-22"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "GitHub Copilot (exact model backend not recorded)"
@@ -119,7 +119,94 @@ prompt = 512 tokens, generation = 256 tokens, context window = 4096.
 ## Validation
 - Expectations are considered met when mapped benchmarks run reproducibly in release profile and stay within configured thresholds.
 - For proxy-only targets, follow-up benchmark hardening tasks must remain tracked.
-- A local Release run on 2026-11-22 (4096 dimensions, 1 s minimum time, 3 repetitions) measured LoRA forward at 52.2 us (pass), AttentionLoRA forward at 286–304 us (fail vs. 150 us), LoRA backward at 139–173.5 us (2/3 repetitions fail vs. 150 us), and AttentionLoRA backward at 578.6–654.9 us (fail vs. 200 us). These are diagnostic local values, not a release baseline. `BM_AttentionLoRA_Construction/768` is now explicitly registered; its relinked runtime measurement remains pending.
+- A local Release run on 2026-11-22 (4096 dimensions, 1 s minimum time, 3 repetitions) measured LoRA forward at 52.2 us (pass), AttentionLoRA forward at 286–304 us (fail vs. 150 us), LoRA backward at 139–173.5 us (2/3 repetitions fail vs. 150 us), and AttentionLoRA backward at 578.6–654.9 us (fail vs. 200 us). These are diagnostic local values, not a release baseline. The relinked `BM_AttentionLoRA_Construction/768` measurement was pending in that report; see the subsequent verification below.
+
+### Windows LoRA diagnostic verification before initialization batching — 2026-11-28
+
+- Build: `build-msvc-windows-bench`, MSVC 19.44 Release, `/O2 /arch:AVX2 /fp:precise`;
+  Intel CPU, 20 logical processors, benchmark-reported 3696 MHz.
+- Plan/acceptance: isolate initialization and backward components; preserve rank 8,
+  all four adapters, initialization distribution, workloads and thresholds; verify
+  ordered scalar gradients before accepting an optimization.
+- Batch-one backward now interleaves independent rank reductions and uses AVX2
+  elementwise gradient stores. Each reduction retains its original float order;
+  there is no zero-input shortcut, reassociation or fused multiply-add.
+- Full direct run: **55 cases, one JSON `error_occurred`**, attention construction
+  at **140.521 us** (LORA-1 FAIL). Attention backward was **126.264 us** and layer
+  backward **30.116 us** (LORA-4 PASS). Three subsequent serial focused runs
+  measured construction **158.811 / 152.508 / 143.891 us** (all FAIL) and attention
+  backward **129.475 / 122.309 / 136.301 us** (all PASS).
+- Construction was still a blocker at this stage: isolated Kaiming initialization measured
+  **48.468 us** per `(768, 8)` matrix versus **0.451 us** for zero allocation.
+  Sampling-engine/buffering experiments did not demonstrate enough improvement
+  and were removed. Initialization was unchanged in this earlier measurement.
+- Numerical verification: **17/17 PASS**, combining the existing
+  `LoRAWeightManipulation` tests and focused `LoRAGradientLifecycle` tests against
+  the current library. Exact scalar-reference comparisons cover nonzero signed
+  data, rank/SIMD tails, dimension 4096, buffer reuse and rank-one gradient aliasing.
+  The same 17 tests pass with the explicit intrinsic branch disabled using
+  `/U__AVX2__` (still the same compiler/hardware, not non-AVX hardware qualification).
+- Commands (from the repository root; prepend build `bin` and
+  `vcpkg_installed/x64-windows/bin` to `PATH`):
+  - `cmake --build build-msvc-windows-bench --target help`
+  - `cmake --build build-msvc-windows-bench --target bench_lora_training module_llm_test_lora_gradient_lifecycle_focused --parallel 2`
+  - `build-msvc-windows-bench/bin/bench_lora_training.exe --benchmark_format=json`
+  - `build-msvc-windows-bench/bin/bench_lora_training.exe --benchmark_filter=BM_AttentionLoRA_(Construction/768|Backward/4096)/ --benchmark_format=json` (quote the filter in shells)
+  - `build-msvc-windows-bench/bin/tests_by_module/llm/Release/module_llm_test_lora_gradient_lifecycle_focused.exe`
+  - Existing numerical tests were linked from the targeted
+    `cmake/tests/CMakeFiles/themis_tests.dir/test_lora_weight_manipulation.cpp.obj`
+    into a verification executable using the focused target's retained response
+    file and current libraries; run with
+    `--gtest_filter=LoRAWeightManipulation.*:LoRAGradientLifecycle.*`.
+- Benchmark exit code zero does **not** establish gate success: inspect JSON
+  `error_occurred`/`error_message`. No all-build or RunCtest was invoked.
+  These local results do not establish release-wide compliance.
+
+### Windows LoRA CTest verification after initialization batching — 2026-11-28
+
+- Private `detail::BatchedMt19937` implements the standard seeded MT19937 stream.
+  Its twist and temper operations are batched; MSVC 19.44+ AVX2 uniform conversion
+  preserves the canonical float distribution and separate multiply/add rounding.
+  Other compiler/ISA paths retain standard distribution conversion. Seeds remain
+  per-thread and originate from `std::random_device`; no weights are reused.
+- Construction now samples 10000 fresh instances per case, rather than a
+  millisecond-scale 100-instance window. Dimensions, rank, four attention adapters,
+  initialization bounds and all performance thresholds are unchanged.
+- Input-gradient reductions interleave four independent input dimensions, while
+  retaining each sum's original rank order. The existing exact scalar-reference
+  test covers this path and its tails.
+- CMake Tools built `bench_lora_training` and
+  `module_llm_test_lora_gradient_lifecycle_focused` successfully.
+  `RunCtest_CMakeTools(tests=["bench_lora_training"])`: **4/4 PASS**, including
+  the numerical/random-stream fixture, result preparation, benchmark and
+  postprocessing, in **13.12 seconds**.
+- Canonical JSON: **55 cases, zero case errors**. Attention construction at
+  dimension 768 was **18.109 us** (LORA-1 PASS); attention backward at dimension
+  4096 was **170.502 us** (LORA-4 PASS).
+- The focused correctness fixture includes exact MT19937 stream comparisons
+  across four seeds and 100000 draws each, plus uniform-distribution comparisons
+  across empty, partial, full and multiple state blocks. It also retains the
+  signed scalar-gradient, tail, reuse and aliasing checks.
+- These are local focused results. A complete benchmark CTest rerun and
+  representative release baseline remain separate evidence requirements.
+
+### Complete Windows benchmark CTest diagnostic run — 2026-11-28
+
+- The VS Code benchmark preset completed **415/420 PASS** in **8849.67 seconds**.
+  This included the focused LoRA correctness fixture. It was not a green run:
+  LDM and LoRA data paths emitted nonfinite CPU-based rates, W7A exhausted its
+  process budget, and expectation postprocessing failed.
+- LoRA attention construction measured **19.045 us** at dimension 768 and
+  attention backward **116.217 us** at dimension 4096; both gates passed.
+  Attention forward measured **187.997 us** against the unchanged **150 us**
+  gate and failed. Earlier focused success did not establish full-run compliance.
+- The subsequent forward optimization keeps eight independent output sums in
+  AVX2 registers for narrow matrix products, preserving each element's original
+  reduction order. It neither reuses zero outputs nor changes the four-adapter
+  workload. The correctness fixture adds exact ordered scalar comparisons for
+  empty dimensions, multiple rows, narrow reductions and vector/scalar tails.
+- Subsequent focused validation and a representative release baseline remain
+  required before claiming compliance.
 
 ## Sourcecode Verification (Module: llm/performance)
 

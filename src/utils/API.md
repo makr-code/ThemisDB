@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-27"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,7 +55,14 @@ not supersede them. Internal `.cpp` files under `src/utils` are not public API.
 - `AuditLogger::logEvent` does not propagate failures to callers. When
   encryption is enabled, a missing provider or encryption failure rejects the
   event and never writes plaintext; callers must monitor the emitted safe
-  diagnostic because the interface has no persistence result.
+  diagnostic on stderr because the interface has no persistence result. These
+  diagnostics are not appended as unencrypted, unchained audit records.
+- Audit chain updates are serialized with the primary append and follow a
+  successful append. The log and chain-state files are not an atomic crash
+  transaction; a crash between their writes requires integrity investigation.
+- In modular builds, `AuditWaveCIntegrityExportFocusedTests` covers the
+  bounded audit regressions; `AuditWaveCIntegrityExportLoadTests` runs the
+  concurrent and high-volume cases with the `soak` label.
 
 ## Error and compatibility policy
 

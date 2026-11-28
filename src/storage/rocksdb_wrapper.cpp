@@ -10,6 +10,7 @@
 
 
 #include "storage/rocksdb_wrapper.h"
+#include "index/secondary_index_metadata_cache.h"
 #include <stdexcept>
 #include "utils/logger.h"
 #include "utils/expected.h"
@@ -149,7 +150,9 @@ public:
 
 } // namespace
 
-RocksDBWrapper::RocksDBWrapper(const Config& config) : config_(config) {
+RocksDBWrapper::RocksDBWrapper(const Config& config)
+    : config_(config),
+      secondary_index_metadata_cache_(std::make_unique<SecondaryIndexMetadataCache>()) {
     options_ = std::make_unique<rocksdb::Options>();
     if (config_.env != nullptr) {
         options_->env = config_.env;
@@ -181,7 +184,8 @@ RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
     , txn_db_options_(std::move(other.txn_db_options_))
     , txn_options_(std::move(other.txn_options_))
     , read_options_(std::move(other.read_options_))
-    , write_options_(std::move(other.write_options_)) {
+    , write_options_(std::move(other.write_options_))
+    , secondary_index_metadata_cache_(std::move(other.secondary_index_metadata_cache_)) {
     
     // RACE CONDITION FIX: Lock mutex BEFORE checking/setting is_being_moved_ flag
     // This prevents another thread from accessing cf_handles_ between flag-set and lock
@@ -243,6 +247,7 @@ RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
         txn_options_ = std::move(other.txn_options_);
         read_options_ = std::move(other.read_options_);
         write_options_ = std::move(other.write_options_);
+        secondary_index_metadata_cache_ = std::move(other.secondary_index_metadata_cache_);
         
         cf_handles_ = std::move(other.cf_handles_);
         
@@ -829,6 +834,9 @@ bool RocksDBWrapper::open() {
  * @details Calls: THEMIS_INFO(), lock(), store(), load(), std::this_thread::sleep_for(), std::chrono::milliseconds(), THEMIS_WARN(), size().
  */
 void RocksDBWrapper::close() {
+    if (secondary_index_metadata_cache_) {
+        secondary_index_metadata_cache_->clear();
+    }
     if (db_) {
         THEMIS_INFO("Closing RocksDB");
         
@@ -885,6 +893,13 @@ void RocksDBWrapper::close() {
         cf_handles_.clear();
         db_.reset();
     }
+}
+
+SecondaryIndexMetadataCache& RocksDBWrapper::secondaryIndexMetadataCache() {
+    if (!secondary_index_metadata_cache_) {
+        throw std::logic_error("secondary index metadata cache accessed on moved-from database");
+    }
+    return *secondary_index_metadata_cache_;
 }
 
 bool RocksDBWrapper::isOpen() const {

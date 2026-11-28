@@ -166,7 +166,7 @@ CachedModel::~CachedModel() noexcept {
             context_handle = nullptr;
         }
         if (model_handle != nullptr) {
-            llama_free_model(reinterpret_cast<llama_model*>(model_handle));
+            llama_model_free(reinterpret_cast<llama_model*>(model_handle));
             model_handle = nullptr;
         }
     } catch (...) {
@@ -966,9 +966,12 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     }
     #endif
     
-    // Memory management
-    model_params.use_mmap = config_obj.value("use_mmap", true);
-    model_params.use_mlock = config_obj.value("use_mlock", false);
+    // Preserve the existing configuration contract using llama.cpp's load-mode API.
+    const bool use_mmap = config_obj.value("use_mmap", true);
+    const bool use_mlock = config_obj.value("use_mlock", false);
+    model_params.load_mode = use_mmap
+        ? (use_mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP)
+        : (use_mlock ? LLAMA_LOAD_MODE_MLOCK : LLAMA_LOAD_MODE_NONE);
 
     // Compatibility shim for Gemma GGUF variants that omit
     // `gemma3.attention.layer_norm_rms_epsilon` in metadata. Newer llama.cpp
@@ -1021,8 +1024,8 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
             auto load_params = model_params;
             load_params.n_gpu_layers = layers;
             attempted_gpu_layers.push_back(layers);
-            spdlog::info("{}: trying llama_load_model_from_file with n_gpu_layers={}", stage, layers);
-            auto* loaded = llama_load_model_from_file(model_file_path.string().c_str(), load_params);
+            spdlog::info("{}: trying llama_model_load_from_file with n_gpu_layers={}", stage, layers);
+            auto* loaded = llama_model_load_from_file(model_file_path.string().c_str(), load_params);
             if (loaded != nullptr) {
                 applied_gpu_layers = layers;
                 if (requested_gpu_layers > 0 && applied_gpu_layers != requested_gpu_layers) {
@@ -1079,7 +1082,7 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     
     // Fallback to native llama.cpp loader
     if (!lmodel && config_.fallback_to_native) {
-        spdlog::info("Falling back to native llama_load_model_from_file()");
+        spdlog::info("Falling back to native llama_model_load_from_file()");
         lmodel = loadModelWithGpuFallback("Native fallback path");
         
         if (lmodel) {
@@ -1106,8 +1109,8 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     // resource_leaked_in_exception: wrap lmodel in a RAII guard so it is
     // automatically freed if any exception is thrown before ownership transfers
     // to model->model_handle (e.g. during JSON metadata population).
-    auto lmodel_guard = std::unique_ptr<llama_model, decltype(&llama_free_model)>(
-        lmodel, llama_free_model);
+    auto lmodel_guard = std::unique_ptr<llama_model, decltype(&llama_model_free)>(
+        lmodel, llama_model_free);
     
     // Log which loader was used
     if (custom_loader_success) {
@@ -1185,11 +1188,11 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     // Create context — lmodel_guard still owns the model handle
     // resource_leaked_in_exception: wrap lctx in a RAII guard as well
     auto lctx_guard = std::unique_ptr<llama_context, decltype(&llama_free)>(
-        llama_new_context_with_model(lmodel_guard.get(), ctx_params), llama_free);
+        llama_init_from_model(lmodel_guard.get(), ctx_params), llama_free);
 
     if (!lctx_guard) {
         errors::logError(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED, model_id);
-        // lmodel_guard destructor will call llama_free_model — no manual free needed
+        // lmodel_guard destructor releases the model — no manual free needed
         return Err<CachedModel*>(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED,
             fmt::format("Failed to create context for model: {}", model_id));
     }
@@ -1254,7 +1257,7 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     }
     spdlog::info("  Context length: {} tokens", ctx_params.n_ctx);
     spdlog::info("  Flash Attention: {}", use_flash_attn ? "ON" : "OFF");
-    spdlog::info("  Memory-mapped: {}", model_params.use_mmap ? "yes" : "no");
+    spdlog::info("  Memory-mapped: {}", use_mmap ? "yes" : "no");
     if (gpu_offload_requested) {
         spdlog::info("  GPU offload runtime effective: {}",
                      gpu_offload_effective ? "yes" : "no (CPU assignment observed)");

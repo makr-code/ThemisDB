@@ -92,6 +92,7 @@ std::future<bool> RaftConsensus::propose(const std::string& command) {
 std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& command) {
 
     ReplicationCallback cb;
+    CommittedEntriesCallback apply_committed_entries;
     AppendEntriesRequest request;
     LogEntry captured_entry;
     {
@@ -100,6 +101,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
             return std::nullopt;
         }
         cb = replication_callback_;
+        apply_committed_entries = committed_entries_callback_;
         if (raft_state_.getClusterMembers().size() > 1 && !cb) {
             return std::nullopt;
         }
@@ -113,7 +115,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
             captured_entry = request.entries.back();
         } catch (const std::exception& error) {
             THEMIS_ERROR("[RaftConsensus] durable append failed: {}", error.what());
-            read_only_mode_.store(true);
+            latchLocalFailureLocked();
             return std::nullopt;
         }
     }
@@ -166,6 +168,9 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
 
     {
         std::lock_guard<std::mutex> lock(replica_mutex_);
+        if (failure_read_only_.load()) {
+            return std::nullopt;
+        }
         try {
             if (!raft_state_.commitProposalIfLeader(captured_entry)) {
                 THEMIS_WARN("[RaftConsensus] proposal {} lost leadership or its log entry",
@@ -174,12 +179,43 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
             }
         } catch (const std::exception& error) {
             THEMIS_ERROR("[RaftConsensus] durable commit update failed: {}", error.what());
-            read_only_mode_.store(true);
+            latchLocalFailureLocked();
             return std::nullopt;
         }
     }
 
-    return captured_entry.index;
+    if (apply_committed_entries) {
+        std::string apply_error;
+        try {
+            if (!apply_committed_entries(raft_state_.getLog(), apply_error)) {
+                THEMIS_ERROR(
+                    "[RaftConsensus] proposal {} committed but local application failed: {}",
+                    captured_entry.index,
+                    apply_error.empty() ? "callback reported failure without a diagnostic"
+                                        : apply_error);
+                latchLocalFailure();
+                return std::nullopt;
+            }
+        } catch (const std::exception& error) {
+            THEMIS_ERROR(
+                "[RaftConsensus] proposal {} committed but local application threw: {}",
+                captured_entry.index, error.what());
+            latchLocalFailure();
+            return std::nullopt;
+        } catch (...) {
+            THEMIS_ERROR(
+                "[RaftConsensus] proposal {} committed but local application threw an "
+                "unknown exception",
+                captured_entry.index);
+            latchLocalFailure();
+            return std::nullopt;
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(replica_mutex_);
+    return failure_read_only_.load() || raft_state_.hasLocalBlock()
+        ? std::nullopt
+        : std::optional<uint64_t>{captured_entry.index};
 }
 
 bool RaftConsensus::isLeader() const {
@@ -201,7 +237,18 @@ PartitionStatus RaftConsensus::getPartitionStatus() const {
 }
 
 bool RaftConsensus::isReadOnly() const {
-    return read_only_mode_.load();
+    return failure_read_only_.load() || read_only_mode_.load() ||
+           raft_state_.hasLocalBlock();
+}
+
+void RaftConsensus::latchLocalFailureLocked() {
+    raft_state_.latchLocalFailure();
+    failure_read_only_.store(true);
+}
+
+void RaftConsensus::latchLocalFailure() {
+    std::lock_guard<std::mutex> lock(replica_mutex_);
+    latchLocalFailureLocked();
 }
 
 std::string RaftConsensus::getLeaderId() const {
@@ -261,28 +308,23 @@ void RaftConsensus::setHeartbeatCallback(HeartbeatCallback callback) {
     heartbeat_callback_ = callback;
 }
 
-/**
- * @brief Receive Heartbeat.
- * @param[in] heartbeat Input parameter.
- * @details Calls: getCurrentTerm(), getState(), becomeFollower(), resetElectionTimeout(), store().
- */
+void RaftConsensus::setCommittedEntriesCallback(
+    CommittedEntriesCallback callback) {
+    std::lock_guard<std::mutex> lock(replica_mutex_);
+    committed_entries_callback_ = callback;
+    raft_state_.setCommittedEntriesCallback(std::move(callback));
+}
+
 void RaftConsensus::receiveHeartbeat(const Heartbeat& heartbeat) {
-    // Update leader info
-    if (heartbeat.term >= raft_state_.getCurrentTerm()) {
-        if (heartbeat.term > raft_state_.getCurrentTerm() ||
-            raft_state_.getState() != RaftNodeState::FOLLOWER) {
-            try {
-                raft_state_.becomeFollower(heartbeat.term);
-            } catch (const std::exception& error) {
-                THEMIS_ERROR("[RaftConsensus] failed to persist heartbeat term: {}", error.what());
-                read_only_mode_.store(true);
-                return;
-            }
+    try {
+        if (raft_state_.acceptPeerHeartbeat(heartbeat.leader_id, heartbeat.term)) {
+            read_only_mode_.store(false);
+        } else {
+            THEMIS_WARN("[RaftConsensus] rejected heartbeat from invalid member, zero or stale term, or unavailable journal");
         }
-        raft_state_.resetElectionTimeout();
-        
-        // Clear read-only mode if we're following a leader
-        read_only_mode_.store(false);
+    } catch (const std::exception& error) {
+        THEMIS_ERROR("[RaftConsensus] failed to persist heartbeat term: {}", error.what());
+        latchLocalFailure();
     }
 }
 
@@ -295,6 +337,13 @@ void RaftConsensus::receiveHeartbeat(const Heartbeat& heartbeat) {
  */
 void RaftConsensus::receiveAppendEntriesResponse(const std::string& node_id,
                                                  const AppendEntriesResponse& response) {
+    const auto members = raft_state_.getClusterMembers();
+    if (node_id.empty() || node_id == raft_state_.getNodeId() ||
+        std::find(members.begin(), members.end(), node_id) == members.end()) {
+        THEMIS_WARN("[RaftConsensus] rejected AppendEntries response from non-member peer");
+        return;
+    }
+
     {
         std::lock_guard<std::mutex> lock(replica_mutex_);
         const auto it = replica_states_.find(node_id);
@@ -304,14 +353,14 @@ void RaftConsensus::receiveAppendEntriesResponse(const std::string& node_id,
         it->second.last_contact = std::chrono::steady_clock::now();
     }
 
-    if (response.term > raft_state_.getCurrentTerm()) {
-        try {
-            raft_state_.becomeFollower(response.term);
-        } catch (const std::exception& error) {
-            THEMIS_ERROR("[RaftConsensus] failed to persist higher AppendEntries response term {}: {}",
-                         response.term, error.what());
-            read_only_mode_.store(true);
+    try {
+        if (raft_state_.observeHigherPeerTerm(node_id, response.term)) {
+            return;
         }
+    } catch (const std::exception& error) {
+        THEMIS_ERROR("[RaftConsensus] failed to persist higher AppendEntries response term {}: {}",
+                     response.term, error.what());
+        latchLocalFailure();
         return;
     }
 
@@ -377,7 +426,7 @@ void RaftConsensus::electionLoop() {
                     (config_.raft_config.persistence_path.empty() ||
                      !raft_state_.getLog().isPersistenceHealthy())) {
                     THEMIS_ERROR("[RaftConsensus] refusing multi-node election without a healthy durable journal");
-                    read_only_mode_.store(true);
+                    latchLocalFailure();
                 } else {
                     try {
                         raft_state_.startElection();
@@ -385,7 +434,7 @@ void RaftConsensus::electionLoop() {
                     } catch (const std::exception& error) {
                         THEMIS_ERROR("[RaftConsensus] failed to persist election state: {}",
                                      error.what());
-                        read_only_mode_.store(true);
+                        latchLocalFailure();
                     }
                 }
 
@@ -414,23 +463,23 @@ void RaftConsensus::electionLoop() {
 
                             try {
                                 const auto response = vote_callback(member, request);
-                                if (!raft_state_.isCandidate() ||
-                                    raft_state_.getCurrentTerm() != request.term) {
-                                    break;
-                                }
                                 if (response.voter_id != member) {
                                     updateReplicaHealth(member, false);
                                     continue;
                                 }
                                 if (response.term > request.term) {
                                     try {
-                                        raft_state_.becomeFollower(response.term);
+                                        raft_state_.observeHigherPeerTerm(member, response.term);
                                     } catch (const std::exception& error) {
                                         THEMIS_ERROR(
                                             "[RaftConsensus] failed to persist higher vote-response term {}: {}",
                                             response.term, error.what());
-                                        read_only_mode_.store(true);
+                                        latchLocalFailure();
                                     }
+                                    break;
+                                }
+                                if (!raft_state_.isCandidate() ||
+                                    raft_state_.getCurrentTerm() != request.term) {
                                     break;
                                 }
                                 if (response.term != request.term) {
@@ -439,7 +488,8 @@ void RaftConsensus::electionLoop() {
                                 }
 
                                 updateReplicaHealth(member, true);
-                                raft_state_.receiveVote(member, response.vote_granted);
+                                raft_state_.receiveVote(
+                                    member, response.vote_granted, request.term);
                             } catch (const std::exception& error) {
                                 THEMIS_WARN("[RaftConsensus] vote request to peer {} failed: {}",
                                             member, error.what());

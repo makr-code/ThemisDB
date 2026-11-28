@@ -190,8 +190,7 @@ TEST(RaftConfiguration, QuorumSizeFiveNodes) {
     EXPECT_EQ(cfg.getQuorumSize(), 3u);  // (5/2)+1 = 3
 }
 
-TEST(RaftConfiguration, QuorumSizeJointConsensusIsMax) {
-    // C_old = 3 nodes (quorum=2), C_new = 5 nodes (quorum=3) → max = 3
+TEST(RaftConfiguration, JointConsensusRejectsScalarQuorumSize) {
     RaftConfiguration cfg({"node1", "node2", "node3"});
     cfg.addNode("node4");
     cfg.applyConfiguration({
@@ -199,6 +198,6 @@ TEST(RaftConfiguration, QuorumSizeJointConsensusIsMax) {
         {"node1", "node2", "node3", "node4", "node5"},
         true
     });
-    EXPECT_EQ(cfg.getQuorumSize(), 3u);  // max(2, 3) = 3
+    EXPECT_THROW((void)cfg.getQuorumSize(), std::logic_error);
 }
 

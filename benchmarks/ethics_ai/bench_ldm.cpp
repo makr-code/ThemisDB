@@ -134,7 +134,7 @@ static const std::string kDilemmaText =
 // ============================================================================
 // BM_LDM_PlanGeneration — GATE-EAL-01: < 5 ms
 // Plan generation for N=22 schools in LAYERED_FULL mode.
-// CPU-bound (no I/O) → default CPU time.
+// Wall time also supplies the rate denominator on coarse Windows CPU clocks.
 // ============================================================================
 
 static void BM_LDM_PlanGeneration(benchmark::State& state) {
@@ -152,6 +152,7 @@ static void BM_LDM_PlanGeneration(benchmark::State& state) {
 
 BENCHMARK(BM_LDM_PlanGeneration)
     ->Unit(benchmark::kMillisecond)
+    ->UseRealTime()
     ->Iterations(1000);
 
 // ============================================================================
@@ -222,7 +223,7 @@ BENCHMARK(BM_LDM_Ebene1_TimeoutFailsafe)
 // ============================================================================
 // BM_LDM_MetaVerdictAssembly — GATE-EAL-04: ≤ 50 ms
 // MetaVerdictBuilder::buildMetaVerdict with N=22 Ebene-1 results.
-// CPU-bound → default CPU time.
+// Wall time also supplies the rate denominator on coarse Windows CPU clocks.
 // ============================================================================
 
 static void BM_LDM_MetaVerdictAssembly(benchmark::State& state) {
@@ -271,6 +272,7 @@ static void BM_LDM_MetaVerdictAssembly(benchmark::State& state) {
 
 BENCHMARK(BM_LDM_MetaVerdictAssembly)
     ->Unit(benchmark::kMillisecond)
+    ->UseRealTime()
     ->Iterations(5000);
 
 // ============================================================================
@@ -341,7 +343,7 @@ BENCHMARK(BM_LDM_EndToEnd_LAYERED_FAST)
 // BM_LDM_AuditLog_Append — GATE-EUAI-AUDIT-01
 // Art. 13 audit export overhead ≤5% regression vs no-audit baseline.
 // Measures per-entry append latency for EthicsAuditLog (append-only).
-// CPU-bound (pure in-memory) → default CpuTime() timing.
+// Wall time also supplies the rate denominator on coarse Windows CPU clocks.
 // ============================================================================
 
 static void BM_LDM_AuditLog_Append(benchmark::State& state) {
@@ -381,13 +383,14 @@ static void BM_LDM_AuditLog_Append(benchmark::State& state) {
 // 100 entries per iteration — representative of a batch decision session.
 BENCHMARK(BM_LDM_AuditLog_Append)
     ->Arg(100)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 // ============================================================================
 // BM_LDM_AuditLog_ExportOnly — GATE-EUAI-AUDIT-01 (export-only path)
 // Measures exportAuditLog() latency on a pre-populated log (1K entries).
 // Gate: export overhead ≤5% regression vs no-export BM_LDM_EndToEnd_LAYERED_FAST.
-// CPU-bound → default CpuTime() timing.
+// Wall time also supplies the rate denominator on coarse Windows CPU clocks.
 // ============================================================================
 
 static void BM_LDM_AuditLog_ExportOnly(benchmark::State& state) {
@@ -421,6 +424,7 @@ static void BM_LDM_AuditLog_ExportOnly(benchmark::State& state) {
 // 1 000-entry log — Art. 13 compliance target: ≤5% overhead at 1K decisions/s
 BENCHMARK(BM_LDM_AuditLog_ExportOnly)
     ->Arg(1000)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 // ============================================================================

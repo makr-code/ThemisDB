@@ -9,6 +9,7 @@
  */
 
 
+#define THEMIS_CONFIG_RESOLVER_IMPLEMENTATION
 #include "config/config_path_resolver.h"
 #include "config/config_audit_log.h"
 #include "config/config_errors.h"
@@ -1637,6 +1638,18 @@ void ConfigPathResolver::initLegacyFallbackCategoryCounters() {
             legacy_fallbacks_by_category_.try_emplace(category, 0);
         }
     });
+}
+
+const ConfigPathResolver::Metrics& ConfigPathResolver::metrics() {
+    return metrics_;
+}
+
+LRUCacheWithTTL<std::string, std::string>::Stats ConfigPathResolver::cacheStats() {
+    return cache_.stats();
+}
+
+void ConfigPathResolver::clearCache() {
+    cache_.clear();
 }
 
 /**

@@ -42,7 +42,15 @@ public:
     
     // ConsensusModule interface
     ConsensusType getType() const override { return ConsensusType::RAFT; }
-    
+
+    /**
+     * @brief Initialize Raft from the supplied initial voter configuration.
+     * @param node_id Non-empty local member ID.
+     * @param cluster_nodes Non-empty, unique member IDs including node_id; none may be blank.
+     * @return True when the configuration is valid and Raft construction succeeds; false otherwise.
+     * @note This validates bootstrap configuration only. It does not authenticate peers,
+     *       admit members, or replicate later membership changes.
+     */
     bool initialize(
         const std::string& node_id,
         const std::vector<std::string>& cluster_nodes
@@ -57,10 +65,12 @@ public:
     
     /**
      * @brief Propose an operation and return its assigned index when commit is reported.
-     * @param operation Operation name encoded in the command.
+     * @param operation Operation name encoded in the command. CONFIG_JOINT and
+     *        CONFIG_NEW are reserved for unavailable membership changes and rejected.
      * @param data Operation payload encoded in the command.
      * @return Actual appended index on reported quorum commit, or std::nullopt on failure.
-     *         Failure does not prove the operation can never commit after a leadership change.
+     *         Rejected reserved operations are not appended. Other failures do not prove
+     *         the operation can never commit after a leadership change.
      * @note This call may block in the Raft replication callback. It does not itself establish
      *       durable network replication or end-to-end transaction guarantees.
      */
@@ -82,11 +92,24 @@ public:
     uint64_t getCommitIndex() const override;
     uint64_t getLastLogIndex() const override;
     
+    /**
+     * @brief Reject adding a voter until durable replicated reconfiguration exists.
+     * @param node_id Requested new node ID.
+     * @param endpoint Requested node endpoint.
+     * @return Always false; logs the unavailable operation without changing state.
+     * @note This intentional fail-closed restriction applies even to leaders.
+     */
     bool addNode(
         const std::string& node_id,
         const std::string& endpoint
     ) override;
     
+    /**
+     * @brief Reject removing a voter until durable replicated reconfiguration exists.
+     * @param node_id Requested node ID to remove.
+     * @return Always false; logs the unavailable operation without changing state.
+     * @note This intentional fail-closed restriction applies even to leaders.
+     */
     bool removeNode(const std::string& node_id) override;
     
     bool transferLeadership(const std::string& target_node_id) override;

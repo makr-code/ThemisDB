@@ -330,7 +330,7 @@ void BM_CollaborationManager_ChangeNotification(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations());
 }
-BENCHMARK(BM_CollaborationManager_ChangeNotification);
+BENCHMARK(BM_CollaborationManager_ChangeNotification)->UseRealTime();
 
 }  // namespace
 

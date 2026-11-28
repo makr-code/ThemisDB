@@ -525,6 +525,15 @@ TEST_F(ConfigPathResolverExtraTest, CachingDisabledSkipsCache) {
     ConfigPathResolver::setCachingEnabled(true);
 }
 
+TEST_F(ConfigPathResolverExtraTest, CacheAccessorsShareResolverState) {
+    ASSERT_TRUE(ConfigPathResolver::tryResolve(".").has_value());
+    EXPECT_GT(ConfigPathResolver::cacheStats().size, 0u);
+
+    ConfigPathResolver::clearCache();
+    EXPECT_EQ(ConfigPathResolver::cacheStats().size, 0u);
+    EXPECT_GT(ConfigPathResolver::metrics().resolution_hits.load(), 0u);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // ConfigSchemaValidator – additional coverage
 // ─────────────────────────────────────────────────────────────────────────────

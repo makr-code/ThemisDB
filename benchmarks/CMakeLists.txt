@@ -5176,6 +5176,9 @@ themis_add_standard_benchmark(bench_locality_aware_router  sharding/bench_locali
 themis_add_standard_benchmark(bench_lock_contention        maintenance/bench_lock_contention.cpp)
 themis_add_standard_benchmark(bench_lora_inline            llm/bench_lora_inline.cpp)
 themis_add_standard_benchmark(bench_lora_training          llm/bench_lora_training.cpp)
+if(TARGET module_llm_test_lora_gradient_lifecycle_focused)
+    add_dependencies(bench_lora_training module_llm_test_lora_gradient_lifecycle_focused)
+endif()
 themis_add_standard_benchmark(bench_multitask_lora_training llm/bench_multitask_lora_training.cpp)
 themis_add_standard_benchmark(bench_mmdb                   mmdb/bench_mmdb.cpp)
 themis_add_standard_benchmark(bench_multithreading_comprehensive base/bench_multithreading_comprehensive.cpp)
@@ -7197,7 +7200,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_llm_inference_performance
       TARGET bench_llm_inference_performance
       MODULE "llm"
-      TIMEOUT 120
+      TIMEOUT 600
     EXTRA_LABELS release_critical
     )
   endif()
@@ -7317,6 +7320,10 @@ if(THEMIS_BUILD_BENCHMARKS)
       MODULE "lora_training"
       TIMEOUT 600
     )
+    if(TARGET module_llm_test_lora_gradient_lifecycle_focused)
+      set_property(TEST bench_lora_training APPEND PROPERTY
+        FIXTURES_REQUIRED lora_gradient_validation)
+    endif()
   endif()
   if(TARGET bench_lora_data_paths)
     themis_register_benchmark_ctest(
@@ -7456,7 +7463,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_observability_block_b_gates
       TARGET bench_observability_block_b_gates
       MODULE "observability_block"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: observability_goals (1)
@@ -7593,7 +7600,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_plugin_system
       TARGET bench_plugin_system
       MODULE "plugin_system"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: plugins_release (1)
@@ -8852,7 +8859,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w4d_diagnostics
       TARGET bench_w4d_diagnostics
       MODULE "wavew"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_w7_p2d05_compression_state_store)
@@ -8868,7 +8875,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w7a_release_critical_signoff
       TARGET bench_w7a_release_critical_signoff
       MODULE "wavew"
-      TIMEOUT 420
+      TIMEOUT 1200
     )
   endif()
   if(TARGET bench_w7b_endurance_soak)

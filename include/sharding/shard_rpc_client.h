@@ -327,12 +327,17 @@ public:
      * @param snapshot_manager Source snapshot manager containing the boundary.
      * @param leader_term Current sender term authenticated by the Raft handler.
      * @param snapshot_index Committed snapshot boundary to transfer.
+     * @param snapshot_term Term of the sender's installed snapshot boundary;
+     *        must be positive and no greater than @p leader_term.
      * @param timeout_ms Positive deadline, capped at five minutes.
      * @return Follower term and installed boundary; `installed` is false when
      *         the receiver rejects the transfer.
-     * @throws std::runtime_error for invalid configuration, missing/corrupt
-     *         source chunks, identity mismatch, timeout, or RPC failure.
-     * @note Streaming is not retried. The receiver only acknowledges after its
+     * @throws std::runtime_error for invalid configuration, a source boundary
+     *         term mismatch, missing/corrupt chunks, identity mismatch, timeout,
+     *         or RPC failure.
+     * @note The source boundary term is checked before opening the stream.
+     *       The caller must pass the term belonging to @p snapshot_index.
+     *       Streaming is not retried. The receiver only acknowledges after its
      *       configured application installer and Raft-boundary check succeed.
      */
     [[nodiscard]] RaftSnapshotInstallResult installRaftSnapshot(
@@ -341,6 +346,7 @@ public:
         const themisdb::sharding::RaftSnapshotManager& snapshot_manager,
         uint64_t leader_term,
         uint64_t snapshot_index,
+        uint64_t snapshot_term,
         uint32_t timeout_ms);
 
     /**

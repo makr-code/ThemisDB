@@ -1,7 +1,7 @@
 /**
  * @file llama_lora_adapter.h
  * @brief GGUF key/value metadata contract for standalone LoRA/AdaLoRA adapter files
- *        served through the llama.cpp (pinned tag b7974) runtime adapter API.
+ *        served through the llama.cpp API exposed by the pinned root submodule.
  *
  * Adapters are distributed independently of the base model and hot-loaded at runtime
  * as standalone GGUF LoRA files (never merged into base weights).  All training and

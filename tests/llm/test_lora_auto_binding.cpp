@@ -237,6 +237,25 @@ TEST_F(LoraAutoBindingTest, LRUEvictionRespectsPin) {
     EXPECT_TRUE(manager_->isLoRALoaded("adapter3")) << "Newly loaded adapter should be present";
 }
 
+TEST_F(LoraAutoBindingTest, LoadFailsWhenAllCacheSlotsArePinned) {
+    MultiLoRAManager::Config config;
+    config.max_lora_slots = 2;
+    config.max_lora_vram_mb = 1024;
+    config.lora_ttl = std::chrono::seconds(3600);
+
+    manager_ = std::make_unique<MultiLoRAManager>(config);
+
+    ASSERT_TRUE(manager_->loadLoRA("adapter1", adapter_paths_["adapter1"], "model", 1.0f));
+    ASSERT_TRUE(manager_->loadLoRA("adapter2", adapter_paths_["adapter2"], "model", 1.0f));
+    manager_->pinLoRA("adapter1");
+    manager_->pinLoRA("adapter2");
+
+    EXPECT_FALSE(manager_->loadLoRA("adapter3", adapter_paths_["adapter3"], "model", 1.0f));
+    EXPECT_TRUE(manager_->isLoRALoaded("adapter1"));
+    EXPECT_TRUE(manager_->isLoRALoaded("adapter2"));
+    EXPECT_FALSE(manager_->isLoRALoaded("adapter3"));
+}
+
 // ═══════════════════════════════════════════════════════════
 // Memory Pressure Tests
 // ═══════════════════════════════════════════════════════════

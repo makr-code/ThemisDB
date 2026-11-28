@@ -223,8 +223,8 @@ TEST_F(RealEmbeddingsTest, GetEmbeddingCaches) {
     }
     
     // NOTE: In production with real model:
-    // llama_model* model = llama_load_model_from_file(model_path_.c_str(), params);
-    // llama_context* ctx = llama_new_context_with_model(model, ctx_params);
+    // llama_model* model = llama_model_load_from_file(model_path_.c_str(), params);
+    // llama_context* ctx = llama_init_from_model(model, ctx_params);
     // EmbeddingProvider provider(model, ctx);
     //
     // std::string text = "Hello world";
@@ -446,8 +446,8 @@ TEST_F(RealEmbeddingsTest, DocumentationTest_ProductionIntegration) {
     
     spdlog::info("Production integration steps:");
     spdlog::info("1. Load base model:");
-    spdlog::info("   llama_model* model = llama_load_model_from_file(path, params);");
-    spdlog::info("   llama_context* ctx = llama_new_context_with_model(model, ctx_params);");
+    spdlog::info("   llama_model* model = llama_model_load_from_file(path, params);");
+    spdlog::info("   llama_context* ctx = llama_init_from_model(model, ctx_params);");
     
     spdlog::info("2. Create embedding provider:");
     spdlog::info("   EmbeddingProvider::Config config;");

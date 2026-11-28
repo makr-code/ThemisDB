@@ -3176,7 +3176,8 @@ BENCHMARK_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)
  * Expected: Near-linear scaling up to CPU cores (then sublinear)
  * Actual: Measure to identify bottlenecks
  */
-BENCHMARK_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads) (benchmark::State& state) {
+BENCHMARK_DEFINE_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads)
+(benchmark::State& state) {
     std::atomic<int> counter(0);
     
     for (auto _ : state) {
@@ -3203,6 +3204,7 @@ BENCHMARK_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads) (benchmark::State
     }
     state.SetItemsProcessed(state.iterations() * 8 * 100);
 }
+BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads)->UseRealTime();
 
 /**
  * Transaction overhead

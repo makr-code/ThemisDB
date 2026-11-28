@@ -23,7 +23,8 @@ protected:
     RaftConfig createConfig(const std::string& node_id, size_t cluster_size = 3) {
         RaftConfig config;
         config.node_id = node_id;
-        config.persistence_path = (persistence_directory_ / "raft.wal").string();
+        config.persistence_path =
+            (persistence_directory_ / ("raft-" + std::to_string(next_journal_++) + ".wal")).string();
         
         for (size_t i = 1; i <= cluster_size; ++i) {
             config.cluster_members.push_back("node_" + std::to_string(i));
@@ -37,6 +38,7 @@ protected:
     }
 
     std::filesystem::path persistence_directory_;
+    size_t next_journal_ = 0;
 };
 
 // Test: Initial state is FOLLOWER
@@ -97,7 +99,7 @@ TEST_F(RaftStateTest, BecomeLeaderWithQuorum) {
     raft.becomeCandidate();
     
     // Receive vote from another node (have 2/3, which is quorum)
-    raft.receiveVote("node_2", true);
+    raft.receiveVote("node_2", true, raft.getCurrentTerm());
     
     EXPECT_TRUE(raft.isLeader());
     EXPECT_EQ(raft.getLeaderId(), "node_1");
@@ -111,13 +113,13 @@ TEST_F(RaftStateTest, CannotBecomeLeaderWithoutQuorum) {
     raft.becomeCandidate();
     
     // Receive votes from 1 other node (have 2/5, need 3 for quorum)
-    raft.receiveVote("node_2", true);
+    raft.receiveVote("node_2", true, raft.getCurrentTerm());
     
     EXPECT_FALSE(raft.isLeader());
     EXPECT_TRUE(raft.isCandidate());
     
     // Receive one more vote (now have 3/5, which is quorum)
-    raft.receiveVote("node_3", true);
+    raft.receiveVote("node_3", true, raft.getCurrentTerm());
     
     EXPECT_TRUE(raft.isLeader());
 }
@@ -214,8 +216,12 @@ TEST_F(RaftStateTest, VoteRequestRequiresDurableJournal) {
 
 TEST_F(RaftStateTest, VoteRequestRejectsCandidateWithStaleLog) {
     auto config = createConfig("node_1");
+    {
+        RaftLog log(config.persistence_path);
+        log.persistHardState(2, {});
+        log.append(LogEntry{2, 1, "local"});
+    }
     RaftState raft(config);
-    raft.getLog().append(LogEntry{2, 1, "local"});
 
     VoteRequest request;
     request.term = 3;
@@ -321,7 +327,7 @@ TEST_F(RaftStateTest, LeaderNoElectionTimeout) {
     RaftState raft(config);
     
     raft.becomeCandidate();
-    raft.receiveVote("node_2", true);  // Become leader
+    raft.receiveVote("node_2", true, raft.getCurrentTerm());  // Become leader
     
     EXPECT_TRUE(raft.isLeader());
     
@@ -338,7 +344,7 @@ TEST_F(RaftStateTest, HeartbeatSending) {
     RaftState raft(config);
     
     raft.becomeCandidate();
-    raft.receiveVote("node_2", true);  // Become leader
+    raft.receiveVote("node_2", true, raft.getCurrentTerm());  // Become leader
     
     EXPECT_TRUE(raft.isLeader());
     
@@ -377,14 +383,14 @@ TEST_F(RaftStateTest, RejectedVotesDontCount) {
     raft.becomeCandidate();
     
     // Receive some rejected votes
-    raft.receiveVote("node_2", false);
-    raft.receiveVote("node_3", false);
+    raft.receiveVote("node_2", false, raft.getCurrentTerm());
+    raft.receiveVote("node_3", false, raft.getCurrentTerm());
     
     EXPECT_FALSE(raft.isLeader());
     
     // Receive granted votes (1 self + 2 granted = 3/5, quorum)
-    raft.receiveVote("node_4", true);
-    raft.receiveVote("node_5", true);
+    raft.receiveVote("node_4", true, raft.getCurrentTerm());
+    raft.receiveVote("node_5", true, raft.getCurrentTerm());
     
     EXPECT_TRUE(raft.isLeader());
 }
@@ -431,7 +437,7 @@ TEST_F(RaftStateTest, VoteForDifferentTermIgnored) {
     raft.becomeFollower(2);
     
     // Receive vote for old term (should be ignored)
-    raft.receiveVote("node_2", true);
+    raft.receiveVote("node_2", true, raft.getCurrentTerm());
     
     EXPECT_TRUE(raft.isFollower());
     EXPECT_FALSE(raft.isLeader());

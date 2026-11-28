@@ -177,6 +177,13 @@ public:
      * @return The commit index
      */
     uint64_t getCommitIndex() const;
+
+    /**
+     * @brief Read the current commit index without hiding lock timeouts.
+     * @return The commit index, or `std::nullopt` when the log lock cannot be
+     *         acquired before the configured consensus timeout.
+     */
+    [[nodiscard]] std::optional<uint64_t> getCommitIndexChecked() const;
     
     /**
      * @brief Get the index of the last log entry
@@ -297,6 +304,7 @@ private:
     [[nodiscard]] std::optional<std::pair<LogEntry, uint64_t>> appendProposal(
         uint64_t term, const std::string& command);
 
+    void validateRecoveredTerms() const;
     void appendDurableRecord(const std::string& payload);
     void replayJournal();
     void compactJournal();
@@ -427,7 +435,13 @@ public:
      * @param snapshot_index The last log index to include in the snapshot
      * @param snapshot_term  The term of the entry at snapshot_index
      * @param state_data     Raw (uncompressed) state-machine data to snapshot
-     * @return true on success
+     * @return True after durable publication and compaction, including a retry
+     *         with matching existing content. False for conflicts, validation,
+     *         I/O or compaction failures.
+     * @note A false result can leave a newly published file without advancing
+     *       the log. Recovery must select the journal's installed boundary,
+     *       not assume the newest file is active. Callers must coordinate
+     *       snapshot-directory ownership and retention across managers.
      */
     bool createAndInstall(RaftLog& log,
                           uint64_t snapshot_index,
@@ -444,9 +458,14 @@ public:
      * @param extensions At most 64 named opaque state-machine extensions; names
      *        must be non-empty, unique, and at most 128 bytes.
      * @return True only when the complete snapshot is durably installed and the
-     *         log is compacted; false on validation, I/O, or compaction failure.
+     *         log is compacted; false on conflicting existing content, validation,
+     *         I/O, or compaction failure.
      * @note Each extension has an independent SHA-256 checksum. Older snapshot
-     *       files remain readable and contain no extensions.
+     *       files remain readable and contain no extensions. A validated existing
+     *       file with matching boundary, payload and extensions can be reused.
+     *       A failed operation may leave a published but unactivated file;
+     *       recovery must use the journal boundary. Callers must coordinate
+     *       snapshot-directory ownership and retention across managers.
      */
     bool createAndInstall(RaftLog& log,
                           uint64_t snapshot_index,
@@ -466,7 +485,10 @@ public:
      *         log boundary remains unchanged.
      * @note This overload does not apply or restore @p state_data in an
      *       application state machine. Callers must provide a complete payload
-     *       and arrange its restoration separately.
+     *       and arrange its restoration separately. Existing conflicting files
+     *       are never replaced; identical valid content can be reused. False may
+     *       leave a published but unactivated file. Recovery must use the journal
+     *       boundary, and callers must coordinate directory ownership and retention.
      */
     bool createAndInstall(RaftState& state,
                           uint64_t snapshot_index,
@@ -482,7 +504,9 @@ public:
      * @param extensions At most 64 named opaque state-machine extensions.
      * @return True only after durable installation and synchronized Raft compaction.
      * @note Extension validation and persistence follow the RaftLog overload.
-     *       This method does not apply or restore application state.
+     *       This method does not apply or restore application state; failure can
+     *       leave a published but unactivated file. Recovery must use the journal
+     *       boundary. Callers must coordinate directory ownership and retention.
      */
     bool createAndInstall(RaftState& state,
                           uint64_t snapshot_index,
@@ -540,10 +564,12 @@ public:
      *        `Config::max_transfer_bytes`.
      * @return True after the snapshot is validated and atomically installed, or when
      *         an identical snapshot already exists. False on invalid metadata,
-     *         checksum/format errors, size-limit violations, or I/O failures.
+     *         checksum/format errors, size-limit violations, an installation race,
+     *         or I/O failures.
      * @note This installs payload bytes only; the caller must assemble and verify
      *       transfer chunks, then coordinate Raft journal installation and
-     *       application-state restoration before acknowledging catch-up.
+     *       application-state restoration before acknowledging catch-up. Callers
+     *       must coordinate snapshot-directory ownership and retention across managers.
      */
     [[nodiscard]] bool installTransferredSnapshot(
         uint64_t expected_index,
@@ -584,12 +610,14 @@ private:
     Config config_;
     mutable std::mutex mutex_;
 
-    bool createAndInstallImpl(RaftLog& log,
+    bool createAndInstallImpl(const RaftLog& log,
                               uint64_t snapshot_index,
                               uint64_t snapshot_term,
                               const std::vector<uint8_t>& state_data,
                               const RaftSnapshotExtensions& extensions,
                               const std::function<void()>& compact_log);
+
+    std::optional<RaftSnapshot> loadSnapshotLocked(uint64_t snapshot_index) const;
 
     /** @brief Build file path for a snapshot index. */
     std::string snapshotPath(uint64_t snapshot_index) const;

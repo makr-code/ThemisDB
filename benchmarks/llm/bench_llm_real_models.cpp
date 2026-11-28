@@ -13,8 +13,18 @@
 
 using namespace themis;
 
-// Resolve only from the documented model artifact configuration.
+static bool hasExplicitModelConfiguration() {
+    const char* model_path = std::getenv("THEMIS_LLM_MODEL_PATH");
+    const char* model_dir = std::getenv("THEMIS_MODEL_DIR");
+    return (model_path != nullptr && *model_path != '\0') ||
+           (model_dir != nullptr && *model_dir != '\0');
+}
+
 std::string getModelPath() {
+    // Benchmark smoke runs must not auto-discover user or repository models.
+    if (!hasExplicitModelConfiguration()) {
+        return {};
+    }
     return bench::resolveModelPath();
 }
 
@@ -29,7 +39,11 @@ public:
     ScopedDefaultLlamaPlugin& operator=(const ScopedDefaultLlamaPlugin&) = delete;
 
     ~ScopedDefaultLlamaPlugin() {
-        if (registered_here_) {
+        release();
+    }
+
+    void release() {
+        if (std::exchange(registered_here_, false)) {
             llm::LLMPluginManager::instance().unregisterPlugin("llamacpp");
         }
     }
@@ -67,11 +81,11 @@ public:
 
         if (model_path_.empty()) {
             ready_ = false;
-            optional_artifact_missing_ = true;
-            error_message_ =
-                "Optional model-backed LLM benchmark skipped: no GGUF model artifact "
-                "was found at the configured model path. Set THEMIS_LLM_MODEL_PATH "
-                "or THEMIS_MODEL_DIR to a real GGUF model to collect performance evidence.";
+            optional_artifact_missing_ = !hasExplicitModelConfiguration();
+            error_message_ = optional_artifact_missing_
+                ? "Optional model-backed LLM benchmark skipped: set "
+                  "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model."
+                : "Configured model path did not resolve to a GGUF model artifact.";
             return;
         }
 
@@ -104,6 +118,9 @@ public:
             auto& manager = llm::LLMPluginManager::instance();
             manager.unloadModel(model_id_);
         }
+        // Fixture objects can outlive the plugin manager during static teardown.
+        backend_.release();
+        loaded_model_ = false;
     }
 
 protected:
@@ -243,10 +260,14 @@ static void BM_RealModel_LoadingTime(benchmark::State& state) {
     std::string model_path = getModelPath();
 
     if (model_path.empty()) {
-        state.SkipWithMessage(
-            "Optional model-backed LLM benchmark skipped: no GGUF model artifact "
-            "was found at the configured model path. Set THEMIS_LLM_MODEL_PATH "
-            "or THEMIS_MODEL_DIR to a real GGUF model to collect performance evidence.");
+        if (hasExplicitModelConfiguration()) {
+            state.SkipWithError(
+                "Configured model path did not resolve to a GGUF model artifact");
+        } else {
+            state.SkipWithMessage(
+                "Optional model-backed LLM benchmark skipped: set "
+                "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model.");
+        }
         return;
     }
 
@@ -283,7 +304,7 @@ static void BM_RealModel_LoadingTime(benchmark::State& state) {
 
 BENCHMARK(BM_RealModel_LoadingTime)->Unit(benchmark::kSecond);
 
-BENCHMARK_F(RealLLMBench, RealModel_ContextScaling)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(RealLLMBench, RealModel_ContextScaling)(benchmark::State& state) {
     state.SetLabel("end_to_end");
     if (!ensureReady(state)) {
         return;

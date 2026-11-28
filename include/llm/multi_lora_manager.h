@@ -234,14 +234,14 @@ struct LoRASlot {
     std::string path;
     std::string base_model_id;
     
-    /// llama.cpp b7974 adapter handle.  Owned by @ref bound_model (freed together with
+    /// llama.cpp adapter handle. Owned by @ref bound_model (freed together with
     /// that model; never call the deprecated llama_adapter_lora_free()).  Valid only while
     /// bound_model / bound_model_generation identify the currently loaded model instance.
     llama_adapter_lora* adapter_handle = nullptr;
     llama_model* bound_model = nullptr;          ///< Model the handle was initialised with
     std::uint64_t bound_model_generation = 0;    ///< Load generation of bound_model (0 = unknown)
-    /// Contexts the adapter is currently attached to (llama_set_adapter_lora succeeded and
-    /// no matching removeLoRA() yet).  Used to detach on unload.
+    /// Contexts whose active adapter set contains this adapter. Used to rebuild the set on
+    /// removal/unload because llama_set_adapters_lora replaces the full context set.
     std::vector<llama_context*> applied_contexts;
     /// Scalar GGUF KV metadata (general.*, adapter.*, themis.*) read from the adapter file.
     json gguf_metadata = json::object();
@@ -418,7 +418,16 @@ public:
      */
     std::size_t invalidateModelBindings(const llama_model* model);
     
-    bool unloadLoRA(const std::string& lora_id, bool force = false);
+    /**
+     * @brief Unload a registered adapter after removing it from its tracked contexts.
+     * @param[in] lora_id Registered adapter identifier.
+     * @param[in] force Permit unloading an adapter pinned with keep_loaded.
+     * @return true when unloaded; false when the id is unknown, the adapter is pinned
+     *         without force, or llama.cpp rejects a context adapter-set update.
+     * @note Thread-safe. On a failed context update, the binding remains available so
+     *       callers can retry; some earlier contexts may already have been updated.
+     */
+    [[nodiscard]] bool unloadLoRA(const std::string& lora_id, bool force = false);
     
     /**
      * @brief Get Lo RA.
@@ -444,8 +453,9 @@ public:
     /**
      * @brief Attach a bound adapter to a context for the next decode calls.
      *
-     * Calls llama_set_adapter_lora(context, handle, slot.scale).  The adapter must have
-     * been bound with initializeLoRAWithModel() to the model owning @p context.  When
+     * Adds the adapter to the active set on @p context using llama_set_adapters_lora;
+     * previously applied adapters on that context remain active. The adapter must have
+     * been bound with initializeLoRAWithModel() to the model owning @p context. When
      * @p context is null the registered ApplyAdapterFn bridge is used instead.
      * Stable public entry point used by the regular, speculative and continuous-batching
      * inference paths.
@@ -456,17 +466,22 @@ public:
      *         model, or llama.cpp rejected it.  Callers must fail the request on false
      *         (no silent fallback to the base model).
      * @note Thread-safe.  Callers must call removeLoRA() for the same context when the
-     *       request finishes so the next request does not inherit the adapter.
+     *       request finishes so the next request does not inherit the adapter. The
+     *       manager owns the complete adapter set for this context; direct adapter-set
+     *       changes outside the manager are not tracked and may be replaced.
      */
     bool applyLoRA(const std::string& lora_id, llama_context* context);
     
     /**
-     * @brief Detach an adapter from a context (llama_rm_adapter_lora).
+     * @brief Remove an adapter from a context's active adapter set.
      * @param[in] lora_id Registered adapter id.
      * @param[in,out] context Context the adapter was applied to (nullptr = bridge mode).
-     * @return true when the adapter is no longer attached (including "was not attached");
-     *         false when the id is unknown or the bridge rejected the removal.
+     * @return true when the adapter is no longer active (including "was not attached");
+     *         false when the id is unknown, the native adapter-set update fails, or the
+     *         bridge rejects the removal.
      * @note Thread-safe.  The adapter handle stays bound to its model for reuse.
+     *       Callers must serialize all use of the context and route adapter changes
+     *       through this manager.
      */
     bool removeLoRA(const std::string& lora_id, llama_context* context);
     
@@ -672,11 +687,19 @@ public:
      */
     std::optional<LoRAInfo> getLoRAInfo(const std::string& lora_id) const;
     
+    /**
+     * @brief Evict one least-recently-used, unpinned adapter.
+     * @param[in] target_vram_mb Reserved target amount; the current implementation evicts
+     *            at most one adapter regardless of this value.
+     * @return Whole MiB released; zero also covers adapters smaller than one MiB.
+     * @note Tracked contexts are updated before the slot is removed. If an update fails,
+     *       the adapter remains registered so the caller can retry.
+     */
     size_t evictLRU(size_t target_vram_mb = 0);
     
     /**
-     * @brief Evict Expired.
-     * @return Return value.
+     * @brief Evict expired adapters.
+     * @return Number of adapters successfully unloaded; failed unloads remain registered.
      */
     size_t evictExpired();
     
@@ -761,9 +784,23 @@ private:
     };
     std::vector<BoundAdapterHandle> bound_adapter_handles_;  ///< protected by mutex_
 
-    /// Detach @p slot from all contexts it is applied to (llama_rm_adapter_lora) and drop
-    /// the handle reference.  Caller holds mutex_.
-    void releaseAdapterBinding(LoRASlot& slot);
+    /// @brief Rebuild one context's adapter set while preserving other tracked bindings.
+    /// @param[in,out] context Context whose complete adapter set will be replaced.
+    /// @param[in] include Optional slot to add to the tracked active set.
+    /// @param[in] exclude Optional slot to omit from the tracked active set.
+    /// @return false for a null context, inconsistent binding, or llama.cpp rejection.
+    /// @note Caller holds mutex_; adapters are ordered by id for deterministic calls.
+    [[nodiscard]] bool replaceContextAdaptersLocked(
+        llama_context* context,
+        const LoRASlot* include,
+        const LoRASlot* exclude);
+
+    /// @brief Remove @p slot from all applied contexts and drop its binding reference.
+    /// @param[in,out] slot Adapter slot to release.
+    /// @return false if any context update fails; on failure, slot tracking remains for
+    ///         retry, although prior contexts may already have been updated.
+    /// @note Caller holds mutex_.
+    [[nodiscard]] bool releaseAdapterBinding(LoRASlot& slot);
 
     Config config_;
     

@@ -1164,6 +1164,7 @@ TEST_F(CacheEnvConfigTest, CurrentCacheConfigMatchesCacheStats) {
     auto cfg   = ConfigPathResolver::currentCacheConfig();
     auto stats = ConfigPathResolver::cacheStats();
     EXPECT_EQ(cfg.capacity, stats.capacity);
+    EXPECT_EQ(cfg.capacity, ConfigPathResolver::kCacheSize);
     EXPECT_EQ(cfg.ttl_seconds, ConfigPathResolver::kCacheTtlSeconds);
 }
 

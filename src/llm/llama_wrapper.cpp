@@ -37,8 +37,8 @@
 #endif
 #include <llama.h>
 
-// LoRA serving uses the llama.cpp b7974 public API from <llama.h> via MultiLoRAManager
-// (llama_adapter_lora_init / llama_set_adapter_lora / llama_rm_adapter_lora).
+// LoRA serving uses the pinned llama.cpp adapter-set API from <llama.h> via
+// MultiLoRAManager (llama_adapter_lora_init / llama_set_adapters_lora).
 
 namespace {
 
@@ -88,8 +88,8 @@ void validatePromptTokenCount(const std::vector<llama_token> &prompt_tokens,
  * bind() hot-loads the adapter onto the currently loaded base model
  * (MultiLoRAManager::initializeLoRAWithModel(), idempotent per model instance; verifies
  * GGUF KV metadata/base-model compatibility) and attaches it to @p ctx via
- * MultiLoRAManager::applyLoRA().  The destructor detaches it again
- * (MultiLoRAManager::removeLoRA() → llama_rm_adapter_lora) so the next request on the
+ * MultiLoRAManager::applyLoRA(). The destructor removes it from the context's adapter set
+ * (MultiLoRAManager::removeLoRA() → llama_set_adapters_lora) so the next request on the
  * same context does not inherit the adapter.
  *
  * @note Not thread-safe by itself; the caller must serialise use of @p ctx.
@@ -1306,7 +1306,10 @@ bool LlamaWrapper::loadLoRA(
             reinterpret_cast<llama_model*>(loaded_model->model_handle),
             makeBaseModelIdentity(current_model_path_, config_.expected_model_sha256,
                                   loaded_model->loaded_at))) {
-        lora_manager->unloadLoRA(lora_id, true);
+        if (!lora_manager->unloadLoRA(lora_id, true)) {
+            spdlog::error("LlamaWrapper::loadLoRA: failed to release LoRA '{}' after initialization failure",
+                          lora_id);
+        }
         return false;
     }
     return true;
@@ -2088,7 +2091,7 @@ LLMCapabilities LlamaWrapper::getCapabilities() const {
     caps.supports_chat = true;
     caps.supports_completion = true;
     
-    // The b7974 LoRA API (llama_adapter_lora_init / llama_set_adapter_lora) is linked
+    // The pinned LoRA API (llama_adapter_lora_init / llama_set_adapters_lora) is linked
     // directly; LoRA serving is available whenever the adapter manager exists.
     caps.supports_lora = (lora_manager_ != nullptr);
     
@@ -2829,11 +2832,12 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
     // Initialize llama.cpp model parameters for draft
     llama_model_params draft_params = llama_model_default_params();
     draft_params.n_gpu_layers = config_.draft_n_gpu_layers;
-    draft_params.use_mmap = config_.use_mmap;
-    draft_params.use_mlock = false;  // Draft doesn't need mlock
+    draft_params.load_mode = config_.use_mmap
+        ? LLAMA_LOAD_MODE_MMAP
+        : LLAMA_LOAD_MODE_NONE;
     
     // Load draft model
-    draft_model_ = llama_load_model_from_file(draft_path.c_str(), draft_params);
+    draft_model_ = llama_model_load_from_file(draft_path.c_str(), draft_params);
     
     if (!draft_model_) {
         spdlog::error("Failed to load draft model: {}", draft_path);
@@ -2885,11 +2889,11 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
                      original_context, max_context);
     }
     
-    draft_context_ = llama_new_context_with_model(draft_model_, draft_ctx_params);
+    draft_context_ = llama_init_from_model(draft_model_, draft_ctx_params);
     
     if (!draft_context_) {
         errors::logError(errors::ErrorCode::ERR_LLM_CONTEXT_CREATION_FAILED, "draft model");
-        llama_free_model(draft_model_);
+        llama_model_free(draft_model_);
         draft_model_ = nullptr;
         return false;
     }
@@ -2902,7 +2906,7 @@ bool LlamaWrapper::loadDraftModel(const std::string& draft_path) {
 
 /**
  * @brief Unload Draft Model.
- * @details Calls: llama_free(), llama_free_model(), clear().
+ * @details Calls: llama_free(), llama_model_free(), clear().
  */
 void LlamaWrapper::unloadDraftModel() {
     if (draft_context_) {
@@ -2910,7 +2914,7 @@ void LlamaWrapper::unloadDraftModel() {
         draft_context_ = nullptr;
     }
     if (draft_model_) {
-        llama_free_model(draft_model_);
+        llama_model_free(draft_model_);
         draft_model_ = nullptr;
     }
     draft_model_id_.clear();
@@ -3254,7 +3258,7 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         updateStatistics(response);
         
         response.success = true;
-        return response;  // request_lora detaches the adapter (llama_rm_adapter_lora)
+        return response;  // request_lora removes the adapter from the context set
         
     } catch (const std::exception& e) {
         // request_lora was destroyed during unwinding, so the adapter is already detached.
@@ -3435,7 +3439,7 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         updateStatistics(response);
         
         response.success = true;
-        return response;  // request_lora detaches the adapter (llama_rm_adapter_lora)
+        return response;  // request_lora removes the adapter from the context set
         
     } catch (const std::exception& e) {
         // request_lora was destroyed during unwinding, so the adapter is already detached.

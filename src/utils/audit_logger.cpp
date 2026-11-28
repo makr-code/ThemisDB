@@ -211,6 +211,10 @@ void AuditLogger::appendJsonLine(const nlohmann::json& j) {
     std::scoped_lock lk(file_mu_);
     std::filesystem::create_directories(
         std::filesystem::path(cfg_.log_path).parent_path());
+    if (!cfg_.secondary_log_path.empty()) {
+        std::filesystem::create_directories(
+            std::filesystem::path(cfg_.secondary_log_path).parent_path());
+    }
 
     // Bounded queue check: enforce max_queued_events before the file write so
     // callers get an explicit error rather than an unbounded disk fill.
@@ -251,6 +255,7 @@ void AuditLogger::appendJsonLine(const nlohmann::json& j) {
                 "' – audit backend unavailable");
         }
         ofs << line;
+        ofs.flush();
         if (!ofs) {
             auto ctx = themis::utils::makeErrorContext(
                 themis::utils::ErrorCode::AUDIT_WRITE_FAILED,
@@ -286,8 +291,6 @@ void AuditLogger::appendJsonLine(const nlohmann::json& j) {
 
     // Mirror to secondary path (redundancy against primary storage failure)
     if (!cfg_.secondary_log_path.empty()) {
-        std::filesystem::create_directories(
-            std::filesystem::path(cfg_.secondary_log_path).parent_path());
         {
             std::ofstream sec(cfg_.secondary_log_path, std::ios::app | std::ios::binary);
             sec << line;
@@ -399,13 +402,6 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                                 std::chrono::system_clock::now().time_since_epoch()).count();
         record["category"] = "AUDIT";
         
-        // Add hash chain if enabled
-        if (cfg_.enable_hash_chain) {
-            std::lock_guard<std::mutex> lock(chain_mu_);
-            record["chain_entry"] = entry_count_;
-            record["prev_hash"] = last_hash_;
-        }
-
         if (cfg_.encrypt_then_sign && !enc_) {
             ErrorContext enc_err(
                 themis::utils::ErrorCode::AUDIT_ENCRYPTION_FAILED,
@@ -414,7 +410,7 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
             enc_err.severity = ErrorSeverity::Critical;
             enc_err.is_recoverable = false;
             enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
-            logErrorContext(enc_err);
+            std::cerr << enc_err.toJSON() << std::endl;
             return;
         }
 
@@ -486,7 +482,7 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
                 enc_err.severity = ErrorSeverity::Critical;
                 enc_err.is_recoverable = false;
                 enc_err.recovery_hint = "Event rejected; plaintext fallback is prohibited";
-                logErrorContext(enc_err);
+                std::cerr << enc_err.toJSON() << std::endl;
                 return;
             }
         } else {
@@ -538,28 +534,24 @@ void AuditLogger::logEvent(const nlohmann::json& event) {
             }
         }
         
-        // Update hash chain
-        if (cfg_.enable_hash_chain) {
-            try {
-                std::lock_guard<std::mutex> lock(chain_mu_);
-                last_hash_ = computeEntryHash(record);
+        {
+            std::lock_guard<std::mutex> lock(chain_mu_);
+            std::string next_hash;
+            if (cfg_.enable_hash_chain) {
+                record["chain_entry"] = entry_count_;
+                record["prev_hash"] = last_hash_;
+                next_hash = computeEntryHash(record);
+            }
+
+            appendJsonLine(record);
+
+            if (cfg_.enable_hash_chain) {
+                last_hash_ = std::move(next_hash);
                 entry_count_++;
                 last_timestamp_ = std::chrono::system_clock::now();
                 saveChainState();
             }
-            catch (const std::exception&) {
-                ErrorContext chain_err(
-                    themis::utils::ErrorCode::AUDIT_WRITE_FAILED,
-                    "Chain state update failed while appending audit event",
-                    "AuditLogger::logEvent[chain_update]"
-                );
-                chain_err.severity = ErrorSeverity::Warning;
-                chain_err.is_recoverable = true;
-                logErrorContext(chain_err);
-            }
         }
-
-        appendJsonLine(record);
         
         // Forward to SIEM if enabled
         if (cfg_.enable_siem) {
@@ -1099,6 +1091,7 @@ void AuditLogger::logErrorContext(const ErrorContext& ctx) {
         // Append directly without full encryption/chain processing
         // to prevent recursive failures during error logging. appendJsonLine
         // owns the file lock.
+        std::lock_guard<std::mutex> lock(chain_mu_);
         appendJsonLine(error_event);
     }
     catch (const std::exception &) {

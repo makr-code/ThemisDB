@@ -291,8 +291,14 @@ TEST_F(AuditWaveCProductionTest, EncryptionFailureNeverFallsBackToPlaintext) {
     config.key_id = "missing-audit-key";
     AuditLogger logger(encryption, {}, std::move(config));
 
+    std::ostringstream error_output;
+    const auto original_stderr = std::cerr.rdbuf(error_output.rdbuf());
     EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
+    std::cerr.rdbuf(original_stderr);
     EXPECT_FALSE(fs::exists(log_path_));
+    EXPECT_NE(error_output.str().find("Encryption failed while preparing encrypted audit payload"),
+              std::string::npos);
+    EXPECT_EQ(error_output.str().find("tester"), std::string::npos);
 }
 
 TEST_F(AuditWaveCProductionTest, MissingEncryptionProviderNeverFallsBackToPlaintext) {
@@ -301,8 +307,30 @@ TEST_F(AuditWaveCProductionTest, MissingEncryptionProviderNeverFallsBackToPlaint
     config.key_id = "audit";
     AuditLogger logger({}, {}, std::move(config));
 
+    std::ostringstream error_output;
+    const auto original_stderr = std::cerr.rdbuf(error_output.rdbuf());
     EXPECT_NO_THROW(logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read")));
+    std::cerr.rdbuf(original_stderr);
     EXPECT_FALSE(fs::exists(log_path_));
+    EXPECT_NE(error_output.str().find("no encryption provider is available"),
+              std::string::npos);
+    EXPECT_EQ(error_output.str().find("tester"), std::string::npos);
+}
+
+TEST_F(AuditWaveCProductionTest, EncryptionFailureLeavesExistingAuditChainUnchanged) {
+    auto existing_logger = makeLogger();
+    existing_logger.logEvent(makeEvent("AUDIT_TEST", "existing", "resource", "read"));
+    ASSERT_TRUE(existing_logger.verifyChainIntegrity());
+    const auto before = readLines(log_path_);
+    ASSERT_EQ(before.size(), 1u);
+
+    auto config = makeConfig(log_path_, chain_state_path_);
+    config.encrypt_then_sign = true;
+    AuditLogger logger({}, {}, std::move(config));
+    logger.logEvent(makeEvent("AUDIT_TEST", "rejected", "resource", "read"));
+
+    EXPECT_EQ(readLines(log_path_), before);
+    EXPECT_TRUE(existing_logger.verifyChainIntegrity());
 }
 
 TEST_F(AuditWaveCProductionTest, TamperEvidenceChainRemainsIntactWithSingleWriter) {
@@ -448,25 +476,81 @@ TEST_F(AuditWaveCProductionTest, ExportQueueBoundedGrowthUnderBackpressure) {
                        std::shared_ptr<VCCPKIClient>{},
                        cfg);
 
-    std::optional<std::string> overflow_message;
-    for (int i = 0; i < 500; ++i) {
-        try {
-            logger.logEvent(makeEvent("BULK_EXPORT",
-                                      "load_generator",
-                                      "/export/" + std::to_string(i),
-                                      "export",
-                                      "ISO27001,GDPR",
-                                      "MEDIUM"));
-        } catch (const std::runtime_error& ex) {
-            overflow_message = ex.what();
-            break;
-        }
+    for (int i = 0; i < 64; ++i) {
+        logger.logEvent(makeEvent("BULK_EXPORT",
+                                  "load_generator",
+                                  "/export/" + std::to_string(i),
+                                  "export",
+                                  "ISO27001,GDPR",
+                                  "MEDIUM"));
     }
 
-    ASSERT_TRUE(overflow_message.has_value());
-    EXPECT_EQ(*overflow_message,
-              "AuditLogger: event queue at capacity (64); fail-closed — event rejected");
-    EXPECT_LE(countNonEmptyLines(log_path_), cfg.max_queued_events);
+    const auto before = readLines(log_path_);
+    ASSERT_EQ(before.size(), cfg.max_queued_events);
+    const auto state_before = logger.getChainState();
+    logger.logEvent(makeEvent("BULK_EXPORT", "load_generator",
+                              "/export/overflow", "export"));
+
+    EXPECT_EQ(readLines(log_path_), before);
+    EXPECT_EQ(logger.getChainState(), state_before);
+    EXPECT_TRUE(logger.verifyChainIntegrity());
+}
+
+TEST_F(AuditWaveCProductionTest, FailedAppendDoesNotAdvanceChain) {
+    const auto blocking_file = tmp_dir_ / "blocked";
+    {
+        std::ofstream file(blocking_file);
+        ASSERT_TRUE(file.good());
+    }
+
+    auto config = makeConfig(blocking_file / "audit.jsonl", chain_state_path_);
+    AuditLogger logger({}, {}, std::move(config));
+    const auto before = logger.getChainState();
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    EXPECT_EQ(logger.getChainState(), before);
+    EXPECT_FALSE(fs::exists(chain_state_path_));
+
+    ASSERT_TRUE(fs::remove(blocking_file));
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+    EXPECT_EQ(logger.getChainState().value("entry_count", 0u), 1u);
+    EXPECT_TRUE(logger.verifyChainIntegrity());
+}
+
+TEST_F(AuditWaveCProductionTest, ConcurrentWritersPreserveChainOrder) {
+    auto logger = makeLogger();
+    std::vector<std::thread> writers;
+    for (int thread = 0; thread < 4; ++thread) {
+        writers.emplace_back([&logger, thread]() {
+            for (int event = 0; event < 8; ++event) {
+                logger.logEvent(makeEvent("AUDIT_TEST", "writer",
+                                          std::to_string(thread * 8 + event), "write"));
+            }
+        });
+    }
+    for (auto& writer : writers) {
+        writer.join();
+    }
+
+    EXPECT_EQ(countNonEmptyLines(log_path_), 32u);
+    EXPECT_EQ(logger.getChainState().value("entry_count", 0u), 32u);
+    EXPECT_TRUE(logger.verifyChainIntegrity());
+}
+
+TEST_F(AuditWaveCProductionTest, InvalidMirrorPathDoesNotAppendPrimaryRecord) {
+    const auto blocking_file = tmp_dir_ / "blocked-mirror";
+    {
+        std::ofstream file(blocking_file);
+        ASSERT_TRUE(file.good());
+    }
+
+    auto config = makeConfig(log_path_, chain_state_path_);
+    config.secondary_log_path = (blocking_file / "mirror.jsonl").string();
+    AuditLogger logger({}, {}, std::move(config));
+    const auto before = logger.getChainState();
+    logger.logEvent(makeEvent("AUDIT_TEST", "tester", "resource", "read"));
+
+    EXPECT_FALSE(fs::exists(log_path_));
+    EXPECT_EQ(logger.getChainState(), before);
 }
 
 TEST_F(AuditWaveCProductionTest, ExportRetryLogicHandlesTransientFailures) {

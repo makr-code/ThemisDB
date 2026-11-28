@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include "sharding/raft_configuration.h"
 
 using themis::sharding::RaftConfiguration;
@@ -23,6 +24,14 @@ TEST(RaftConfiguration, ConstructWithMembers) {
     EXPECT_TRUE(cfg.isMember("node2"));
     EXPECT_TRUE(cfg.isMember("node3"));
     EXPECT_FALSE(cfg.isMember("node4"));
+}
+
+TEST(RaftConfiguration, RejectsEmptyOrBlankInitialMemberIds) {
+    const std::set<std::string> empty_members;
+    const std::set<std::string> blank_member{""};
+
+    EXPECT_THROW((void)RaftConfiguration{empty_members}, std::invalid_argument);
+    EXPECT_THROW((void)RaftConfiguration{blank_member}, std::invalid_argument);
 }
 
 // ---------------------------------------------------------------------------
@@ -66,6 +75,20 @@ TEST(RaftConfiguration, AddNodeGetMembersReturnsUnion) {
     EXPECT_GT(all.count("node3"), 0u);
 }
 
+TEST(RaftConfiguration, RejectsInvalidAddWithoutChangingMembership) {
+    RaftConfiguration cfg({"node1", "node2"});
+
+    EXPECT_THROW(cfg.addNode(""), std::invalid_argument);
+    EXPECT_THROW(cfg.addNode("node1"), std::invalid_argument);
+    EXPECT_FALSE(cfg.isInTransition());
+    EXPECT_EQ(cfg.getMembers(),
+              (std::set<std::string>{"node1", "node2"}));
+
+    RaftConfiguration uninitialized;
+    EXPECT_THROW(uninitialized.addNode("node3"), std::invalid_argument);
+    EXPECT_FALSE(uninitialized.isInTransition());
+}
+
 // ---------------------------------------------------------------------------
 // removeNode – joint consensus phase
 // ---------------------------------------------------------------------------
@@ -87,6 +110,16 @@ TEST(RaftConfiguration, RemoveNodeStillMemberDuringTransition) {
     // But it is absent from the new configuration
     auto new_members = cfg.getNewMembers();
     EXPECT_EQ(new_members.count("node3"), 0u);
+}
+
+TEST(RaftConfiguration, RejectsInvalidRemovalWithoutChangingMembership) {
+    RaftConfiguration cfg({"node1"});
+
+    EXPECT_THROW(cfg.removeNode(""), std::invalid_argument);
+    EXPECT_THROW(cfg.removeNode("node2"), std::invalid_argument);
+    EXPECT_THROW(cfg.removeNode("node1"), std::invalid_argument);
+    EXPECT_FALSE(cfg.isInTransition());
+    EXPECT_EQ(cfg.getMembers(), (std::set<std::string>{"node1"}));
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +168,22 @@ TEST(RaftConfiguration, ApplyConfigurationCanSetJointConsensus) {
 
     EXPECT_TRUE(cfg.isJointConsensus());
     EXPECT_TRUE(cfg.isMember("node4"));
+}
+
+TEST(RaftConfiguration, RejectsMalformedAppliedConfigurationAtomically) {
+    RaftConfiguration cfg({"node1", "node2"});
+    const auto original_members = cfg.getMembers();
+
+    EXPECT_THROW(cfg.applyConfiguration({{}, {}, false}), std::invalid_argument);
+    EXPECT_THROW(cfg.applyConfiguration({{}, {"node1"}, true}),
+                 std::invalid_argument);
+    EXPECT_THROW(cfg.applyConfiguration({{}, {""}, false}),
+                 std::invalid_argument);
+    EXPECT_THROW(cfg.applyConfiguration({{"node1"}, {"node1"}, true}),
+                 std::invalid_argument);
+
+    EXPECT_FALSE(cfg.isInTransition());
+    EXPECT_EQ(cfg.getMembers(), original_members);
 }
 
 // ---------------------------------------------------------------------------
@@ -190,8 +239,7 @@ TEST(RaftConfiguration, QuorumSizeFiveNodes) {
     EXPECT_EQ(cfg.getQuorumSize(), 3u);  // (5/2)+1 = 3
 }
 
-TEST(RaftConfiguration, QuorumSizeJointConsensusIsMax) {
-    // C_old = 3 nodes (quorum=2), C_new = 5 nodes (quorum=3) → max = 3
+TEST(RaftConfiguration, JointConsensusRejectsScalarQuorumSize) {
     RaftConfiguration cfg({"node1", "node2", "node3"});
     cfg.addNode("node4");
     cfg.applyConfiguration({
@@ -199,6 +247,26 @@ TEST(RaftConfiguration, QuorumSizeJointConsensusIsMax) {
         {"node1", "node2", "node3", "node4", "node5"},
         true
     });
-    EXPECT_EQ(cfg.getQuorumSize(), 3u);  // max(2, 3) = 3
+    EXPECT_THROW((void)cfg.getQuorumSize(), std::logic_error);
+    cfg.applyConfiguration({{}, {"node1", "node2", "node3", "node4", "node5"},
+                            false});
+    EXPECT_EQ(cfg.getQuorumSize(), 3u);
+}
+
+TEST(RaftConfiguration, JointQuorumRequiresMajoritiesOfBothMemberSets) {
+    RaftConfiguration cfg({"a", "b", "c"});
+    cfg.applyConfiguration({{"a", "b", "c"}, {"c", "d", "e"}, true});
+
+    EXPECT_THROW((void)cfg.getQuorumSize(), std::logic_error);
+    EXPECT_FALSE(cfg.hasQuorum({"a", "b"}));
+    EXPECT_FALSE(cfg.hasQuorum({"a", "b", "outsider"}));
+    EXPECT_FALSE(cfg.hasQuorum({"a", "b", "c"}));
+    EXPECT_TRUE(cfg.hasQuorum({"a", "c", "d"}));
+}
+
+TEST(RaftConfiguration, UninitializedConfigurationHasNoQuorumSize) {
+    RaftConfiguration cfg;
+    EXPECT_FALSE(cfg.hasQuorum({"outsider"}));
+    EXPECT_THROW((void)cfg.getQuorumSize(), std::logic_error);
 }
 

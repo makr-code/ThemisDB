@@ -1108,7 +1108,10 @@ void LoRAOrchestrator::setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> man
             return false;
         }
         // Replace a previously loaded version: loadLoRA() treats an existing id as a cache hit.
-        (void)mgr->unloadLoRA(adapter_id, /*force=*/true);
+        if (mgr->getLoRAInfo(adapter_id) && !mgr->unloadLoRA(adapter_id, /*force=*/true)) {
+            error = "MultiLoRAManager could not unload the previous adapter version " + adapter_id;
+            return false;
+        }
         const std::string base = adapter_metadata.value("themis.base_model.gguf", configured_base);
         if (!mgr->loadLoRA(adapter_id, gguf_path, base)) {
             error = "MultiLoRAManager::loadLoRA failed for " + gguf_path;

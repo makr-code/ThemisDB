@@ -32,7 +32,7 @@ LlamaTokenizer::LlamaTokenizer(const std::string& model_path)
     llama_model_params model_params = llama_model_default_params();
     model_params.vocab_only = true;  // Only load tokenizer, not weights
     
-    model_ = llama_load_model_from_file(model_path.c_str(), model_params);
+    model_ = llama_model_load_from_file(model_path.c_str(), model_params);
     if (!model_) {
         throw std::runtime_error("Failed to load model for tokenizer: " + model_path);
     }
@@ -42,12 +42,12 @@ LlamaTokenizer::LlamaTokenizer(const std::string& model_path)
 }
 
 LlamaTokenizer::~LlamaTokenizer() noexcept {
-    // Phase2-LLM-B1: exception_in_destructor — cleanup() calls llama_free_model
+    // Phase2-LLM-B1: exception_in_destructor — cleanup() calls llama_model_free
     // which may trigger hooks that throw. Suppress to satisfy §[except.spec].
     try {
         cleanup();
     } catch (const std::exception& e) {
-        (void)e; // llama_free_model() error: suppress; OS reclaims memory
+        (void)e; // llama_model_free() error: suppress; OS reclaims memory
     } catch (...) {}
 }
 
@@ -69,11 +69,11 @@ LlamaTokenizer& LlamaTokenizer::operator=(LlamaTokenizer&& other) noexcept {
 
 /**
  * @brief Cleanup.
- * @details Calls: llama_free_model().
+ * @details Calls: llama_model_free().
  */
 void LlamaTokenizer::cleanup() {
     if (model_) {
-        llama_free_model(model_);
+        llama_model_free(model_);
         model_ = nullptr;
     }
     // Note: llama_backend_free() is called globally by the application

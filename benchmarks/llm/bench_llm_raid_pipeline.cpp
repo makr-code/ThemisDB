@@ -39,8 +39,11 @@ public:
         const char* configured_model_path = std::getenv("THEMIS_LLM_MODEL_PATH");
         const char* configured_model_dir = std::getenv("THEMIS_MODEL_DIR");
         // CTest must not load an arbitrary model discovered in a user or repository directory.
-        if ((configured_model_path && *configured_model_path != '\0') ||
-            (configured_model_dir && *configured_model_dir != '\0')) {
+        model_configured_ = (configured_model_path && *configured_model_path != '\0') ||
+                            (configured_model_dir && *configured_model_dir != '\0');
+        model_path_.clear();
+        lora_path_.clear();
+        if (model_configured_) {
             model_path_ = themis::bench::resolveModelPath();
             lora_path_ = themis::bench::resolveLoraPath();
         }
@@ -101,12 +104,23 @@ public:
         return true;
     }
 
+    bool requireModelPath(benchmark::State& state) const {
+        if (model_path_.empty()) {
+            if (model_configured_) {
+                state.SkipWithError("Configured model path did not resolve to a GGUF model artifact");
+            } else {
+                state.SkipWithMessage(
+                    "Optional model-backed RAID benchmark skipped: set "
+                    "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model.");
+            }
+            return false;
+        }
+        return true;
+    }
+
     bool loadModel(benchmark::State& state, LLMPluginManager& manager,
                    const std::string& model_id) const {
-        if (model_path_.empty()) {
-            state.SkipWithMessage(
-                "Optional model-backed RAID benchmark skipped: set "
-                "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model.");
+        if (!requireModelPath(state)) {
             return false;
         }
         if (!ensureBackend(state, manager)) {
@@ -152,6 +166,7 @@ protected:
     std::string test_dir_;
     std::string model_path_;
     std::string lora_path_;
+    bool model_configured_ = false;
 };
 
 // ═══════════════════════════════════════════════════════════
@@ -160,10 +175,7 @@ protected:
 
 BENCHMARK_F(RAIDLoRAPipelineFixture, BM_ModelLoadSingleShard)
 (benchmark::State& state) {
-    if (model_path_.empty()) {
-        state.SkipWithMessage(
-            "Optional model-backed RAID benchmark skipped: set "
-            "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model.");
+    if (!requireModelPath(state)) {
         return;
     }
 
@@ -258,10 +270,7 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
 BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_SwitchingLatency)
 (benchmark::State& state) {
     auto& runtime = LLMPluginManager::instance();
-    if (model_path_.empty()) {
-        state.SkipWithMessage(
-            "Optional model-backed LoRA benchmark skipped: set "
-            "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in to a GGUF model.");
+    if (!requireModelPath(state)) {
         return;
     }
     if (lora_path_.empty()) {
@@ -494,41 +503,60 @@ BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_DataDistribution_RAIDStriping)
         return;
     }
     
-    std::vector<std::string> shard_paths(num_shards);
+    std::vector<fs::path> shard_paths;
+    shard_paths.reserve(static_cast<size_t>(num_shards));
     for (int i = 0; i < num_shards; i++) {
-        shard_paths[i] = test_dir_ + "/shard_" + std::to_string(i);
-        if (!fs::exists(shard_paths[i])) {
-            fs::create_directories(shard_paths[i]);
-        }
+        const auto shard_path =
+            fs::path(test_dir_) / ("shard_" + std::to_string(i));
+        fs::create_directories(shard_path);
+        shard_paths.push_back(shard_path / "data.txt");
     }
     
     for (auto _ : state) {
-        // Simulate RAID0 striping distribution
+        std::vector<std::ofstream> shard_streams;
+        shard_streams.reserve(shard_paths.size());
+        for (const auto& shard_path : shard_paths) {
+            shard_streams.emplace_back(
+                shard_path, std::ios::out | std::ios::trunc);
+            if (!shard_streams.back().is_open()) {
+                state.SkipWithError("Unable to open RAID shard output file");
+                return;
+            }
+        }
+
         for (int record_id = 0; record_id < num_records; record_id++) {
-            int shard_idx = record_id % num_shards;
+            const auto shard_idx =
+                static_cast<size_t>(record_id % num_shards);
             std::string record = "record_" + std::to_string(record_id);
-            
-            // Write to shard file
-            std::ofstream out(shard_paths[shard_idx] + "/data.txt", std::ios::app);
-            out << record << "\n";
-            out.close();
-            
+            shard_streams[shard_idx] << record << '\n';
+            if (!shard_streams[shard_idx]) {
+                state.SkipWithError("Failed while writing RAID shard output");
+                return;
+            }
             benchmark::DoNotOptimize(record);
         }
-        
-        // Clean up for next iteration
-        for (const auto& path : shard_paths) {
-            if (fs::exists(path + "/data.txt")) {
-                fs::remove(path + "/data.txt");
+
+        for (auto& stream : shard_streams) {
+            stream.close();
+            if (stream.fail()) {
+                state.SkipWithError("Failed to close RAID shard output file");
+                return;
             }
+        }
+
+        for (const auto& shard_path : shard_paths) {
+            fs::remove(shard_path);
         }
     }
     
     state.counters["num_shards"] = num_shards;
     state.counters["num_records"] = num_records;
-    state.counters["records_per_sec"] = num_records / state.iterations();
+    state.counters["records_per_iteration"] = num_records;
+    state.SetItemsProcessed(
+        static_cast<int64_t>(num_records) * state.iterations());
 }
 BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_DataDistribution_RAIDStriping)
+    ->UseRealTime()
     ->Args({1, 1000})
     ->Args({3, 3000})
     ->Args({5, 5000})

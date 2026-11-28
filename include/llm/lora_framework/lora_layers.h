@@ -261,6 +261,14 @@ namespace tensor_utils {
      * @return Return value.
      */
     Tensor xavier_uniform(const std::vector<size_t>& shape);
+    /**
+     * @brief Initialize an owning matrix with fan-in-scaled uniform weights.
+     * @param shape Two-dimensional matrix shape; zero-sized matrices are empty.
+     * @param a Finite negative-slope parameter used to compute the Kaiming bound.
+     * @return Uniform samples within the fan-in bound using a per-thread MT19937 stream.
+     * @throws std::invalid_argument if shape is not two-dimensional.
+     * @note No seed or reproducibility across threads is promised.
+     */
     Tensor kaiming_uniform(const std::vector<size_t>& shape, float a = 0.0f);
     
     // Zero initialization

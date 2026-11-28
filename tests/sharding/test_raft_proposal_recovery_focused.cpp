@@ -52,7 +52,7 @@ protected:
     void electLeader(RaftConsensus& consensus) {
         auto& state = consensus.getRaftState();
         state.becomeCandidate();
-        state.receiveVote("follower-a", true);
+        state.receiveVote("follower-a", true, state.getCurrentTerm());
         ASSERT_TRUE(state.isLeader());
     }
 
@@ -140,7 +140,7 @@ TEST_F(RaftProposalRecoveryTest, NewCurrentTermEntryAdvancesRetainedPrefix) {
     EXPECT_EQ(consensus.getRaftState().getLog().getCommitIndex(), 0);
 
     consensus.getRaftState().becomeCandidate();
-    consensus.getRaftState().receiveVote("follower-a", true);
+    consensus.getRaftState().receiveVote("follower-a", true, consensus.getRaftState().getCurrentTerm());
     ASSERT_TRUE(consensus.isLeader());
     follower_a_available = true;
     const auto committed_index = consensus.proposeWithIndex("second");

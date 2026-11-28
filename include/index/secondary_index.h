@@ -42,6 +42,9 @@ class SpatialIndexManager;
 /// - Composite Key-Schema: idx:table:col1+col2:val1:val2:PK
 /// - Atomare Pflege via RocksDB WriteBatch (Put/Delete + Index-Updates)
 /// - Keine Exceptions im API: Status-Objekt mit klaren Fehlermeldungen
+/// - Index schema creation/drop must be serialized externally with writes and
+///   transactions using that schema. The borrowed DB must outlive this manager
+///   and must not be moved or closed concurrently with manager operations.
 class SecondaryIndexManager {
 public:
     struct Status {
@@ -336,6 +339,8 @@ public:
      * @param txn Transaction that receives the data and index mutations; the caller
      *        controls commit or rollback.
      * @return Success status, or an error when the entity or its indexes cannot be written.
+     * @note An error may follow earlier staged writes; callers must roll back the
+     *       transaction and must not commit it.
      */
     Status put(std::string_view table, const BaseEntity& entity, RocksDBWrapper::TransactionWrapper& txn);
 
@@ -346,6 +351,8 @@ public:
      * @param txn Transaction that receives the data and index mutations; the caller
      *        controls commit or rollback.
      * @return Success status, or an error when the entity or its indexes cannot be removed.
+     * @note An error may follow earlier staged writes; callers must roll back the
+     *       transaction and must not commit it.
      */
     Status erase(std::string_view table, std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
 

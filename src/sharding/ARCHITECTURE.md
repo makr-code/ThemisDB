@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,14 +25,26 @@ Canonical_References:
   - "../../include/sharding/wal_manager.h"
   - "../../include/sharding/auto_rebalancer.h"
   - "../../include/sharding/consistent_hash.h"
+  - "../../include/sharding/raft_consensus.h"
+  - "../../include/sharding/raft_shard_manager.h"
+  - "../../include/sharding/raft_state.h"
+  - "../../include/sharding/raft_db_state_machine.h"
+  - "../../include/sharding/raft_two_phase_commit_decision_store.h"
   - "../../include/storage/mvcc_store.h"
   - "../../include/storage/rocksdb_wrapper.h"
   - "../../src/sharding/consistent_hash.cpp"
+  - "../../src/sharding/raft_shard_manager.cpp"
+  - "../../src/sharding/raft_consensus.cpp"
+  - "../../src/sharding/raft_state.cpp"
+  - "../../src/sharding/raft_db_state_machine.cpp"
+  - "../../src/sharding/raft_two_phase_commit_decision_store.cpp"
   - "../../src/sharding/shard_artifact_fragment_store.cpp"
   - "../../src/main_server.cpp"
   - "../../src/storage/mvcc_store.cpp"
   - "../../tests/sharding/test_dis03_routing_contract_focused.cpp"
   - "../../tests/storage/test_mvcc_range_export.cpp"
+  - "../../docker/hyperscaler/docker-compose.hyperscaler-sharding.yml"
+  - "../../deployment/kubernetes/crds/themisdb.vcc.io_themisdbs.yaml"
   - "shard_router.cpp"
   - "cross_shard_transaction.cpp"
   - "wal_manager.cpp"
@@ -42,7 +54,7 @@ Canonical_References:
   - "../../tests/test_two_phase_commit.cpp"
   - "../../ROADMAP.md"
 Related_Issue: "#7167 (closes #7091)"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W48"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -156,6 +168,119 @@ succeeds; missing acknowledgements leave that decision unresolved.
 - Quorum/consensus outcomes can prevent a coordination decision. An in-doubt transaction is a separate recovery state, not a confirmed commit.
 - WAL persistence/replay errors affect shard state recovery; migration/rebalance conflicts can leave an operation incomplete and require the operation-specific recovery path.
 - Timeouts, circuit breakers, and health monitors are component-specific; no universal automatic failover behavior is assumed.
+
+## Proposed target: dynamically formed authenticated Raft groups (open)
+
+**Status: proposed target only; not an implemented or approved production
+contract.** “No permanent groups” means no fixed, operator-maintained group
+roster, not ephemeral consensus identity. A group may be created,
+reconfigured, or dissolved dynamically. While active, each group must retain a
+stable `raft_group_id`, durable configuration epoch, and quorum-committed
+membership state. That identity/configuration must outlive every log entry,
+snapshot, and unresolved transaction that refers to it.
+
+Keep four identities distinct:
+
+| Identity | Proposed meaning |
+|---|---|
+| `data_shard_id` | Logical data/placement partition |
+| `raft_group_id` | Stable identity of one consensus log and its committed configuration |
+| `node_id` | Authenticated process/member identity, bound to its mTLS certificate identity |
+| `raid_group_id` | Redundancy/placement group, independent of consensus membership |
+
+Do not silently reinterpret existing `SHARD_ID`, `RAID_GROUP`, or
+`RAID_MEMBER_INDEX` as any of these new durable mappings. The hyperscaler
+compose example assigns those three variables per container/group but does
+not define a Raft-group mapping. The Kubernetes CRD exposes `shards`,
+`replicationFactor`, and gossip discovery separately, without a DB-ownership
+mapping.
+
+### Discovery, trust, and admission boundary
+
+Bootstrap seed hints, rendezvous, gossip, and optional DHT may find candidate
+endpoints only. Their results are not authoritative for membership, data
+ownership, quorum, or request routing. Bootstrap trust needs an explicit root,
+such as an admin-controlled CA/signing key and seed hints; a DHT result is
+never trusted as permissionless identity bootstrapping. A candidate sends an
+authenticated registration/admission request to the currently elected group
+leader. mTLS identity policy validates the process identity, but the leader's
+response alone does not admit a voter: the existing group quorum must commit
+the membership change.
+
+The proposed admission sequence is: verify a signed, versioned, unexpired
+candidate descriptor and its certificate identity; admit as a non-voting
+learner; transfer and verify a snapshot plus log catch-up; then use joint
+consensus to commit the new configuration before the learner can vote. Removal
+and revocation likewise require a committed membership transition and
+appropriate fencing. A timeout, unavailable seed, gossip omission, or DHT
+expiry cannot change quorum or remove a member.
+
+Tor and BitTorrent are protocol-boundary inspirations, not protocols ThemisDB
+is adopting. The [Tor Directory Protocol](https://spec.torproject.org/dir-spec/index.html)
+uses trusted directory authorities and signed network-status/consensus
+documents; it is an example of authenticated directory/descriptor handling,
+not “fully decentralized” trust. [BitTorrent BEP 5](https://bittorrent.org/beps/bep_0005.html)
+uses its DHT to find peer contact information and an IP-bound announce token;
+that is discovery/routing inspiration only, not node authentication or Raft
+membership. The [Raft paper](https://raft.github.io/raft.pdf) informs the
+consensus and membership-transition boundary, not a claim that the proposed
+end-to-end system is implemented. Do not route quorum traffic over an
+anonymous/onion path by default: consensus needs bounded latency and
+authenticated members. Any optional onion/relay transport is a separate,
+later transport proposal requiring measured latency and failure behavior.
+
+### Storage, recovery, and transaction invariants
+
+#### Shared-nothing storage invariant
+
+The proposed cluster is shared-nothing across server processes: every active
+`(raft_group_id, node_id)` replica owns a distinct local DB/index instance in
+its own non-overlapping data root. Raft peers must not open the same database,
+shared writable filesystem, network block volume, or remote database as their
+authoritative state. Each replica applies committed commands and verified
+snapshots to its own storage; a returning member catches up before serving.
+Even when one process hosts multiple groups, each group has its own local
+database generation and index manager. MIRROR means independently stored
+full copies coordinated by consensus, not shared storage.
+
+Persist and validate the group ID, configuration epoch, and database
+generation. Never bind a global DB resolver across groups. Server/storage
+composition owns DB lifetimes and injects explicit handles; sharding consumes
+those dependencies and does not take ownership of the storage engine or the
+separate replication module's replica lifecycle.
+Gate readiness until identity, committed configuration, coordinated DB/Raft/2PC
+restore, and committed-prefix replay agree. Route CRUD and index writes through
+the Raft state machine; a direct write bypass is not an acceptable release path.
+
+Current source is not at that target: `src/main_server.cpp` opens one global
+RocksDB and index managers per server process and does not wire the Raft DB
+resolver; the Entity API writes through its global `SecondaryIndexManager`
+before the current RAID branch, and entity/index keys have no shard prefix.
+The Compose example assigns distinct named data volumes per container, but
+does not establish the per-group DB ownership or Raft wiring contract.
+`RaftShardManager::initializeShard(group_id, replica_ids)`
+uses a logical group and replica IDs supplied by its caller and seeds the
+initial `cluster_members` from that list. `RaftConsensusAdapter` rejects
+add/remove requests without mutation: its former local-only configuration
+updates were unsafe and no shared durable committed-config application path for
+followers was identified. `RaftState::setClusterMembers()` also throws instead
+of directly replacing voters. `RaftState` validates initial voter-list shape
+before journal opening, but does not check it against durable membership. These
+guards do not protect all lower-level APIs or repair previously written entries.
+Dynamic membership is incomplete and must not be described as production-safe.
+
+Every distributed transaction must pin participant group/configuration
+epochs and keep unresolved `PREPARED`/`IN_DOUBT` work recoverable through
+reconfiguration. A quorum-backed durable decision must precede phase two.
+The DB state machine's `themisdb.2pc.decision.v1` entry is a DB no-op that
+advances its watermark; that does not apply the separate
+`RaftTwoPhaseCommitDecisionStore` projection. Coordinated snapshot/replay and
+both recovery views must be validated together.
+
+The first E2E release slice is full-copy **MIRROR** only. Parity/striping stays
+fail-closed until deterministic parity commands and recovery semantics are
+specified and separately tested. Keep `enable_raft_consensus` fail-closed
+until every implementation and acceptance gate in the module roadmap passes.
 
 ## DIS-03: Routing- und Snapshot-Grundlagen
 
@@ -320,3 +445,4 @@ Review-Zuständigkeiten, keine behaupteten Unterschriften.
 
 - [Module README](README.md) · [API notes](API.md) · [module roadmap](ROADMAP.md)
 - [`sharding_api_contract.h`](../../include/sharding/sharding_api_contract.h) · [`shard_router.h`](../../include/sharding/shard_router.h) · [`cross_shard_transaction.h`](../../include/sharding/cross_shard_transaction.h)
+- Proposed protocol references: [Raft paper](https://raft.github.io/raft.pdf) · [Tor Directory Protocol](https://spec.torproject.org/dir-spec/index.html) · [BitTorrent BEP 5](https://bittorrent.org/beps/bep_0005.html)

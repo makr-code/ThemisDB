@@ -336,6 +336,7 @@ BENCHMARK_REGISTER_F(SnapshotManagerBenchmark, DeleteTag)
 BENCHMARK_REGISTER_F(SnapshotManagerBenchmark, TagExists)
     ->Arg(1)
     ->Unit(benchmark::kNanosecond)
+    ->UseRealTime()
     ->Iterations(10000);
 
 BENCHMARK_REGISTER_F(SnapshotManagerBenchmark, GetStatistics)
@@ -346,6 +347,7 @@ BENCHMARK_REGISTER_F(SnapshotManagerBenchmark, GetStatistics)
 BENCHMARK_REGISTER_F(SnapshotManagerBenchmark, GetSequenceForTag)
     ->Arg(1)
     ->Unit(benchmark::kNanosecond)
+    ->UseRealTime()
     ->Iterations(10000);
 
 BENCHMARK(BM_ConcurrentCreateTag)

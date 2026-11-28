@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-04-17
-Last Updated: 2026-11-26
+Last Updated: 2026-11-28
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -32,6 +32,26 @@ Dieser Ordner enthält 4 Unterordner und 42 Dateien und bildet einen abgegrenzte
 ## Hinweise
 - Änderungen in diesem Ordner sollten mit den übergeordneten Architektur- und Sicherheitsrichtlinien des Projekts abgestimmt werden.
 - Für tieferliegende Teilbereiche existieren ggf. zusätzliche README- und Moduldokumente.
+
+## Benchmark build isolation
+
+`THEMIS_TESTS_EXCLUDE_FROM_ALL` defaults to `OFF`. With `THEMIS_BUILD_TESTS=ON`,
+setting it to `ON` retains unit-test targets and CTest registration but removes
+the tests directory from the default build. Explicit test targets and test
+dependencies of benchmarks still build normally.
+
+The local `vscode-windows-bench-release` configure preset enables this option.
+Its `windows-bench-release` build preset targets
+`themis_benchmarks_all_eligible`. CMake Tools can retain an explicit `all`
+selection that overrides the preset target list; directory exclusion prevents
+that selection from building every unit-test executable. No unit test is
+disabled, and ordinary test/release profiles retain their existing default.
+Reconfigure after changing the option.
+
+In test-enabled builds, `bench_lora_training` depends on the focused gradient
+lifecycle executable. CTest automatically runs its numerical/random-stream
+validation fixture before LoRA performance samples, even with a benchmark-only
+label filter. A failed correctness fixture prevents performance acceptance.
 
 ## Patched llama.cpp submodule
 

@@ -698,6 +698,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             TIMEOUT 120
         )
     endif()
+    if(_stem STREQUAL "test_lora_gradient_lifecycle")
+        set_tests_properties(${_ctest} PROPERTIES
+            FIXTURES_SETUP lora_gradient_validation)
+    endif()
 endforeach()
 
 # AUTOGEN PREFIX BLOCK: llm

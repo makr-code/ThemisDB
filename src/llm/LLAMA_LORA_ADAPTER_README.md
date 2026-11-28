@@ -1,9 +1,23 @@
-<!-- Status: current | validated: 2026-11-10 | Source: src/llm/multi_lora_manager.cpp, src/llm/llama_wrapper.cpp (llama.cpp b7974) -->
+---
+Author: "ThemisDB Team"
+Created: "unknown"
+Last Updated: "2026-11-26"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
+<!-- Status: current | validated: 2026-11-26 | Source: src/llm/multi_lora_manager.cpp, src/llm/llama_wrapper.cpp (pinned llama.cpp submodule) -->
 <!-- Links: README.md · ARCHITECTURE.md · SECURITY.md · AUDIT.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 # LoRA Adapter Implementation for ThemisDB
 
-> **Scope:** LoRA serving against the pinned llama.cpp **b7974** API (`MultiLoRAManager`,
+> **Scope:** LoRA serving against the API exposed by the pinned llama.cpp root submodule (`MultiLoRAManager`,
 > `LlamaWrapper`) and the adapter GGUF metadata contract (`include/llm/llama_lora_adapter.h`).
 > For GGUF model loading see [GGUF_LOADER_README.md](GGUF_LOADER_README.md).
 > For the LoRA training framework see `src/llm/lora_framework/`.
@@ -14,19 +28,23 @@ LoRA/AdaLoRA adapters are distributed **independently of the base model** and lo
 **dynamically at runtime** as standalone GGUF adapter files. They are never merged into the
 base-model weights. AdaLoRA adapters are exported as an equivalent plain-LoRA GGUF.
 
-## llama.cpp b7974 API used
+## llama.cpp API used
 
 `MultiLoRAManager` and `LlamaWrapper` call the public functions from `<llama.h>` directly:
 
 ```cpp
 llama_adapter_lora* llama_adapter_lora_init(llama_model* model, const char* path_lora);
-int32_t llama_set_adapter_lora(llama_context* ctx, llama_adapter_lora* adapter, float scale);
-int32_t llama_rm_adapter_lora(llama_context* ctx, llama_adapter_lora* adapter); // -1: not attached
-void    llama_clear_adapter_lora(llama_context* ctx);
+int32_t llama_set_adapters_lora(
+    llama_context* ctx,
+    llama_adapter_lora** adapters,
+    size_t n_adapters,
+    float* scales);
 ```
 
-`llama_adapter_lora_free()` is deprecated in b7974 and is **not** used: adapter memory is
-owned by the `llama_model` it was initialised with and is released together with that model.
+`llama_set_adapters_lora()` replaces the complete active adapter set on a context. The manager
+rebuilds that set when adding or removing an adapter, preserving other tracked bindings.
+Adapter handles remain owned by the associated `llama_model`; the manager does not manually
+free them and drops its references when unloading or invalidating a model binding.
 
 ## Ownership and lifecycle
 
@@ -34,8 +52,8 @@ owned by the `llama_model` it was initialised with and is released together with
 |------|------|-------|
 | Register | `MultiLoRAManager::loadLoRA(id, path, base_model_id, scale)` | Path must be inside the trusted adapter directory; the GGUF KV metadata is read and exposed as `LoRAInfo::metadata["gguf"]`. |
 | Hot-load | `initializeLoRAWithModel(id, model, BaseModelIdentity)` | Verifies GGUF KV (see below), then `llama_adapter_lora_init`. Idempotent per (adapter, model instance); handles of the same file on the same model instance are reused. |
-| Apply per request | `applyLoRA(id, ctx)` | `llama_set_adapter_lora(ctx, handle, scale)`; signature stable (used by continuous batching). |
-| Detach | `removeLoRA(id, ctx)` | `llama_rm_adapter_lora`; "not attached" is not an error. |
+| Apply per request | `applyLoRA(id, ctx)` | Rebuilds the full active set with `llama_set_adapters_lora`; existing tracked adapters remain active. |
+| Detach | `removeLoRA(id, ctx)` | Rebuilds the set without the selected adapter; a rejected update is returned as failure. |
 | Unload | `unloadLoRA(id)` | Detaches from all contexts it was applied to and drops the handle reference. Memory is freed with the model. |
 | Model reload | `invalidateModelBindings(model or nullptr)` | Called by `LlamaWrapper::unloadModel()`. Handles bound to a previous model instance (detected via `BaseModelIdentity::generation`) are re-initialised on next use. |
 
@@ -85,10 +103,10 @@ RAII-freed) and enforces:
 
 ## Legacy shim `llama_lora_adapter.cpp`
 
-`src/llm/llama_lora_adapter.cpp` still exports the pre-b7974 symbol names resolved via
+`src/llm/llama_lora_adapter.cpp` still exports legacy symbol names resolved via
 `dlsym`/`GetProcAddress` together with the `themis_lora_inject_api_functions()` test hook.
-Those symbols do not exist in b7974, so the shim reports the API as unavailable in
-production. It is no longer used by the serving path; its removal is pending
+Those symbols are not present in the current pinned root submodule, so the shim reports the
+API as unavailable in production. It is no longer used by the serving path; its removal is pending
 (see `ai_working/E2E_LORA_BLOCKED_ITEMS.md`).
 
 ## Supported Adapter File Formats
@@ -116,8 +134,7 @@ Path validation (trusted-directory enforcement) applies to **all** formats.
 | Adapter id unknown in the request | `success=false`, `"Unknown LoRA adapter '<id>'"` | `ERROR` |
 | GGUF unreadable / `adapter.type != lora` / architecture or base-model mismatch | `initializeLoRAWithModel` → `false`; request `success=false` | `ERROR` |
 | `llama_adapter_lora_init` returns null | `initializeLoRAWithModel` → `false`; request `success=false` | `ERROR` |
-| `llama_set_adapter_lora` non-zero | `applyLoRA` → `false`; request `success=false` | `ERROR` |
-| `llama_rm_adapter_lora` returns -1 | adapter was not attached; treated as removed | `DEBUG` |
+| `llama_set_adapters_lora` non-zero | `applyLoRA`/`removeLoRA` → `false`; request `success=false` | `ERROR` |
 | Export: file missing / not GGUF / too large | empty byte vector | `ERROR` |
 | Import: invalid id, payload or missing `lora_base_dir` | `false` | `ERROR` |
 
@@ -125,9 +142,9 @@ Path validation (trusted-directory enforcement) applies to **all** formats.
 
 ### llama.cpp Versions
 
-- **Pinned**: llama.cpp `b7974` (`cmake/Dependencies.cmake`). The serving path uses the b7974
-  function names directly; a llama.cpp upgrade that renames the adapter API requires updating
-  `multi_lora_manager.cpp`.
+- **Pinned**: the root llama.cpp submodule gitlink; see `cmake/README.md` and
+  `cmake/LlamaCppSubmodule.cmake`. The serving path uses the public adapter-set API exposed by
+  that pin; changing the pin requires compiling and validating the model and LoRA call sites.
 
 ### ThemisDB Integration
 
@@ -215,8 +232,13 @@ ERROR: Critical failures with recovery instructions
 
 ## Changelog
 
+### v1.4.1 (2026-11-26)
+- Serving aligned with the pinned llama.cpp model load/free/context and LoRA adapter-set APIs.
+- Per-context adapter replacement preserves other tracked adapters and fails when the native
+  adapter-set update is rejected.
+
 ### v1.4.0 (2026-11-10)
-- Serving migrated to the llama.cpp b7974 LoRA API (`llama_adapter_lora_init`, `llama_set_adapter_lora`, `llama_rm_adapter_lora`); adapters owned by the model, no deprecated free.
+- Initial serving migration to model-owned dynamically loaded LoRA adapters.
 - GGUF KV verification before hot-load; metadata exposed on `LoRAInfo`.
 - Fail-closed per-request binding with detach after each request; adapter-qualified response-cache keys.
 - `exportLoRA`/`importLoRA` transfer the standalone adapter GGUF.

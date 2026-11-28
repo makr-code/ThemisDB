@@ -52,7 +52,6 @@ protected:
 #ifdef _WIN32
         GTEST_SKIP() << "Skipping IndexPerformanceTest on Windows in focused runs due to long-running timeout behavior on benchmark-scale datasets.";
 #endif
-        SecondaryIndexMetadataCache::instance().clear();
         // Use a unique temp directory per run to avoid leftover locks between runs
         auto base = fs::temp_directory_path() / "themis_index_perf_test";
     #ifdef _WIN32
@@ -87,8 +86,6 @@ protected:
             db_->close();
             db_.reset();
         }
-
-        SecondaryIndexMetadataCache::instance().clear();
         
         if (fs::exists(test_db_path_)) {
             fs::remove_all(test_db_path_);
@@ -163,7 +160,7 @@ TEST_F(IndexPerformanceTest, Creation_MediumDataset) {
 
     auto index_status = secondary_index_->createRangeIndex("users", "age");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("users");
+    db_->secondaryIndexMetadataCache().invalidate("users");
     ASSERT_TRUE(secondary_index_->hasRangeIndex("users", "age")) << "Range index missing for users.age";
 
     test::LatencyMeasurement insert_timer;
@@ -196,7 +193,7 @@ TEST_F(IndexPerformanceTest, Creation_ThroughputMeasurement) {
 
     auto index_status = secondary_index_->createIndex("products", "price");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("products");
+    db_->secondaryIndexMetadataCache().invalidate("products");
     ASSERT_TRUE(secondary_index_->hasIndex("products", "price"));
 
     test::ThroughputCalculator throughput;
@@ -239,7 +236,7 @@ TEST_F(IndexPerformanceTest, RangeQuery_PerformanceSLA) {
 
     auto index_status = secondary_index_->createRangeIndex("records", "score");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("records");
+    db_->secondaryIndexMetadataCache().invalidate("records");
     ASSERT_TRUE(secondary_index_->hasRangeIndex("records", "score"));
 
     for (int i = 0; i < num_items; ++i) {
@@ -273,7 +270,7 @@ TEST_F(IndexPerformanceTest, RangeQuery_VariableSelectivity) {
 
     auto index_status = secondary_index_->createRangeIndex("items", "value");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("items");
+    db_->secondaryIndexMetadataCache().invalidate("items");
     ASSERT_TRUE(secondary_index_->hasRangeIndex("items", "value"));
 
     for (int i = 0; i < num_items; ++i) {
@@ -328,7 +325,7 @@ TEST_F(IndexPerformanceTest, Lookup_ThroughputMeasurement) {
 
     auto index_status = secondary_index_->createIndex("users", "id");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("users");
+    db_->secondaryIndexMetadataCache().invalidate("users");
     ASSERT_TRUE(secondary_index_->hasIndex("users", "id"));
 
     for (int i = 0; i < num_items; ++i) {
@@ -375,7 +372,7 @@ TEST_F(IndexPerformanceTest, LargeDataset_100kItems) {
 
     auto index_status = secondary_index_->createRangeIndex("documents", "timestamp");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("documents");
+    db_->secondaryIndexMetadataCache().invalidate("documents");
     ASSERT_TRUE(secondary_index_->hasRangeIndex("documents", "timestamp"));
 
     test::MemoryUsageTracker memory;
@@ -435,7 +432,7 @@ TEST_F(IndexPerformanceTest, Concurrent_IndexMaintenance) {
 
     auto index_status = secondary_index_->createRangeIndex("tasks", "priority");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("tasks");
+    db_->secondaryIndexMetadataCache().invalidate("tasks");
     ASSERT_TRUE(secondary_index_->hasRangeIndex("tasks", "priority"));
 
     for (int i = 0; i < num_initial_items; ++i) {
@@ -501,7 +498,7 @@ TEST_F(IndexPerformanceTest, Efficiency_IndexVsNoIndex) {
 
     auto index_status = secondary_index_->createIndex("products", "category");
     ASSERT_TRUE(index_status.ok) << index_status.message;
-    SecondaryIndexMetadataCache::instance().invalidate("products");
+    db_->secondaryIndexMetadataCache().invalidate("products");
     ASSERT_TRUE(secondary_index_->hasIndex("products", "category"));
 
     for (int i = 0; i < num_items; ++i) {

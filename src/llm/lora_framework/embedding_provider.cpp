@@ -219,9 +219,7 @@ size_t EmbeddingProvider::getEmbeddingDim() const {
     // - 5120 for 30B models
     // - 8192 for 65B models
     
-    // NOTE: llama.cpp API for getting embedding dimension
-    // This may need to be adjusted based on llama.cpp version
-    int32_t n_embd = llama_n_embd(model_);
+    int32_t n_embd = llama_model_n_embd(model_);
     
     return static_cast<size_t>(n_embd);
 }

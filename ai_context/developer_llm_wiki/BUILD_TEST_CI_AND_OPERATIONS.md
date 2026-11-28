@@ -17,6 +17,47 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-28
 Status: Active
 
+## Windows benchmark measurement and execution boundary
+
+- `themis_benchmarks_all_eligible` builds benchmark executables without the
+  unrelated all-tests target. The local `vscode-windows-benchmark-smokes` preset
+  runs eligible CTest benchmarks serially.
+- The local benchmark configure preset enables `THEMIS_TESTS_EXCLUDE_FROM_ALL`
+  (default `OFF`) so a retained CMake Tools `all` target does not build every unit
+  executable. Test registration and explicit targets remain available. LoRA
+  builds its focused correctness executable as a dependency and requires its
+  `lora_gradient_validation` CTest fixture before performance acceptance.
+- Workspace `cmake.ctest.allowParallelJobs=true` plus
+  `cmake.ctest.parallelJobs=1` batches the selection into one serial CTest
+  invocation. CMake Tools' default `allowParallelJobs=false` instead starts one
+  invocation per test and resets the result-lease directory for each case.
+- LoRA initialization batches the identical MT19937 stream; MSVC 19.44+ AVX2
+  conversion preserves canonical float samples. Construction measures 10000
+  fresh instances per case with unchanged shapes, adapters and gates. Source
+  contract and measured evidence: `src/llm/PERFORMANCE_EXPECTATIONS.md`.
+- Access Coordinator, tensor compression/routing, timeseries, LDM and LoRA
+  training data-path rate counters
+  use wall-clock timing to avoid division by CPU samples rounded to zero.
+- Lock contention uses successful single-phase WAL transactions and a common
+  overlapping-key lock order. Snapshot conflicts are retried up to 64 attempts;
+  rollback/retry costs remain timed and retries are counted. Exhaustion is a
+  case error, not a successful sample.
+- Observability Block B has a 300-second process budget for its repeated batch
+  workloads; performance thresholds are unchanged. Focused CTest runs still
+  require their result-lease setup/cleanup fixtures.
+- W7A sign-off has a 1200-second process budget after the full Windows run
+  exhausted 420 seconds before the final secondary-index family. Dataset sizes,
+  warmup, repetitions and performance gates are unchanged.
+- LoRA narrow matrix products keep independent AVX2 output sums in registers
+  with unchanged per-element reduction order. The focused correctness fixture
+  checks exact scalar results, empty dimensions and SIMD tails; other matrix
+  shapes retain their existing implementation.
+- Canonical operational detail:
+  [benchmark runbook](../../docs/performance/BENCHMARK_RUNBOOK.md).
+  Registration and workloads remain defined in `benchmarks/CMakeLists.txt` and
+  the corresponding benchmark source files. These fixes do not assert a green
+  full suite, LoRA performance compliance, or optional GPU/model coverage.
+
 ## llama.cpp dependency and update boundary
 
 - Both CMake entry points use the pinned `llama.cpp` root submodule from the

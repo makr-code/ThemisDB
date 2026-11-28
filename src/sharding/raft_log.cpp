@@ -406,7 +406,8 @@ namespace {
 
     bool installDurableSnapshot(const std::filesystem::path& temporary_path,
                                 const std::filesystem::path& snapshot_path,
-                                std::string& error) {
+                                std::string& error,
+                                bool replace_existing = true) {
         if (!createDirectoriesDurably(snapshot_path.parent_path(), error)) {
             return false;
         }
@@ -425,8 +426,9 @@ namespace {
                     std::error_code(flush_error, std::system_category()).message();
             return false;
         }
-        if (!MoveFileExW(temporary_path.c_str(), snapshot_path.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD flags = MOVEFILE_WRITE_THROUGH |
+                            (replace_existing ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (!MoveFileExW(temporary_path.c_str(), snapshot_path.c_str(), flags)) {
             error = "cannot atomically install Raft snapshot: " +
                     std::error_code(static_cast<int>(GetLastError()),
                                     std::system_category()).message();
@@ -463,11 +465,24 @@ namespace {
                     std::error_code(errno, std::generic_category()).message();
             return false;
         }
-        std::error_code rename_error;
-        std::filesystem::rename(temporary_path, snapshot_path, rename_error);
-        if (rename_error) {
-            error = "cannot atomically install Raft snapshot: " + rename_error.message();
-            return false;
+        if (replace_existing) {
+            std::error_code rename_error;
+            std::filesystem::rename(temporary_path, snapshot_path, rename_error);
+            if (rename_error) {
+                error = "cannot atomically install Raft snapshot: " + rename_error.message();
+                return false;
+            }
+        } else {
+            if (::link(temporary_path.c_str(), snapshot_path.c_str()) != 0) {
+                error = "cannot atomically install Raft snapshot without replacement: " +
+                        std::error_code(errno, std::generic_category()).message();
+                return false;
+            }
+            if (::unlink(temporary_path.c_str()) != 0) {
+                error = "cannot remove installed Raft snapshot temporary file: " +
+                        std::error_code(errno, std::generic_category()).message();
+                return false;
+            }
         }
         if (!syncDirectory(snapshot_path.parent_path(), error)) {
             return false;
@@ -475,6 +490,29 @@ namespace {
 #endif
         return true;
     }
+
+    struct SnapshotStaging {
+        std::filesystem::path directory;
+        std::filesystem::path file;
+
+        ~SnapshotStaging() {
+            if (directory.empty()) {
+                return;
+            }
+            std::error_code error;
+            std::filesystem::remove(file, error);
+            if (error) {
+                spdlog::warn("RaftSnapshotManager: cannot remove staged file {}: {}",
+                             file.string(), error.message());
+            }
+            error.clear();
+            std::filesystem::remove(directory, error);
+            if (error) {
+                spdlog::warn("RaftSnapshotManager: cannot remove staging directory {}: {}",
+                             directory.string(), error.message());
+            }
+        }
+    };
 
     /**
      * @brief Get Consensus Timeout.
@@ -698,6 +736,23 @@ bool RaftLog::isPersistenceHealthy() const {
 std::pair<uint64_t, std::string> RaftLog::getHardState() const {
     std::lock_guard<std::timed_mutex> lock(mutex_);
     return {persisted_term_, persisted_vote_};
+}
+
+void RaftLog::validateRecoveredTerms() const {
+    std::lock_guard<std::timed_mutex> lock(mutex_);
+    uint64_t previous_term = 0;
+    for (const auto& [index, entry] : log_) {
+        const bool snapshot_conflict = snapshot_index_ != 0 &&
+            ((index < snapshot_index_ && entry.term > snapshot_term_) ||
+             (index == snapshot_index_ && entry.term != snapshot_term_) ||
+             (index > snapshot_index_ && entry.term < snapshot_term_));
+        if (entry.term == 0 || entry.term > persisted_term_ ||
+            entry.term < previous_term || snapshot_conflict) {
+            throw std::runtime_error(
+                "Raft recovered log term is invalid at index " + std::to_string(index));
+        }
+        previous_term = entry.term;
+    }
 }
 
 void RaftLog::persistHardState(uint64_t term, const std::string& voted_for) {
@@ -1041,6 +1096,16 @@ uint64_t RaftLog::getCommitIndex() const {
     if (!lock.try_lock_for(timeout)) {
         spdlog::error("RaftLog::getCommitIndex timeout after {}ms", timeout.count());
         return 0;  // Return 0 on timeout (nothing committed)
+    }
+    return commit_index_;
+}
+
+std::optional<uint64_t> RaftLog::getCommitIndexChecked() const {
+    std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
+    const auto timeout = getConsensusTimeout();
+    if (!lock.try_lock_for(timeout)) {
+        spdlog::error("RaftLog::getCommitIndexChecked timeout after {}ms", timeout.count());
+        return std::nullopt;
     }
     return commit_index_;
 }
@@ -1416,7 +1481,7 @@ bool RaftSnapshotManager::createAndInstall(
 }
 
 bool RaftSnapshotManager::createAndInstallImpl(
-    RaftLog& log,
+    const RaftLog& log,
     uint64_t snapshot_index,
     uint64_t snapshot_term,
     const std::vector<uint8_t>& state_data,
@@ -1479,6 +1544,22 @@ bool RaftSnapshotManager::createAndInstallImpl(
         // 2. Compute checksum of raw (pre-compression) state data
         const std::string checksum = computeChecksum(state_data.data(),state_data.size());
 
+        const std::string path = snapshotPath(snapshot_index);
+        if (std::filesystem::exists(path)) {
+            const auto existing = loadSnapshotLocked(snapshot_index);
+            if (!existing || existing->snapshot_index != snapshot_index ||
+                existing->snapshot_term != snapshot_term ||
+                existing->uncompressed_size != state_data.size() ||
+                existing->checksum != checksum || existing->extensions != extensions) {
+                spdlog::error("RaftSnapshotManager: conflicting or invalid snapshot {} already exists",
+                              snapshot_index);
+                return false;
+            }
+            compact_log();
+            cleanupOldSnapshots(snapshot_index);
+            return true;
+        }
+
         // 3. Compress with ZSTD level 3
         auto compressed = themis::utils::zstd_compress(state_data, config_.compression_level);
         if (compressed.empty() && !state_data.empty()) {
@@ -1495,8 +1576,18 @@ bool RaftSnapshotManager::createAndInstallImpl(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
 
-        const std::string path = snapshotPath(snapshot_index);
-        const std::string temp_path = path + ".tmp";
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto staging_path =
+            std::filesystem::path(config_.snapshot_directory) /
+            (".local-" + std::to_string(snapshot_index) + "-" + std::to_string(nonce));
+        std::error_code staging_error;
+        if (!std::filesystem::create_directory(staging_path, staging_error)) {
+            spdlog::error("RaftSnapshotManager: cannot create local staging directory: {}",
+                          staging_error ? staging_error.message() : "already exists");
+            return false;
+        }
+        SnapshotStaging staging{staging_path, staging_path / "snapshot.tmp"};
+        const auto temp_path = staging.file.string();
         const bool has_extensions = !extensions.empty();
 
         std::ofstream file(temp_path, std::ios::binary | std::ios::trunc);
@@ -1601,7 +1692,7 @@ bool RaftSnapshotManager::createAndInstallImpl(
         }
 
         std::string install_error;
-        if (!installDurableSnapshot(temp_path, path, install_error)) {
+        if (!installDurableSnapshot(temp_path, path, install_error, false)) {
             spdlog::error("RaftSnapshotManager: durable install failed {} -> {}: {}",
                           temp_path, path, install_error);
             std::error_code ec = {};
@@ -1639,7 +1730,11 @@ std::optional<RaftSnapshot> RaftSnapshotManager::loadSnapshot(uint64_t snapshot_
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(mutex_);
+    return loadSnapshotLocked(snapshot_index);
+}
 
+std::optional<RaftSnapshot> RaftSnapshotManager::loadSnapshotLocked(
+    uint64_t snapshot_index) const {
     std::string path = snapshotPath(snapshot_index);
     if (!std::filesystem::exists(path)) {
         return std::nullopt;
@@ -2131,7 +2226,7 @@ bool RaftSnapshotManager::installTransferredSnapshot(
 
         std::string install_error;
         if (!installDurableSnapshot(
-                staging_path, destination_path, install_error)) {
+                staging_path, destination_path, install_error, false)) {
             spdlog::error("RaftSnapshotManager: cannot install transferred snapshot {}: {}",
                           expected_index, install_error);
             cleanup_staging();

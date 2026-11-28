@@ -263,7 +263,7 @@ static void BM_LoRATrainFromAQLBuiltin(benchmark::State& state) {
     const auto dataset = builder.addBuiltinSamples().build("benchmark_builtin");
     benchmarkModelBackedTraining(state, dataset, "aql_builtin");
 }
-BENCHMARK(BM_LoRATrainFromAQLBuiltin)->Iterations(1);
+BENCHMARK(BM_LoRATrainFromAQLBuiltin)->UseRealTime()->Iterations(1);
 
 static void BM_LoRATrainFromCustomSamples(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(state, themis::bench::resolveModelPath(), "base GGUF model");
@@ -275,7 +275,7 @@ static void BM_LoRATrainFromCustomSamples(benchmark::State& state) {
     const auto dataset = builder.build("benchmark_custom");
     benchmarkModelBackedTraining(state, dataset, "custom_samples");
 }
-BENCHMARK(BM_LoRATrainFromCustomSamples)->Iterations(1);
+BENCHMARK(BM_LoRATrainFromCustomSamples)->UseRealTime()->Iterations(1);
 
 static void BM_LoRATrainFromJsonObject(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(state, themis::bench::resolveModelPath(), "base GGUF model");
@@ -284,7 +284,7 @@ static void BM_LoRATrainFromJsonObject(benchmark::State& state) {
     const auto dataset = builder.loadFromJsonObject(json_dataset).build("benchmark_json_object");
     benchmarkModelBackedTraining(state, dataset, "json_object");
 }
-BENCHMARK(BM_LoRATrainFromJsonObject)->Iterations(1);
+BENCHMARK(BM_LoRATrainFromJsonObject)->UseRealTime()->Iterations(1);
 
 static void BM_LoRATrainFromJsonFile(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(state, themis::bench::resolveModelPath(), "base GGUF model");
@@ -303,7 +303,7 @@ static void BM_LoRATrainFromJsonFile(benchmark::State& state) {
     fs::remove(path, error);
     benchmarkModelBackedTraining(state, dataset, "json_file");
 }
-BENCHMARK(BM_LoRATrainFromJsonFile)->Iterations(1);
+BENCHMARK(BM_LoRATrainFromJsonFile)->UseRealTime()->Iterations(1);
 
 static void BM_LoRATrainFromPreparedBatch(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(state, themis::bench::resolveModelPath(), "base GGUF model");
@@ -323,7 +323,7 @@ static void BM_LoRATrainFromPreparedBatch(benchmark::State& state) {
     }
     benchmarkModelBackedTraining(state, combined, "prepared_batch");
 }
-BENCHMARK(BM_LoRATrainFromPreparedBatch)->Iterations(1);
+BENCHMARK(BM_LoRATrainFromPreparedBatch)->UseRealTime()->Iterations(1);
 
 static void BM_LoRADataPath_TrainingDataIteratorAql(benchmark::State& state) {
     const size_t sample_count = static_cast<size_t>(state.range(0));
@@ -375,7 +375,7 @@ static void BM_LoRADataPath_TrainingDataIteratorAql(benchmark::State& state) {
         static_cast<double>(total_samples), benchmark::Counter::kIsRate);
     state.counters["dataset_samples"] = static_cast<double>(sample_count);
 }
-BENCHMARK(BM_LoRADataPath_TrainingDataIteratorAql)->Arg(128)->Arg(512);
+BENCHMARK(BM_LoRADataPath_TrainingDataIteratorAql)->UseRealTime()->Arg(128)->Arg(512);
 
 static void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State& state) {
     const size_t sample_count = static_cast<size_t>(state.range(0));
@@ -423,7 +423,7 @@ static void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State& state
         static_cast<double>(total_samples), benchmark::Counter::kIsRate);
     state.counters["dataset_samples"] = static_cast<double>(sample_count);
 }
-BENCHMARK(BM_LoRADataPath_IncrementalTrainerCollection)->Arg(32)->Arg(128);
+BENCHMARK(BM_LoRADataPath_IncrementalTrainerCollection)->UseRealTime()->Arg(32)->Arg(128);
 
 static void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State& state) {
     TemporaryTrainingDatabase database;
@@ -492,7 +492,7 @@ static void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State& state) {
         ? static_cast<double>(total_samples) * 1000.0 / total_pipeline_ms
         : 0.0;
 }
-BENCHMARK(BM_LoRADataPath_TrainingPipelineEndToEnd)->Iterations(5);
+BENCHMARK(BM_LoRADataPath_TrainingPipelineEndToEnd)->UseRealTime()->Iterations(5);
 
 static void BM_LoRADataPath_TrainBatchWithModel(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(
@@ -542,6 +542,6 @@ static void BM_LoRADataPath_TrainBatchWithModel(benchmark::State& state) {
     }
     state.SetItemsProcessed(static_cast<int64_t>(total_samples));
 }
-BENCHMARK(BM_LoRADataPath_TrainBatchWithModel)->Iterations(1);
+BENCHMARK(BM_LoRADataPath_TrainBatchWithModel)->UseRealTime()->Iterations(1);
 
 BENCHMARK_MAIN();

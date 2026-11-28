@@ -25,6 +25,13 @@
 #include "config/config_errors.h"
 #include "config/lru_cache.h"
 #include "config/path_mapping_metadata.h"
+#include "themis_export.h"
+
+#if defined(_WIN32) && defined(THEMIS_CONFIG_RESOLVER_IMPLEMENTATION)
+#define THEMIS_CONFIG_RESOLVER_DATA_API __declspec(dllexport)
+#else
+#define THEMIS_CONFIG_RESOLVER_DATA_API THEMIS_BASE_API
+#endif
 
 namespace themis {
 namespace config {
@@ -89,11 +96,11 @@ public:
     };
     
     /**
-     * @brief Metrics.
-     * @return Return value.
-     * @details Implements metrics without additional internal calls.
+     * @brief Access the process-wide resolver counters.
+     * @return Reference valid for the process lifetime; counters are atomic and
+     *         may change concurrently or be reset by resetMetrics().
      */
-    static const Metrics& metrics() { return metrics_; }
+    static const Metrics& metrics();
 
     static std::vector<std::pair<std::string, uint64_t>> legacyFallbacksByCategory();
 
@@ -115,17 +122,16 @@ public:
     static void setCachingEnabled(bool enabled);
     
     /**
-     * @brief Cache Stats.
-     * @return Return value.
-     * @details Calls: stats().
+     * @brief Take a synchronized snapshot of the resolver cache statistics.
+     * @return Cache counters, capacity and current size, including when empty.
      */
-    static auto cacheStats() { return cache_.stats(); }
+    static LRUCacheWithTTL<std::string, std::string>::Stats cacheStats();
     
     /**
-     * @brief Clear Cache.
-     * @details Calls: clear().
+     * @brief Remove all cached paths, without resetting cache statistics.
+     * @note Thread-safe with concurrent cache accesses; an empty cache is valid.
      */
-    static void clearCache() { cache_.clear(); }
+    static void clearCache();
 
     /**
      * @brief Set Environment.
@@ -153,9 +159,11 @@ public:
      */
     static void stopHotReload();
 
-    static const int kCacheTtlSeconds;
+    /// Cache TTL in seconds, initialized from the environment at startup.
+    static THEMIS_CONFIG_RESOLVER_DATA_API const int kCacheTtlSeconds;
 
-    static const size_t kCacheSize;
+    /// Cache capacity, initialized from the environment at startup.
+    static THEMIS_CONFIG_RESOLVER_DATA_API const size_t kCacheSize;
 
     static constexpr int kDefaultCacheTtlSeconds = 300;
 
@@ -321,3 +329,5 @@ private:
 
 } // namespace config
 } // namespace themis
+
+#undef THEMIS_CONFIG_RESOLVER_DATA_API

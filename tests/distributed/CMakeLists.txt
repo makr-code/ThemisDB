@@ -42,6 +42,18 @@ foreach(_src IN LISTS DISTRIBUTED_MODULE_TEST_SOURCES)
             CXX_STANDARD 17
             CXX_STANDARD_REQUIRED ON
         )
+    endif()
+
+    themis_register_module_focused_test(
+        MODULE distributed
+        NAME ${_ctest}
+        TARGET ${_target}
+        TIER unit
+        TIMEOUT 120
+        LABELS distributed
+    )
+
+    if(_stem STREQUAL "test_distributed_knowledge")
         gtest_discover_tests(${_target}
             DISCOVERY_MODE POST_BUILD
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
@@ -55,13 +67,4 @@ foreach(_src IN LISTS DISTRIBUTED_MODULE_TEST_SOURCES)
             CONFIGURATIONS Release Debug
         )
     endif()
-
-    themis_register_module_focused_test(
-        MODULE distributed
-        NAME ${_ctest}
-        TARGET ${_target}
-        TIER unit
-        TIMEOUT 120
-        LABELS distributed
-    )
 endforeach()

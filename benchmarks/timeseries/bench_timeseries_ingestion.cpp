@@ -108,6 +108,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, RawDataIngestion)(benchmark::Stat
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, RawDataIngestion)
+    ->UseRealTime()
     ->Threads(1)
     ->Threads(2)
     ->Threads(4)
@@ -152,6 +153,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, BatchIngestion)(benchmark::State&
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, BatchIngestion)
+    ->UseRealTime()
     ->Arg(10)
     ->Arg(100)
     ->Arg(1000)
@@ -195,6 +197,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, MultipleMetrics)(benchmark::State
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, MultipleMetrics)
+    ->UseRealTime()
     ->Arg(10)
     ->Arg(100)
     ->Arg(1000)
@@ -252,6 +255,7 @@ static void BM_GorillaCompression(benchmark::State& state) {
 }
 
 BENCHMARK(BM_GorillaCompression)
+    ->UseRealTime()
     ->Arg(100)
     ->Arg(1000)
     ->Arg(10000)
@@ -303,6 +307,7 @@ static void BM_GorillaDecompression(benchmark::State& state) {
 }
 
 BENCHMARK(BM_GorillaDecompression)
+    ->UseRealTime()
     ->Arg(100)
     ->Arg(1000)
     ->Arg(10000)
@@ -349,6 +354,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, TimeRangeQuery)(benchmark::State&
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, TimeRangeQuery)
+    ->UseRealTime()
     ->Arg(60)      // 1 minute
     ->Arg(300)     // 5 minutes
     ->Arg(3600)    // 1 hour
@@ -397,6 +403,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, Downsampling)(benchmark::State& s
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, Downsampling)
+    ->UseRealTime()
     ->Arg(60)      // 1 minute
     ->Arg(300)     // 5 minutes
     ->Arg(3600)    // 1 hour
@@ -433,6 +440,7 @@ BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, OutOfOrderWrites)(benchmark::Stat
 }
 
 BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, OutOfOrderWrites)
+    ->UseRealTime()
     ->Threads(1)
     ->Threads(4)
     ->Unit(benchmark::kMicrosecond);

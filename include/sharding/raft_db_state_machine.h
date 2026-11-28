@@ -1,0 +1,192 @@
+/**
+ * @file raft_db_state_machine.h
+ * @brief Durable entity apply contract for a shard's committed Raft log.
+ */
+
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace themis {
+class RocksDBWrapper;
+class SecondaryIndexManager;
+}
+
+namespace themisdb::sharding {
+
+struct LogEntry;
+class RaftLog;
+
+/**
+ * @brief Applies recognized committed commands and records a durable DB watermark.
+ *
+ * This component is deliberately separate from Raft dispatch. The caller must
+ * supply only committed entries, in log order, and must replay from the returned
+ * watermark after restart. Genesis initialization is restricted to an empty DB;
+ * existing state must be installed from a coordinated application snapshot.
+ * Versioned entity commands mutate entity/index state; validated 2PC decision
+ * commands are DB no-ops but advance the watermark. One shard group must own
+ * the database. Calls on one instance are serialized; other database writers are not.
+ */
+class RaftDbStateMachine {
+public:
+    struct Config {
+        /** @brief Stable logical shard/group identifier; must be non-empty. */
+        std::string shard_id;
+        /** @brief Group-wide database generation, identical on all replicas. */
+        std::string database_generation;
+    };
+
+    /** @brief Persisted position of the last database mutation. */
+    struct AppliedWatermark {
+        /** @brief Shared generation identity for this shard's database. */
+        std::string database_generation;
+        /** @brief Last applied Raft index; zero denotes genesis. */
+        uint64_t index = 0;
+        /** @brief Term at the applied index; zero denotes genesis. */
+        uint64_t term = 0;
+    };
+
+    /** @brief Outcome category for initialization, apply, and watermark reads. */
+    enum class Status {
+        READY,
+        APPLIED,
+        ALREADY_APPLIED,
+        REJECTED,
+        STORAGE_ERROR
+    };
+
+    /** @brief Explicit outcome; failures carry a diagnostic and never look successful. */
+    struct Result {
+        /** @brief Result category. */
+        Status status = Status::REJECTED;
+        /** @brief Available watermark for successful or state-related results. */
+        std::optional<AppliedWatermark> watermark;
+        /** @brief Diagnostic for a rejection or storage failure. */
+        std::string error;
+
+        /**
+         * @brief Check whether the operation completed or was already complete.
+         * @return True for READY, APPLIED, or ALREADY_APPLIED; false for failures.
+         */
+        [[nodiscard]] bool successful() const noexcept;
+    };
+
+    /**
+     * @brief Construct an apply component for one shard's local DB.
+     * @param storage Openable RocksDB wrapper retained for this object's lifetime.
+     * @param secondary_index Index manager bound to the same storage instance.
+     * @param config Shard and shared database-generation identity.
+     * @throws std::invalid_argument if dependencies or identities are invalid.
+     * @note The index manager must be bound to the supplied storage. Both are
+     *       retained for the state machine's lifetime.
+     */
+    RaftDbStateMachine(
+        std::shared_ptr<themis::RocksDBWrapper> storage,
+        std::shared_ptr<themis::SecondaryIndexManager> secondary_index,
+        Config config);
+
+    /**
+     * @brief Read the logical Raft group configured for this state machine.
+     * @return The configured shard/group ID; the reference remains valid while
+     *         this state machine remains alive.
+     * @note This identifies the Raft group only; it does not validate database
+     *       ownership or provide a database-generation mapping.
+     */
+    [[nodiscard]] const std::string& getShardId() const noexcept {
+        return config_.shard_id;
+    }
+
+    /**
+     * @brief Persist genesis metadata only when the database contains no keys.
+     * @return READY if initialized or already at the same genesis with no other
+     *         keys; otherwise a rejection/storage error without changing data.
+     * @note Call during exclusive startup before ordinary database writes begin;
+     *       other writers must remain excluded throughout the scan and commit.
+     */
+    [[nodiscard]] Result initializeEmptyDatabase();
+
+    /**
+     * @brief Apply one recognized, already-committed command with its Raft position.
+     * @param entry Committed entity command or same-group 2PC decision; index
+     *        and term must be non-zero.
+     * @return APPLIED on durable success, ALREADY_APPLIED for the exact latest
+     *         replay, or a rejection/storage error. The mutation, index updates,
+     *         and watermark are committed in one synchronous-WAL transaction.
+     *         Invalid, foreign-group, and unsupported commands are rejected.
+     * @note Calls are serialized per instance. The caller must ensure no other
+     *       component mutates this database outside the same committed log.
+     */
+    [[nodiscard]] Result applyCommittedEntry(const LogEntry& entry);
+
+    /**
+     * @brief Apply the committed Raft prefix not yet reflected in the database.
+     * @param raft_log Raft log containing the durable commit index and entries.
+     * @return READY when already caught up, APPLIED after advancing the watermark,
+     *         or the first rejection/storage error. Entries above the commit index
+     *         are never applied; missing committed entries fail closed.
+     *         Unsupported or invalid command types stop the drain without
+     *         advancing the watermark past that entry. A non-genesis watermark
+     *         must match the retained entry's term and command digest. A missing
+     *         or inaccessible boundary, including a compacted one, fails closed.
+     * @note Each entry is committed atomically with its database mutation and
+     *       watermark. If a later entry fails, earlier entries remain applied and
+     *       the next call resumes from the persisted watermark. A commit-index
+     *       advance after this call samples the index is handled by the next call.
+     *       The caller must coordinate snapshot installation and log compaction
+     *       with replay; a snapshot boundary alone does not prove DB consistency.
+     */
+    [[nodiscard]] Result applyCommittedEntries(const RaftLog& raft_log);
+
+    /**
+     * @brief Read the persisted database applied watermark.
+     * @return READY with the watermark, REJECTED if genesis is absent or the
+     *         configured generation differs, or STORAGE_ERROR for corrupt or
+     *         unreadable persisted state.
+     */
+    [[nodiscard]] Result getAppliedWatermark() const;
+
+    /**
+     * @brief Encode one entity PUT command for Raft replication.
+     * @param table Non-empty relational table name.
+     * @param primary_key Non-empty entity primary key.
+     * @param entity_json JSON object representing the entity fields.
+     * @return Versioned command bytes.
+     * @throws std::invalid_argument for empty identifiers, invalid JSON, or a
+     *         command larger than the Raft per-command limit.
+     */
+    [[nodiscard]] static std::string encodeEntityPutCommand(
+        std::string_view table,
+        std::string_view primary_key,
+        std::string_view entity_json);
+
+    /**
+     * @brief Encode one entity DELETE command for Raft replication.
+     * @param table Non-empty relational table name.
+     * @param primary_key Non-empty entity primary key.
+     * @return Versioned command bytes.
+     * @throws std::invalid_argument for empty identifiers or a command larger
+     *         than the Raft per-command limit.
+     */
+    [[nodiscard]] static std::string encodeEntityDeleteCommand(
+        std::string_view table,
+        std::string_view primary_key);
+
+private:
+    [[nodiscard]] std::string watermarkKey() const;
+    [[nodiscard]] Result initializeEmptyDatabaseLocked();
+    [[nodiscard]] Result applyCommittedEntryLocked(const LogEntry& entry);
+    [[nodiscard]] Result getAppliedWatermarkLocked(std::string* command_digest = nullptr) const;
+
+    std::shared_ptr<themis::RocksDBWrapper> storage_;
+    std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
+    Config config_;
+    mutable std::mutex mutex_;
+};
+
+} // namespace themisdb::sharding

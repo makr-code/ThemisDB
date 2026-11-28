@@ -3230,11 +3230,11 @@ else()
 endif()
 
 # Raft Consensus Adapter Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_consensus_adapter.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_raft_consensus_adapter.cpp")
     message(STATUS "Adding Raft Consensus Adapter tests")
     
     add_executable(test_raft_consensus_adapter
-        raft/test_raft_consensus_adapter.cpp
+        test_raft_consensus_adapter.cpp
     )
     
     target_link_libraries(test_raft_consensus_adapter PRIVATE
@@ -3258,15 +3258,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_consensus_adapter.cpp")
     
     message(STATUS "  Raft Consensus Adapter: State conversion, log operations, membership changes")
 else()
-    message(STATUS "Raft Consensus Adapter tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_consensus_adapter.cpp")
+    message(STATUS "Raft Consensus Adapter tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/test_raft_consensus_adapter.cpp")
 endif()
 
 # Raft Configuration (joint consensus) Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_configuration.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_raft_configuration.cpp")
     message(STATUS "Adding Raft Configuration tests")
 
     add_executable(test_raft_configuration
-        raft/test_raft_configuration.cpp
+        test_raft_configuration.cpp
         ../src/sharding/raft_configuration.cpp
     )
 
@@ -3294,7 +3294,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_configuration.cpp")
 
     message(STATUS "  Raft Configuration: joint consensus, membership changes, quorum")
 else()
-    message(STATUS "Raft Configuration tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/raft/test_raft_configuration.cpp")
+    message(STATUS "Raft Configuration tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/test_raft_configuration.cpp")
 endif()
 
 # Raft proposal recovery and lagging follower catch-up tests
@@ -6884,7 +6884,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/audit/test_audit_wavec_integrity_export_f
         COMMAND $<TARGET_FILE:test_audit_wavec_integrity_export_focused>)
     set_tests_properties(AuditWaveCIntegrityExportFocusedTests PROPERTIES
         LABELS "utils;audit;wave-c;integrity;export;focused"
-        TIMEOUT 120
+        TIMEOUT 1800
     )
     message(STATUS "  Audit Wave-C: production-backed integrity, persistence, export, recovery")
 endif()

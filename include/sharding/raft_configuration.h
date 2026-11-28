@@ -33,8 +33,10 @@ struct ConfigurationEntry {
 /**
  * @brief Thread-safe manager for Raft cluster membership state.
  *
- * Supports joint-consensus transitions for membership changes and provides
- * quorum calculations for both stable and transitional states.
+ * Supports local joint-consensus calculations. This helper does not establish
+ * committed membership, persist configuration, or validate transitions.
+ * Each operation is synchronized individually; results from separate calls
+ * need not refer to the same configuration.
  */
 class RaftConfiguration {
 public:
@@ -43,7 +45,8 @@ public:
 
     /**
      * @brief Construct stable configuration from initial member set.
-     * @param members Initial active members.
+     * @param members Non-empty initial active member set with no empty IDs.
+     * @throws std::invalid_argument If the set is empty or contains an empty ID.
      */
     explicit RaftConfiguration(const std::set<std::string>& members);
 
@@ -51,6 +54,8 @@ public:
     /**
      * @brief Start joint-consensus transition that adds one node.
      * @param node_id Node identifier to include in the new configuration.
+     * @throws std::invalid_argument If the ID is empty, already a member, or the
+     *         configuration has not been initialized with voters.
      * @throws std::runtime_error If another membership transition is already active.
      */
     void addNode(const std::string& node_id);
@@ -58,6 +63,8 @@ public:
     /**
      * @brief Start joint-consensus transition that removes one node.
      * @param node_id Node identifier to remove from new configuration.
+     * @throws std::invalid_argument If the ID is empty, not a member, or removing
+     *         it would leave no voter.
      * @throws std::runtime_error If another membership transition is already active.
      */
     void removeNode(const std::string& node_id);
@@ -65,6 +72,10 @@ public:
     /**
      * @brief Apply externally prepared configuration state.
      * @param entry Configuration entry to install atomically.
+     * @throws std::invalid_argument If required member sets are empty or contain
+     *         empty IDs, a stable entry has old members, or a joint entry has
+     *         identical old and new members.
+     * @note Invalid entries leave the current configuration unchanged.
      */
     void applyConfiguration(const ConfigurationEntry& entry);
 
@@ -98,15 +109,22 @@ public:
     /**
      * @brief Validate whether provided votes satisfy quorum requirements.
      * @param votes Node IDs that voted/acknowledged.
-     * @return True when quorum is met for stable or joint-consensus state.
+     * @return True when quorum is met for stable or joint-consensus state;
+     *         false for an empty configuration. IDs outside the configuration
+     *         do not count.
+     * @note This checks local state only; it does not establish a committed
+     *       configuration or authenticate the provided IDs.
      */
-    bool hasQuorum(const std::set<std::string>& votes) const;
+    [[nodiscard]] bool hasQuorum(const std::set<std::string>& votes) const;
 
     /**
-     * @brief Return required quorum size for current state.
-     * @return Majority size in stable mode, max(old,new majority) in transition.
+     * @brief Return the majority size of a non-empty stable configuration.
+     * @return Stable configuration's majority threshold.
+     * @throws std::logic_error If the configuration is empty or joint.
+     * @note A scalar cannot express joint-consensus quorum. Use hasQuorum()
+     *       with authenticated voter IDs; a count alone does not validate them.
      */
-    size_t getQuorumSize() const;
+    [[nodiscard]] size_t getQuorumSize() const;
 
 private:
     std::set<std::string> old_members_;

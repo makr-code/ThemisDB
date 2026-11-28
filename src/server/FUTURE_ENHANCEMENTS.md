@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-27"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,8 +65,8 @@ Exact model backend not verifiable from final document text alone.
 - [ ] Complete route inventory for privileged endpoints and verify auth gate presence before handler dispatch.
 - [ ] Add regression tests for all special-case routes (early-routing blocks, admin paths, metrics/reporting paths).
 - [ ] Enforce a no-sensitive-data logging contract for token, scope, and auth failure diagnostics.
-  - Implemented but unverified: built-in operational auth logs and authorization audit records redact raw credential/scope values and provider exception details; audit records retain generic resource labels and sanitized outcomes.
-  - Regression coverage now also checks that the Session API authorization audit omits its required scope. Remaining: build and run the focused AuthMiddleware, logger, and HTTP authorization-audit regressions; add coverage for direct handler logs and validate audit persistence behavior before closing this item.
+  - Built-in operational auth logs and authorization audit records redact raw credential/scope values and provider exception details; audit records retain generic resource labels and sanitized outcomes.
+  - On 2026-11-28 the Windows Debug modular AuthMiddleware (70 cases), auth audit logger (43 cases), and MCP HTTP approval (2 cases) CTests passed with strict evidence enabled. The latter covers the Session API authorization audit's required scope. Remaining: add coverage for direct handler logs and validate audit persistence behavior before closing this item.
 - [ ] Load server-owned audit logger settings from `config/audit.yaml` with schema validation and edition-aware defaults; test startup selection, persisted plaintext/encrypted payload shape, and audit API reads. Encryption failures must remain fail-closed, while plaintext mode in builds without field-encryption support must be explicit and operator-visible (Target: Q1 2027).
 
 ### Protocol Reliability Hardening

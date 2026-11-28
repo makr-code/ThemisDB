@@ -150,26 +150,46 @@ static void BM_TumblingWindow_FlushLatency(benchmark::State &state) {
 
         TumblingWindowConfig cfg;
         cfg.size = window_size;
+        // Keep the entire fixture open until the measured flush.
+        cfg.watermark.max_out_of_orderness = window_size * window_count;
+        cfg.watermark.idle_timeout = milliseconds(0);
 
         auto win = createTumblingWindow(cfg);
 
         // Ingest one record per window slot to open exactly window_count windows.
+        bool accepted = true;
         for (int64_t i = 0; i < window_count; ++i) {
             themisdb::analytics::StreamRecord r;
             r.event_time    = base + seconds(i * 10);
             r.partition_key = "key_0";
             r.set("value", static_cast<double>(i));
-            win->ingest(r);
+            accepted = win->ingest(r) && accepted;
+        }
+        const auto before = win->getStats();
+        if (!accepted ||
+            before.windows_opened - before.windows_closed != static_cast<uint64_t>(window_count)) {
+            state.ResumeTiming();
+            state.SkipWithError("Flush fixture did not retain the requested open windows");
+            break;
         }
 
         state.ResumeTiming();
         win->flush();
-        benchmark::DoNotOptimize(win->getStats());
+        state.PauseTiming();
+        const auto after = win->getStats();
+        if (after.windows_closed != before.windows_closed + static_cast<uint64_t>(window_count)) {
+            state.ResumeTiming();
+            state.SkipWithError("Flush did not close the requested windows");
+            break;
+        }
+        win.reset();
+        state.ResumeTiming();
     }
 }
 BENCHMARK(BM_TumblingWindow_FlushLatency)
     ->UseRealTime()
     ->Unit(benchmark::kMicrosecond)
+    ->Iterations(10)
     ->Arg(8)
     ->Arg(64)
     ->Arg(512);

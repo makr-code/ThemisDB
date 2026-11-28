@@ -12,6 +12,7 @@
 // Copyright 2025 ThemisDB
 // Licensed under MIT License
 
+#include "sharding/raft_db_state_machine.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
 #include <spdlog/spdlog.h>
@@ -46,6 +47,7 @@ RaftShardManager::~RaftShardManager() {
     }
     
     raft_instances_.clear();
+    db_state_machines_.clear();
     active_decision_stores_.clear();
 }
 
@@ -98,6 +100,47 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
     // Create Raft instance
     try {
         auto raft = std::make_shared<RaftConsensus>(raft_config);
+        std::shared_ptr<RaftDbStateMachine> db_state_machine;
+        if (config_.raft_db_state_machine_resolver) {
+            db_state_machine =
+                config_.raft_db_state_machine_resolver(shard_id);
+            if (!db_state_machine) {
+                throw std::runtime_error(
+                    "Raft DB state-machine resolver returned no instance");
+            }
+            if (db_state_machine->getShardId() != shard_id) {
+                throw std::runtime_error(
+                    "Raft DB state-machine group mismatch: resolver returned "
+                    "group '" + db_state_machine->getShardId() +
+                    "' for requested group '" + shard_id + "'");
+            }
+            const auto watermark = db_state_machine->getAppliedWatermark();
+            if (!watermark.successful() || !watermark.watermark.has_value()) {
+                throw std::runtime_error(
+                    "Raft DB state machine has no valid persisted watermark: " +
+                    watermark.error);
+            }
+
+            const auto apply_committed_entries =
+                [db_state_machine](const RaftLog& log, std::string& error) {
+                    const auto applied =
+                        db_state_machine->applyCommittedEntries(log);
+                    if (!applied.successful()) {
+                        error = applied.error;
+                        return false;
+                    }
+                    return true;
+                };
+            raft->setCommittedEntriesCallback(apply_committed_entries);
+            std::string replay_error;
+            if (!apply_committed_entries(
+                    raft->getRaftState().getLog(), replay_error)) {
+                throw std::runtime_error(
+                    "Raft committed-prefix startup replay failed: " +
+                    replay_error);
+            }
+        }
+
         if (config_.raft_peer_config_resolver && replica_ids.size() > 1) {
             auto peer_clients =
                 std::make_shared<std::map<
@@ -191,7 +234,7 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                         }
                         const auto result = client->second->installRaftSnapshot(
                             group_id, peer_node_id, *snapshots, leader_term,
-                            snapshot_index, snapshot_timeout_ms);
+                            snapshot_index, snapshot_term, snapshot_timeout_ms);
                         if (!result.installed ||
                             result.snapshot_index != snapshot_index ||
                             result.snapshot_term != snapshot_term) {
@@ -207,6 +250,9 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
             // the same authenticated transport to repair a lagging prefix.
         }
         raft_instances_[shard_id] = raft;
+        if (db_state_machine) {
+            db_state_machines_[shard_id] = std::move(db_state_machine);
+        }
         
         spdlog::info("Initialized Raft instance for shard: {} with {} replicas",
                     shard_id,replica_ids.size());
@@ -238,6 +284,7 @@ void RaftShardManager::removeShard(const std::string& shard_id) {
             it->second->stop();
         }
         raft_instances_.erase(it);
+        db_state_machines_.erase(shard_id);
         active_decision_stores_.erase(shard_id);
         spdlog::info("Removed Raft instance for shard: {}", shard_id);
     }
@@ -362,6 +409,7 @@ std::optional<ShardRaftInfo> RaftShardManager::getShardRaftInfo(const std::strin
     info.has_quorum = raft->hasQuorum();
     info.is_healthy = raft->hasQuorum() && !raft->isReadOnly();
     info.last_heartbeat = std::chrono::steady_clock::now();
+    populateAppliedWatermark(shard_id, info);
     
     // Get replica states
     auto replica_states = raft->getReplicaStates();
@@ -399,6 +447,7 @@ std::map<std::string, ShardRaftInfo> RaftShardManager::getAllShardRaftInfo() con
         info.has_quorum = raft->hasQuorum();
         info.is_healthy = raft->hasQuorum() && !raft->isReadOnly();
         info.last_heartbeat = std::chrono::steady_clock::now();
+        populateAppliedWatermark(shard_id, info);
         
         // Get replica states
         auto replica_states = raft->getReplicaStates();
@@ -410,6 +459,25 @@ std::map<std::string, ShardRaftInfo> RaftShardManager::getAllShardRaftInfo() con
     }
     
     return all_info;
+}
+
+void RaftShardManager::populateAppliedWatermark(
+    const std::string& shard_id,
+    ShardRaftInfo& info) const {
+    const auto state_machine = db_state_machines_.find(shard_id);
+    if (state_machine == db_state_machines_.end() || !state_machine->second) {
+        return;
+    }
+
+    const auto applied = state_machine->second->getAppliedWatermark();
+    if (!applied.successful() || !applied.watermark.has_value()) {
+        info.is_healthy = false;
+        return;
+    }
+    info.last_applied = applied.watermark->index;
+    if (applied.watermark->index < info.commit_index) {
+        info.is_healthy = false;
+    }
 }
 
 bool RaftShardManager::hasQuorum(const std::string& shard_id) const {

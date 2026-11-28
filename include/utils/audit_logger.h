@@ -257,7 +257,10 @@ public:
      * 
      * @return No value. Failures are logged but not propagated to the caller.
      * @note When encryption is enabled, a missing provider or encryption failure
-     *       rejects the event and never writes its plaintext.
+     *       rejects the event and never writes its plaintext; a sanitized
+     *       diagnostic is emitted to stderr, outside the audit log.
+     * @note Chain state is advanced only after the primary append succeeds;
+     *       it is not an atomic crash transaction with the log file.
      * 
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |

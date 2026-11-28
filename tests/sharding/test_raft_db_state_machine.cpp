@@ -1,0 +1,1027 @@
+#include "index/secondary_index.h"
+#include "index/secondary_index_metadata_cache.h"
+#include "metadata/schema_manager.h"
+#include "sharding/raft_db_state_machine.h"
+#include "sharding/raft_log.h"
+#include "sharding/raft_shard_manager.h"
+#include "storage/key_schema.h"
+#include "storage/base_entity.h"
+#include "storage/rocksdb_wrapper.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace {
+
+using themisdb::sharding::LogEntry;
+using themisdb::sharding::RaftDbStateMachine;
+using themisdb::sharding::RaftLog;
+using themisdb::sharding::RaftShardManager;
+
+class RaftDbStateMachineTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        database_directory_ = std::filesystem::temp_directory_path() /
+            ("themis_raft_db_state_machine_" + std::to_string(nonce));
+        std::filesystem::create_directories(database_directory_);
+        ASSERT_TRUE(openDatabase());
+    }
+
+    void TearDown() override {
+        machine_.reset();
+        secondary_index_.reset();
+        if (storage_) {
+            storage_->close();
+            storage_.reset();
+        }
+        std::error_code error;
+        std::filesystem::remove_all(database_directory_, error);
+    }
+
+    bool openDatabase() {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = (database_directory_ / "db").string();
+        storage_ = std::make_shared<themis::RocksDBWrapper>(config);
+        if (!storage_->open()) {
+            return false;
+        }
+        secondary_index_ =
+            std::make_shared<themis::SecondaryIndexManager>(*storage_);
+        machine_ = std::make_shared<RaftDbStateMachine>(
+            storage_, secondary_index_,
+            RaftDbStateMachine::Config{"group-a", "generation-a"});
+        return true;
+    }
+
+    std::string entityKey(std::string_view table, std::string_view pk) const {
+        return themis::KeySchema::makeRelationalKey(table, pk);
+    }
+
+    std::filesystem::path database_directory_;
+    std::shared_ptr<themis::RocksDBWrapper> storage_;
+    std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
+    std::shared_ptr<RaftDbStateMachine> machine_;
+};
+
+TEST_F(RaftDbStateMachineTest, GenesisRefusesExistingDatabaseContents) {
+    ASSERT_TRUE(storage_->put("existing-data", "preserve-me"));
+
+    const auto result = machine_->initializeEmptyDatabase();
+
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(result.error.empty());
+    const auto existing = storage_->get("existing-data");
+    ASSERT_TRUE(existing.has_value());
+    EXPECT_EQ(std::string(existing->begin(), existing->end()), "preserve-me");
+    EXPECT_EQ(machine_->getAppliedWatermark().status,
+              RaftDbStateMachine::Status::REJECTED);
+}
+
+TEST_F(RaftDbStateMachineTest, IndexMetadataIsIsolatedAcrossDatabases) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "other-db").string();
+    themis::RocksDBWrapper other(config);
+    ASSERT_TRUE(other.open());
+    themis::SecondaryIndexManager other_index(other);
+
+    for (const bool first_unique : {false, true}) {
+        for (const bool transactional : {false, true}) {
+            const auto table = std::string(first_unique ? "unique_" : "ordinary_") +
+                               (transactional ? "txn" : "direct");
+            ASSERT_TRUE(secondary_index_->createIndex(table, "email", first_unique).ok);
+            ASSERT_TRUE(other_index.createIndex(table, "email", !first_unique).ok);
+            const themis::BaseEntity::FieldMap fields{{"email", std::string("same@example.test")}};
+            ASSERT_TRUE(secondary_index_->put(table, themis::BaseEntity::fromFields("a", fields)).ok);
+
+            if (transactional) {
+                auto first = other.beginTransaction();
+                ASSERT_NE(first, nullptr);
+                ASSERT_TRUE(other_index.put(table, themis::BaseEntity::fromFields("b1", fields), *first).ok);
+                ASSERT_TRUE(first->commit());
+                first.reset();
+                auto second = other.beginTransaction();
+                ASSERT_NE(second, nullptr);
+                const auto status = other_index.put(table, themis::BaseEntity::fromFields("b2", fields), *second);
+                EXPECT_EQ(status.ok, first_unique) << status.message;
+                if (status.ok) {
+                    ASSERT_TRUE(second->commit());
+                } else {
+                    second->rollback();
+                }
+            } else {
+                ASSERT_TRUE(other_index.put(table, themis::BaseEntity::fromFields("b1", fields)).ok);
+                const auto status = other_index.put(table, themis::BaseEntity::fromFields("b2", fields));
+                EXPECT_EQ(status.ok, first_unique) << status.message;
+            }
+            if (transactional) {
+                auto removal = other.beginTransaction();
+                ASSERT_NE(removal, nullptr);
+                ASSERT_TRUE(other_index.erase(table, "b1", *removal).ok);
+                ASSERT_TRUE(removal->commit());
+            } else {
+                ASSERT_TRUE(other_index.erase(table, "b1").ok);
+            }
+            const auto [first_status, first_keys] =
+                secondary_index_->scanKeysEqual(table, "email", "same@example.test");
+            const auto [other_status, other_keys] =
+                other_index.scanKeysEqual(table, "email", "same@example.test");
+            ASSERT_TRUE(first_status.ok);
+            ASSERT_TRUE(other_status.ok);
+            EXPECT_EQ(first_keys, std::vector<std::string>{"a"});
+            EXPECT_EQ(other_keys, first_unique ? std::vector<std::string>{"b2"} :
+                                                 std::vector<std::string>{});
+        }
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, IndexCacheInvalidationIsSharedAndClearedOnReopen) {
+    themis::SecondaryIndexManager another_manager(*storage_);
+    const themis::BaseEntity::FieldMap fields{{"email", std::string("same@example.test")}};
+    ASSERT_TRUE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("warm", fields)).ok);
+    ASSERT_TRUE(another_manager.createIndex("accounts", "email", true).ok);
+    ASSERT_TRUE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("first", fields)).ok);
+    EXPECT_FALSE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("duplicate", fields)).ok);
+
+    storage_->close();
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = (database_directory_ / "db").string();
+        themis::RocksDBWrapper replacement(config);
+        ASSERT_TRUE(replacement.open());
+        themis::SecondaryIndexManager replacement_index(replacement);
+        ASSERT_TRUE(replacement_index.dropIndex("accounts", "email").ok);
+        ASSERT_TRUE(replacement_index.createIndex("accounts", "email", false).ok);
+    }
+    ASSERT_TRUE(storage_->open());
+    EXPECT_TRUE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("after-reopen", fields)).ok);
+}
+
+TEST_F(RaftDbStateMachineTest, IndexCacheRejectsStalePublicationAndFollowsMove) {
+    auto& cache = storage_->secondaryIndexMetadataCache();
+    const auto [metadata, generation] = cache.getWithGeneration("accounts");
+    EXPECT_FALSE(metadata.has_value());
+    cache.invalidate("accounts");
+    themis::SecondaryIndexMetadataCache::IndexMetadata scanned;
+    scanned.regular_indexes = {"email"};
+    EXPECT_FALSE(cache.setIfGeneration("accounts", scanned, generation));
+    EXPECT_FALSE(cache.get("accounts").has_value());
+    cache.set("accounts", scanned);
+
+    machine_.reset();
+    secondary_index_.reset();
+    themis::RocksDBWrapper moved(std::move(*storage_));
+    EXPECT_THROW((void)storage_->secondaryIndexMetadataCache(), std::logic_error);
+    ASSERT_TRUE(moved.secondaryIndexMetadataCache().get("accounts").has_value());
+    moved.close();
+    EXPECT_FALSE(moved.secondaryIndexMetadataCache().get("accounts").has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, IndexCacheMoveAssignmentAndAddressReuse) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "move-source").string();
+    themis::RocksDBWrapper source(config);
+    themis::SecondaryIndexMetadataCache::IndexMetadata metadata;
+    metadata.regular_indexes = {"email"};
+    source.secondaryIndexMetadataCache().set("accounts", metadata);
+
+    std::optional<themis::RocksDBWrapper> target;
+    target.emplace(config);
+    auto* const reused_address = &*target;
+    *target = std::move(source);
+    ASSERT_TRUE(target->secondaryIndexMetadataCache().get("accounts").has_value());
+    EXPECT_THROW((void)source.secondaryIndexMetadataCache(), std::logic_error);
+    target.reset();
+    target.emplace(config);
+    EXPECT_EQ(&*target, reused_address);
+    EXPECT_FALSE(target->secondaryIndexMetadataCache().get("accounts").has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, SchemaManagerReadsOnlyItsDatabaseCache) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "schema-db").string();
+    themis::RocksDBWrapper other(config);
+    ASSERT_TRUE(other.open());
+    themis::SecondaryIndexManager other_index(other);
+    ASSERT_TRUE(secondary_index_->createIndex("accounts", "email", false).ok);
+    ASSERT_TRUE(other_index.createIndex("accounts", "email", true).ok);
+    const themis::BaseEntity::FieldMap fields{{"email", std::string("example@test")}};
+    const auto entity = themis::BaseEntity::fromFields("a", fields);
+    ASSERT_TRUE(storage_->put("accounts:a", entity.serialize()));
+    ASSERT_TRUE(other.put("accounts:a", entity.serialize()));
+    ASSERT_TRUE(secondary_index_->put("accounts", entity).ok);
+    ASSERT_TRUE(other_index.put("accounts", entity).ok);
+
+    themis::SchemaManager first(*storage_, secondary_index_.get());
+    themis::SchemaManager second(other, &other_index);
+    const auto first_table = first.getTable("accounts");
+    const auto second_table = second.getTable("accounts");
+    ASSERT_TRUE(first_table.has_value());
+    ASSERT_TRUE(second_table.has_value());
+    ASSERT_EQ(first_table->indexes.size(), 1);
+    ASSERT_EQ(second_table->indexes.size(), 1);
+    EXPECT_FALSE(first_table->indexes[0].unique);
+    EXPECT_TRUE(second_table->indexes[0].unique);
+}
+
+TEST_F(RaftDbStateMachineTest, GenesisRetryRejectsExtraKeysWithoutMutatingDatabase) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    EXPECT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    for (const std::string key : {"aaa-extra", "zzz-extra"}) {
+        SCOPED_TRACE(key);
+        ASSERT_TRUE(storage_->put(key, "preserve-me"));
+        const auto result = machine_->initializeEmptyDatabase();
+        EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+        EXPECT_FALSE(result.error.empty());
+        const auto value = storage_->get(key);
+        ASSERT_TRUE(value.has_value());
+        EXPECT_EQ(std::string(value->begin(), value->end()), "preserve-me");
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 0);
+        ASSERT_TRUE(storage_->del(key));
+    }
+    EXPECT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+}
+
+TEST_F(RaftDbStateMachineTest, CommittedPutReplacesMalformedEntityValue) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto key = entityKey("users", "alice");
+    const std::vector<uint8_t> corrupt_payload{'{'};
+    ASSERT_TRUE(storage_->put(key, corrupt_payload));
+
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"Alice"})");
+    const auto result = machine_->applyCommittedEntry(LogEntry{1, 1, command});
+
+    ASSERT_EQ(result.status, RaftDbStateMachine::Status::APPLIED) << result.error;
+    const auto persisted = storage_->get(key);
+    ASSERT_TRUE(persisted.has_value());
+    EXPECT_EQ(std::string(persisted->begin(), persisted->end()),
+              R"({"name":"Alice"})");
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, PutDeleteReplayAndRestartPreserveAppliedBoundary) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(secondary_index_->createIndex("users", "email", true).ok);
+
+    const auto put_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"email":"alice@example.test","name":"Alice"})");
+    const LogEntry put_entry{1, 1, put_command};
+    const auto applied = machine_->applyCommittedEntry(put_entry);
+    ASSERT_EQ(applied.status, RaftDbStateMachine::Status::APPLIED) << applied.error;
+    ASSERT_TRUE(storage_->get(entityKey("users", "alice")).has_value());
+    ASSERT_TRUE(applied.watermark.has_value());
+    EXPECT_EQ(applied.watermark->index, 1);
+    EXPECT_EQ(applied.watermark->term, 1);
+
+    const auto replay = machine_->applyCommittedEntry(put_entry);
+    EXPECT_EQ(replay.status, RaftDbStateMachine::Status::ALREADY_APPLIED);
+
+    const auto conflict_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"email":"other@example.test","name":"Alice"})");
+    const auto conflict = machine_->applyCommittedEntry(
+        LogEntry{1, 1, conflict_command});
+    EXPECT_EQ(conflict.status, RaftDbStateMachine::Status::REJECTED);
+    const auto conflict_watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(conflict_watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(conflict_watermark.watermark.has_value());
+    EXPECT_EQ(conflict_watermark.watermark->index, 1);
+
+    const auto delete_command =
+        RaftDbStateMachine::encodeEntityDeleteCommand("users", "alice");
+    const auto deleted = machine_->applyCommittedEntry(LogEntry{1, 2, delete_command});
+    ASSERT_EQ(deleted.status, RaftDbStateMachine::Status::APPLIED) << deleted.error;
+    EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+    const auto deleted_index = secondary_index_->scanKeysEqual(
+        "users", "email", "alice@example.test");
+    ASSERT_TRUE(deleted_index.first.ok) << deleted_index.first.message;
+    EXPECT_TRUE(deleted_index.second.empty());
+
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+
+    const auto recovered = machine_->getAppliedWatermark();
+    ASSERT_EQ(recovered.status, RaftDbStateMachine::Status::READY) << recovered.error;
+    ASSERT_TRUE(recovered.watermark.has_value());
+    EXPECT_EQ(recovered.watermark->database_generation, "generation-a");
+    EXPECT_EQ(recovered.watermark->index, 2);
+    EXPECT_EQ(recovered.watermark->term, 1);
+    EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, AppliesOnlyCommittedPrefixAndResumesWhenCommitAdvances) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog raft_log((database_directory_ / "raft.wal").string());
+    const auto first_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"Alice"})");
+    const auto second_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"name":"Bob"})");
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, first_command}), 1);
+    ASSERT_EQ(raft_log.append(LogEntry{1, 2, second_command}), 2);
+    raft_log.setCommitIndex(1);
+
+    const auto first_drain = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(first_drain.status, RaftDbStateMachine::Status::APPLIED)
+        << first_drain.error;
+    ASSERT_TRUE(first_drain.watermark.has_value());
+    EXPECT_EQ(first_drain.watermark->index, 1);
+    EXPECT_TRUE(storage_->get(entityKey("users", "alice")).has_value());
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+
+    EXPECT_EQ(machine_->applyCommittedEntries(raft_log).status,
+              RaftDbStateMachine::Status::READY);
+
+    raft_log.setCommitIndex(2);
+    const auto second_drain = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(second_drain.status, RaftDbStateMachine::Status::APPLIED)
+        << second_drain.error;
+    ASSERT_TRUE(second_drain.watermark.has_value());
+    EXPECT_EQ(second_drain.watermark->index, 2);
+    EXPECT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, ReplayRejectsConflictingAppliedBoundaryBeforeNewEntries) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto applied_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"original"})");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, applied_command}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    const auto conflicting_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"different"})");
+    const auto next_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"name":"must-not-replay"})");
+
+    for (const bool different_term : {false, true}) {
+        SCOPED_TRACE(different_term);
+        RaftLog log((database_directory_ /
+            (different_term ? "different-term.wal" : "different-command.wal")).string());
+        log.append(LogEntry{different_term ? 2u : 1u, 1,
+                            different_term ? applied_command : conflicting_command});
+        log.append(LogEntry{2, 2, next_command});
+        log.setCommitIndex(2);
+        const auto result = machine_->applyCommittedEntries(log);
+        EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+        EXPECT_FALSE(result.error.empty());
+        EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 1);
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, ReplayRejectsCompactedAppliedBoundaryWithoutProof) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto first = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"original"})");
+    const auto next = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"name":"must-not-replay"})");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, first}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    RaftLog log((database_directory_ / "compacted.wal").string());
+    log.append(LogEntry{1, 1, first});
+    log.setCommitIndex(1);
+    log.compactUpTo(1, 1);
+    log.append(LogEntry{1, 2, next});
+    log.setCommitIndex(2);
+
+    const auto result = machine_->applyCommittedEntries(log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    EXPECT_FALSE(result.error.empty());
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, ReplayChecksBoundaryEvenWhenAlreadyCaughtUp) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"original"})");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, command}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    RaftLog log((database_directory_ / "caught-up.wal").string());
+    log.append(LogEntry{1, 1, RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"different"})")});
+    log.setCommitIndex(1);
+
+    const auto result = machine_->applyCommittedEntries(log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(result.error.empty());
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsConflictingAppliedBoundaryBeforeReplay) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto applied = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"original"})");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, applied}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    const auto raft_path = (database_directory_ / "conflicting-boundary.wal").string();
+    {
+        RaftLog log(raft_path);
+        log.persistHardState(1, {});
+        log.append(LogEntry{1, 1, RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "alice", R"({"name":"different"})")});
+        log.append(LogEntry{1, 2, RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "bob", R"({"name":"must-not-replay"})")});
+        log.setCommitIndex(2);
+    }
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRestartsWithMatchingBoundaryAndReplaysNextEntry) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto first = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"original"})");
+    const auto next = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"name":"replayed"})");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, first}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    const auto raft_path = (database_directory_ / "matching-boundary.wal").string();
+    {
+        RaftLog log(raft_path);
+        log.persistHardState(1, {});
+        log.append(LogEntry{1, 1, first});
+        log.append(LogEntry{1, 2, next});
+        log.setCommitIndex(2);
+    }
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    ASSERT_NE(manager.getRaftInstance("group-a"), nullptr);
+    EXPECT_TRUE(storage_->get(entityKey("users", "alice")).has_value());
+    EXPECT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 2);
+}
+
+TEST_F(RaftDbStateMachineTest, IndependentReplicasConvergeAfterQuorumLoss) {
+    struct Replica {
+        std::shared_ptr<themis::RocksDBWrapper> storage;
+        std::shared_ptr<themis::SecondaryIndexManager> index;
+        std::shared_ptr<RaftDbStateMachine> machine;
+        std::unique_ptr<RaftShardManager> manager;
+        std::shared_ptr<themisdb::sharding::RaftConsensus> raft;
+    };
+    const std::vector<std::string> members{"node-a", "node-b", "node-c"};
+    std::vector<Replica> replicas;
+    replicas.reserve(members.size());
+    for (const auto& member : members) {
+        const auto root = database_directory_ / member;
+        std::filesystem::create_directories(root);
+        themis::RocksDBWrapper::Config storage_config;
+        storage_config.db_path = (root / "db").string();
+        Replica replica;
+        replica.storage = std::make_shared<themis::RocksDBWrapper>(storage_config);
+        ASSERT_TRUE(replica.storage->open());
+        replica.index = std::make_shared<themis::SecondaryIndexManager>(*replica.storage);
+        replica.machine = std::make_shared<RaftDbStateMachine>(
+            replica.storage, replica.index,
+            RaftDbStateMachine::Config{"group-a", "generation-a"});
+        ASSERT_EQ(replica.machine->initializeEmptyDatabase().status,
+                  RaftDbStateMachine::Status::READY);
+        ASSERT_TRUE(replica.index->createIndex("users", "email", true).ok);
+
+        RaftShardManager::Config config;
+        config.replication_factor = 3;
+        config.enable_auto_start = false;
+        config.raft_config.raft_config.node_id = member;
+        config.raft_config.raft_config.persistence_path = (root / "raft.wal").string();
+        config.raft_db_state_machine_resolver =
+            [state_machine = replica.machine](const std::string&) { return state_machine; };
+        replica.manager = std::make_unique<RaftShardManager>(config);
+        ASSERT_TRUE(replica.manager->initializeShard("group-a", members));
+        replica.raft = replica.manager->getRaftInstance("group-a");
+        ASSERT_NE(replica.raft, nullptr);
+        replicas.push_back(std::move(replica));
+    }
+
+    auto& leader = *replicas[0].raft;
+    leader.getRaftState().becomeCandidate();
+    themisdb::sharding::VoteRequest vote{};
+    vote.candidate_id = "node-a";
+    vote.term = leader.getCurrentTerm();
+    const auto response = replicas[1].raft->getRaftState().handleVoteRequest(vote);
+    ASSERT_TRUE(response.vote_granted);
+    ASSERT_EQ(response.term, vote.term);
+    leader.getRaftState().receiveVote("node-b", response.vote_granted, vote.term);
+    ASSERT_TRUE(leader.isLeader());
+
+    bool connected = true;
+    leader.setReplicationCallback(
+        [&](const std::string& peer, const themisdb::sharding::AppendEntriesRequest& request) {
+            if (connected) {
+                for (size_t i = 1; i < members.size(); ++i) {
+                    if (peer == members[i]) {
+                        return replicas[i].raft->getRaftState().handleAppendEntries(request);
+                    }
+                }
+            }
+            return themisdb::sharding::AppendEntriesResponse{request.term, false, 0};
+        });
+
+    const auto alice = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"email":"alice@example.test"})");
+    const auto bob = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"email":"bob@example.test"})");
+    const auto carol = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "carol", R"({"email":"carol@example.test"})");
+    ASSERT_EQ(leader.proposeWithIndex(alice), std::optional<uint64_t>{1});
+    connected = false;
+    EXPECT_FALSE(leader.proposeWithIndex(bob).has_value());
+    EXPECT_EQ(leader.getRaftState().getLog().getCommitIndex(), 1);
+    for (const auto& replica : replicas) {
+        EXPECT_FALSE(replica.storage->get(entityKey("users", "bob")).has_value());
+    }
+    connected = true;
+    ASSERT_EQ(leader.proposeWithIndex(carol), std::optional<uint64_t>{3});
+    const auto& leader_log = leader.getRaftState().getLog();
+    for (size_t i = 1; i < replicas.size(); ++i) {
+        themisdb::sharding::AppendEntriesRequest catch_up;
+        catch_up.term = leader.getCurrentTerm();
+        catch_up.leader_id = "node-a";
+        catch_up.leader_commit = 3;
+        for (uint64_t index = 1; index <= 3; ++index) {
+            const auto entry = leader_log.getEntry(index);
+            ASSERT_TRUE(entry.has_value());
+            catch_up.entries.push_back(*entry);
+        }
+        EXPECT_TRUE(replicas[i].raft->getRaftState().handleAppendEntries(catch_up).success);
+    }
+    for (const auto& replica : replicas) {
+        const auto watermark = replica.machine->getAppliedWatermark();
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 3);
+        EXPECT_EQ(watermark.watermark->term, 1);
+        for (const auto& key : {"alice", "bob", "carol"}) {
+            const auto expected = replicas[0].storage->get(entityKey("users", key));
+            const auto actual = replica.storage->get(entityKey("users", key));
+            ASSERT_TRUE(expected.has_value());
+            ASSERT_TRUE(actual.has_value());
+            EXPECT_EQ(*actual, *expected);
+            const auto email = std::string(key) + "@example.test";
+            const auto indexed = replica.index->scanKeysEqual("users", "email", email);
+            ASSERT_TRUE(indexed.first.ok) << indexed.first.message;
+            EXPECT_EQ(indexed.second, std::vector<std::string>{key});
+        }
+    }
+
+    auto& restarted = replicas[2];
+    restarted.raft.reset();
+    restarted.manager.reset();
+    restarted.machine.reset();
+    restarted.index.reset();
+    restarted.storage->close();
+    restarted.storage.reset();
+
+    themis::RocksDBWrapper::Config reopened_config;
+    reopened_config.db_path = (database_directory_ / "node-c" / "db").string();
+    restarted.storage = std::make_shared<themis::RocksDBWrapper>(reopened_config);
+    ASSERT_TRUE(restarted.storage->open());
+    restarted.index = std::make_shared<themis::SecondaryIndexManager>(*restarted.storage);
+    restarted.machine = std::make_shared<RaftDbStateMachine>(
+        restarted.storage, restarted.index,
+        RaftDbStateMachine::Config{"group-a", "generation-a"});
+    RaftShardManager::Config config;
+    config.replication_factor = 3;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-c";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "node-c" / "raft.wal").string();
+    config.raft_db_state_machine_resolver =
+        [state_machine = restarted.machine](const std::string&) { return state_machine; };
+    restarted.manager = std::make_unique<RaftShardManager>(config);
+    ASSERT_TRUE(restarted.manager->initializeShard("group-a", members));
+    const auto recovered = restarted.machine->getAppliedWatermark();
+    ASSERT_TRUE(recovered.watermark.has_value());
+    EXPECT_EQ(recovered.watermark->index, 3);
+    for (const auto& key : {"alice", "bob", "carol"}) {
+        const auto expected = replicas[0].storage->get(entityKey("users", key));
+        const auto actual = restarted.storage->get(entityKey("users", key));
+        ASSERT_TRUE(expected.has_value());
+        ASSERT_TRUE(actual.has_value());
+        EXPECT_EQ(*actual, *expected);
+        const auto indexed = restarted.index->scanKeysEqual(
+            "users", "email", std::string(key) + "@example.test");
+        ASSERT_TRUE(indexed.first.ok) << indexed.first.message;
+        EXPECT_EQ(indexed.second, std::vector<std::string>{key});
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, ValidatesAndAdvancesAcrossCommittedTwoPhaseCommitEntry) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog raft_log((database_directory_ / "raft.wal").string());
+    const std::string decision_command =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-a\",\"coordinator_id\":\"coordinator-a\","
+        "\"transaction_id\":\"transaction-a\",\"decision\":\"commit\","
+        "\"commit_timestamp_ns\":123}";
+    const auto entity_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"Alice"})");
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, decision_command}), 1);
+    ASSERT_EQ(raft_log.append(LogEntry{1, 2, entity_command}), 2);
+    raft_log.setCommitIndex(2);
+
+    const auto result = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(result.status, RaftDbStateMachine::Status::APPLIED) << result.error;
+    ASSERT_TRUE(result.watermark.has_value());
+    EXPECT_EQ(result.watermark->index, 2);
+    EXPECT_TRUE(storage_->get(entityKey("users", "alice")).has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, RejectsMalformedTwoPhaseCommitEntryWithoutAdvancingWatermark) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog raft_log((database_directory_ / "raft.wal").string());
+    ASSERT_EQ(raft_log.append(LogEntry{
+                  1, 1, "themisdb.2pc.decision.v1:{malformed"}),
+              1);
+    raft_log.setCommitIndex(1);
+
+    const auto result = machine_->applyCommittedEntries(raft_log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(result.error.empty());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, RejectsForeignGroupTwoPhaseCommitEntry) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog raft_log((database_directory_ / "raft.wal").string());
+    const std::string decision_command =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-b\",\"coordinator_id\":\"coordinator-a\","
+        "\"transaction_id\":\"transaction-a\",\"decision\":\"commit\","
+        "\"commit_timestamp_ns\":123}";
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, decision_command}), 1);
+    raft_log.setCommitIndex(1);
+
+    const auto result = machine_->applyCommittedEntries(raft_log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_NE(result.error.find("different group"), std::string::npos);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, RejectsUnsupportedCommandTypeWithoutAdvancingWatermark) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog raft_log((database_directory_ / "raft.wal").string());
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, "unknown.command.v1:{}"}), 1);
+    raft_log.setCommitIndex(1);
+
+    const auto result = machine_->applyCommittedEntries(raft_log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_NE(result.error.find("unsupported command type"), std::string::npos);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerReplaysStartupPrefixAndAppliesLeaderCommit) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = (database_directory_ / "manager-raft.wal").string();
+    const auto startup_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "startup", R"({"name":"replayed"})");
+    {
+        RaftLog raft_log(raft_path);
+        raft_log.persistHardState(1, {});
+        ASSERT_EQ(raft_log.append(LogEntry{1, 1, startup_command}), 1);
+        raft_log.setCommitIndex(1);
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) {
+            return state_machine;
+        };
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+
+    const auto recovered = machine_->getAppliedWatermark();
+    ASSERT_EQ(recovered.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(recovered.watermark.has_value());
+    EXPECT_EQ(recovered.watermark->index, 1);
+    EXPECT_TRUE(storage_->get(entityKey("users", "startup")).has_value());
+    const auto recovered_info = manager.getShardRaftInfo("group-a");
+    ASSERT_TRUE(recovered_info.has_value());
+    ASSERT_TRUE(recovered_info->last_applied.has_value());
+    EXPECT_EQ(*recovered_info->last_applied, 1);
+
+    const auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    raft->getRaftState().becomeCandidate();
+    ASSERT_TRUE(raft->isLeader());
+    const auto next_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "leader", R"({"name":"committed"})");
+    const auto proposed = raft->proposeWithIndex(next_command);
+    ASSERT_TRUE(proposed.has_value());
+    EXPECT_EQ(*proposed, 2);
+
+    const auto applied = machine_->getAppliedWatermark();
+    ASSERT_EQ(applied.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(applied.watermark.has_value());
+    EXPECT_EQ(applied.watermark->index, 2);
+    EXPECT_TRUE(storage_->get(entityKey("users", "leader")).has_value());
+    const auto info = manager.getShardRaftInfo("group-a");
+    ASSERT_TRUE(info.has_value());
+    ASSERT_TRUE(info->last_applied.has_value());
+    EXPECT_EQ(*info->last_applied, info->commit_index);
+
+    raft->setCommittedEntriesCallback(
+        [](const RaftLog&, std::string& error) {
+            error = "injected local apply failure";
+            return false;
+        });
+    const auto unreported = raft->proposeWithIndex(
+        RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "not-applied", R"({"name":"blocked"})"));
+    EXPECT_FALSE(unreported.has_value());
+    EXPECT_TRUE(raft->isReadOnly());
+    EXPECT_EQ(raft->getRaftState().getLog().getCommitIndex(), 3);
+    const auto failed_apply = machine_->getAppliedWatermark();
+    ASSERT_EQ(failed_apply.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(failed_apply.watermark.has_value());
+    EXPECT_EQ(failed_apply.watermark->index, 2);
+    const auto unhealthy = manager.getShardRaftInfo("group-a");
+    ASSERT_TRUE(unhealthy.has_value());
+    EXPECT_FALSE(unhealthy->is_healthy);
+    ASSERT_TRUE(unhealthy->last_applied.has_value());
+    EXPECT_EQ(*unhealthy->last_applied, 2);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsInconsistentHardStateBeforeReplay) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = (database_directory_ / "inconsistent-raft.wal").string();
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "blocked", R"({"name":"must-not-replay"})");
+    {
+        RaftLog raft_log(raft_path);
+        raft_log.persistHardState(1, {});
+        ASSERT_EQ(raft_log.append(LogEntry{2, 1, command}), 1);
+        raft_log.setCommitIndex(1);
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    EXPECT_FALSE(storage_->get(entityKey("users", "blocked")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsRegressingRetainedTermsBeforeReplay) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = (database_directory_ / "regressing-raft.wal").string();
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "blocked", R"({"name":"must-not-replay"})");
+    {
+        RaftLog raft_log(raft_path);
+        raft_log.persistHardState(3, {});
+        raft_log.append(LogEntry{2, 1, command});
+        raft_log.append(LogEntry{1, 2, command});
+        raft_log.append(LogEntry{3, 3, command});
+        raft_log.setCommitIndex(1);
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    EXPECT_FALSE(storage_->get(entityKey("users", "blocked")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsStateMachineForDifferentGroupBeforeReplay) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = (database_directory_ / "mismatched-group-raft.wal").string();
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "foreign-group", R"({"name":"must-not-replay"})");
+    {
+        RaftLog raft_log(raft_path);
+        raft_log.persistHardState(1, {});
+        ASSERT_EQ(raft_log.append(LogEntry{1, 1, command}), 1);
+        raft_log.setCommitIndex(1);
+    }
+
+    std::string requested_group;
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path;
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_, &requested_group](const std::string& shard_id) {
+            requested_group = shard_id;
+            return state_machine;
+        };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(requested_group, "group-b");
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+    EXPECT_FALSE(storage_->get(entityKey("users", "foreign-group")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, FollowerApplyFailureRequiresStartupReplayBeforeAck) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftShardManager::Config config;
+    config.replication_factor = 2;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-b";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "follower-raft.wal").string();
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) {
+            return state_machine;
+        };
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+    auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "follower", R"({"name":"replicated"})");
+    themisdb::sharding::AppendEntriesRequest request;
+    request.term = 1;
+    request.leader_id = "node-a";
+    request.entries.emplace_back(1, 1, command);
+    request.leader_commit = 1;
+
+    raft->setCommittedEntriesCallback(
+        [](const RaftLog&, std::string& error) {
+            error = "injected apply refusal";
+            return false;
+        });
+    const auto refused = raft->getRaftState().handleAppendEntries(request);
+    EXPECT_FALSE(refused.success);
+    EXPECT_TRUE(raft->isReadOnly());
+    EXPECT_EQ(raft->getRaftState().getLog().getCommitIndex(), 1);
+    auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+
+    raft->setCommittedEntriesCallback(
+        [state_machine = machine_](const RaftLog& log, std::string& error) {
+            const auto result = state_machine->applyCommittedEntries(log);
+            if (!result.successful()) {
+                error = result.error;
+                return false;
+            }
+            return true;
+        });
+    EXPECT_FALSE(raft->getRaftState().handleAppendEntries(request).success);
+    EXPECT_TRUE(raft->isReadOnly());
+    manager.removeShard("group-a");
+    raft.reset();
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+    raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    EXPECT_FALSE(raft->isReadOnly());
+    watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+    EXPECT_TRUE(storage_->get(entityKey("users", "follower")).has_value());
+    EXPECT_TRUE(raft->getRaftState().handleAppendEntries(request).success);
+}
+
+TEST_F(RaftDbStateMachineTest, RejectedGapGenerationAndUniqueIndexFailureDoNotAdvanceWatermark) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(secondary_index_->createIndex("users", "email", true).ok);
+
+    const auto first_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"email":"same@example.test"})");
+    const auto first = machine_->applyCommittedEntry(LogEntry{1, 1, first_command});
+    ASSERT_EQ(first.status, RaftDbStateMachine::Status::APPLIED) << first.error;
+
+    const auto gap_command = RaftDbStateMachine::encodeEntityDeleteCommand(
+        "users", "missing");
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 3, gap_command}).status,
+              RaftDbStateMachine::Status::REJECTED);
+
+    RaftDbStateMachine wrong_generation(
+        storage_, secondary_index_,
+        RaftDbStateMachine::Config{"group-a", "generation-b"});
+    EXPECT_EQ(wrong_generation.applyCommittedEntry(
+                  LogEntry{1, 2, gap_command}).status,
+              RaftDbStateMachine::Status::REJECTED);
+
+    const auto duplicate_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "bob", R"({"email":"same@example.test"})");
+    const auto duplicate = machine_->applyCommittedEntry(
+        LogEntry{1, 2, duplicate_command});
+    EXPECT_EQ(duplicate.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(duplicate.error.empty());
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+    const auto matching_index = secondary_index_->scanKeysEqual(
+        "users", "email", "same@example.test");
+    ASSERT_TRUE(matching_index.first.ok) << matching_index.first.message;
+    EXPECT_EQ(matching_index.second, std::vector<std::string>{"alice"});
+}
+
+} // namespace

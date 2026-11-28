@@ -654,24 +654,25 @@ TEST_F(LoRAAdapterTest, StateConsistency_UsageTracking) {
     auto manager = createManager();
     const auto adapter_path = createMockAdapter("usage_tracking");
     ASSERT_TRUE(manager->loadLoRA("usage_tracking", adapter_path, "base_model", 1.0f));
-    ASSERT_NE(manager->getLoRA("usage_tracking"), nullptr);
-    EXPECT_EQ(manager->getLoRA("usage_tracking")->use_count, 1u);
+    auto* const slot = manager->getLoRA("usage_tracking");
+    ASSERT_NE(slot, nullptr);
+    const auto initial_use_count = slot->use_count;
 
     manager->setApplyAdapterFn([](const LoRASlot& slot) {
         return slot.lora_id == "usage_tracking";
     });
 
     ASSERT_TRUE(manager->applyLoRA("usage_tracking", nullptr));
-    EXPECT_EQ(manager->getLoRA("usage_tracking")->use_count, 2u);
-    EXPECT_TRUE(manager->getLoRA("usage_tracking")->is_active);
+    EXPECT_EQ(slot->use_count, initial_use_count + 1);
+    EXPECT_TRUE(slot->is_active);
 
     ASSERT_TRUE(manager->applyLoRA("usage_tracking", nullptr));
-    EXPECT_EQ(manager->getLoRA("usage_tracking")->use_count, 3u);
+    EXPECT_EQ(slot->use_count, initial_use_count + 2);
 
     manager->setApplyAdapterFn([](const LoRASlot&) { return false; });
     EXPECT_FALSE(manager->applyLoRA("usage_tracking", nullptr));
-    EXPECT_EQ(manager->getLoRA("usage_tracking")->use_count, 4u);
-    EXPECT_TRUE(manager->getLoRA("usage_tracking")->is_active);
+    EXPECT_EQ(slot->use_count, initial_use_count + 3);
+    EXPECT_TRUE(slot->is_active);
 #endif
 }
 

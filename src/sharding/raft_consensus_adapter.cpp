@@ -71,12 +71,29 @@ bool RaftConsensusAdapter::initialize(
     const std::string& node_id,
     const std::vector<std::string>& cluster_nodes
 ) {
+    const std::set<std::string> member_set(
+        cluster_nodes.begin(), cluster_nodes.end());
+    if (node_id.empty() || cluster_nodes.empty() ||
+        member_set.size() != cluster_nodes.size() ||
+        member_set.count("") != 0 || member_set.count(node_id) == 0) {
+        spdlog::error(
+            "Cannot initialize Raft adapter: local node ID and a unique, "
+            "non-empty membership containing that node are required");
+        return false;
+    }
+
+    std::unique_ptr<themis::sharding::RaftConfiguration> membership;
+    try {
+        membership =
+            std::make_unique<themis::sharding::RaftConfiguration>(member_set);
+    } catch (const std::exception& e) {
+        spdlog::error("Invalid initial Raft membership: {}", e.what());
+        return false;
+    }
+
     node_id_ = node_id;
     cluster_nodes_ = cluster_nodes;
-    
-    // Initialize joint-consensus membership tracker
-    membership_ = std::make_unique<themis::sharding::RaftConfiguration>(
-        std::set<std::string>(cluster_nodes.begin(), cluster_nodes.end()));
+    membership_ = std::move(membership);
 
     // Create Raft configuration
     RaftConsensus::Config raft_config;
@@ -198,6 +215,12 @@ std::optional<uint64_t> RaftConsensusAdapter::propose(
     const std::string& operation,
     const nlohmann::json& data
 ) {
+    if (operation == "CONFIG_JOINT" || operation == "CONFIG_NEW") {
+        spdlog::error(
+            "Cannot propose {}: replicated durable Raft membership changes are unavailable",
+            operation);
+        return std::nullopt;
+    }
     if (!raft_ || !isLeader()) {
         return std::nullopt;
     }
@@ -321,236 +344,21 @@ uint64_t RaftConsensusAdapter::getLastLogIndex() const {
     return raft_->getRaftState().getLog().getLastLogIndex();
 }
 
-/**
- * @brief Add Node.
- * @param[in] node_id Identifier of the node.
- * @param[in] endpoint Input parameter.
- * @return True when the operation succeeds.
- * @details Calls: isLeader(), spdlog::warn(), isMember(), lock(), std::find(), begin(), end(), spdlog::error().
- */
 bool RaftConsensusAdapter::addNode(
     const std::string& node_id,
     const std::string& endpoint
 ) {
-    if (!raft_ || !isLeader()) {
-        spdlog::warn("Cannot add node: not leader or Raft not initialized");
-        return false;
-    }
-
-    // Guard: node must not already be a member
-    if (membership_ && membership_->isMember(node_id)) {
-        spdlog::warn("Node {} already exists in cluster", node_id);
-        return false;
-    }
-    {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        auto it = std::find(cluster_nodes_.begin(), cluster_nodes_.end(), node_id);
-        if (it != cluster_nodes_.end()) {
-            spdlog::warn("Node {} already exists in cluster", node_id);
-            return false;
-        }
-    }
-
-    // ---- Phase 1: enter joint consensus (C_old,new) -------------------------
-    if (!membership_) {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        membership_ = std::make_unique<themis::sharding::RaftConfiguration>(
-            std::set<std::string>(cluster_nodes_.begin(), cluster_nodes_.end()));
-    }
-
-    try {
-        membership_->addNode(node_id);
-    } catch (const std::exception& e) {
-        spdlog::error("Cannot start membership change for {}: {}", node_id, e.what());
-        return false;
-    }
-
-    // Helper: convert set to sorted vector for JSON serialisation
-    auto to_vec = [](const std::set<std::string>& s) {
-        return std::vector<std::string>(s.begin(), s.end());
-    };
-
-    nlohmann::json joint_data = {
-        {"node",        node_id},
-        {"endpoint",    endpoint},
-        {"old_members", to_vec(membership_->getOldMembers())},
-        {"new_members", to_vec(membership_->getNewMembers())}
-    };
-
-    auto phase1_idx = propose("CONFIG_JOINT", joint_data);
-    if (!phase1_idx.has_value()) {
-        // Rollback to old configuration
-        themis::sharding::ConfigurationEntry rollback{
-            {},
-            membership_->getOldMembers(),
-            false
-        };
-        membership_->applyConfiguration(rollback);
-        spdlog::error("Failed to propose joint configuration for node {}", node_id);
-        return false;
-    }
-
-    if (!waitForCommit(*phase1_idx, std::chrono::milliseconds(5000))) {
-        // Rollback
-        themis::sharding::ConfigurationEntry rollback{
-            {},
-            membership_->getOldMembers(),
-            false
-        };
-        membership_->applyConfiguration(rollback);
-        spdlog::error("Timeout waiting for joint configuration commit (add {})", node_id);
-        return false;
-    }
-
-    // ---- Phase 2: finalise to C_new ----------------------------------------
-    std::set<std::string> c_new = membership_->getNewMembers();
-    themis::sharding::ConfigurationEntry finalize{
-        {},
-        c_new,
-        false
-    };
-    membership_->applyConfiguration(finalize);
-
-    // Propagate C_new into the underlying RaftState so that quorum calculations,
-    // heartbeat delivery, and log replication use the updated member list.
-    std::vector<std::string> c_new_vec(c_new.begin(), c_new.end());
-    raft_->getRaftState().setClusterMembers(c_new_vec);
-    raft_->addReplicaNode(node_id);
-
-    nlohmann::json final_data = {
-        {"node",        node_id},
-        {"new_members", to_vec(c_new)}
-    };
-
-    auto phase2_idx = propose("CONFIG_NEW", final_data);
-    if (phase2_idx.has_value()) {
-        waitForCommit(*phase2_idx, std::chrono::milliseconds(5000));
-    }
-
-    // Commit cluster_nodes_ to the new configuration
-    {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        cluster_nodes_.push_back(node_id);
-    }
-
-    spdlog::info("Node {} added to cluster via joint consensus (endpoint: {})",
-                 node_id, endpoint);
-    return true;
+    spdlog::error(
+        "Cannot add Raft node {} at {}: replicated durable membership changes are unavailable",
+        node_id, endpoint);
+    return false;
 }
 
-/**
- * @brief Remove Node.
- * @param[in] node_id Identifier of the node.
- * @return True when the operation succeeds.
- * @details Calls: isLeader(), spdlog::warn(), spdlog::error(), lock(), std::find(), begin(), end(), what().
- */
 bool RaftConsensusAdapter::removeNode(const std::string& node_id) {
-    if (!raft_ || !isLeader()) {
-        spdlog::warn("Cannot remove node: not leader or Raft not initialized");
-        return false;
-    }
-
-    // Cannot remove self
-    if (node_id == node_id_) {
-        spdlog::error("Cannot remove self from cluster");
-        return false;
-    }
-
-    // Guard: node must exist
-    {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        auto it = std::find(cluster_nodes_.begin(), cluster_nodes_.end(), node_id);
-        if (it == cluster_nodes_.end()) {
-            spdlog::warn("Node {} not found in cluster", node_id);
-            return false;
-        }
-    }
-
-    // ---- Phase 1: enter joint consensus (C_old,new) -------------------------
-    if (!membership_) {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        membership_ = std::make_unique<themis::sharding::RaftConfiguration>(
-            std::set<std::string>(cluster_nodes_.begin(), cluster_nodes_.end()));
-    }
-
-    try {
-        membership_->removeNode(node_id);
-    } catch (const std::exception& e) {
-        spdlog::error("Cannot start membership change for removal of {}: {}", node_id, e.what());
-        return false;
-    }
-
-    auto to_vec = [](const std::set<std::string>& s) {
-        return std::vector<std::string>(s.begin(), s.end());
-    };
-
-    nlohmann::json joint_data = {
-        {"node",        node_id},
-        {"old_members", to_vec(membership_->getOldMembers())},
-        {"new_members", to_vec(membership_->getNewMembers())}
-    };
-
-    auto phase1_idx = propose("CONFIG_JOINT", joint_data);
-    if (!phase1_idx.has_value()) {
-        // Rollback
-        themis::sharding::ConfigurationEntry rollback{
-            {},
-            membership_->getOldMembers(),
-            false
-        };
-        membership_->applyConfiguration(rollback);
-        spdlog::error("Failed to propose joint configuration for removal of {}", node_id);
-        return false;
-    }
-
-    if (!waitForCommit(*phase1_idx, std::chrono::milliseconds(5000))) {
-        // Rollback
-        themis::sharding::ConfigurationEntry rollback{
-            {},
-            membership_->getOldMembers(),
-            false
-        };
-        membership_->applyConfiguration(rollback);
-        spdlog::error("Timeout waiting for joint configuration commit (remove {})", node_id);
-        return false;
-    }
-
-    // ---- Phase 2: finalise to C_new ----------------------------------------
-    std::set<std::string> c_new = membership_->getNewMembers();
-    themis::sharding::ConfigurationEntry finalize{
-        {},
-        c_new,
-        false
-    };
-    membership_->applyConfiguration(finalize);
-
-    // Propagate C_new into the underlying RaftState so that quorum calculations,
-    // heartbeat delivery, and log replication use the updated member list.
-    std::vector<std::string> c_new_vec(c_new.begin(), c_new.end());
-    raft_->getRaftState().setClusterMembers(c_new_vec);
-    raft_->removeReplicaNode(node_id);
-
-    nlohmann::json final_data = {
-        {"node",        node_id},
-        {"new_members", to_vec(c_new)}
-    };
-
-    auto phase2_idx = propose("CONFIG_NEW", final_data);
-    if (phase2_idx.has_value()) {
-        waitForCommit(*phase2_idx, std::chrono::milliseconds(5000));
-    }
-
-    // Commit cluster_nodes_ to the new configuration
-    {
-        std::lock_guard<std::mutex> lock(cluster_mutex_);
-        auto it = std::find(cluster_nodes_.begin(), cluster_nodes_.end(), node_id);
-        if (it != cluster_nodes_.end()) {
-            cluster_nodes_.erase(it);
-        }
-    }
-
-    spdlog::info("Node {} removed from cluster via joint consensus", node_id);
-    return true;
+    spdlog::error(
+        "Cannot remove Raft node {}: replicated durable membership changes are unavailable",
+        node_id);
+    return false;
 }
 
 /**

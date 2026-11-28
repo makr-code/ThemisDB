@@ -44,7 +44,7 @@ LlamaModelHandle::LlamaModelHandle(const std::string& model_path,
 
 LlamaModelHandle::~LlamaModelHandle() noexcept {
     // Phase2-LLM-B1: exception_in_destructor — spdlog::debug and the model_
-    // unique_ptr deleter (llama_free_model) may invoke hooks that throw.
+    // unique_ptr deleter (llama_model_free) may invoke hooks that throw.
     try {
         spdlog::debug("Destroying LlamaModelHandle");
     } catch (...) {}
@@ -63,7 +63,7 @@ LlamaModelHandle& LlamaModelHandle::operator=(LlamaModelHandle&& other) noexcept
 
 void LlamaModelHandle::ModelDeleter::operator()(llama_model* model) const {
     if (model) {
-        llama_free_model(model);
+        llama_model_free(model);
         spdlog::debug("Model freed");
     }
 }
@@ -104,7 +104,7 @@ LlamaContextHandle::LlamaContextHandle(llama_model* model,
         throw std::invalid_argument("Model cannot be null");
     }
     
-    llama_context* raw_ctx = llama_new_context_with_model(model, params);
+    llama_context* raw_ctx = llama_init_from_model(model, params);
     
     if (!raw_ctx) {
         throw std::runtime_error("Failed to create llama context");
@@ -289,7 +289,7 @@ BackendAwareLlamaModelHandle& BackendAwareLlamaModelHandle::operator=(
 
 void BackendAwareLlamaModelHandle::ModelDeleter::operator()(llama_model* model) const {
     if (model) {
-        llama_free_model(model);
+        llama_model_free(model);
         spdlog::debug("Backend-aware model freed");
     }
 }

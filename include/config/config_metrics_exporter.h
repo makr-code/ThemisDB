@@ -47,14 +47,13 @@ public:
     static void registerWithRegistry(const std::shared_ptr<prometheus::Registry>& registry);
 
     /**
-     * @brief Set Gauge Sink Fn.
-     * @param[in] fn Input parameter.
-     * @details Calls: lk(), gaugeSinkFnMutex(), gaugeSinkFnStorage(), std::move().
+     * @brief Set the optional sink used when publishing gauge values.
+     * @param[in] fn Callback receiving gauge names and values; an empty callback
+     *               disables the sink. Captured state must outlive invocations.
+     * @note Registration is thread-safe. An invocation already in progress may
+     *       still use the previous callback after it is replaced or cleared.
      */
-    static void setGaugeSinkFn(GaugeSinkFn fn) {
-        std::lock_guard<std::mutex> lk(gaugeSinkFnMutex());
-        gaugeSinkFnStorage() = std::move(fn);
-    }
+    static void setGaugeSinkFn(GaugeSinkFn fn);
 
 private:
     /**

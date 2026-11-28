@@ -14,19 +14,51 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
+#include <utility>
 
 namespace themisdb {
 namespace sharding {
 
+namespace {
+
+RaftConfig validateInitialConfig(const RaftConfig& config) {
+    std::set<std::string> members;
+    for (const auto& member : config.cluster_members) {
+        if (member.empty() || !members.insert(member).second) {
+            throw std::invalid_argument(
+                "Raft initial membership must contain unique, non-empty member IDs");
+        }
+    }
+    if (config.node_id.empty() || members.count(config.node_id) == 0) {
+        throw std::invalid_argument(
+            "Raft initial membership must contain the non-empty local node ID");
+    }
+    return config;
+}
+
+}  // namespace
+
 RaftState::RaftState(const RaftConfig& config)
-    : config_(config), log_(config.persistence_path) {
+    : config_(validateInitialConfig(config)), log_(config_.persistence_path) {
     const auto [term, vote] = log_.getHardState();
+    const auto last_log_index = log_.getLastLogIndex();
+    const auto last_log_term = log_.getLastLogTerm();
+    const auto snapshot_index = log_.getSnapshotIndex();
+    const auto snapshot_term = log_.getSnapshotTerm();
+    if ((term == 0 && !vote.empty()) ||
+        (last_log_index != 0 && (last_log_term == 0 || last_log_term > term)) ||
+        (snapshot_index != 0 && (snapshot_term == 0 || snapshot_term > term))) {
+        throw std::runtime_error(
+            "Raft journal log or snapshot term is inconsistent with durable hard state");
+    }
+    log_.validateRecoveredTerms();
     current_term_ = term;
     voted_for_ = vote;
-    snapshot_index_ = log_.getSnapshotIndex();
-    snapshot_term_ = log_.getSnapshotTerm();
+    snapshot_index_ = snapshot_index;
+    snapshot_term_ = snapshot_term;
     resetElectionTimeout();
     last_heartbeat_time_ = std::chrono::steady_clock::now();
 }
@@ -34,7 +66,8 @@ RaftState::RaftState(const RaftConfig& config)
 std::optional<AppendEntriesRequest> RaftState::appendProposalIfLeader(
     const std::string& command) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (state_ != RaftNodeState::LEADER || !log_.isPersistenceHealthy()) {
+    if (state_ != RaftNodeState::LEADER || apply_in_progress_ || local_failure_ ||
+        !log_.isPersistenceHealthy()) {
         return std::nullopt;
     }
     if (config_.cluster_members.size() > 1 && !log_.hasDurableJournal()) {
@@ -64,7 +97,8 @@ std::optional<AppendEntriesRequest> RaftState::appendProposalIfLeader(
 
 bool RaftState::commitProposalIfLeader(const LogEntry& entry) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (state_ != RaftNodeState::LEADER || current_term_.load() != entry.term) {
+    if (state_ != RaftNodeState::LEADER || apply_in_progress_ || local_failure_ ||
+        current_term_.load() != entry.term) {
         return false;
     }
 
@@ -86,7 +120,11 @@ bool RaftState::commitProposalIfLeader(const LogEntry& entry) {
  */
 void RaftState::becomeFollower(uint64_t term) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    
+
+    if (term < current_term_.load()) {
+        return;
+    }
+
     if (term > current_term_) {
         log_.persistHardState(term, {});
         current_term_ = term;
@@ -98,12 +136,72 @@ void RaftState::becomeFollower(uint64_t term) {
     resetElectionTimeout();
 }
 
+bool RaftState::observeHigherPeerTerm(const std::string& peer_id, uint64_t term) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (peer_id.empty() || peer_id == config_.node_id ||
+        std::find(config_.cluster_members.begin(), config_.cluster_members.end(),
+                  peer_id) == config_.cluster_members.end() ||
+        term <= current_term_.load()) {
+        return false;
+    }
+
+    if (config_.cluster_members.size() > 1 &&
+        (!log_.hasDurableJournal() || !log_.isPersistenceHealthy())) {
+        throw std::runtime_error(
+            "Raft higher peer term requires a healthy durable journal");
+    }
+
+    log_.persistHardState(term, {});
+    current_term_ = term;
+    voted_for_.clear();
+    state_ = RaftNodeState::FOLLOWER;
+    leader_id_.clear();
+    votes_received_.clear();
+    resetElectionTimeout();
+    return true;
+}
+
+bool RaftState::acceptPeerHeartbeat(const std::string& peer_id, uint64_t term) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (peer_id.empty() || peer_id == config_.node_id || term == 0 ||
+        std::find(config_.cluster_members.begin(), config_.cluster_members.end(),
+                  peer_id) == config_.cluster_members.end() ||
+        term < current_term_.load() ||
+        !log_.hasDurableJournal() || !log_.isPersistenceHealthy()) {
+        return false;
+    }
+
+    if (term > current_term_.load()) {
+        log_.persistHardState(term, {});
+        current_term_ = term;
+        voted_for_.clear();
+    }
+    state_ = RaftNodeState::FOLLOWER;
+    leader_id_ = peer_id;
+    votes_received_.clear();
+    resetElectionTimeout();
+    return true;
+}
+
 /**
  * @brief Become Candidate.
  * @details Persists the self-vote and promotes a one-member cluster immediately.
  */
 void RaftState::becomeCandidate() {
     std::lock_guard<std::mutex> lock(state_mutex_);
+
+    if (local_failure_) {
+        throw std::runtime_error("Raft election blocked by local failure");
+    }
+    if (apply_in_progress_) {
+        spdlog::warn("Raft election deferred while follower apply is in progress");
+        return;
+    }
+    if (config_.cluster_members.size() > 1 &&
+        (!log_.hasDurableJournal() || !log_.isPersistenceHealthy())) {
+        throw std::runtime_error(
+            "Raft multi-node election requires a healthy durable journal");
+    }
 
     const uint64_t next_term = current_term_.load() + 1;
     if (next_term == 0) {
@@ -120,10 +218,7 @@ void RaftState::becomeCandidate() {
     resetElectionTimeout();
     if (config_.cluster_members.size() == 1 &&
         config_.cluster_members.front() == config_.node_id && hasQuorum()) {
-        state_ = RaftNodeState::LEADER;
-        leader_id_ = config_.node_id;
-        votes_received_.clear();
-        last_heartbeat_time_ = std::chrono::steady_clock::now();
+        becomeLeaderLocked();
     }
 }
 
@@ -134,7 +229,7 @@ void RaftState::becomeCandidate() {
 void RaftState::becomeLeader() {
     std::lock_guard<std::mutex> lock(state_mutex_);
     
-    if (state_ != RaftNodeState::CANDIDATE) {
+    if (state_ != RaftNodeState::CANDIDATE || apply_in_progress_ || local_failure_) {
         return;  // Can only become leader from candidate state
     }
     
@@ -142,6 +237,10 @@ void RaftState::becomeLeader() {
         return;  // Need quorum to become leader
     }
     
+    becomeLeaderLocked();
+}
+
+void RaftState::becomeLeaderLocked() {
     state_ = RaftNodeState::LEADER;
     leader_id_ = config_.node_id;
     votes_received_.clear();
@@ -180,7 +279,9 @@ VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
     const auto candidate = std::find(config_.cluster_members.begin(),
                                      config_.cluster_members.end(),
                                      request.candidate_id);
-    if (request.candidate_id.empty() || candidate == config_.cluster_members.end()) {
+    if (request.candidate_id.empty() || request.candidate_id == config_.node_id ||
+        candidate == config_.cluster_members.end() || request.term == 0) {
+        spdlog::warn("Raft rejected vote request with an invalid peer identity or zero term");
         return response;
     }
 
@@ -204,6 +305,11 @@ VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
         leader_id_.clear();
         response.term = current_term_;
     }
+
+    if (apply_in_progress_ || local_failure_) {
+        spdlog::warn("Raft vote rejected because follower apply is pending or local failure is latched");
+        return response;
+    }
     
     const auto last_log_index = log_.getLastLogIndex();
     const auto last_log_term = log_.getLastLogTerm();
@@ -211,7 +317,12 @@ VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
         request.last_log_term > last_log_term ||
         (request.last_log_term == last_log_term &&
          request.last_log_index >= last_log_index);
-    if (!candidate_log_is_current || request.last_log_term > request.term) {
+    if ((request.last_log_index == 0) != (request.last_log_term == 0) ||
+        request.last_log_term > request.term) {
+        spdlog::warn("Raft rejected vote request with a malformed log anchor");
+        return response;
+    }
+    if (!candidate_log_is_current) {
         return response;
     }
 
@@ -235,29 +346,26 @@ VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
     return response;
 }
 
-/**
- * @brief Receive Vote.
- * @param[in] voter_id Identifier of the voter.
- * @param[in] granted Input parameter.
- * @details Calls: lock(), hasQuorum(), unlock(), becomeLeader().
- */
-void RaftState::receiveVote(const std::string& voter_id, bool granted) {
-    std::unique_lock<std::mutex> lock(state_mutex_);
-    
-    if (state_ != RaftNodeState::CANDIDATE) {
-        return;  // Only candidates care about votes
+void RaftState::receiveVote(
+    const std::string& voter_id, bool granted, uint64_t election_term) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+
+    if (state_ != RaftNodeState::CANDIDATE || apply_in_progress_ || local_failure_ ||
+        current_term_.load() != election_term) {
+        spdlog::debug("Ignoring Raft vote outside its candidate election term");
+        return;
     }
-    
+    if (voter_id.empty() || voter_id == config_.node_id ||
+        std::find(config_.cluster_members.begin(), config_.cluster_members.end(),
+                  voter_id) == config_.cluster_members.end()) {
+        spdlog::warn("Ignoring Raft vote from an invalid or local voter ID");
+        return;
+    }
+
     votes_received_[voter_id] = granted;
-    
-    // Check if we have quorum
+
     if (hasQuorum()) {
-        // Become leader (unlock before calling to avoid deadlock).
-        // Use unique_lock so that unlock/lock are tracked by the RAII guard,
-        // preventing a double-unlock if becomeLeader() throws.
-        lock.unlock();
-        becomeLeader();
-        lock.lock();
+        becomeLeaderLocked();
     }
 }
 
@@ -365,14 +473,9 @@ std::vector<std::string> RaftState::getClusterMembers() const {
     return config_.cluster_members;
 }
 
-/**
- * @brief Set Cluster Members.
- * @param[in] members Input parameter.
- * @details Calls: lock().
- */
-void RaftState::setClusterMembers(const std::vector<std::string>& members) {
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    config_.cluster_members = members;
+void RaftState::setClusterMembers(const std::vector<std::string>&) {
+    throw std::logic_error(
+        "Direct Raft voter replacement is unavailable without durable replicated reconfiguration");
 }
 
 size_t RaftState::getQuorumSize() const {
@@ -413,7 +516,8 @@ size_t RaftState::getVotesReceived() const {
  * @details Calls: lock(), clear(), resetElectionTimeout(), hasEntry(), getLastLogIndex(), getEntry(), has_value(), truncateFrom().
  */
 AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest& request) {
-    std::lock_guard<std::mutex> lock(state_mutex_);
+    std::lock_guard<std::mutex> apply_lock(committed_apply_mutex_);
+    std::unique_lock<std::mutex> lock(state_mutex_);
     
     AppendEntriesResponse response;
     response.term = current_term_;
@@ -428,8 +532,9 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
     const auto leader = std::find(config_.cluster_members.begin(),
                                   config_.cluster_members.end(),
                                   request.leader_id);
-    if (request.leader_id.empty() || leader == config_.cluster_members.end()) {
-        spdlog::warn("Raft rejected AppendEntries from a non-member leader");
+    if (request.leader_id.empty() || request.leader_id == config_.node_id ||
+        leader == config_.cluster_members.end() || request.term == 0) {
+        spdlog::warn("Raft rejected AppendEntries with an invalid peer identity or zero term");
         return response;
     }
     
@@ -455,7 +560,14 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
     }
     response.term = current_term_.load();
 
-    if (request.prev_log_index == 0 && request.prev_log_term != 0) {
+    if (local_failure_) {
+        spdlog::error("Raft rejected AppendEntries because a local failure is latched");
+        return response;
+    }
+
+    if ((request.prev_log_index == 0) != (request.prev_log_term == 0) ||
+        request.prev_log_term > request.term) {
+        spdlog::warn("Raft rejected AppendEntries with a malformed log anchor");
         return response;
     }
 
@@ -463,8 +575,10 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
     uint64_t previous_term = request.prev_log_term;
     for (const auto& entry : request.entries) {
         if (expected_index == std::numeric_limits<uint64_t>::max() ||
-            entry.index != expected_index + 1 || entry.term < previous_term ||
+            entry.index != expected_index + 1 || entry.term == 0 ||
+            entry.term < previous_term ||
             entry.term > request.term) {
+            spdlog::warn("Raft rejected AppendEntries with malformed entry indices or terms");
             return response;
         }
         expected_index = entry.index;
@@ -525,13 +639,76 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
                       error.what());
         return response;
     }
-    
-    response.success = true;
+
     response.match_index =
         request.entries.empty() ? request.prev_log_index : request.entries.back().index;
-    response.term = current_term_;
+    const auto apply_committed_entries = committed_entries_callback_;
+    apply_in_progress_ = static_cast<bool>(apply_committed_entries);
+    lock.unlock();
+
+    bool applied = true;
+    if (apply_committed_entries) {
+        std::string apply_error;
+        try {
+            if (!apply_committed_entries(log_, apply_error)) {
+                spdlog::error(
+                    "Raft follower withheld AppendEntries acknowledgement because committed "
+                    "application failed: {}",
+                    apply_error.empty() ? "callback reported failure without a diagnostic"
+                                        : apply_error);
+                applied = false;
+            }
+        } catch (const std::exception& error) {
+            spdlog::error(
+                "Raft follower withheld AppendEntries acknowledgement after committed "
+                "application threw: {}",
+                error.what());
+            applied = false;
+        } catch (...) {
+            spdlog::error(
+                "Raft follower withheld AppendEntries acknowledgement after committed "
+                "application threw an unknown exception");
+            applied = false;
+        }
+    }
+
+    lock.lock();
+    apply_in_progress_ = false;
+    if (!applied) {
+        local_failure_ = true;
+        state_ = RaftNodeState::FOLLOWER;
+        leader_id_.clear();
+        votes_received_.clear();
+        response.term = current_term_.load();
+        return response;
+    }
+    if (local_failure_) {
+        response.term = current_term_.load();
+        return response;
+    }
+    response.success = true;
+    response.term = current_term_.load();
     
     return response;
+}
+
+void RaftState::setCommittedEntriesCallback(
+    CommittedEntriesCallback callback) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    committed_entries_callback_ = std::move(callback);
+}
+
+bool RaftState::hasLocalBlock() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return apply_in_progress_ || local_failure_;
+}
+
+void RaftState::latchLocalFailure() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    local_failure_ = true;
+    state_ = RaftNodeState::FOLLOWER;
+    leader_id_.clear();
+    votes_received_.clear();
 }
 
 bool RaftState::installSnapshotFromLeader(
@@ -541,7 +718,8 @@ bool RaftState::installSnapshotFromLeader(
     uint64_t snapshot_term) {
     std::lock_guard<std::mutex> lock(state_mutex_);
 
-    if (!log_.hasDurableJournal() || !log_.isPersistenceHealthy()) {
+    if (apply_in_progress_ || local_failure_ ||
+        !log_.hasDurableJournal() || !log_.isPersistenceHealthy()) {
         return false;
     }
     if (leader_id.empty() || leader_id == config_.node_id ||
@@ -575,10 +753,6 @@ bool RaftState::installSnapshotFromLeader(
  * @return Return value.
  * @details Implements getLog without additional internal calls.
  */
-RaftLog& RaftState::getLog() {
-    return log_;
-}
-
 const RaftLog& RaftState::getLog() const {
     return log_;
 }
@@ -607,6 +781,9 @@ bool RaftState::hasQuorum() const {
 
 void RaftState::compactLogForSnapshot(uint64_t index, uint64_t term) {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    if (apply_in_progress_ || local_failure_) {
+        throw std::runtime_error("Raft snapshot compaction blocked by pending apply or local failure");
+    }
     if (index == 0 || index > log_.getCommitIndex()) {
         throw std::runtime_error("Raft snapshot boundary must reference a committed entry");
     }
@@ -643,6 +820,9 @@ void RaftState::compactLogForSnapshot(uint64_t index, uint64_t term) {
  */
 void RaftState::setSnapshotMeta(uint64_t index, uint64_t term) {
     std::lock_guard<std::mutex> lock(state_mutex_);
+    if (apply_in_progress_ || local_failure_) {
+        throw std::runtime_error("Raft snapshot metadata update blocked by pending apply or local failure");
+    }
     log_.setSnapshotMeta(index, term);
     snapshot_index_ = index;
     snapshot_term_  = term;

@@ -38,6 +38,12 @@ static double averageNanoseconds(
 // ===== Performance Gate Configuration =====
 
 namespace gates {
+    // Measure gates over multiple iterations rather than failing calibration.
+    constexpr int ITERATIONS = 100;
+    // Keep construction samples long enough to measure steady-state allocation
+    // and initialization, rather than a millisecond-scale CPU ramp-up window.
+    constexpr int CONSTRUCTION_ITERATIONS = 10000;
+
     // Construction gates (microseconds)
     constexpr double LORA_LAYER_CONSTRUCTION_US = 50.0;      // Phase 5 target: <50µs
     
@@ -75,6 +81,25 @@ namespace gates {
 
 // ===== Construction Benchmarks =====
 
+// Component measurements isolate initialization from allocation and layer setup.
+static void BM_LoRA_KaimingInitialization(benchmark::State& state) {
+    for (auto _ : state) {
+        Tensor weights = tensor_utils::kaiming_uniform({768, 8});
+        benchmark::DoNotOptimize(weights);
+    }
+}
+BENCHMARK(BM_LoRA_KaimingInitialization)
+    ->Unit(benchmark::kMicrosecond)->Iterations(gates::ITERATIONS);
+
+static void BM_LoRA_ZeroInitialization(benchmark::State& state) {
+    for (auto _ : state) {
+        Tensor weights = tensor_utils::zeros({8, 768});
+        benchmark::DoNotOptimize(weights);
+    }
+}
+BENCHMARK(BM_LoRA_ZeroInitialization)
+    ->Unit(benchmark::kMicrosecond)->Iterations(gates::ITERATIONS);
+
 static void BM_LoRALayer_Construction(benchmark::State& state) {
     size_t dim = state.range(0);
     size_t rank = 8;
@@ -109,7 +134,9 @@ static void BM_LoRALayer_Construction(benchmark::State& state) {
         }
     }
 }
-BENCHMARK(BM_LoRALayer_Construction)->Range(256, 4096)->Arg(768)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_LoRALayer_Construction)
+    ->Range(256, 4096)->Arg(768)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::CONSTRUCTION_ITERATIONS);
 
 static void BM_AttentionLoRA_Construction(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -147,7 +174,8 @@ static void BM_AttentionLoRA_Construction(benchmark::State& state) {
 BENCHMARK(BM_AttentionLoRA_Construction)
     ->Range(256, 4096)
     ->Arg(768)
-    ->Unit(benchmark::kMicrosecond);
+    ->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::CONSTRUCTION_ITERATIONS);
 
 static void BM_Sequential_Construction(benchmark::State& state) {
     size_t num_layers = state.range(0);
@@ -167,8 +195,13 @@ static void BM_Sequential_Construction(benchmark::State& state) {
                 seq.add(std::make_unique<LoRALayer>(768, 768, 8));
             }
             benchmark::DoNotOptimize(seq);
-            total_nanoseconds += std::chrono::duration<double, std::nano>(
-                std::chrono::steady_clock::now() - construction_start).count();
+            const auto elapsed =
+                std::chrono::steady_clock::now() - construction_start;
+            total_nanoseconds +=
+                std::chrono::duration<double, std::nano>(elapsed).count();
+            state.SetIterationTime(
+                std::chrono::duration<double>(elapsed).count() /
+                static_cast<double>(num_layers));
         }
     }
     
@@ -183,7 +216,11 @@ static void BM_Sequential_Construction(benchmark::State& state) {
                                      micros_per_layer, gates::LORA_LAYER_CONSTRUCTION_US);
     }
 }
-BENCHMARK(BM_Sequential_Construction)->Range(1, 16)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Sequential_Construction)
+    ->Range(1, 16)
+    ->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::CONSTRUCTION_ITERATIONS)
+    ->UseManualTime();
 
 // ===== Forward Pass Benchmarks =====
 
@@ -212,7 +249,9 @@ static void BM_LoRALayer_Forward(benchmark::State& state) {
                                      gates::LORA_FORWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_LoRALayer_Forward)->Range(256, 4096)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_LoRALayer_Forward)
+    ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 static void BM_AttentionLoRA_Forward(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -239,7 +278,9 @@ static void BM_AttentionLoRA_Forward(benchmark::State& state) {
                                      gates::ATTENTION_FORWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_AttentionLoRA_Forward)->Range(256, 4096)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_AttentionLoRA_Forward)
+    ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 static void BM_Sequential_Forward(benchmark::State& state) {
     size_t num_layers = state.range(0);
@@ -269,9 +310,34 @@ static void BM_Sequential_Forward(benchmark::State& state) {
                                      micros_per_layer, gates::LORA_FORWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_Sequential_Forward)->Range(1, 16)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Sequential_Forward)
+    ->Range(1, 16)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 // ===== Backward Pass Benchmarks =====
+
+// Asymmetric dimensions distinguish the output projection/grad_A work from
+// grad_B/input-gradient work. Nonzero weights exercise real reductions.
+static void BM_LoRA_BackwardComponents(benchmark::State& state) {
+    const size_t in_dim = state.range(0);
+    const size_t out_dim = state.range(1);
+    LoRALayer layer(in_dim, out_dim, 8);
+    auto weights = layer.get_weights();
+    weights.second.fill(0.125f);
+    layer.set_weights(weights.first, weights.second);
+    const Tensor output = layer.forward(Tensor({1, in_dim}, 0.25f));
+    benchmark::DoNotOptimize(output);
+    const Tensor grad_output({1, out_dim}, 0.5f);
+    const Tensor warmup = layer.backward(grad_output);
+    benchmark::DoNotOptimize(warmup);
+    for (auto _ : state) {
+        Tensor grad_input = layer.backward(grad_output);
+        benchmark::DoNotOptimize(grad_input);
+    }
+}
+BENCHMARK(BM_LoRA_BackwardComponents)
+    ->Args({1, 4096})->Args({4096, 1})
+    ->Unit(benchmark::kMicrosecond)->UseRealTime()->Iterations(gates::ITERATIONS);
 
 static void BM_LoRALayer_Backward(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -302,7 +368,9 @@ static void BM_LoRALayer_Backward(benchmark::State& state) {
                                      gates::LORA_BACKWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_LoRALayer_Backward)->Range(256, 4096)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_LoRALayer_Backward)
+    ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 static void BM_AttentionLoRA_Backward(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -333,7 +401,9 @@ static void BM_AttentionLoRA_Backward(benchmark::State& state) {
                                      gates::ATTENTION_BACKWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_AttentionLoRA_Backward)->Range(256, 4096)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_AttentionLoRA_Backward)
+    ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 static void BM_Sequential_Backward(benchmark::State& state) {
     size_t num_layers = state.range(0);
@@ -367,7 +437,9 @@ static void BM_Sequential_Backward(benchmark::State& state) {
                                      micros_per_layer, gates::LORA_BACKWARD_PER_SAMPLE_US);
     }
 }
-BENCHMARK(BM_Sequential_Backward)->Range(1, 16)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Sequential_Backward)
+    ->Range(1, 16)->Unit(benchmark::kMicrosecond)
+    ->Iterations(gates::ITERATIONS);
 
 // ===== Parameter Management Benchmarks =====
 

@@ -114,6 +114,10 @@ int runCoordinatorChild(
             const std::string&,
             const std::string&,
             const std::set<std::string>&) {
+            if (stage == "after_decision") {
+                // This scenario creates a real participant PREPARE after coordinator recovery.
+                return true;
+            }
             appendParticipantRecord(
                 participant_wal, transaction_id,
                 themis::sharding::WALEntryType::PREPARE_TX);
@@ -144,7 +148,10 @@ int runCoordinatorChild(
             return true;
         };
 
-    DistributedTransactionManager coordinator("process-crash-coordinator", config);
+    const auto coordinator_id = stage == "after_decision"
+        ? "coordinator-process"
+        : "process-crash-coordinator";
+    DistributedTransactionManager coordinator(coordinator_id, config);
     Participant participant;
     participant.node_id = "participant-1";
     participant.endpoint = "process://participant-1";
@@ -217,6 +224,16 @@ int runParticipantChild(
     if (stage == "after_prepare") {
         if (!participant.onPrepare(transaction_id, "coordinator-process", payload)) {
             return 13;
+        }
+        notifyAndWait(control_fd, 'P');
+        return 0;
+    }
+
+    if (stage == "recover_prepared") {
+        if (participant.recoverFromWAL() != 1 ||
+            participant.getTransactionState(transaction_id) !=
+                themis::sharding::ParticipantTxnState::PREPARED) {
+            return 18;
         }
         notifyAndWait(control_fd, 'P');
         return 0;
@@ -1288,6 +1305,28 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
     ASSERT_EQ(marker, 'P');
     crashed_participant.terminateAndReap();
 
+    auto recovered_prepared_participant =
+        startParticipantChild("recover_prepared", participant_wal, transaction_id);
+    ASSERT_TRUE(recovered_prepared_participant.waitForMarker(marker));
+    ASSERT_EQ(marker, 'P');
+    recovered_prepared_participant.terminateAndReap();
+
+    themis::sharding::TwoPhaseCommitParticipant::Config participant_config;
+    participant_config.wal_directory = participant_wal;
+    themis::sharding::EpochFencingConfig fencing_config;
+    fencing_config.shard_id = "participant-process";
+    fencing_config.node_id = "coordinator-process";
+    participant_config.fencing_manager =
+        std::make_shared<themis::sharding::EpochFencingManager>(fencing_config);
+    themis::sharding::TwoPhaseCommitParticipant recovered_participant(
+        "participant-process", participant_config,
+        [](const std::string&, const nlohmann::json&) { return true; },
+        [](const std::string&, const nlohmann::json&, int64_t) { return true; },
+        [](const std::string&) {});
+    ASSERT_EQ(recovered_participant.recoverFromWAL(), 1u);
+    ASSERT_EQ(recovered_participant.getTransactionState(transaction_id),
+              themis::sharding::ParticipantTxnState::PREPARED);
+
     DistributedTxnManagerConfig recovery_config;
     recovery_config.wal_directory = coordinator_wal;
     recovery_config.recovery_endpoint_resolver =
@@ -1304,10 +1343,8 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
             if (endpoint != "process://participant-1" || !do_commit) {
                 return false;
             }
-            appendParticipantRecord(
-                participant_wal, txn_id,
-                themis::sharding::WALEntryType::COMMIT_TX);
-            return true;
+            return recovered_participant.onCommitFromCoordinator(
+                txn_id, "coordinator-process");
         };
 
     DistributedTransactionManager restarted_coordinator(

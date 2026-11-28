@@ -2,6 +2,8 @@
 #include "sharding/raft_log.h"
 #include "sharding/raft_state.h"
 #include "sharding/wal_shipper.h"
+#include <chrono>
+#include <filesystem>
 #include <iomanip>
 #include <openssl/sha.h>
 #include <sstream>
@@ -71,23 +73,32 @@ TEST(RaftStateSnapshot, HasEntryAfterSnapshotMeta) {
     RaftConfig cfg;
     cfg.node_id = "node1";
     cfg.cluster_members = {"node1", "node2", "node3"};
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("themis_raft_snapshot_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    cfg.persistence_path = (directory / "raft.wal").string();
 
-    RaftState state(cfg);
-    RaftLog& log = state.getLog();
-
-    for (uint64_t i = 1; i <= 5; ++i) {
-        log.append(LogEntry{2, i, "cmd", 0});
+    {
+        RaftLog log(cfg.persistence_path);
+        log.persistHardState(2, {});
+        for (uint64_t i = 1; i <= 5; ++i) {
+            log.append(LogEntry{2, i, "cmd", 0});
+        }
+        log.setCommitIndex(5);
+        log.compactUpTo(3, 2);
     }
-    // Commit all entries before compacting
-    log.setCommitIndex(5);
-    log.compactUpTo(3, 2);
-    state.setSnapshotMeta(3, 2);
-
-    // Snapshot boundary must be reachable
-    EXPECT_TRUE(log.hasEntry(3, 2));
-    EXPECT_FALSE(log.hasEntry(3, 99));  // wrong term
-    // Entries after compaction still accessible
-    EXPECT_TRUE(log.hasEntry(4, 2));
+    {
+        RaftState state(cfg);
+        state.setSnapshotMeta(3, 2);
+        const auto& log = state.getLog();
+        EXPECT_TRUE(log.hasEntry(3, 2));
+        EXPECT_FALSE(log.hasEntry(3, 99));
+        EXPECT_TRUE(log.hasEntry(4, 2));
+    }
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+    EXPECT_FALSE(error);
 }
 
 // ============================================================================

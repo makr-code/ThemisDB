@@ -236,7 +236,7 @@ class BenchAccessCoordinator : public benchmark::Fixture {
 // § 4  GATE-ACM-01: L1→L2 Promotion Latency (≤50µs p99)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_01_L1ToL2Promotion)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_01_L1ToL2Promotion)
 (benchmark::State& state) {
     // Canonical RNG seed
     std::mt19937 rng(BenchAccessCoordinator::kCanonicalSeed);
@@ -268,7 +268,7 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_01_L1ToL2Promotion)
 // § 5  GATE-ACM-02: Cache Eviction → Storage Feedback (≤100µs p99)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_02_CacheEvictionToStorageFeedback)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_02_CacheEvictionToStorageFeedback)
 (benchmark::State& state) {
     // This measures the round-trip from cache eviction event to coordinator
     // processing
@@ -302,7 +302,7 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_02_CacheEvictionToStorageFeedback)
 // § 6  GATE-ACM-03: Cold→Warm Promotion with I/O Latency (≤100ms p99)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_03_ColdToWarmPromotion)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_03_ColdToWarmPromotion)
 (benchmark::State& state) {
     // Simulate promotion of ≤1MB object from COLD to WARM tier
     // Includes simulated storage I/O (but not actual I/O in this benchmark)
@@ -337,7 +337,7 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_03_ColdToWarmPromotion)
 // § 7  GATE-ACM-04: Event Processing Throughput (≥10K events/sec)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_04_EventProcessingThroughput)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_04_EventProcessingThroughput)
 (benchmark::State& state) {
     // Measure sustained event throughput with logging + metrics enabled
     // Target: ≥10K events/sec
@@ -375,7 +375,7 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_04_EventProcessingThroughput)
 // § 8  GATE-ACM-05: Memory Overhead (≤50MB for 1M events)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_05_MemoryOverhead)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_05_MemoryOverhead)
 (benchmark::State& state) {
     // Insert events and verify memory usage remains bounded
     // Target: ≤50MB for coordinator + 1M pending events
@@ -401,7 +401,7 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_05_MemoryOverhead)
 // § 9  GATE-ACM-06: Policy Decision Overhead (≤10µs per event)
 // ============================================================================
 
-BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_06_PolicyDecisionOverhead)
+BENCHMARK_DEFINE_F(BenchAccessCoordinator, GATE_ACM_06_PolicyDecisionOverhead)
 (benchmark::State& state) {
     // Measure policy decision overhead per eviction event
     // Target: ≤10µs per eviction event
@@ -430,6 +430,13 @@ BENCHMARK_F(BenchAccessCoordinator, GATE_ACM_06_PolicyDecisionOverhead)
 
     state.SetItemsProcessed(state.iterations());
 }
+
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_01_L1ToL2Promotion)->UseRealTime();
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_02_CacheEvictionToStorageFeedback)->UseRealTime();
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_03_ColdToWarmPromotion)->UseRealTime();
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_04_EventProcessingThroughput)->UseRealTime();
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_05_MemoryOverhead)->UseRealTime();
+BENCHMARK_REGISTER_F(BenchAccessCoordinator, GATE_ACM_06_PolicyDecisionOverhead)->UseRealTime();
 
 }  // namespace access_model
 }  // namespace themis

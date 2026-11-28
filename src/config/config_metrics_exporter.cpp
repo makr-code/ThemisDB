@@ -258,6 +258,11 @@ std::string ConfigMetricsExporter::collect() {
     return out.str();
 }
 
+void ConfigMetricsExporter::setGaugeSinkFn(GaugeSinkFn fn) {
+    std::lock_guard<std::mutex> lk(gaugeSinkFnMutex());
+    gaugeSinkFnStorage() = std::move(fn);
+}
+
 /**
  * @brief Update Metrics Collector.
  * @details Calls: ConfigPathResolver::metrics(), load(), ConfigPathResolver::cacheStats(), ConfigPathResolver::currentCacheConfig(), lk(), ConfigMetricsExporter::gaugeSinkFnMutex(), ConfigMetricsExporter::gaugeSinkFnStorage(), fn().

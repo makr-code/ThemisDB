@@ -123,7 +123,73 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_persistence_focused.cpp")
     # in a different GoogleTest instance than the one used by gtest_main.
     target_link_libraries(test_raft_persistence_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_raft_persistence_focused PRIVATE THEMIS_TEST_BUILD=1)
+    if(THEMIS_ENABLE_GRPC AND TARGET themis_shard_proto AND TARGET gRPC::grpc++)
+        target_compile_definitions(test_raft_persistence_focused PRIVATE THEMIS_TEST_HAS_SHARD_GRPC=1)
+    endif()
     themis_register_module_focused_test(MODULE sharding NAME RaftPersistenceFocusedTests TARGET test_raft_persistence_focused TIER unit TIMEOUT 60 LABELS raft persistence restart fail-closed)
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_raft_db_state_machine.cpp")
+    add_executable(test_raft_db_state_machine test_raft_db_state_machine.cpp)
+    target_include_directories(test_raft_db_state_machine PRIVATE ${THEMIS_ROOT_DIR}/include)
+    target_link_libraries(test_raft_db_state_machine PRIVATE
+        GTest::gtest GTest::gtest_main themis_core OpenSSL::Crypto Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_raft_db_state_machine PRIVATE themis_sharding)
+    endif()
+    target_compile_definitions(test_raft_db_state_machine PRIVATE THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RaftDbStateMachineTests
+        TARGET test_raft_db_state_machine
+        TIER unit
+        TIMEOUT 60
+        LABELS raft state-machine persistence fail-closed)
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus_adapter.cpp")
+    add_executable(test_raft_consensus_adapter_focused
+        ../test_raft_consensus_adapter.cpp)
+    target_include_directories(test_raft_consensus_adapter_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include)
+    target_link_libraries(test_raft_consensus_adapter_focused PRIVATE
+        GTest::gtest GTest::gtest_main themis_core spdlog::spdlog
+        nlohmann_json::nlohmann_json Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_raft_consensus_adapter_focused PRIVATE
+            themis_sharding)
+    endif()
+    target_compile_definitions(test_raft_consensus_adapter_focused PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RaftConsensusAdapterFocusedTests
+        TARGET test_raft_consensus_adapter_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS raft consensus adapter membership fail-closed)
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_configuration.cpp")
+    add_executable(test_raft_configuration_focused
+        ../test_raft_configuration.cpp)
+    target_include_directories(test_raft_configuration_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include)
+    target_link_libraries(test_raft_configuration_focused PRIVATE
+        GTest::gtest GTest::gtest_main themis_core Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_raft_configuration_focused PRIVATE
+            themis_sharding)
+    endif()
+    target_compile_definitions(test_raft_configuration_focused PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RaftConfigurationFocusedTests
+        TARGET test_raft_configuration_focused
+        TIER unit
+        TIMEOUT 60
+        LABELS raft consensus membership fail-closed)
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_replication_coordinator_focused.cpp")

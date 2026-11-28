@@ -10,6 +10,7 @@
 
 
 #include "llm/lora_framework/lora_layers.h"
+#include "detail/batched_mt19937.h"
 #include "utils/type_conversion.h"
 
 #ifndef THEMIS_NO_SPDLOG
@@ -38,6 +39,9 @@ namespace spdlog {
 #include <random>
 #include <cmath>
 #include <stdexcept>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 
 namespace themis {
 namespace llm {
@@ -129,6 +133,32 @@ Tensor Tensor::matmul(const Tensor& other) const {
     
     Tensor result({M, N});
     
+#ifdef __AVX2__
+    // Independent output lanes retain their original K-order without
+    // repeatedly loading/storing partial sums between reduction steps.
+    if (N == 8 || K <= 8) {
+        for (size_t i = 0; i < M; ++i) {
+            size_t j = 0;
+            for (; N - j >= 8; j += 8) {
+                auto sum = _mm256_setzero_ps();
+                for (size_t k = 0; k < K; ++k) {
+                    const auto lhs = _mm256_set1_ps(data_[i * K + k]);
+                    const auto rhs = _mm256_loadu_ps(other.data_.data() + k * N + j);
+                    sum = _mm256_add_ps(sum, _mm256_mul_ps(lhs, rhs));
+                }
+                _mm256_storeu_ps(result.data_.data() + i * N + j, sum);
+            }
+            for (; j < N; ++j) {
+                float sum = 0.0f;
+                for (size_t k = 0; k < K; ++k) {
+                    sum += data_[i * K + k] * other.data_[k * N + j];
+                }
+                result.data_[i * N + j] = sum;
+            }
+        }
+        return result;
+    }
+#endif
     // Keep the reduction order for each output element while traversing the
     // right-hand matrix in row-major order.
     for (size_t i = 0; i < M; ++i) {
@@ -235,12 +265,12 @@ Tensor xavier_uniform(const std::vector<size_t>& shape) {
 }
 
 /**
- * @brief Kaiming uniform.
- * @param[in] shape Input parameter.
- * @param[in] a Input parameter.
- * @return Return value.
- * @throws std::invalid_argument if an error occurs.
- * @details Calls: size(), std::sqrt(), randn().
+ * @brief Initialize a matrix with fan-in-scaled uniform weights.
+ * @param shape Two-dimensional matrix shape; zero-sized matrices are empty.
+ * @param a Negative-slope parameter used to determine the Kaiming bound.
+ * @return An owning tensor sampled uniformly within the fan-in bound.
+ * @throws std::invalid_argument if shape is not two-dimensional.
+ * @note The per-thread MT19937 stream is batched without changing its sequence.
  */
 Tensor kaiming_uniform(const std::vector<size_t>& shape, float a) {
     if (shape.size() != 2) {
@@ -250,13 +280,9 @@ Tensor kaiming_uniform(const std::vector<size_t>& shape, float a) {
     float fan_in = static_cast<float>(shape[0]);
     float bound = std::sqrt(6.0f / ((1.0f + a * a) * fan_in));
     
-    thread_local std::mt19937 gen(std::random_device{}());
-    std::uniform_real_distribution<float> dist(-bound, bound);
-
+    thread_local detail::BatchedMt19937 gen(std::random_device{}());
     Tensor result(shape);
-    for (auto& val : result.data()) {
-        val = dist(gen);
-    }
+    gen.fill_uniform(result.data(), -bound, bound);
     return result;
 }
 
@@ -394,31 +420,102 @@ Tensor LoRALayer::backward(const Tensor& grad_output) {
         float* grad_input_data = grad_input.data().data();
         float* projected_grad_data = projected_grad.data().data();
 
-        for (size_t r = 0; r < rank_; ++r) {
+        // Interleave independent dot products, not terms within a dot product.
+        // This hides accumulator latency without reassociation or fused math.
+        size_t projection_rank = 0;
+        for (; projection_rank + 4 <= rank_; projection_rank += 4) {
+            float sum0 = 0.0f;
+            float sum1 = 0.0f;
+            float sum2 = 0.0f;
+            float sum3 = 0.0f;
+            const float* row0 = a_data + projection_rank * out_dim_;
+            const float* row1 = row0 + out_dim_;
+            const float* row2 = row1 + out_dim_;
+            const float* row3 = row2 + out_dim_;
+            for (size_t o = 0; o < out_dim_; ++o) {
+                const float gradient = grad_output_data[o];
+                sum0 += gradient * row0[o];
+                sum1 += gradient * row1[o];
+                sum2 += gradient * row2[o];
+                sum3 += gradient * row3[o];
+            }
+            projected_grad_data[projection_rank] = sum0 * scaling_;
+            projected_grad_data[projection_rank + 1] = sum1 * scaling_;
+            projected_grad_data[projection_rank + 2] = sum2 * scaling_;
+            projected_grad_data[projection_rank + 3] = sum3 * scaling_;
+        }
+        for (; projection_rank < rank_; ++projection_rank) {
             float sum = 0.0f;
-            const float* a_row = a_data + r * out_dim_;
+            const float* a_row = a_data + projection_rank * out_dim_;
             for (size_t o = 0; o < out_dim_; ++o) {
                 sum += grad_output_data[o] * a_row[o];
             }
-            projected_grad_data[r] = sum * scaling_;
-
+            projected_grad_data[projection_rank] = sum * scaling_;
+        }
+        for (size_t r = 0; r < rank_; ++r) {
             const float projected_input = projection_data[r] * scaling_;
             float* grad_a_row = grad_a_data + r * out_dim_;
-            for (size_t o = 0; o < out_dim_; ++o) {
+            size_t o = 0;
+#ifdef __AVX2__
+            // Elementwise SIMD preserves multiplication rounding, including
+            // rank-one calls where grad_output is the existing grad_A tensor.
+            const __m256 projection = _mm256_set1_ps(projected_input);
+            for (; o + 8 <= out_dim_; o += 8) {
+                _mm256_storeu_ps(grad_a_row + o,
+                    _mm256_mul_ps(projection, _mm256_loadu_ps(grad_output_data + o)));
+            }
+#endif
+            for (; o < out_dim_; ++o) {
                 grad_a_row[o] = projected_input * grad_output_data[o];
             }
         }
 
+        // Keep the outer product separate so contiguous stores can vectorize
+        // independently of the ordered input-gradient reductions.
         for (size_t d = 0; d < in_dim_; ++d) {
             const float input_value = input_data[d];
-            const float* b_row = b_data + d * rank_;
+            size_t r = 0;
+#ifdef __AVX2__
+            const __m256 input = _mm256_set1_ps(input_value);
+            for (; r + 8 <= rank_; r += 8) {
+                _mm256_storeu_ps(grad_b_data + d * rank_ + r,
+                    _mm256_mul_ps(input, _mm256_loadu_ps(projected_grad_data + r)));
+            }
+#endif
+            for (; r < rank_; ++r) {
+                grad_b_data[d * rank_ + r] = input_value * projected_grad_data[r];
+            }
+        }
+        size_t input_dimension = 0;
+        for (; input_dimension + 4 <= in_dim_; input_dimension += 4) {
+            float sum0 = 0.0f;
+            float sum1 = 0.0f;
+            float sum2 = 0.0f;
+            float sum3 = 0.0f;
+            const float* row0 = b_data + input_dimension * rank_;
+            const float* row1 = row0 + rank_;
+            const float* row2 = row1 + rank_;
+            const float* row3 = row2 + rank_;
+            for (size_t r = 0; r < rank_; ++r) {
+                const float gradient = projected_grad_data[r];
+                sum0 += gradient * row0[r];
+                sum1 += gradient * row1[r];
+                sum2 += gradient * row2[r];
+                sum3 += gradient * row3[r];
+            }
+            grad_input_data[input_dimension] = sum0;
+            grad_input_data[input_dimension + 1] = sum1;
+            grad_input_data[input_dimension + 2] = sum2;
+            grad_input_data[input_dimension + 3] = sum3;
+        }
+        for (; input_dimension < in_dim_; ++input_dimension) {
+            const float* b_row = b_data + input_dimension * rank_;
             float input_gradient = 0.0f;
             for (size_t r = 0; r < rank_; ++r) {
                 const float rank_gradient = projected_grad_data[r];
-                grad_b_data[d * rank_ + r] = input_value * rank_gradient;
                 input_gradient += rank_gradient * b_row[r];
             }
-            grad_input_data[d] = input_gradient;
+            grad_input_data[input_dimension] = input_gradient;
         }
         return grad_input;
     }

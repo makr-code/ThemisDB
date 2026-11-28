@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-28"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -18,6 +18,8 @@ Canonical_Sources:
   - "include/index/index_manager.h"
   - "include/index/index_manifest_v1.h"
   - "include/index/index_error_codes.h"
+  - "include/index/secondary_index.h"
+  - "src/index/secondary_index.cpp"
   - "tests/index/test_ann_frontdoor.cpp"
 Related: "Issue #7125; DOC-WEEKLY-2026-44"
 ---
@@ -108,6 +110,29 @@ capability/statistics, and tenant-scoped variants for secondary, vector, and
 graph indexes. Index creation can fail when backing storage has not been
 initialized. Tenant-prefixed logical names are isolation namespaces, not
 authentication or authorization.
+
+## `SecondaryIndexManager` transaction writes
+
+The caller-owned MVCC transaction overloads of `put()` and `erase()` return a
+failed `Status` when reading the existing entity, decoding it, or staging an
+entity/index mutation fails. These failures are not swallowed as success.
+Because an error can occur after earlier writes were staged in the transaction,
+the caller must roll back and must not commit that transaction.
+
+### Secondary-index metadata cache
+
+Each `RocksDBWrapper` owns its metadata cache; index managers and the schema
+manager using that wrapper share invalidations. Close clears the cache, move
+transfers it, and destruction releases it. Managers hold a reference to their
+wrapper and must be recreated after moving it. Close, move and destruction
+must be serialized with index operations.
+
+The former `SecondaryIndexMetadataCache::instance()` API was removed; callers
+must use `db.secondaryIndexMetadataCache()` and rebuild against the changed
+wrapper layout. Statistics and TTL settings are now per wrapper. An invalidation
+prevents an older metadata scan from repopulating the cache, but does not stop
+an already-running write using old metadata. Callers must externally serialize
+index create/drop operations with writes and transactions using that schema.
 
 ## Manifest and error interfaces
 

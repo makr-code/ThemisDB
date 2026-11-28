@@ -1564,9 +1564,16 @@ TEST(RaftPeerGrpc, AuthenticatedVoteAndDurableAppendEntries) {
         source_snapshots, snapshot_index, snapshot_entry->term,
         application_state));
     ShardRPCClient client(client_config);
+    const auto follower_term_before_rejected_snapshot = raft->getCurrentTerm();
+    EXPECT_THROW((void)client.installRaftSnapshot(
+        "payments", "node2", source_snapshots, snapshot_entry->term + 1,
+        snapshot_index, snapshot_entry->term + 1, 5000), std::runtime_error);
+    EXPECT_EQ(raft->getRaftState().getSnapshotIndex(), 0u);
+    EXPECT_EQ(raft->getCurrentTerm(), follower_term_before_rejected_snapshot);
+    EXPECT_FALSE(receiver_snapshots->loadSnapshot(snapshot_index).has_value());
     const auto snapshot_result = client.installRaftSnapshot(
         "payments", "node2", source_snapshots, leader->getCurrentTerm(),
-        snapshot_index, 5000);
+        snapshot_index, snapshot_entry->term, 5000);
     ASSERT_TRUE(snapshot_result.installed);
     EXPECT_EQ(snapshot_result.snapshot_index, snapshot_index);
     EXPECT_EQ(snapshot_result.snapshot_term, snapshot_entry->term);

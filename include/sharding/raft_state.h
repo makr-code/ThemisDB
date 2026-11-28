@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -79,8 +80,30 @@ struct RaftConfig {
 class RaftState {
 public:
     /**
-     * @brief Constructor
-     * @param config Raft configuration
+     * @brief Apply the committed Raft prefix before a follower acknowledges it.
+     * @param log Durable local Raft log containing the new committed prefix.
+     * @param error Receives an explicit diagnostic when application fails.
+     * @return True only when the committed prefix is applied successfully.
+     * @note Invoked without the Raft state mutex held. Follower invocations are
+     *       serialized; the callback must not re-enter handleAppendEntries.
+     *       Implementations must be thread-safe and report partial apply as failure.
+     */
+    using CommittedEntriesCallback =
+        std::function<bool(const RaftLog& log, std::string& error)>;
+
+    /**
+     * @brief Construct a Raft state using a locally supplied initial voter list.
+     * @param config Configuration with a non-empty local node ID and a non-empty
+     *        list of unique, non-empty voter IDs containing that node.
+     * @throws std::invalid_argument if the local ID or initial voter list is invalid,
+     *         before opening the journal.
+     * @throws std::runtime_error if the configured journal cannot be opened or
+     *         replayed, a nonempty log or snapshot has a zero term or term above
+     *         the recovered hard-state term, retained log terms regress or
+     *         conflict with the snapshot anchor, or term zero contains a vote.
+     * @note This input validation does not authenticate members or verify the
+     *       supplied list against durable committed membership. Recovery scans
+     *       the retained log after journal replay; truncated entries are excluded.
      */
     explicit RaftState(const RaftConfig& config);
 
@@ -94,8 +117,11 @@ public:
     RaftState& operator=(const RaftState&) = delete;
 
     /**
-     * @brief Become follower with given term
-     * @param term Term number
+     * @brief Step down for the current or a newer term.
+     * @param term Requested term; an older term is ignored without changing state.
+     * @throws std::runtime_error if a newer term cannot be durably persisted.
+     * @note Equal-term transitions remain available for authenticated leader
+     *       messages and explicit local step-down. Callers must validate the source.
      */
     void becomeFollower(uint64_t term);
 
@@ -103,11 +129,18 @@ public:
      * @brief Become candidate and promote to leader when the self-vote is quorum.
      * @note A valid one-member cluster becomes leader immediately; larger clusters
      *       remain candidates until peer votes establish quorum.
+     * @throws std::runtime_error if a local failure is latched, a
+     *         multi-node group lacks a healthy durable journal, or if its election
+     *         hard state cannot be persisted.
+     * @throws std::overflow_error if the term is exhausted.
+     * @note An election is deferred while follower apply is in progress.
      */
     void becomeCandidate();
 
     /**
-     * @brief Become leader (after winning election)
+     * @brief Become leader after winning an election.
+     * @note Does nothing unless this node is a candidate with quorum and no
+     *       follower apply is pending or local failure is latched.
      */
     void becomeLeader();
 
@@ -115,27 +148,44 @@ public:
      * @brief Start a new election
      * @note Increments the term and persists the self-vote. The caller must send
      *       peer vote requests and deliver validated responses to receiveVote().
+     * @throws std::runtime_error if a local failure is latched, a
+     *         multi-node group lacks a healthy durable journal, or if its election
+     *         hard state cannot be persisted.
+     * @throws std::overflow_error if the term is exhausted.
+     * @note An election is deferred while follower apply is in progress.
      */
     void startElection();
 
     /**
      * @brief Validate and handle a peer's Raft vote request.
-     * @param request Candidate identity, term, and last-log index/term.
+     * @param request Remote member identity, positive term, and last-log
+     *        index/term (both zero for an empty log, otherwise both positive).
      * @return Response identifying this voter and its current term. A vote is
-     *         denied for stale terms/logs, non-members, an existing vote for
+     *         denied for zero or stale terms, malformed or stale logs, local
+     *         IDs, non-members, an existing vote for
      *         another candidate, a missing/unhealthy durable journal, or failed
-     *         durable hard-state persistence.
+     *         durable hard-state persistence, pending follower apply, or a
+     *         latched local failure.
      * @note The transport must authenticate the peer and bind its identity to
      *       the candidate ID; this state-machine method does not authenticate RPCs.
+     *       A newer term from a valid remote member is persisted even when
+     *       the candidate's log anchor is subsequently rejected.
      */
     VoteResponse handleVoteRequest(const VoteRequest& request);
 
     /**
-     * @brief Receive vote from a peer
-     * @param voter_id ID of the voting node
-     * @param granted Whether vote was granted
+     * @brief Count an authenticated peer's response only for the current election.
+     * @param voter_id Configured remote voter ID; unknown IDs and the local ID are ignored.
+     * @param granted Whether the peer granted its vote.
+     * @param election_term Term of the election request to which the response belongs.
+     * @note Responses for another term, a node that is not a candidate, a
+     *       pending follower apply, or a latched local failure are ignored. The caller must
+     *       authenticate the peer, validate its response
+     *       term, and pass the originating request term; this method does not
+     *       authenticate responses. Validation and promotion are serialized
+     *       with election state transitions.
      */
-    void receiveVote(const std::string& voter_id, bool granted);
+    void receiveVote(const std::string& voter_id, bool granted, uint64_t election_term);
 
     /**
      * @brief Reset election timeout
@@ -201,19 +251,37 @@ public:
 
     /**
      * @brief Validate and durably apply an AppendEntries request from the leader.
-     * @param request Leader term, previous-log anchor (term zero at index zero),
-     *                contiguous entries with nondecreasing terms no greater
-     *                than the leader term, and commit index.
+     * @param request Remote leader ID and positive term, previous-log anchor
+     *                (index and term both zero or both positive), contiguous
+     *                entries with positive nondecreasing terms no greater than
+     *                the leader term, and commit index.
      * @return Response with success and the highest prefix verified by this request.
      *         Returns failure when the journal is unavailable, the term is stale,
-     *         the leader is empty or outside configured membership, the prefix
-     *         conflicts, entries are malformed, or durable updates fail. A
+     *         the leader is empty, local, or outside configured membership, the prefix
+     *         conflicts, entries are malformed, durable updates fail, or a
+     *         local failure is latched. A
      *         non-member is rejected before the term or journal can be changed.
      * @note Success is never reported in volatile mode; it is an acknowledgement only
-     *       after the configured Raft journal has persisted the requested prefix.
+     *       after the configured Raft journal has persisted the requested prefix
+     *       and the configured application callback has succeeded. A local
+     *       failure blocks subsequent acknowledgements for this instance.
+     *       A newer term from a valid remote member is persisted even when
+     *       the log anchor or entries are subsequently rejected. The caller
+     *       must authenticate the peer and bind its identity to the leader ID.
      */
     [[nodiscard]] AppendEntriesResponse handleAppendEntries(
         const AppendEntriesRequest& request);
+
+    /**
+     * @brief Install the local committed-prefix apply callback.
+     * @param callback Callback invoked after durable log/commit processing and
+     *        before a successful AppendEntries acknowledgement; an empty callback
+     *        disables application dispatch.
+     * @note The callback is copied under the state mutex and invoked after that
+     *       mutex is released, so it may read the Raft log and perform DB I/O.
+     *       Replacing the callback does not clear a prior apply failure.
+     */
+    void setCommittedEntriesCallback(CommittedEntriesCallback callback);
 
     /**
      * @brief Install a previously validated snapshot received from a Raft member.
@@ -222,7 +290,9 @@ public:
      * @param snapshot_index Last log index represented by the snapshot.
      * @param snapshot_term Term of the entry at @p snapshot_index.
      * @return False when the sender is not another configured member, the term is
-     *         stale, metadata is invalid, or the journal is not durable/healthy;
+     *         stale, metadata is invalid, follower apply is pending, a local
+     *         failure is latched, or
+     *         the journal is not durable/healthy;
      *         true only after durable install.
      * @throws std::runtime_error if the snapshot conflicts with committed local
      *         history or the durable journal cannot be replaced.
@@ -239,14 +309,10 @@ public:
         uint64_t snapshot_term);
 
     /**
-     * @brief Get reference to the Raft log
-        * @return Mutable reference to RaftLog storage state.
-     */
-    RaftLog& getLog();
-
-    /**
-     * @brief Get reference to the Raft log (const)
-        * @return Const reference to RaftLog storage state.
+     * @brief Inspect this state's Raft log without bypassing state transitions.
+     * @return A read-only reference, valid for the lifetime of this RaftState.
+     * @note Log operations are individually synchronized; separate reads do not
+     *       form an atomic snapshot. Mutation requires the Raft state APIs.
      */
     const RaftLog& getLog() const;
 
@@ -263,9 +329,12 @@ public:
     std::vector<std::string> getClusterMembers() const;
 
     /**
-     * @brief Update the cluster member list after a committed membership change
-        * @param members New authoritative list of cluster member IDs.
-        * @note Caller is responsible for applying this only after consensus commit.
+     * @brief Reject direct voter-list replacement until replicated reconfiguration exists.
+     * @param members Requested voter list; no value is currently accepted.
+     * @throws std::logic_error Always, without changing the state or log.
+     * @note A caller's assertion that a change committed is not sufficient to
+     *       establish durable membership or joint quorums. This method is not a
+     *       membership-change or recovery mechanism.
      */
     void setClusterMembers(const std::vector<std::string>& members);
 
@@ -292,7 +361,8 @@ public:
      * @param index Last committed log index represented by the durable snapshot.
      * @param term Term of the entry at @p index.
      * @throws std::runtime_error if the boundary is uncommitted, regresses, or
-     *         does not match the retained log or existing snapshot anchor.
+     *         does not match the retained log or existing snapshot anchor, or
+     *         if follower apply is pending or a local failure has been latched.
      * @note The caller must persist the complete application state snapshot
      *       before invoking this method. The method does not restore application state.
      * @note Log compaction and the RaftState snapshot metadata update are serialized
@@ -307,11 +377,15 @@ public:
     /**
      * @brief Record the index and term of the most recently installed snapshot
      *
-     * Called by RaftSnapshotManager after a snapshot has been successfully
-     * persisted and the log has been compacted up to snapshot_index.
+     * The caller is responsible for a valid, persisted application snapshot
+     * and a matching compacted log boundary.
      *
      * @param index Index of the last log entry covered by the snapshot
      * @param term  Term of the last log entry covered by the snapshot
+     * @throws std::runtime_error if follower apply is pending or a local failure
+     *         has been latched, or if the log cannot persist the metadata.
+     * @note The update is serialized with Raft state transitions. It does not
+     *       restore application state or provide crash-atomic snapshot activation.
      */
     void setSnapshotMeta(uint64_t index, uint64_t term);
 
@@ -329,6 +403,12 @@ public:
 
 private:
     friend class RaftConsensus;
+
+    bool hasLocalBlock() const;
+    void latchLocalFailure();
+    void becomeLeaderLocked();
+    bool observeHigherPeerTerm(const std::string& peer_id, uint64_t term);
+    bool acceptPeerHeartbeat(const std::string& peer_id, uint64_t term);
 
     // Both operations serialize with state transitions and AppendEntries.
     std::optional<AppendEntriesRequest> appendProposalIfLeader(const std::string& command);
@@ -353,6 +433,10 @@ private:
     std::atomic<uint64_t> current_term_{0};     ///< Latest term observed by this node.
     std::string voted_for_;                     ///< Candidate ID voted for in current term.
     RaftLog log_;                               ///< Durable replicated log abstraction.
+    CommittedEntriesCallback committed_entries_callback_; ///< Local committed-prefix application hook.
+    mutable std::mutex committed_apply_mutex_;  ///< Serializes follower AppendEntries through apply/ACK.
+    bool apply_in_progress_{false};              ///< Protected by state_mutex_.
+    bool local_failure_{false};                  ///< Instance-lifetime failure latch, protected by state_mutex_.
 
     // Persistent snapshot state (§7 of the Raft paper)
     uint64_t snapshot_index_{0};   ///< Index of the last installed snapshot.

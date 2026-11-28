@@ -488,7 +488,7 @@ TEST(MetadataCacheUniqueFlagTest, RegularUniqueFlag_SetAndGet) {
     m.regular_unique["email"] = true;
     m.regular_unique["name"]  = false;
 
-    SecondaryIndexMetadataCache& cache = SecondaryIndexMetadataCache::instance();
+    SecondaryIndexMetadataCache cache;
     cache.invalidate("tbl_unique_reg");
     cache.set("tbl_unique_reg", m);
 
@@ -503,7 +503,7 @@ TEST(MetadataCacheUniqueFlagTest, SparseUniqueFlag_SetAndGet) {
     m.sparse_indexes = {"phone"};
     m.sparse_unique["phone"] = true;
 
-    SecondaryIndexMetadataCache& cache = SecondaryIndexMetadataCache::instance();
+    SecondaryIndexMetadataCache cache;
     cache.invalidate("tbl_unique_sparse");
     cache.set("tbl_unique_sparse", m);
 
@@ -518,7 +518,7 @@ TEST(MetadataCacheUniqueFlagTest, PartialUniqueFlag_SetAndGet) {
     m.partial_predicates["coupon"] = "active = '1'";
     m.partial_unique["coupon"] = false;
 
-    SecondaryIndexMetadataCache& cache = SecondaryIndexMetadataCache::instance();
+    SecondaryIndexMetadataCache cache;
     cache.invalidate("tbl_unique_partial");
     cache.set("tbl_unique_partial", m);
 
@@ -532,7 +532,7 @@ TEST(MetadataCacheUniqueFlagTest, Invalidate_ClearsUniqueMaps) {
     SecondaryIndexMetadataCache::IndexMetadata m;
     m.regular_unique["x"] = true;
 
-    SecondaryIndexMetadataCache& cache = SecondaryIndexMetadataCache::instance();
+    SecondaryIndexMetadataCache cache;
     cache.set("tbl_inv", m);
     ASSERT_TRUE(cache.get("tbl_inv").has_value());
 
@@ -553,8 +553,8 @@ TEST(MetadataCacheUniqueFlagTest, UniqueIndex_EnforcedViaCache) {
     // first put() call, so ensure it is warm by invalidating stale entries first.
     ASSERT_TRUE(idx.createIndex("accounts", "email", /*unique=*/true).ok);
     // Confirm no stale entry exists before the first write populates the cache
-    SecondaryIndexMetadataCache::instance().invalidate("accounts");
-    EXPECT_FALSE(SecondaryIndexMetadataCache::instance().get("accounts").has_value())
+    db.secondaryIndexMetadataCache().invalidate("accounts");
+    EXPECT_FALSE(db.secondaryIndexMetadataCache().get("accounts").has_value())
         << "Cache should be empty before the first put()";
 
     BaseEntity::FieldMap f1{{"email", std::string("a@b.com")}};
@@ -587,7 +587,7 @@ TEST(ConcurrentUniqueLückeTest, TxnUnique_SingleColumn_SequentialReject) {
     SecondaryIndexManager idx(db);
 
     ASSERT_TRUE(idx.createIndex("users", "email", /*unique=*/true).ok);
-    SecondaryIndexMetadataCache::instance().invalidate("users");
+    db.secondaryIndexMetadataCache().invalidate("users");
 
     // First transaction: insert email=x@y.com under pk=u1
     {
@@ -623,7 +623,7 @@ TEST(ConcurrentUniqueLückeTest, TxnUnique_Composite_SequentialReject) {
     SecondaryIndexManager idx(db);
 
     ASSERT_TRUE(idx.createCompositeIndex("orders", {"tenant", "order_no"}, /*unique=*/true).ok);
-    SecondaryIndexMetadataCache::instance().invalidate("orders");
+    db.secondaryIndexMetadataCache().invalidate("orders");
 
     // First transaction: insert (tenant=acme, order_no=42) under pk=o1
     {
@@ -661,7 +661,7 @@ TEST(ConcurrentUniqueLückeTest, TxnUnique_Concurrent_OnlyOneCommits) {
     SecondaryIndexManager idx(db);
 
     ASSERT_TRUE(idx.createIndex("accounts", "ssn", /*unique=*/true).ok);
-    SecondaryIndexMetadataCache::instance().invalidate("accounts");
+    db.secondaryIndexMetadataCache().invalidate("accounts");
 
     std::atomic<int> success_count{0};
     std::atomic<int> failure_count{0};

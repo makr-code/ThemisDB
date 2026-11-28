@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-11-27"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   - HTTP `subscriptions/listen` streams filtered registry list changes over TCP and TLS with bounded capacity and disconnect cancellation; resource-update subscriptions remain open. Optional CTests pin Python MCP SDK 2.3.0, exercise calls and subscriptions against the network fixture, and check startup and SDK calls against the server process with the minimal profile and development HSM override. A separate pinned WebSocket client tests custom WS/WSS discovery, tool calls, notification response suppression, unauthorized and Origin rejection, and WSS certificate and hostname verification against the server process. Broader SDK coverage and production-preset interoperability remain open; this is a custom transport, not standard MCP WebSocket interoperability.
   - On 2026-11-27, the current Windows Release worktree passed all four pinned SDK/process CTests: HTTP interop (7.69 s), TLS interop (8.84 s), HTTP startup (65.68 s), and TLS startup (66.32 s). These use the minimal profile and development HSM override; they do not establish production-profile interoperability.
   - A separate 2026-11-27 process smoke started the Release binary with the `standard` server profile and no development overrides; `/health` returned 200 and an authenticated HTTP `server/discover` request succeeded. The build was test-enabled and was not the `windows-release-production` preset; standard-profile TLS/SDK matrix, sustained load, and release sign-off remain open.
+  - On 2026-11-28, the Windows Debug modular build passed the four pinned SDK interoperability and server-startup CTests over HTTP and TLS using the configured `mcp==2.3.0` and `websockets==15.0.1` environment. These use the minimal profile and development HSM override; they are not production-profile or release-sign-off evidence.
   - `/mcp/ws` rejects binary frames with close code 1003 using an asynchronous close handshake, with a five-second accept/close deadline. The configured assembled-message limit defaults to 1 MiB; the process probe verifies close code 1009 for oversized messages. It also holds two close handshakes open, verifies `/health` remains responsive over HTTP and HTTPS, and verifies stalled peers are disconnected; focused WebSocket auth and shutdown tests pass. This does not establish a production-profile load bound.
   - SSE admission and WebSocket messages use the accepted socket peer rather
     than forwarded IP headers. Notification events and idle SSE streams
@@ -59,14 +60,21 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
     Windows Release worktree (212.26 s and 141.77 s). These focused fixture
     results are not production-profile or sustained-load evidence. Separate TCP/TLS
     idle-revocation and subscription/WebSocket shutdown regressions pass.
-  - Built-in operational authentication logs now redact raw token/scope values
+  - Built-in operational authentication logs redact raw token/scope values
     and provider exception details; authorization audit records use generic
-    resource labels and sanitized reasons rather than raw scope values. Focused
-    regression tests were added but have not yet been built or run in this
-    worktree.
+    resource labels and sanitized reasons rather than raw scope values. On
+    2026-11-28 the Windows Debug modular AuthMiddleware (70 cases), auth
+    audit logger (43 cases), and MCP HTTP approval (2 cases) CTests passed
+    with strict evidence enabled. Other handler logging paths remain open.
+  - The same Debug build passed 33 MCP network cases with strict evidence;
+    two disabled SDK probe fixtures were not run by this CTest. This is
+    fixture evidence, not a production-profile or sustained-load result.
   - The pinned SDK interop fixture also runs over TLS with certificate and hostname verification, including rejection of untrusted certificates and hostname mismatches.
   - The diagnostic minimal-profile server process also exercises verified HTTPS startup, TLS 1.2/1.3 negotiation and rejection of missing TLS credentials. A focused WSS fixture covers certificate verification and token revocation; this is not production-profile evidence.
-  - Windows byte-stream stdin pipes use bounded timer-driven polls with generation cancellation; console/file and POSIX readers and end-to-end production readiness remain open.
+  - Windows byte-stream stdin pipes use bounded timer-driven polls with
+    generation cancellation. On 2026-11-28, the Windows Debug modular CTest
+    passed all four stdio frame cases and the backpressure case. Console/file
+    and POSIX readers and end-to-end production readiness remain open.
   - [ ] Complete Windows stdio output ownership and establish a hard cancellation/lifetime contract (Target: Q1 2027).
     - Interim implementation: the process-wide Windows stdout broker decouples `stop()` from synchronous writes, caps frames at 16 MiB and queued bytes at 64 MiB, and retries `CancelSynchronousIo` within the 250-ms stop-wait window; the stop/restart subprocess regression passes with a full stdout pipe.
     - ThemisDB's standard and GPU logger console sinks use stderr. When stdio is enabled, stdout sinks on the active default spdlog logger are replaced while non-console sinks are retained; direct stdout writes and custom logger instances already held by callers remain outside this isolation boundary.

@@ -896,6 +896,7 @@ RaftSnapshotInstallResult ShardRPCClient::installRaftSnapshot(
     const themisdb::sharding::RaftSnapshotManager& snapshot_manager,
     uint64_t leader_term,
     uint64_t snapshot_index,
+    uint64_t snapshot_term,
     uint32_t timeout_ms) {
 #if THEMIS_HAS_SHARD_GRPC
     validateRaftTransport(impl_->config, raft_group_id, expected_peer_node_id,
@@ -907,6 +908,7 @@ RaftSnapshotInstallResult ShardRPCClient::installRaftSnapshot(
     constexpr uint64_t kMaxSnapshotChunks = 4096;
     constexpr std::size_t kMaxSnapshotChunkBytes = 4U * 1024U * 1024U;
     if (leader_term == 0 || snapshot_index == 0 ||
+        snapshot_term == 0 || snapshot_term > leader_term ||
         impl_->config.max_raft_snapshot_bytes == 0 ||
         impl_->config.max_raft_snapshot_bytes > kMaxSnapshotBytes) {
         throw std::runtime_error("Raft snapshot transfer has invalid boundary or size limits");
@@ -914,7 +916,7 @@ RaftSnapshotInstallResult ShardRPCClient::installRaftSnapshot(
     const auto snapshot = snapshot_manager.loadSnapshot(snapshot_index);
     const auto chunk_count = snapshot_manager.getChunkCount(snapshot_index);
     if (!snapshot || snapshot->snapshot_index != snapshot_index ||
-        snapshot->snapshot_term == 0 || snapshot->snapshot_term > leader_term ||
+        snapshot->snapshot_term != snapshot_term ||
         chunk_count == 0 || chunk_count > kMaxSnapshotChunks) {
         throw std::runtime_error("Raft snapshot source is missing or has invalid metadata");
     }
@@ -986,6 +988,7 @@ RaftSnapshotInstallResult ShardRPCClient::installRaftSnapshot(
     (void)snapshot_manager;
     (void)leader_term;
     (void)snapshot_index;
+    (void)snapshot_term;
     (void)timeout_ms;
     throw std::runtime_error("Raft snapshot gRPC is not available in this build");
 #endif

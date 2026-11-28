@@ -151,6 +151,18 @@ if(DEFINED TARGET_FILE AND NOT "${TARGET_FILE}" STREQUAL "")
         message(FATAL_ERROR "[CopyRuntimeDlls] TARGET_FILE does not exist: ${TARGET_FILE}")
     endif()
 
+    # The loader searches beside the executable first. Refresh existing llama
+    # runtime copies before scanning so their transitive imports are current.
+    if(DEFINED BIN_DIR AND EXISTS "${BIN_DIR}")
+        file(GLOB _llama_runtime_dlls "${BIN_DIR}/llama.dll" "${BIN_DIR}/ggml*.dll")
+        foreach(_dll IN LISTS _llama_runtime_dlls)
+            get_filename_component(_dll_name "${_dll}" NAME)
+            if(EXISTS "${DST_DIR}/${_dll_name}")
+                _copy_single_file_if_needed("${_dll}" "${DST_DIR}")
+            endif()
+        endforeach()
+    endif()
+
     set(_dep_dirs)
     foreach(_dir IN LISTS BIN_DIR VCPKG_BIN_DIR)
         if(_dir AND EXISTS "${_dir}")
@@ -223,10 +235,11 @@ if(DEFINED TARGET_FILE AND NOT "${TARGET_FILE}" STREQUAL "")
 
             # GET_RUNTIME_DEPENDENCIES may resolve an existing, stale DLL beside
             # the executable before searching BIN_DIR. Prefer the just-built
-            # project module when both files have the same canonical name.
+            # project module or pinned llama runtime when both files have the
+            # same canonical name.
             get_filename_component(_dep_name "${_dep}" NAME)
             string(TOLOWER "${_dep_name}" _dep_name_lower)
-            if(_dep_name_lower MATCHES "^themis.*\\.dll$" AND
+            if(_dep_name_lower MATCHES "^(themis.*|llama|ggml.*)\\.dll$" AND
                DEFINED BIN_DIR AND EXISTS "${BIN_DIR}/${_dep_name}")
                 _copy_single_file_if_needed("${BIN_DIR}/${_dep_name}" "${DST_DIR}")
             else()

@@ -31,11 +31,10 @@
 #include <llama.h>
 #include <gguf.h>
 
-// LoRA serving uses the llama.cpp b7974 public adapter API from llama.h directly:
-//   llama_adapter_lora_init / llama_set_adapter_lora / llama_rm_adapter_lora /
-//   llama_clear_adapter_lora.
+// LoRA serving uses the pinned llama.cpp adapter API from llama.h directly:
+//   llama_adapter_lora_init / llama_set_adapters_lora.
 // Adapter handles are owned by the llama_model they were created for and are released
-// together with it; the deprecated llama_adapter_lora_free() is intentionally not used.
+// together with it; llama_set_adapters_lora replaces the full active set per context.
 
 namespace themis {
 namespace llm {
@@ -558,6 +557,10 @@ bool MultiLoRAManager::loadLoRA(
             if (loras_.size() >= config_.max_lora_slots) {
                 spdlog::info("LoRA cache full, evicting LRU");
                 evictLRU();
+                if (loras_.size() >= config_.max_lora_slots) {
+                    spdlog::error("Cannot reload {}: no LoRA slot could be evicted", lora_id);
+                    return false;
+                }
             }
             auto* lora = loadLoRAInternal(lora_id, lora_path, base_model_id, scale, quantize, GPUPlacement::SINGLE_GPU);
             return lora != nullptr;
@@ -577,6 +580,10 @@ bool MultiLoRAManager::loadLoRA(
     if (loras_.size() >= config_.max_lora_slots) {
         spdlog::info("LoRA cache full, evicting LRU");
         evictLRU();
+        if (loras_.size() >= config_.max_lora_slots) {
+            spdlog::error("Cannot load {}: no LoRA slot could be evicted", lora_id);
+            return false;
+        }
     }
     
     // Load LoRA (default to single GPU placement)
@@ -619,14 +626,14 @@ bool MultiLoRAManager::unloadLoRA(const std::string& lora_id, bool force) {
         return true;
     }
     
-    // Log unload event before removing
+    // Remove the adapter from each context before dropping its model-owned handle reference.
+    // The handle remains cached for reuse while its base model is alive.
+    if (!releaseAdapterBinding(*lora)) {
+        return false;
+    }
+
     logGPUTransferEvent("unload", lora_id, lora->primary_gpu, -1,
                        lora->vram_bytes, force ? "Forced unload" : "Normal unload");
-    
-    // Detach from contexts (llama_rm_adapter_lora) and drop the handle reference.
-    // Memory is released together with the base model (b7974 ownership); the handle
-    // stays in bound_adapter_handles_ for reuse if the same file is hot-loaded again.
-    releaseAdapterBinding(*lora);
     
     // Update memory usage
     if (lora->vram_bytes > 0 && total_vram_bytes_ >= lora->vram_bytes) {
@@ -661,13 +668,79 @@ namespace {
 
 } // namespace
 
-void MultiLoRAManager::releaseAdapterBinding(LoRASlot& slot) {
+bool MultiLoRAManager::replaceContextAdaptersLocked(
+    llama_context* context,
+    const LoRASlot* include,
+    const LoRASlot* exclude
+) {
+    if (!context) {
+        spdlog::error("Cannot replace LoRA adapters on a null context");
+        return false;
+    }
+
+    const llama_model* expected_model = include ? include->bound_model
+                                                : (exclude ? exclude->bound_model : nullptr);
+    std::vector<const LoRASlot*> active_slots;
+    for (const auto& entry : loras_) {
+        const auto* const slot = entry.second.get();
+        if (!slot || slot == exclude) {
+            continue;
+        }
+
+        const bool already_applied =
+            std::find(slot->applied_contexts.begin(), slot->applied_contexts.end(), context) !=
+            slot->applied_contexts.end();
+        if (slot != include && !already_applied) {
+            continue;
+        }
+        if (!slot->adapter_handle || !slot->bound_model) {
+            spdlog::error("LoRA {} has an incomplete binding while updating context {}",
+                          slot->lora_id, static_cast<const void*>(context));
+            return false;
+        }
+        if (expected_model && slot->bound_model != expected_model) {
+            spdlog::error("LoRA {} is bound to a different model than context update target",
+                          slot->lora_id);
+            return false;
+        }
+        expected_model = slot->bound_model;
+        active_slots.push_back(slot);
+    }
+
+    std::sort(active_slots.begin(), active_slots.end(),
+              [](const LoRASlot* lhs, const LoRASlot* rhs) {
+                  return lhs->lora_id < rhs->lora_id;
+              });
+
+    std::vector<llama_adapter_lora*> adapters;
+    std::vector<float> scales;
+    adapters.reserve(active_slots.size());
+    scales.reserve(active_slots.size());
+    for (const auto* const slot : active_slots) {
+        adapters.push_back(slot->adapter_handle);
+        scales.push_back(slot->scale);
+    }
+
+    auto* const adapter_data = adapters.empty() ? nullptr : adapters.data();
+    auto* const scale_data = scales.empty() ? nullptr : scales.data();
+    const int32_t result =
+        llama_set_adapters_lora(context, adapter_data, adapters.size(), scale_data);
+    if (result != 0) {
+        spdlog::error("Failed to replace LoRA adapter set on context {} (error: {})",
+                      static_cast<const void*>(context), result);
+        return false;
+    }
+    return true;
+}
+
+bool MultiLoRAManager::releaseAdapterBinding(LoRASlot& slot) {
     // Caller holds mutex_.
     if (slot.adapter_handle) {
         for (llama_context* ctx : slot.applied_contexts) {
-            if (ctx && llama_rm_adapter_lora(ctx, slot.adapter_handle) != 0) {
-                spdlog::debug("LoRA {} was not attached to context {} at release",
+            if (ctx && !replaceContextAdaptersLocked(ctx, nullptr, &slot)) {
+                spdlog::error("Could not remove LoRA {} from context {}",
                               slot.lora_id, static_cast<const void*>(ctx));
+                return false;
             }
         }
     }
@@ -676,6 +749,7 @@ void MultiLoRAManager::releaseAdapterBinding(LoRASlot& slot) {
     slot.bound_model = nullptr;
     slot.bound_model_generation = 0;
     slot.is_active = false;
+    return true;
 }
 
 std::size_t MultiLoRAManager::invalidateModelBindings(const llama_model* model) {
@@ -858,14 +932,7 @@ void MultiLoRAManager::setRemoveAdapterFn(RemoveAdapterFn fn) {
  * @details Calls: ApplyAdapterFn(), lock(), find(), end(), errors::logError(), get(), spdlog::error(), std::chrono::system_clock::now().
  */
 bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* context) {
-    // Acquire mutex for the full lookup + field snapshot.
-    // The raw pointer returned by getLoRA() is unsafe to use after the lock is released
-    // (another thread may call unloadLoRA and free the LoRASlot).  Instead, we inline
-    // the lookup here and copy mutable fields to stack-local variables before releasing.
-    llama_adapter_lora* adapter_handle = nullptr;
-    float scale = 0.0f;
-    ApplyAdapterFn apply_fn_copy = ApplyAdapterFn();
-    bool has_adapter = false;
+    ApplyAdapterFn apply_fn_copy;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -881,9 +948,25 @@ bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* cont
         }
         slot->last_used = std::chrono::system_clock::now();
         slot->use_count++;
-        adapter_handle = slot->adapter_handle;
-        scale = slot->scale;
-        has_adapter = (adapter_handle != nullptr);
+
+        if (context) {
+            if (!slot->adapter_handle || !slot->bound_model) {
+                spdlog::error("LoRA adapter handle not initialized for {}", lora_id);
+                return false;
+            }
+            if (!replaceContextAdaptersLocked(context, slot, nullptr)) {
+                return false;
+            }
+            if (std::find(slot->applied_contexts.begin(), slot->applied_contexts.end(), context) ==
+                slot->applied_contexts.end()) {
+                slot->applied_contexts.push_back(context);
+            }
+            slot->is_active = true;
+            switches_++;
+            spdlog::info("LoRA {} applied successfully (scale: {})", lora_id, slot->scale);
+            return true;
+        }
+
         apply_fn_copy = apply_adapter_fn_;
     }
 
@@ -928,42 +1011,6 @@ bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* cont
         return true;
     }
 
-    spdlog::debug("Applying LoRA: {} to context", lora_id);
-
-    // Apply LoRA adapter to context using the llama.cpp b7974 API.
-    // The handle is owned by the base model (freed with it), so using the snapshot
-    // outside the lock is safe even if the slot is concurrently unloaded.
-    if (has_adapter && context) {
-        const int32_t result = llama_set_adapter_lora(context, adapter_handle, scale);
-
-        if (result != 0) {
-            spdlog::error("Failed to apply LoRA {} (llama_set_adapter_lora error: {})", lora_id, result);
-            return false;
-        }
-
-        // Re-acquire to update mutable slot state.
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = loras_.find(lora_id);
-        if (it != loras_.end()) {
-            auto* const slot = it->second.get();
-            if (slot) {
-                slot->is_active = true;
-                if (std::find(slot->applied_contexts.begin(), slot->applied_contexts.end(), context) ==
-                    slot->applied_contexts.end()) {
-                    slot->applied_contexts.push_back(context);
-                }
-            }
-        }
-        switches_++;
-        spdlog::info("LoRA {} applied successfully (scale: {})", lora_id, scale);
-        return true;
-    }
-
-    if (!has_adapter) {
-        spdlog::error("LoRA adapter handle not initialized for {}", lora_id);
-        return false;
-    }
-
     return false;
 }
 
@@ -975,29 +1022,23 @@ bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* cont
  * @details Calls: RemoveAdapterFn(), lock(), find(), end(), get(), spdlog::warn(), std::chrono::system_clock::now(), spdlog::error().
  */
 bool MultiLoRAManager::removeLoRA(const std::string& lora_id, llama_context* context) {
-    // Same lock-then-snapshot pattern as applyLoRA to prevent use-after-free.
-    llama_adapter_lora* adapter_handle = nullptr;
-    RemoveAdapterFn remove_fn_copy = RemoveAdapterFn();
-    bool has_adapter = false;
-
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = loras_.find(lora_id);
-        if (it == loras_.end()) {
-            return false;
-        }
-        auto* const slot = it->second.get();
-        if (!slot) {
-            spdlog::warn("removeLoRA: LoRA {} is stored in an empty slot", lora_id);
-            return false;
-        }
-        slot->last_used = std::chrono::system_clock::now();
-        adapter_handle = slot->adapter_handle;
-        has_adapter = (adapter_handle != nullptr);
-        remove_fn_copy = remove_adapter_fn_;
-    }
-
     if (!context) {
+        RemoveAdapterFn remove_fn_copy;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto it = loras_.find(lora_id);
+            if (it == loras_.end()) {
+                return false;
+            }
+            auto* const slot = it->second.get();
+            if (!slot) {
+                spdlog::warn("removeLoRA: LoRA {} is stored in an empty slot", lora_id);
+                return false;
+            }
+            slot->last_used = std::chrono::system_clock::now();
+            remove_fn_copy = remove_adapter_fn_;
+        }
+
         if (!remove_fn_copy) {
             spdlog::error(
                 "removeLoRA requires either a valid llama_context or a RemoveAdapterFn bridge; neither was provided for {}",
@@ -1035,46 +1076,30 @@ bool MultiLoRAManager::removeLoRA(const std::string& lora_id, llama_context* con
         return true;
     }
 
-    spdlog::debug("Removing LoRA: {} from context", lora_id);
-
-    // Detach the adapter from the context (llama_rm_adapter_lora).  A return value of
-    // -1 means "not attached to this context", which is not an error for removal.
-    if (has_adapter && context) {
-        const int32_t result = llama_rm_adapter_lora(context, adapter_handle);
-
-        if (result != 0) {
-            spdlog::debug("LoRA {} was not attached to the context (llama_rm_adapter_lora: {})",
-                          lora_id, result);
-        }
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = loras_.find(lora_id);
-        if (it != loras_.end()) {
-            auto* const slot = it->second.get();
-            if (slot) {
-                auto& ctxs = slot->applied_contexts;
-                ctxs.erase(std::remove(ctxs.begin(), ctxs.end(), context), ctxs.end());
-                slot->is_active = !ctxs.empty();
-            }
-        }
-        spdlog::info("LoRA {} removed successfully", lora_id);
-        return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = loras_.find(lora_id);
+    if (it == loras_.end()) {
+        return false;
     }
+    auto* const slot = it->second.get();
+    if (!slot) {
+        spdlog::warn("removeLoRA: LoRA {} is stored in an empty slot", lora_id);
+        return false;
+    }
+    slot->last_used = std::chrono::system_clock::now();
 
-    if (!has_adapter) {
+    if (slot->adapter_handle && !replaceContextAdaptersLocked(context, nullptr, slot)) {
+        return false;
+    }
+    if (!slot->adapter_handle) {
         spdlog::warn("LoRA {} has no adapter handle to remove", lora_id);
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = loras_.find(lora_id);
-        if (it != loras_.end()) {
-            auto* const slot = it->second.get();
-            if (slot) {
-                slot->is_active = false;
-            }
-        }
-        return true;
     }
 
-    return false;
+    auto& contexts = slot->applied_contexts;
+    contexts.erase(std::remove(contexts.begin(), contexts.end(), context), contexts.end());
+    slot->is_active = !contexts.empty();
+    spdlog::info("LoRA {} removed successfully", lora_id);
+    return true;
 }
 
 std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
@@ -1434,15 +1459,25 @@ bool MultiLoRAManager::fuseLoRAs(
     
     // A fused adapter would require a weighted sum of the source LoRA matrices written
     // to a new standalone adapter GGUF that is then hot-loaded via
-    // llama_adapter_lora_init(); llama.cpp b7974 has no in-memory fuse API.
+    // llama_adapter_lora_init(); the pinned llama.cpp API exposes no in-memory fuse API.
     
     // FIND-015: Use named constant for byte to MB conversion
     // Check VRAM budget
     if (total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * BYTES_PER_MB) {
         spdlog::warn("Fused LoRA would exceed VRAM budget, attempting eviction");
-        while (loras_.size() > 0 && 
+        while (loras_.size() > 0 &&
                total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * BYTES_PER_MB) {
+            const size_t slots_before = loras_.size();
             evictLRU();
+            if (loras_.size() >= slots_before) {
+                spdlog::error("Cannot free enough VRAM to store fused LoRA {}", fused_id);
+                return false;
+            }
+        }
+        if (total_vram_bytes_ + fused_lora->vram_bytes >
+            config_.max_lora_vram_mb * BYTES_PER_MB) {
+            spdlog::error("Fused LoRA {} exceeds the configured VRAM budget", fused_id);
+            return false;
         }
     }
     
@@ -1601,6 +1636,11 @@ size_t MultiLoRAManager::evictLRU([[maybe_unused]] size_t /*target_vram_mb*/) {
     
     spdlog::info("Evicting LRU LoRA: {} (freed {} MB VRAM)", lru_id, freed_vram);
     
+    if (!releaseAdapterBinding(*lru_lora)) {
+        spdlog::error("Cannot evict LoRA {} because a context adapter-set update failed", lru_id);
+        return 0;
+    }
+
     total_vram_bytes_ -= lru_lora->vram_bytes;
     evictions_++;
     
@@ -1638,8 +1678,11 @@ size_t MultiLoRAManager::evictExpired() {
     size_t evicted = 0;
     for (const auto& id : to_evict) {
         spdlog::info("Evicting expired LoRA: {}", id);
-        unloadLoRA(id, true);  // unloadLoRA manages locking
-        evicted++;
+        if (unloadLoRA(id, true)) {  // unloadLoRA manages locking
+            evicted++;
+        } else {
+            spdlog::warn("Expired LoRA {} could not be unloaded", id);
+        }
     }
 
     return evicted;
@@ -1872,6 +1915,10 @@ bool MultiLoRAManager::importLoRA(
     }
     if (loras_.size() >= config_.max_lora_slots) {
         evictLRU();
+        if (loras_.size() >= config_.max_lora_slots) {
+            spdlog::error("importLoRA: no LoRA slot could be evicted");
+            return false;
+        }
     }
     auto* slot = loadLoRAInternal(lora_id, final_path.string(), base_model_id, 1.0f);
     if (!slot) {
@@ -2368,6 +2415,10 @@ bool MultiLoRAManager::loadLoRA(
             if (loras_.size() >= config_.max_lora_slots) {
                 spdlog::info("LoRA cache full, evicting LRU");
                 evictLRU();
+                if (loras_.size() >= config_.max_lora_slots) {
+                    spdlog::error("Cannot reload {}: no LoRA slot could be evicted", lora_id);
+                    return false;
+                }
             }
             auto* lora = loadLoRAInternal(lora_id, lora_path, base_model_id, scale, quantize, placement);
             return lora != nullptr;
@@ -2385,6 +2436,10 @@ bool MultiLoRAManager::loadLoRA(
     if (loras_.size() >= config_.max_lora_slots) {
         spdlog::info("LoRA cache full, evicting LRU");
         evictLRU();
+        if (loras_.size() >= config_.max_lora_slots) {
+            spdlog::error("Cannot load {}: no LoRA slot could be evicted", lora_id);
+            return false;
+        }
     }
     
     // Load LoRA with specified placement
@@ -3507,11 +3562,12 @@ bool MultiLoRAManager::migrateLoRAToGPU(const std::string& lora_id, int target_g
     auto start_time = std::chrono::high_resolution_clock::now();
     
     // llama.cpp places adapter tensors according to the base model's buffer layout, so
-    // a migration only changes ThemisDB's VRAM accounting.  Detach the adapter from any
-    // contexts (llama_rm_adapter_lora) and drop the slot's handle reference; the next
-    // initializeLoRAWithModel() re-binds it (reusing the model-owned handle).
+    // a migration only changes ThemisDB's VRAM accounting. Remove the adapter from active
+    // contexts before dropping the slot binding; the next initializeLoRAWithModel() rebinds it.
     if (lora->adapter_handle) {
-        releaseAdapterBinding(*lora);
+        if (!releaseAdapterBinding(*lora)) {
+            return false;
+        }
         spdlog::debug("LoRA adapter binding released for re-initialization on GPU {}", target_gpu);
     }
     
@@ -3977,7 +4033,16 @@ bool MultiLoRAManager::fuseLoRAsInternal(
         spdlog::warn("Fused LoRA would exceed VRAM budget, attempting eviction");
         while (loras_.size() > 0 && 
                total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * 1024 * 1024) {
+            const size_t slots_before = loras_.size();
             evictLRU();
+            if (loras_.size() >= slots_before) {
+                spdlog::error("Cannot free enough VRAM to store fused LoRA {}", fused_id);
+                return false;
+            }
+        }
+        if (total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * 1024 * 1024) {
+            spdlog::error("Fused LoRA {} exceeds the configured VRAM budget", fused_id);
+            return false;
         }
     }
     
