@@ -388,6 +388,8 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, DurableDecisionSurvivesParticipantRe
         EXPECT_TRUE(participant.onPrepare(
             transaction_id, "coordinator",
             opsToPayload(operations, "shard-recovery", "coordinator")));
+        EXPECT_FALSE(participant.onCommitFromCoordinator(transaction_id, "other"));
+        EXPECT_FALSE(participant.onAbortFromCoordinator(transaction_id, "other"));
         ASSERT_TRUE(participant.onCommit(transaction_id));
         EXPECT_TRUE(participant.onHealthCheck().is_healthy);
         EXPECT_EQ(applied_count.load(std::memory_order_relaxed), 1);
@@ -399,9 +401,36 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, DurableDecisionSurvivesParticipantRe
         EXPECT_EQ(participant.getTransactionState(transaction_id),
                   ParticipantTxnState::COMMITTED);
         EXPECT_EQ(applied_count.load(std::memory_order_relaxed), 1);
+        EXPECT_FALSE(participant.onCommitFromCoordinator(transaction_id, "other"));
+        EXPECT_FALSE(participant.onAbortFromCoordinator(transaction_id, "coordinator"));
+        EXPECT_TRUE(participant.onCommitFromCoordinator(transaction_id, "coordinator"));
+        EXPECT_EQ(applied_count.load(std::memory_order_relaxed), 1);
     }
 
     std::filesystem::remove_all(wal_directory);
+}
+
+TEST(TwoPhaseCommitParticipantRecoveryTest, AuthenticatedAbortBeforePreparePersistsIdentity) {
+    TemporaryTransactionLog log("themis_participant_abort_before_prepare");
+    TwoPhaseCommitParticipant::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    const std::string transaction_id = "abort-before-prepare";
+
+    {
+        TwoPhaseCommitParticipant participant("shard-abort-before-prepare", config);
+        EXPECT_TRUE(participant.onAbortFromCoordinator(transaction_id, "coordinator"));
+        EXPECT_EQ(participant.getTransactionState(transaction_id),
+                  ParticipantTxnState::ABORTED);
+        EXPECT_FALSE(participant.onAbortFromCoordinator(transaction_id, "other"));
+    }
+
+    {
+        TwoPhaseCommitParticipant participant("shard-abort-before-prepare", config);
+        EXPECT_EQ(participant.getTransactionState(transaction_id),
+                  ParticipantTxnState::ABORTED);
+        EXPECT_FALSE(participant.onAbortFromCoordinator(transaction_id, "other"));
+        EXPECT_TRUE(participant.onAbortFromCoordinator(transaction_id, "coordinator"));
+    }
 }
 
 TEST(TwoPhaseCommitParticipantRecoveryTest, RecoversPrepareOlderThanServingCache) {
@@ -693,6 +722,10 @@ TEST_F(TwoPhaseCommitParticipantTest, DuplicatePrepareRejectsDifferentCoordinato
     EXPECT_FALSE(participant_->onPrepare(txn, "coord", other_epoch.dump()));
     EXPECT_FALSE(participant_->onPrepare(txn, "coord", makePayload(ops, false, "coord", "other-shard")));
     EXPECT_TRUE(participant_->onPrepare(txn, "coord", makePayload(ops)));
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(txn, "other"));
+    EXPECT_FALSE(participant_->onAbortFromCoordinator(txn, "other"));
+    EXPECT_EQ(participant_->getTransactionState(txn), ParticipantTxnState::PREPARED);
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(txn, "coord"));
     ASSERT_TRUE(participant_->onCommit(txn));
     EXPECT_EQ(applied_ops_.at(txn), ops);
 }
@@ -1688,10 +1721,19 @@ public:
         ++commit_calls;
         return commit_ack;
     }
-
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id) override {
+        return !coordinator_id.empty() && onCommit(transaction_id);
+    }
     bool onAbort(const std::string&) override {
         ++abort_calls;
         return abort_ack;
+    }
+    bool onAbortFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id) override {
+        return !coordinator_id.empty() && onAbort(transaction_id);
     }
 
     ShardRPCServer::HealthInfo onHealthCheck() override {
@@ -2848,7 +2890,13 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, ReplaysTransactionsOlderThanServingC
     participant_config.fencing_manager = testFencingManager("shard-old");
     TwoPhaseCommitParticipant participant(
         "shard-old", participant_config,
-        [](const std::string&, const nlohmann::json&) { return true; });
+        testValidateAndLock, testApplyOperations,
+        [](const std::string&) {});
+    ASSERT_TRUE(participant.onPrepare(
+        transaction_id, "coord-full-replay",
+        opsToPayload(nlohmann::json::array({
+            {{"type", "insert"}, {"key", "old-prepared"}, {"value", "value"}}
+        }), "shard-old", "coord-full-replay")));
     coordinator.registerParticipant("shard-old", &participant);
 
     EXPECT_EQ(coordinator.recoverInDoubtTransactions(), 1u);

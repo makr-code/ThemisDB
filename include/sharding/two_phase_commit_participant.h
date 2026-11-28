@@ -224,6 +224,19 @@ public:
     * @return true bei erfolgreichem (oder idempotent bereits erfolgtem) ABORT.
      */
     bool onAbort(const std::string& transaction_id) override;
+
+    /**
+     * @brief Apply an ABORT from the coordinator authenticated by the RPC server.
+     * @param transaction_id Non-empty globally unique transaction ID.
+     * @param coordinator_shard_id Non-empty identity resolved from the authenticated peer.
+     * @return True when the ABORT is durably recorded or was already applied; false for
+     *         invalid input, missing WAL, a committed transaction, or an identity that
+     *         differs from an existing PREPARE/terminal record.
+     * @note If PREPARE has not reached this participant, the authenticated ABORT is
+     *       still persisted as a tombstone so a later PREPARE cannot resurrect the
+     *       transaction. Callers must pass only the identity authenticated by the
+     *       server; an existing PREPARE identity must match exactly.
+     */
     bool onAbortFromCoordinator(
         const std::string& transaction_id,
         const std::string& coordinator_shard_id

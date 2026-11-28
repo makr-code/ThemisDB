@@ -105,6 +105,9 @@ class DistributedTransactionCoordinator
 public:
     /**
      * @brief Configuration for distributed transaction coordinator
+     * @note Remote write transactions require coordinator_identity to match
+     *       the issuer returned by fencing_token_provider and the coordinator's
+     *       authenticated X.509 binding configured at each participant.
      */
     struct Config {
         uint64_t prepare_timeout_ms = 10000;    ///< Timeout for prepare phase.
@@ -119,6 +122,7 @@ public:
         bool enable_recovery_log = true;        ///< Enable WAL-based transaction recovery logging.
         std::string wal_directory = "./wal/coordinator"; ///< WAL directory used for decision/recovery persistence.
         std::string coordinator_id;             ///< Prometheus label value for coordinator metrics.
+        std::string coordinator_identity;        ///< Must match the fencing-token issuer and participant X.509 binding.
         std::function<std::optional<EpochToken>(const std::string&)> fencing_token_provider; ///< Current target-shard write credential.
 
         /**

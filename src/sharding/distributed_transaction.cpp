@@ -1118,8 +1118,9 @@ bool DistributedTransactionCoordinator::sendPrepare(
         auto fencing_token = config_.fencing_token_provider(participant.shard_id);
         if (!fencing_token || fencing_token->epoch == 0 ||
             fencing_token->shard_id != participant.shard_id ||
-            fencing_token->issuer.empty()) {
-            THEMIS_ERROR("PREPARE rejected for shard {}: fencing token unavailable or invalid",
+            fencing_token->issuer.empty() || config_.coordinator_identity.empty() ||
+            fencing_token->issuer != config_.coordinator_identity) {
+            THEMIS_ERROR("PREPARE rejected for shard {}: fencing token or configured coordinator identity is invalid",
                          participant.shard_id);
             participant.prepared = false;
             return false;
@@ -1169,7 +1170,8 @@ bool DistributedTransactionCoordinator::sendCommit(
         ShardRPCClient client(rpc_config);
         
         // Send COMMIT request with timestamp for MVCC
-        bool committed = client.commit(txn_id, commit_timestamp.count());
+        bool committed = client.commit(
+            txn_id, commit_timestamp.count(), config_.coordinator_identity);
         participant.committed = committed;
         
         THEMIS_DEBUG("COMMIT shard {}: success={}", 
@@ -1212,7 +1214,7 @@ bool DistributedTransactionCoordinator::sendAbort(
         ShardRPCClient client(rpc_config);
         
         // Send ABORT request
-        bool aborted = client.abort(txn_id);
+        bool aborted = client.abort(txn_id, config_.coordinator_identity);
         participant.prepared = false;
         participant.committed = false;
         

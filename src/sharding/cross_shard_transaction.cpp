@@ -2658,7 +2658,8 @@ bool CrossShardTransactionCoordinator::sendCommit(
 
         while (retries <= rpc_config.max_retries) {
             try {
-                bool success = rpc_client.commit(transaction_id, commit_timestamp);
+                bool success = rpc_client.commit(
+                    transaction_id, commit_timestamp, config_.coordinator_id);
                 if (success) {
                     spdlog::info("Shard {} committed transaction {} at timestamp {}", 
                                shard_id, transaction_id, commit_timestamp);
@@ -2741,7 +2742,7 @@ bool CrossShardTransactionCoordinator::sendAbort(
 
         while (retries <= rpc_config.max_retries) {
             try {
-                bool success = rpc_client.abort(transaction_id);
+                bool success = rpc_client.abort(transaction_id, config_.coordinator_id);
                 if (success) {
                     spdlog::info("Shard {} aborted transaction {}", 
                                shard_id, transaction_id);

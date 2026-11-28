@@ -30,8 +30,24 @@ public:
         commit_count++;
         return true;
     }
+
+    bool onCommitFromCoordinator(
+        [[maybe_unused]] const std::string& transaction_id,
+        const std::string& coordinator_shard_id) override {
+        if (coordinator_shard_id.empty()) return false;
+        commit_count++;
+        return true;
+    }
     
     bool onAbort([[maybe_unused]] const std::string& transaction_id) override {
+        abort_count++;
+        return true;
+    }
+
+    bool onAbortFromCoordinator(
+        [[maybe_unused]] const std::string& transaction_id,
+        const std::string& coordinator_shard_id) override {
+        if (coordinator_shard_id.empty()) return false;
         abort_count++;
         return true;
     }
@@ -295,18 +311,19 @@ TEST_F(ShardRPCTest, GrpcClientServerCommunication) {
         token.shard_id = "shard-a";
         token.issued_at = std::chrono::system_clock::now();
         bool prepare_result = client.prepare("txn-grpc-001", operations, token);
-        EXPECT_TRUE(prepare_result);
-        EXPECT_GT(handler.prepare_count, 0);
+        EXPECT_FALSE(prepare_result);
+        EXPECT_EQ(handler.prepare_count, 0)
+            << "Unauthenticated PREPARE must not reach the handler";
         
-        // Test commit
-        bool commit_result = client.commit("txn-grpc-001", 123456);
-        EXPECT_TRUE(commit_result);
-        EXPECT_GT(handler.commit_count, 0);
+        // Terminal decisions require mTLS identity bindings and cannot be tested
+        // through this unauthenticated smoke endpoint.
+        bool commit_result = client.commit("txn-grpc-001", 123456, "coord");
+        EXPECT_FALSE(commit_result);
+        EXPECT_EQ(handler.commit_count, 0);
         
-        // Test abort
-        bool abort_result = client.abort("txn-grpc-002");
-        EXPECT_TRUE(abort_result);
-        EXPECT_GT(handler.abort_count, 0);
+        bool abort_result = client.abort("txn-grpc-002", "coord");
+        EXPECT_FALSE(abort_result);
+        EXPECT_EQ(handler.abort_count, 0);
         
     } catch (const std::exception& e) {
         GTEST_SKIP() << "gRPC communication failed: " << e.what();

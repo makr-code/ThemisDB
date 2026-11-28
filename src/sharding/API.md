@@ -211,7 +211,9 @@ Compatibility: the protobuf addition is additive and leaves existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`
 members change C++ object layout, and `ShardArtifactFragmentStore` adds a
 public C++ API, so consumers must rebuild against matching headers;
-mixed-version binary ABI compatibility is not claimed.
+mixed-version binary ABI compatibility is not claimed. COMMIT/ABORT clients
+must send the coordinator ID recorded at PREPARE; older clients that omit it
+are rejected by authenticated servers. There is no compatibility fallback.
 
 ## Durable 2PC recovery (DIS-06 / #8200)
 
@@ -237,8 +239,10 @@ PREPARE. A failed COMMIT decision write may already have reached the WAL: the
 coordinator keeps it in-doubt, blocks readiness and excludes it from in-process
 replay rather than issuing ABORT. Restart reconstructs the WAL; recovery must
 durably reaffirm a found COMMIT or record a chosen ABORT before terminal RPCs.
-This coordinator is not the canonical coordinator pair described above, and its
-RPC clients still lack per-peer mTLS configuration.
+Its `coordinator_identity` must match the fencing-token issuer and participant
+X.509 binding; requests without it fail before PREPARE. The coordinator's
+`ShardRPCClient` instances still lack configurable per-peer mTLS material, so
+this separate coordinator is not yet a production-ready remote transport.
 Replay reconstructs transaction history from the complete startup WAL scan and
 confirmed subsequent records rather than the bounded serving cache. Conflicting
 decisions, inconsistent COMMIT timestamps, or missing COMMIT timestamps reject
@@ -472,12 +476,16 @@ Explicit limits (QRY-07 is not complete):
   configurations retain the recorded decision for recovery. Remote abort
   adapters report the actual acknowledgement status.
 - Shard gRPC COMMIT and ABORT now require an authenticated X.509 peer that
-  resolves unambiguously through `coordinator_identity_bindings`. Deployments
-  must configure those bindings for terminal RPC clients; insecure, unmapped or
-  ambiguous callers are rejected. This is a membership check only: the handler
-  interface does not receive the resolved identity and cannot bind a terminal
-  request to the coordinator that prepared that transaction. Per-transaction
-  authorization and authoritative decision verification remain open blockers.
+  resolves unambiguously through `coordinator_identity_bindings`, and the
+  request's coordinator ID must match that certificate binding. The resolved ID
+  is forwarded to the participant; COMMIT requires a matching recorded PREPARE
+  identity, including after WAL recovery. An authenticated ABORT must match an
+  existing PREPARE identity; when PREPARE never reached the participant, it is
+  durably recorded as a tombstone so that a late PREPARE cannot resurrect the
+  transaction. Unmapped, ambiguous, spoofed, or transaction-mismatched callers
+  are rejected. This binds the caller to a recorded participant transaction,
+  but does not independently verify the coordinator's durable decision;
+  authoritative decision resolution remains an open blocker.
 
 The issuer is an identity string checked for emptiness/equality, not a
 cryptographically signed credential or authenticated-principal binding. These

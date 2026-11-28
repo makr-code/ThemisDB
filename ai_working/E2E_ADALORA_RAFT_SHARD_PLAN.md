@@ -1,0 +1,1306 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-11-26"
+Last Updated: "2026-11-26"
+Status: "draft"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+# E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
+
+Exact model backend not verifiable from final document text alone.
+
+Constraint (user, 2026-11-26): complete end-to-end implementation, **no legacy and no migration
+code**. Repository rules §11 (no legacy paths, no stubs/simulations in production code) apply.
+
+Relation to existing working plans:
+
+- Supersedes the distribution part of [E2E_LORA_PIPELINE_PLAN.md](E2E_LORA_PIPELINE_PLAN.md)
+  (packages A, C, D, H stay valid and are reused).
+- Absorbs the open items B (AdaLoRA math), L (legacy LoRA shim), S (server wiring) and P
+  (signature policy) from [E2E_LORA_BLOCKED_ITEMS.md](E2E_LORA_BLOCKED_ITEMS.md). Item E
+  (scheduler `stepTokens`/`eraseActive`) is implemented
+  (`src/llm/continuous_batch_scheduler.cpp:285,304`).
+- [PLAN_DOCS_DB_TINYLLAMA_ADALORA.md](PLAN_DOCS_DB_TINYLLAMA_ADALORA.md): the docs.db provider
+  remains available for its existing local-training workflow. For a cluster-published adapter,
+  the orchestrator reads the selected data through the pinned MVCC snapshot so provenance covers
+  the exact training input.
+
+Review revision (2026-11-26): a design review produced 13 findings (RV-1 … RV-13). All of
+them are resolved in this revision; §15 maps each finding to the changed sections.
+
+Roadmap acceptance context: `ROADMAP.md:392-397` (P1 native specialization lifecycle),
+`src/llm/ROADMAP.md:271`, `src/training/ROADMAP.md:37-45,114`,
+`src/sharding/ROADMAP.md:485-489` (DIS-05).
+
+---
+
+## 1. Scope and non-goals
+
+In scope:
+
+1. Training an AdaLoRA adapter from a pinned DB snapshot with one of two explicit engines.
+2. Admission: validation, signing and content-addressed storage of the artifact.
+3. A Raft-committed adapter manifest per shard group.
+4. Pull-based, resumable and verified blob distribution to every replica of that group.
+5. Hot-load into `MultiLoRAManager`, followed by cluster-wide activation.
+6. Per-request adapter routing.
+7. Promote, rollback, retire and garbage collection.
+8. Native Attention/MLP LoRA training, including explicit GPU qualification
+   (Vulkan first, then CUDA) and AdaLoRA integration; CPU-only fork tests are the current
+   baseline, not the final GPU training target (§19.3, step 2.5).
+
+Non-goals (explicitly deferred, not stubbed):
+
+- Full-parameter (non-LoRA) base-model fine-tuning and cross-shard gradient
+  synchronization. Attention/MLP LoRA and GPU training are in scope; the
+  pinned fork patch and GPU gates replace the original output-only assumption.
+- The Tensor-Train bridge (`include/training/adalora_tt_bridge.h:365-428`, STUB #271). It must
+  not be referenced by the canonical path.
+- Adapter fusion/merging and continuous-batching executor changes, apart from the cache-key
+  check in WP-S3.
+
+---
+
+## 2. Current state (verified 2026-11-26)
+
+| Area | Finding | Evidence |
+|------|---------|----------|
+| Native training | Trains only `output_shard_N` blocks of `output.weight`; exports GGUF `output.weight.lora_a/b` with `adapter.type=lora` | `src/training/adalora_training_pipeline.cpp:252,359-372` |
+| Native training | Pipeline loads the adapter directly into the model and so bypasses admission and distribution | `src/training/adalora_training_pipeline.cpp:442`, `include/training/adalora_training_pipeline.h:39` (`load_for_inference`) |
+| AdaLoRA math | `updateImportanceFromGradients`, `setSensitivityBetas`, `getTripletScores`, `setBudgetSchedule`, `budgetAt`, `orthogonalityPenalty(Gradients)` are declared but **not defined**. Model is `B·A` without Λ. Checkpoint `kFormatVersion = 2` | `include/training/ada_lora_adapter.h:164-258`, `src/training/ada_lora_adapter.cpp:770-797,899` |
+| PEFT engine | Real `peft.AdaLoraConfig` (P·Λ·Q, sensitivity EMA, orth reg, cubic schedule), fold to plain LoRA, GGUF conversion | `scripts/lora/themis_lora_train.py:369-445,981-1121`, `src/llm/lora_framework/peft_subprocess_backend.cpp:963-988` |
+| Orchestrator | Real async jobs; the registrar callback writes to the in-memory registry; registration failure only sets `registered=false` | `include/llm/lora_framework/lora_orchestrator.h:122,223-229`, `src/llm/lora_framework/lora_orchestrator.cpp:559,779-846` |
+| Server | `LoRAApiHandler` / `LLMApiHandler` are **never constructed**. `HttpServer` answers `POST /api/v1/llm/lora/adapters` with a fabricated `"queued"` job. `main_server.cpp` has no LoRA wiring | `src/server/http_server.cpp:6392-6438`; no `make_shared<LoRAApiHandler>` in `src/` |
+| Registry | `AdapterRegistry` is in-memory (`unordered_map` + `shared_mutex`), with hot-load observers | `include/llm/adapter_registry.h:152-498`, `src/llm/adapter_registry.cpp:837-897` |
+| Storage | `LoRAStorageService` is not isolated to the orchestrator and sync manager; source references also exist in `LoRATrainingService`, `LoRACheckpointManager`, `ThemisHelpLoRA`, query functions, the server and benchmarks. Its version/rollback API cannot become a second published-version authority | `include/llm/lora_framework/lora_storage_service.h`, `include/llm/lora_framework/lora_checkpoint_manager.h:14`, `src/llm/lora_framework/lora_training_service.cpp:13`, `include/llm/applications/themis_help_lora.h:16`, `src/query/functions/lora_functions.cpp:13`, `benchmarks/llm/bench_lora_framework.cpp:11` |
+| Sync | `AdapterSyncManager` does newest-wins push via HTTPS to `/api/v1/lora/receive`; never instantiated in production | `src/llm/lora_framework/adapter_sync_manager.cpp:260-265,451-504`, `src/server/lora_api_handler.cpp:234,1517` |
+| Distribution | `lora_artifact_distribution` (in-memory receipts, shard-level push model) is not referenced outside `src/sharding` | `src/sharding/lora_artifact_distribution.cpp:95,415-458,762` |
+| Raft | `propose`/`proposeWithIndex` (leader-only; 1 MiB per command). **No committed-entry apply hook.** `RaftConsensusAdapter::onCommit` stores a callback that is never invoked. `last_applied` "unavailable" | `include/sharding/raft_consensus.h:142,162`, `include/sharding/raft_log.h:41-80`, `src/sharding/raft_consensus_adapter.cpp:743-753`, `include/sharding/raft_shard_manager.h:44-47` |
+| Raft | `RaftShardManager` has one group per shard with gRPC mTLS peers and a 2PC decision store as the command-prefix template | `src/sharding/raft_shard_manager.cpp:100-158`, `src/sharding/raft_two_phase_commit_decision_store.cpp:25,88-100` |
+| Snapshot | Named, checksummed state-machine extensions (≤ 64) are supported | `include/sharding/raft_log.h:356-359,438-491` |
+| Blob RPC | `TransferBlob`/`VerifyBlob` are declared in proto but **not implemented**. `FetchTensorFragment` is implemented (bounded, streaming, mTLS) | `proto/sharding/shard_rpc.proto:40-41,452-515`, `src/sharding/shard_rpc_server.cpp:298-360`, `src/sharding/shard_rpc_client.cpp:1010-1097` |
+| Legacy shim | `src/llm/llama_lora_adapter.cpp` still exports pre-b7974 `llama_lora_adapter_*` symbols | `src/llm/llama_lora_adapter.cpp:50-275` |
+| Signing | `AdapterSignaturePolicy` defaults fail-closed; signer/verifier not wired in the server | `include/llm/lora_framework/adapter_provenance.h:73-76,123,149` |
+| Raft membership | `RaftShardManager` groups take `cluster_members` from the **local** replica list (`raft_shard_manager.cpp:539`). There is no replicated configuration in those groups. Joint consensus exists only in `RaftConsensusAdapter`, where `CONFIG_JOINT`/`CONFIG_NEW` are proposed but `applyConfiguration` and `setClusterMembers` run leader-locally. `proposeWithIndex` states it "does not provide safe membership changes" | `src/sharding/raft_shard_manager.cpp:539`, `src/sharding/raft_consensus_adapter.cpp:354-430,469-552`, `include/sharding/raft_consensus.h:155-158`, `include/sharding/raft_state.h:62,263-270` |
+| Raft time | Proposals append `LogEntry(term, index, command)` with the default `timestamp_ns = 0`, so log entries carry no replicated time | `src/sharding/raft_log.cpp:837`, `include/sharding/raft_log.h:45-49` |
+| Raft snapshot | The 2PC decision store creates snapshots that contain **only its own** extension; there is no shared snapshot owner | `src/sharding/raft_two_phase_commit_decision_store.cpp:552-570` |
+| Runtime identity | `MultiLoRAManager::loadLoRA` returns a cache hit by `lora_id` **without comparing the path**, so reusing an id silently serves old weights | `src/llm/multi_lora_manager.cpp:539-572` |
+| Runtime memory | `unloadLoRA` detaches but keeps the handle in `bound_adapter_handles_`; `llama_adapter_lora_free` is a no-op in b7974 (freed only with the model) | `src/llm/multi_lora_manager.cpp:625-629`, `llama.cpp/src/llama-adapter.cpp:474-476` |
+| Ingress paths | More than ten ingress paths copy a raw adapter id into `InferenceRequest::lora_adapter_id` (HTTP RAG, `LLMApiHandler`, gRPC, AQL handler, AQL `LORA_*`, `AIOrchestrator`, ingestion bridge, mode specs, help app, `LoRAApiHandler`). Three call `LoRAOrchestrator::loadAdapter` synchronously. Binding happens once in `LlamaWrapper` | `src/server/http_server.cpp:5993,6103-6104`, `src/server/llm_api_handler.cpp:396,724`, `src/server/llm_grpc_service.cpp:143,230`, `src/aql/llm_aql_handler.cpp:932,1133,1380`, `src/query/functions/lora_functions.cpp:283-296`, `src/llm/applications/themis_help_lora.cpp:228,495,584,676`, `src/server/lora_api_handler.cpp:957,1240`, `src/llm/llama_wrapper.cpp:3045-3047,3315-3317` |
+
+Conclusion: training (PEFT) and runtime loading work in isolation. Nothing connects
+**job → durable cluster state → replicas → serving**.
+
+### 2.1 Best-fit against existing module contracts
+
+The implementation should extend the current seams, not introduce parallel
+training, provenance, inference, or 2PC subsystems. This section supersedes
+earlier plan proposals that replaced those seams wholesale.
+
+| Concern | Existing source-backed seam | Best-fit change |
+|---|---|---|
+| Training job and source | `LoRAOrchestrator`, `TrainingSnapshotReader`, `ITrainingSampleProvider`, `ILoRATrainingBackend`, `PeftSubprocessTrainingBackend` | Keep these as the single job path. `createAdapterFromSnapshot()` remains the provenanced production entry; it already pins MVCC, materializes bounded records, and verifies the fingerprint before signing. Keep AQL/docs.db providers as supported source adapters, not “legacy”; only snapshot-backed artifacts may enter the signed Raft publish path. |
+| AdaLoRA engine | `AdaLoRATrainingPipeline::trainFromProvider()` and `AdaLoRAAdapter` | Adapt this pipeline to `ILoRATrainingBackend`; do not create a second sample reader or a parallel native training pipeline. Remove only the `load_for_inference` side effect. Keep request cancellation, base-model fingerprint checks, sample limits and current provider contracts. |
+| Artifact validation and signing | `verifyPackage()`, `storePackage()`, `finalizeProvenance()`, `finalizeArtifact()`, `AdapterProvenanceSigner` / `Verifier`, and the PEFT converter | Add the Raft publisher after the existing finalize/verify steps. Sign the safetensors metadata first, verify it, then regenerate GGUF through the existing converter (which preserves `themis.*`). The Raft manifest binds final file digests; do not introduce a second package writer or signature canonicalizer. |
+| Local artifact bytes | `LoRAOrchestrator`'s immutable per-job/version artifact directory; `BlobStorageManager` / `LoRAStorageService` | Keep job output and locally finalized artifacts in the existing managed root. Add the CAS only for digest identity, resumable transfer, grants and GC; its API must stream from finalized files with bounded memory. Do not use RocksDB values for multi-gigabyte weights: `ShardArtifactFragmentStore` is bounded to 1 GiB and reads a complete fragment, while `BlobStorageManager::get()` also materializes the complete value. Reuse an existing configured backend only if it can meet streaming, atomicity and encryption requirements; otherwise the explicit filesystem CAS is the appropriate new primitive. `LoRAStorageService` must not assign the Raft-published version or activation state. |
+| Shard transport | Existing `ShardRPCServer` / `ShardRPCClient`, verified mTLS bindings, bounded streaming, deadlines and cancellation; `FetchTensorFragment` | Add the distinct resumable `TransferBlob` RPC only because offset/chunk-proof semantics differ. Reuse the server/client lifecycle, peer identity checks, limits, cancellation and RPC error mapping; do not create a second listener, TLS stack or authorization convention. |
+| Raft durability | `RaftConsensus::proposeWithIndex()`, `RaftShardManager::getRaftInstance()`, named snapshot extensions, and the 2PC store's capture/restore API | Add the smallest committed-prefix dispatcher required for follower manifest application. Keep proposal/quorum semantics and 2PC decisions unchanged. Snapshot orchestration must include every active extension at the same index, but it must call the existing 2PC capture/restore contract rather than move or rewrite its decision store. |
+| Membership | `RaftShardManager` initializes groups from configured `replica_ids`; safe dynamic membership is not provided by this path | E2E v1 is explicitly static-membership. Publish records the sorted voter set and its digest from group configuration; replicas validate that identity before reconciliation/receipt admission and on startup when recovering published state. Membership changes, new-voter activation and joiner promotion are out of scope until the Raft group has a committed membership contract. A restart of an existing voter remains in scope. |
+| Request serving | `ScopedRequestLoRA` / `LlamaWrapper` request binding; current `InferenceRequest::lora_adapter_id` | Resolve alias → immutable digest immediately before binding and pin the resolved runtime slot through request completion. Audit every caller and batch path for required-adapter failure; never report base-only inference as satisfying a requested adapter. |
+
+This is a constrained E2E scope decision, not a claim that the existing
+Raft or storage APIs already provide the missing functionality. In particular,
+the sharding API contract says safe membership and complete application-state
+snapshot activation are still open; this plan must not silently close either
+boundary.
+
+---
+
+## 3. Target architecture
+
+### 3.1 Canonical flow (the only flow)
+
+Domain-owner model (human decisions Q7/Q8/Q10, normative details in §18): every adapter alias
+belongs to exactly one `DomainKey = (tenant_id, domain, base_model.gguf_sha256)`. Exactly one
+**owner shard** per `DomainKey` trains and publishes; compatible **consumer shards** follow the
+owner's ACTIVE versions. Training context never leaves the owner shard; only adapter weight
+matrices are distributed.
+
+```text
+REST POST /api/v1/llm/lora/adapters            (tenant principal + admin scope; any node)
+  └─ resolve DomainKey → owner shard (static domain config); a node that is not an owner voter
+     answers 421 wrong_domain_owner + owner hint (no forwarding of training data)
+  └─ LoRAOrchestrator job on an owner-shard voter (trainer role)
+       1. pin MVCC snapshot of the owner shard's local lora_ds:<tenant>:<dataset_id>:*
+          → frozen JSONL (trainer-local, deleted after the job) + Merkle fingerprint (pkg H);
+          lineage index (record keys/subject hashes) written owner-locally (§18.3)
+       2. ILoRATrainingBackend::train()  engine = "peft" | "native" (explicit, no fallback)
+       3. Existing verifyPackage()/storePackage(): validate PEFT safetensors and stage artifacts
+       4. Existing finalizeProvenance(): verify the pinned snapshot, sign safetensors metadata,
+          verify the signature, regenerate GGUF through the configured PEFT converter
+       5. Existing finalizeArtifact(): validate final metadata and compute final file digests
+       6. AdapterBlobStore.putFile(finalized artifact path) → streaming digest + chunk Merkle roots
+       7. RaftAdapterPublisher → ProposeLoRAManifestCommand(publish{owner_epoch}) → owner leader
+  └─ owner shard Raft group: commit "themisdb.lora.manifest.v1:{publish}" (apply checks
+     shard == owner and owner_epoch; opens round 1; stores static voter set + config digests)
+       └─ every owner member: AdapterManifestStateMachine.apply()   (durable, deterministic)
+            └─ AdapterReconciler (async, per node)
+                 a. TransferBlob pull (chunked, Merkle-verified, resumable) from group members
+                    that hold the digest (the trainer is one of them)
+                 b. verify sha256 + signature + base model → AdapterRuntime.stage()
+                    (slot key = serving digest + base-model generation; not yet routable)
+                 c. ProposeLoRAManifestCommand(receipt{node, incarnation, seq, round, digest,
+                    stored|loaded|failed})
+  └─ owner leader: all voters of the version's committed voter snapshot loaded for the round
+     → commit {activate}; local watchdog timeout or fatal receipt → commit {abort_activation}
+       └─ every member applies activate → desired alias (tenant, adapter_id) → digest
+  └─ each compatible consumer shard: leader-only DomainFollower polls GetLoRAManifestState of
+     the owner (gossip announcement only triggers an early poll) and proposes
+     follow{owner_shard, owner_epoch, owner_version, publish payload} in its own group
+       └─ same apply → reconcile (TransferBlob from own members, else from owner members)
+          → receipts → activate cycle, scoped to the consumer's voters
+ActiveAdapterResolver serves only when the local runtime holds the exact desired digest.
+Rollback / re-activate = begin_activation(version) on the owner → consumers mirror it
+Retire / purge = Raft commands on the owner → consumers mirror retire → drain → unload + GC
+Erasure = GDPR erase target on the owner → erasure_hold → automatic retrain → retire (§18.3)
+```
+
+### 3.2 Cluster state (Raft state machine, per shard group)
+
+`VersionState`: `PUBLISHED → ACTIVE → SUPERSEDED → RETIRED → PURGED`. Other transitions:
+
+- `PUBLISHED → ABORTED` on activation timeout or a fatal receipt.
+- `SUPERSEDED → ACTIVATING → ACTIVE` on rollback (`begin_activation`, then `activate`).
+- `ACTIVATING → SUPERSEDED` on `abort_activation` of a rollback round.
+
+An invalid transition is applied as a **recorded rejection** (it does not throw), so all replicas
+stay deterministic.
+
+Replicated per `(tenant_id, shard_id, adapter_id)`:
+
+| Field | Meaning |
+|-------|---------|
+| `publication_high_water` | Highest version ever assigned. It never decreases, including on rollback and purge, so versions are never reused |
+| `alias_generation` | Incremented on every alias change. Alias-changing commands carry `expected_alias_generation` (CAS) |
+| `active_version`, `active_digest` | Desired alias target |
+| `open_round{version, round_id, opened_index}` | At most one open activation round per alias; timeout is driven by a leader watchdog, not a replicated clock |
+| `role`, `domain_key`, `owner_epoch` | `owner` or `consumer` for this alias on this shard, the bound `DomainKey`, and the highest committed owner epoch (fencing, §18.2) |
+| `last_followed{owner_version, owner_committed_index}` | Consumer only: monotonic follow cursor; a `follow` with an older or equal owner version is a recorded rejection |
+| `erasure_holds[]` | Versions blocked by an erasure ticket; `begin_activation` of a held version is rejected `erasure_blocked` (§18.3) |
+
+Replicated per published version: sorted `voters[]` and `group_config_sha256`, captured from the
+static group configuration at publish time. The state machine uses this committed snapshot for
+receipt validation and activation; it never consults mutable node-local membership during replay.
+The bounded dedup table is described in §3.3.
+
+Node-local state (not in Raft; reported through receipts):
+`ABSENT → FETCHING → STORED → LOADED(staged) → SERVING`, plus `FAILED(code)`.
+
+**Desired state vs runtime state.** A committed `activate` changes only the **desired** alias.
+Receipts are a pre-staging barrier that keeps unready windows short. They do not guarantee
+that a runtime stays available, because a node can restart, evict or fail afterwards. Serving
+correctness therefore comes from local, exact-digest gating (WP-S2):
+
+- A node serves alias `(shard, adapter_id)` only when its runtime holds `active_digest` on the
+  current base-model generation.
+- Otherwise it answers 503 `adapter_not_ready`, and its readiness and gossip capabilities are
+  withdrawn.
+
+Runtime failures never reject or stall Raft apply.
+
+**Runtime identity.** Runtime slots are keyed by `sha256:<serving_digest>@<base_model_generation>`
+and never by alias or by shard-local version. Versions are scoped per shard, so equal version
+numbers on two shards are unrelated. A digest that is used by several local shards is loaded
+once and reference-counted per `(shard, adapter_id, version)`.
+
+### 3.3 Raft command `themisdb.lora.manifest.v1:<canonical-json>`
+
+Common fields:
+
+| Field | Meaning |
+|-------|---------|
+| `schema` | `"themisdb.lora.manifest.v1"` |
+| `op` | Command type (see below) |
+| `request_id` | UUIDv4, idempotency key |
+| `tenant_id` | Mandatory (Q7); no default tenant; empty or unknown tenant is a recorded rejection `tenant_required` |
+| `shard_id` | Target shard |
+| `adapter_id` | Adapter alias, bound 1:1 to a `DomainKey` by the static domain configuration |
+| `proposer_node_id` | Proposing node |
+
+`op` values and their payloads:
+
+- `publish` (owner shard only; opens activation round 1):
+  - `expected_prev_version` (CAS against `publication_high_water`; the state machine assigns
+    `version = publication_high_water + 1`)
+  - `domain{name, owner_epoch, domain_config_sha256}`; apply rejects `not_domain_owner` unless
+    this shard is the configured owner and `owner_epoch` equals the configured epoch
+  - `base_model{name, gguf_sha256, architecture}`
+  - `method` (`adalora` \| `lora`)
+  - `engine` (`peft` \| `native`)
+  - `scope` (e.g. `attn+mlp` \| `output.weight`)
+  - `rank_pattern_sha256`, `final_rank`
+  - `metrics{eval_loss, baseline_eval_loss}`
+  - `training_snapshot{merkle_root, hlc_ts, record_count, classification}` (hashes and counts only;
+    never record keys, subject ids or text, §18.3)
+  - `voters[]` (sorted static voter ids) and `group_config_sha256`
+  - `artifacts[{role: serving|portable, format: gguf|safetensors, sha256, size, chunk_size, chunk_count, chunk_merkle_root}]`
+  - `provenance{canonical_sha256, signature, key_id, alg}`
+  - `activation{policy: all_voters, deadline_ms}`
+- `follow` (consumer shard only; opens activation round 1 on the consumer): `owner_shard`,
+  `owner_epoch`, `owner_version`, `owner_committed_index`, the owner's `publish` payload fields
+  except `voters[]`/`group_config_sha256` (replaced by the consumer's own static voter snapshot),
+  `expected_alias_generation`. Apply checks: this shard is a configured consumer of the
+  `DomainKey`, its served base model equals `base_model.gguf_sha256`, `owner_epoch` ≥ stored
+  epoch, `owner_version` > `last_followed.owner_version`. The local version number equals
+  `owner_version`, so `adapter_id@<owner_shard>:<version>` identifies the same digest everywhere.
+- `erasure_hold`: `versions[]`, `erasure_ticket_sha256`, `deadline_unix_s` (data, not an
+  apply-time clock input). Owner-proposed; consumers mirror it.
+- `begin_activation`: `version`, `expected_alias_generation`, `deadline_ms`. Opens a new round
+  for a SUPERSEDED version (rollback). Rejected while another round is open.
+- `receipt`: `version`, `round_id`, `node_id`, `node_incarnation` (random 128-bit id per
+  process start), `seq` (monotonic per incarnation), `node_state` (`stored` \| `loaded` \|
+  `failed`), `error_code`, `serving_sha256`
+- `activate`: `version`, `round_id`, `expected_alias_generation`
+- `abort_activation`: `version`, `round_id`, `reason` (`timeout` \| `fatal_receipt` \| `operator`)
+- `retire`: `version` \| `all`, `expected_alias_generation` when the active version is retired
+- `purge`: `version`
+
+Deterministic apply rules (all checks use only replicated state and command bytes):
+
+- **Receipt validation at apply time**, not only at RPC admission:
+  - `node_id` ∈ the committed `voters[]` snapshot for this version;
+  - `serving_sha256` equals the manifest's serving digest;
+  - `round_id` equals the open round;
+  - `(node_incarnation, seq)` is newer than the stored receipt of that node for that round.
+    A new incarnation replaces the node's previous receipt, so a restarted node must report
+    again.
+- **Activation:** `activate` is accepted only if every voter in the version's committed
+  `voters[]` snapshot has a latest `loaded` receipt for this round. It also requires `round_id`
+  to equal the open round and `alias_generation == expected_alias_generation`. Success closes
+  the round and sets `alias_generation += 1`.
+- **Abort:** the leader watchdog proposes `abort_activation{timeout}` after its local monotonic
+  timer expires; apply checks only that the round is still open. `abort_activation{fatal_receipt}`
+  requires a committed `failed` receipt from a voter in the version's voter snapshot.
+  The first committed terminal command wins; no wall-clock value is interpreted during apply.
+- **Precedence:** whichever of `activate` / `abort_activation` commits first closes the round.
+  The other one is a recorded rejection (`round_closed`).
+- **Deduplication:** persist `request_id → {payload_sha256, result, committed_index}` in the
+  same `WriteBatch` as the state, capped at 100 k entries and evicted by lowest
+  `committed_index`. A retained ID with the same payload returns its recorded result; a
+  retained ID with a different payload is rejected as
+  `request_id_conflict`. After eviction, ordinary transition guards still make retries safe:
+  publish uses `expected_prev_version`, alias changes use `expected_alias_generation`, receipts
+  use `(node_incarnation, seq)`, and terminal commands require the round to remain open.
+
+Limits:
+
+- A command is ≤ 64 KiB and is rejected before `propose`.
+- Unknown fields are rejected, and so is any other `schema`.
+- Non-prefixed log entries are ignored. This is the same pattern as
+  `raft_two_phase_commit_decision_store.cpp:88-100`.
+
+### 3.4 RPC surface (`proto/sharding/shard_rpc.proto`, ShardService)
+
+- `ProposeLoRAManifestCommand(LoRAManifestCommandProto) returns (LoRAManifestCommandAck)`:
+  - Leader only. Returns `NOT_LEADER` with a leader hint otherwise.
+  - The ack carries `{committed_index, applied_version, rejected_reason}`.
+  - Authorization at RPC admission (a cheap pre-check; the authoritative checks run at apply,
+    see §3.3):
+    - `publish` / `begin_activation` / `activate` / `abort_activation` / `retire` / `purge`
+      require the trainer/admin mTLS identity allowlist. The leader's own activation driver
+      bypasses the network.
+    - `receipt` requires `node_id == mTLS peer id`.
+- `GetLoRAManifestState(tenant_id, shard_id, adapter_id, version?) returns (LoRAManifestStateProto)`:
+  - Served by any group member from its applied state. The response includes `applied_index`
+    the static voter set and configuration digest for the version, and receipts of the open round.
+  - Used by job aggregation and by consumer-shard `DomainFollower`s polling the owner.
+  - Authorization: admin/trainer allowlist, group members, or voters of a configured consumer
+    shard of the alias's `DomainKey`.
+- `TransferBlob(BlobTransferRequest) returns (stream BlobChunk)`: the existing, unimplemented
+  declaration is **reshaped** into a content-addressed pull.
+  - Request: `{tenant_id, shard_id, sha256, start_chunk, max_chunks, correlation_id}`.
+  - Chunk: `{sha256, chunk_index, data, chunk_sha256, merkle_siblings[]}`.
+  - A node serves a digest to a peer if **either** condition holds:
+    1. **Group source:** the serving node applied a manifest of `shard_id` that references the
+       digest, and the peer is a voter of `shard_id` in the serving node's applied
+       configuration. The trainer is an owner voter, so the first fetch inside the owner group
+       is a group-source fetch.
+    2. **Owner source:** the serving node is a voter of the owner shard, it applied a non-purged
+       owner manifest that references the digest, and the peer is a voter of a consumer shard
+       configured for that `DomainKey` in the static domain and shard configuration (both are
+       local config with digests; no remote lookup).
+  - Only weight artifacts (serving GGUF, portable safetensors) are servable; training snapshots,
+    JSONL and lineage data have no transfer path (§18.3).
+  - The compression/target-shard fields and `VerifyBlob` are deleted. Clients verify locally,
+    and the proto is not released yet, so no compatibility shim is needed.
+
+### 3.5 REST surface (`/api/v1/llm/lora`, handled only by `LoRAApiHandler`)
+
+| Method | Path | Semantics |
+|--------|------|-----------|
+| POST | `/adapters` | Train job (`dataset_id`+`limit` or inline `samples`, `engine`, `target_shards`, AdaLoRA params). Returns 202 with `job_id` |
+| GET | `/jobs/{id}` | Phases `queued, running, trained, admitted, published{index,version}, active, failed{reason}` + per-node receipts |
+| GET | `/adapters`, `/adapters/{id}` | Locally applied state machine view, including `applied_index` |
+| POST | `/adapters/{id}/versions/{v}/activate` | Promote / rollback: `begin_activation` (body carries `expected_alias_generation`), then the activation driver |
+| DELETE | `/adapters/{id}/versions/{v}`, `/adapters/{id}` | Retire (purge after grace) |
+| POST | `/query`; `/api/v1/llm/inference` with `lora` (+ optional `lora_shard`) | Resolve alias → active digest → local runtime handle. 503 `adapter_not_ready` + `Retry-After` if not SERVING locally; 409 `ambiguous_adapter_alias` if local shards map the alias to different digests and no `lora_shard` is given |
+| GET | `/adapters/{id}/provenance`, `/audit`, `/snapshots`, `/verify` | Unchanged read/verification endpoints |
+
+Alias resolution has **one** enforcement point: `LlamaWrapper`'s request-LoRA bind
+(`src/llm/llama_wrapper.cpp:3045-3047,3315-3317`) calls the injected `ActiveAdapterResolver`.
+Every ingress path (HTTP, RAG, gRPC, AQL, `AIOrchestrator`, ingestion bridge, mode specs) passes
+the alias unchanged, and none of them loads adapters itself. The response reports
+`lora_used = <adapter_id>@<version>#<digest>`.
+
+Removed endpoints: see §5.
+
+### 3.6 Configuration (server YAML; fail-closed validation at startup)
+
+`llm.lora.enabled` must be `true`. The remaining keys:
+
+| Key group | Keys |
+|-----------|------|
+| `llm.lora.training.engines.peft` | `python`, `script`, `hf_base_model` |
+| `llm.lora.training.engines.native` | `enabled`, `base_model_gguf` |
+| `llm.lora.training` | `strategy_file` (`config/lora/adalora_optimization_strategy.yaml` via `adalora_strategy_config.h`) |
+| `llm.lora.artifacts` | `root`, `max_bytes` (default 2 GiB) |
+| `llm.lora.blobs` | `root`, `max_parallel_fetches` (2), `max_serve_streams` (4), `serve_mbps_limit` |
+| `llm.lora.signing` | `key_id`, `private_key_path` |
+| `llm.lora.verification` | `trusted_keys[]` |
+| `llm.lora.distribution` | `activation_policy` (`all_voters`), `activation_deadline_s` (300), `retain_loaded_previous` (1), `purge_grace_s` (3600), `max_active_adapters_per_node`, `source_retention_s` (86400), `drain_timeout_s` (30) |
+| `llm.lora.runtime` | `max_adapter_backend_bytes` (retained llama.cpp adapter allocations per base-model generation; triggers generation recycling, D13) |
+
+If LoRA is enabled and either the signer or the verifier is missing, startup aborts. Policy P
+stays fail-closed.
+
+---
+
+## 4. Decisions (autopilot assumptions; revisit in Phase 1 review)
+
+| ID | Decision | Rationale | Rejected alternative |
+|----|----------|-----------|----------------------|
+| D1 | Reuse `PeftSubprocessTrainingBackend` and adapt the source-neutral native pipeline behind `ILoRATrainingBackend`. The current pipeline is output-only; the delivery target is patched Attention/MLP LoRA with explicit CPU/GPU qualification (§19.3). Select engine and device explicitly per job; no fallback. | Reuse provider and admission contracts while replacing the stubbed native backend; GPU training is a required target, not evidence supplied by CPU tests | A parallel native/GPU training pipeline or silent engine/device fallback |
+| D2 | Native AdaLoRA becomes P·Λ·Q (Λ = per-triplet vector):<br>• sensitivity `|w·∇w|` with EMA Ī/Ū;<br>• triplet score;<br>• cubic budget schedule;<br>• **masking** of λ during training (paper), compaction to an active prefix only at export;<br>• orthogonality regulariser.<br>Checkpoint format **v3**; v1/v2 are rejected (no reader, no converter). | Paper conformance (arXiv:2303.10512). Same fold formula as `themis_lora_train.py:404-445` | Keeping B·A with physical pruning (not paper-conformant; prevents reactivation) |
+| D3 | Distribution is scoped to the **shard Raft groups** of `RaftShardManager`. Placement is an explicit `target_shards` list (default: all shards whose replicas run the base model). Each shard group commits independently; job status aggregates them. V1 requires externally provisioned, identical static voter lists on every node; the manifest records that list and its digest, but cannot repair or prove correctness of a misconfigured Raft group. Dynamic membership is a separate sharding capability. | Matches the existing shard ownership boundary without taking on an unrelated Raft membership rewrite | Dedicated control group; dynamic membership in the AdaLoRA change |
+| D4 | Keep the orchestrator's pinned MVCC snapshot as the canonical **publishable** training source, using the existing `TrainingSnapshotReader` and provider contracts. Keep existing AQL/docs.db providers for supported local training workflows; do not let an unpinned result publish through the Raft path. | Provenance and Merkle fingerprint must cover all data used by a cluster-published artifact | Removing established providers or adding a parallel sample reader |
+| D5 | Raft carries **manifests and receipts only**; blobs move by **pull** (`TransferBlob`) with 1 MiB chunks, a per-chunk Merkle proof and resume from the last verified chunk. Sources are group members holding the digest, or the trainer **seed** under a persisted `PublicationGrant` (§3.4). | 1 MiB command limit; resumable and verifiable; no push storms. The seed grant solves the first fetch when the trainer is outside the group | Blob bytes in the log; HTTPS whole-payload push (`SecureTransportClient`); forcing the trainer into every target group (Q4) |
+| D6 | Add the smallest committed-entry dispatch seam needed by the LoRA manifest store: ordered replay on every replica and durable `last_applied` atomically with LoRA state. Extend the existing snapshot extension flow to capture/restore LoRA at the same Raft index; retain the 2PC store's existing capture/restore contract. | Followers need committed-entry delivery, which is currently missing; avoid turning AdaLoRA into a general Raft framework rewrite | Leader-only scan; moving or redesigning the 2PC store |
+| D7 | Durable cluster truth = `AdapterManifestStateMachine` (RocksDB). `AdapterRegistry` stays a **node-local runtime index**, rebuilt by the reconciler and updated through existing hot-load APIs. | One cluster source of truth; reuse the current inference registry | A second durable adapter registry |
+| D8 | Activation requires every voter in the version's committed static voter snapshot to report `loaded` for the current round. A committed activation sets the **desired** alias only. Each node serves an alias only while its runtime holds the exact active digest; `/api/v1/llm/ready` remains false until every desired alias is SERVING locally. A leader-local watchdog proposes timeout abort; apply itself does not depend on wall-clock time. | Deterministic apply; no partial serving guarantee; runtime failures cannot stall Raft apply | Dynamic/joint-consensus membership; quorum activation with redirect; treating receipts as permanent serving guarantees |
+| D9 | Package format per user requirement 2026-11-10:<br>• serving GGUF is distributed to every member;<br>• portable safetensors is distributed to every member as well;<br>• both carry the verified provenance metadata/signature;<br>• GGUF is produced once on the trainer node (no per-node Python). | Preserves the explicit format decision while reusing the existing signer/converter | Per-node conversion |
+| D10 | Remove only superseded publication/serving paths that conflict with the Raft authority (§5). Keep unrelated storage, checkpoint, provider and local-training consumers working through their existing contracts; no new compatibility shims or dual cluster authorities. Record actual breaking changes in module roadmaps and `CHANGELOG.md`. | Avoid turning a Raft distribution feature into an unrelated removal of supported module APIs | Global deletion of services merely because one caller overlaps |
+| D11 | Do not add a Raft group-configuration state machine or dynamic-membership workflow. V1 requires externally provisioned identical static voter lists; each publish records the sorted list and digest, and a node with a mismatch fails closed before staging or reporting receipts. | The current shard path does not provide safe replicated membership changes; this keeps the E2E within the existing boundary | A cross-cutting membership rewrite bundled into LoRA distribution |
+| D12 | **Runtime identity = digest.** `MultiLoRAManager` slot id = `sha256:<serving_digest>@<base_model_generation>`. Aliases are qualified by shard. `loadLoRA` rejects an existing id whose path or digest differs (fixes the silent cache hit at `multi_lora_manager.cpp:539-572`). | Prevents serving stale weights under a reused id; shards assign versions independently | Alias or shard-local version as `lora_id` |
+| D13 | **Adapter memory reclamation by base-model generation recycling.** b7974 frees adapters only with the model (`llama-adapter.cpp:474-476`). When retained backend bytes exceed `max_adapter_backend_bytes`, the runtime: (1) loads generation g+1 of the base model, (2) stages every desired digest on it, (3) switches new requests to g+1, (4) drains g, (5) frees g. Capacity admission counts retained bytes, not live slots. | Repeated immutable versions would otherwise exhaust memory despite bounded live slots | Patch llama.cpp to free single adapters (Q5); ignore retained memory |
+| D14 | **Leader-watchdog timeout.** The activation driver starts a local monotonic timer when it observes an open round and proposes `abort_activation{timeout}` on expiry. Apply accepts it only while that same round is open; the first committed activate/abort closes it. A leader change restarts the watchdog from observation, so v1 promises bounded retries and deterministic terminal ordering, not a replicated absolute deadline. | Raft log entries do not carry a trusted publication clock (`raft_log.cpp:837` passes the default 0); no new clock subsystem is justified here | Treating local wall-clock timestamps or snapshot HLC as consensus time |
+
+---
+
+## 5. Path retirement and rewrite list (= breaking changes, no shims)
+
+| Retire / rewrite | Location | Target behavior |
+|--------|----------|-------------|
+| `AdapterSyncManager` (newest-wins push) + tests | `include/llm/lora_framework/adapter_sync_manager.h`, `src/llm/lora_framework/adapter_sync_manager.cpp`, `cmake/LLMIntegration.cmake:107`, `tests/test_adapter_sync.cpp`, `tests/legacy/adapter/test_adapter_sync.cpp`, `tests/CMakeLists.txt:600,923` | Raft manifest + reconciler |
+| `POST /api/v1/lora/receive`, `handleReceiveAdapter` | `src/server/lora_api_handler.cpp:151,234,1517-~1720`, `include/server/lora_api_handler.h` | `TransferBlob` pull |
+| Node-local `POST …/adapters/{id}/load`, `…/unload`, `PUT …/adapters/{id}`, `/api/v1/llm/loras/load`, `/api/v1/llm/loras/unload` | `src/server/lora_api_handler.cpp:208,215-217`, `src/server/llm_api_handler.cpp:202-203` | `activate`/`retire` commands (versions are immutable) |
+| Inline fabricated LoRA training response | `src/server/http_server.cpp:6392-6438` | `LoRAApiHandler` routing |
+| `lora_artifact_distribution` (in-memory store, push receipts) + test | `include/sharding/lora_artifact_distribution.h`, `src/sharding/lora_artifact_distribution.cpp`, `cmake/CMakeLists.txt:3042`, `cmake/ModularBuild.cmake:1234`, `tests/sharding/test_sharding_phase5_lora_distribution.cpp` | `AdapterManifestStateMachine` (the Raft log is the ordered audit trail) |
+| Push-sync-specific tests and assertions | The exact `AdapterSyncManager` / `lora_artifact_distribution` cases identified by the Phase 1 symbol-reference inventory; do not delete broad LoRA framework tests or their docs wholesale | Focused Raft publish/fetch/activate/retire tests in §9; retain unrelated local-storage and training coverage |
+| Synchronous node-local adapter loading via `LoRAOrchestrator::loadAdapter` / `isLoaded` | `src/query/functions/lora_functions.cpp:283-284`, `src/llm/applications/themis_help_lora.cpp:228,495,584,676`, `src/server/lora_api_handler.cpp:957` | Reconciler loads; `ActiveAdapterResolver` serves or returns `adapter_not_ready` |
+| Per-ingress raw adapter-id binding (no resolution) | `src/server/http_server.cpp:6103-6104` (RAG), `src/server/llm_api_handler.cpp:396,724`, `src/server/llm_grpc_service.cpp:143,230`, `src/aql/llm_aql_handler.cpp:932,1133,1380`, `src/llm/ai_orchestrator.cpp:1078-1079,1673`, `src/llm/llm_ingestion_bridge.cpp:49` | Ingress passes the alias unchanged; the single resolution point is the `LlamaWrapper` bind (§3.5). These lines stay, but their semantics become "alias" (documented, tested) |
+| `AdapterRegistrar` callback | `include/llm/lora_framework/lora_orchestrator.h:122,229` | `IAdapterPublisher` |
+| `AdaLoRATrainingConfig::load_for_inference` and direct `model.loadLoRA` side effect | `include/training/adalora_training_pipeline.h:22,39`, `src/training/adalora_training_pipeline.cpp:442` | Return the finalized training artifact to the existing orchestrator admission/publish path; retain provider-based and AQL/docs.db source contracts |
+| Checkpoint v2 reader | `src/training/ada_lora_adapter.cpp:899,1104-1225` | v3 only |
+| Legacy `llama_lora_adapter_*` shim + shim tests | `src/llm/llama_lora_adapter.cpp`, `tests/llm/test_gpu_lora_integration.cpp` (~31, ~305, ~386) | b7974 API in `MultiLoRAManager` |
+| `RaftConsensusAdapter::onCommit` no-op storage | `src/sharding/raft_consensus_adapter.cpp:743-753` | Wired to the apply dispatcher (or deleted if there is no caller; decided in Phase 1) |
+| `LLMPluginManager` gossip announce on node-local load/unload | `src/llm/llm_plugin_manager.cpp:688-762,884` | Announce on applied `activate`/`retire` |
+| Docs describing push sync | `docs/en/lora/LORA_CROSS_SHARD_SYNC.md`, `docs/en/lora/LORA_CROSS_SHARD_TRANSFER.md`, `docs/de/implementation/IMPLEMENTATION_SUMMARY_LORA_TRANSFER.md` | One rewritten `docs/en/lora/LORA_RAFT_DISTRIBUTION.md`; the old files are deleted (no semantic duplicates) |
+
+Gate: `test_no_removed_lora_symbols` fails if explicitly retired push-sync symbols, removed
+node-local publication routes, or the fabricated training handler remain in executable source.
+It must not ban retained storage/provider symbols, test documentation, or unrelated local workflows.
+
+The table above is the inventory known on 2026-11-26. Phase 1 must produce the **complete**
+caller and build-target inventory (C++ symbol references, not text search) as
+`ai_working/E2E_ADALORA_REMOVAL_INVENTORY.md`. Each entry is marked "rewrite for Raft-published
+adapters", "remove superseded distribution path", or "retain existing non-cluster consumer".
+No entry may introduce a compatibility or migration shim.
+
+**Explicit retention boundary:** Do not delete `LoRAStorageService`, its RocksDB/blob
+implementations, or unrelated checkpoint, training, help-app and benchmark consumers as a
+blanket cleanup. Keep those existing contracts where they serve local workflows. For a
+Raft-published adapter, `AdapterManifestStateMachine` owns version/activation truth and the
+publisher/resolver is the only distributed path; retained storage APIs may not independently
+publish or activate that same adapter. Phase 1 inventories any actual serving bypass and changes
+only those call sites.
+
+---
+
+## 6. Work packages and critical path
+
+| WP | Scope | Depends on | Size |
+|----|-------|-----------|------|
+| WP-R1 | Minimal committed-entry dispatch for LoRA + same-index LoRA snapshot extension using existing Raft snapshot and 2PC capture/restore contracts | – | M |
+| WP-R2 | `AdapterManifestStateMachine` + command codec + snapshot extension (rounds, alias CAS, static voter snapshot, monotonic-index dedup) | R1 | L |
+| WP-D1 | `AdapterBlobStore` (CAS, staging, Merkle, publication grants, GC) + `TransferBlob` server/client + `GetLoRAManifestState` | R2 (authz lookup) | L |
+| WP-D2 | `AdapterReconciler`, `IAdapterRuntime` / `MultiLoRAAdapterRuntime` (digest-keyed slots, generation recycling, drain), receipts, `ProposeLoRAManifestCommand`, activation driver | R2, D1 | L |
+| WP-T1 | Native AdaLoRA paper math (P·Λ·Q, EMA, schedule, orth reg, masking, v3 checkpoint) | – | M |
+| WP-T2 | Native backend adapter over `AdaLoRATrainingPipeline::trainFromProvider()` (snapshot provider, existing package finalization, no direct load) | T1 | M |
+| WP-T3 | Orchestrator: engine selection, two-stage `ArtifactAdmission`, signing order, `IAdapterPublisher` / `RaftAdapterPublisher`, publication grants, job phases | R2, D1 | M |
+| WP-S1 | Server wiring: `LoRAApiHandler` routing, config, signer/verifier, `RaftShardManager` bootstrap, state machine registration per shard, lifecycle | R1, T3, DIS-05 | L |
+| WP-S2 | Routing: `ActiveAdapterResolver` injected into the `LlamaWrapper` bind (single enforcement point), readiness gate, gossip announce from local SERVING state | D2, S1 | M |
+| WP-S3 | Inference cache key includes the active adapter digest + scale (finding E.7, 2026-11-10) | – | S |
+| WP-X | Removals (§5) driven by the Phase 1 inventory; rewrite or delete every caller; grep gate | after replacements land | L |
+| WP-Q | Tests (§9) | per WP | L |
+| WP-P | Performance/hardening (§10) | Q | M |
+| WP-Doc | Docs/wiki sync (§12) | all | M |
+
+Critical path: **R1 → R2 → D1 → D2 → T3 → S1 (DIS-05) → 3-node E2E**. T1 → T2 run in
+parallel where interfaces permit.
+
+---
+
+## 7. Implementation phases
+
+### Phase 1: Design / API contract (Target: 2026-12)
+
+- [ ] ADR `docs/en/architecture/ADR_LORA_RAFT_DISTRIBUTION.md` covering D1-D14, the state diagrams from §3.2, static membership constraints and activation/failure semantics (Target: 2026-12)
+- [ ] API contract `ai_context/api_contracts/LORA_DISTRIBUTION_CONTRACT.md`. It covers the command schema from §3.3 (JSON Schema), the proto changes from §3.4, the REST changes from §3.5 and the error codes (Target: 2026-12)
+- [ ] Extend the existing Raft committed-entry and snapshot seams for LoRA (Target: 2026-12). Keep the public surface minimal: ordered committed-entry delivery, durable LoRA `last_applied`, and a named LoRA snapshot extension. Do not introduce group-configuration APIs or move the 2PC decision store.
+- [ ] Headers under `include/llm/lora_framework/` (Target: 2026-12):
+  - `adapter_manifest_command.h` (codec, limits);
+  - `adapter_manifest_state_machine.h` (read API, observers);
+  - `adapter_blob_store.h`;
+  - `adapter_runtime.h` (`IAdapterRuntime`);
+  - `adapter_reconciler.h`;
+  - `adapter_publisher.h` (`IAdapterPublisher`, `RaftAdapterPublisher`);
+  - `artifact_admission.h`.
+- [ ] Phase 1 verification checks (Target: 2026-12):
+  - `RaftConsensusAdapter::onCommit` callers (wire or delete);
+  - `DistributedGateway`'s standalone `RaftConsensus` (`src/server/distributed_gateway.cpp:231-234`): does it conflict with S1?
+  - `ITrainingSampleProvider` availability for T2;
+  - the `llama_lora_adapter.cpp` shim callers.
+- [ ] Complete impact inventory `ai_working/E2E_ADALORA_REMOVAL_INVENTORY.md` built from C++ symbol references (`LoRAStorageService`, `AdapterSyncManager`, `LoRAOrchestrator::loadAdapter`/`isLoaded`, `AdapterRegistrar`, `lora_artifact_distribution`, removed routes), classifying each caller as rewrite, remove or retain; include build targets, benchmarks and affected tests/docs (Target: 2026-12)
+- [ ] Update `ROADMAP.md`, `src/llm/ROADMAP.md`, `src/training/ROADMAP.md` and `src/sharding/ROADMAP.md`: add Phase 1-6 checkbox items that reference this plan, plus "Breaking Changes" entries (Target: 2026-12)
+
+### Phase 2: Core implementation (Target: Q1 2027)
+
+**WP-R1: LoRA committed-entry apply + snapshot integration** (`src/sharding/raft_consensus.cpp`, `raft_shard_manager.cpp`, existing snapshot extension integration)
+
+- [ ] Register the LoRA manifest applier with the existing commit lifecycle before group start; reject duplicate registration and commands with an invalid schema/prefix (Target: Q1 2027)
+- [ ] Ordered LoRA apply (Target: Q1 2027):
+  - waits on a condition variable that is signalled on commit-index advance;
+  - replays committed entries in `(lastApplied, commitIndex]` in order; non-LoRA entries advance the LoRA cursor without changing manifest state;
+  - takes no Raft mutex while calling `apply`.
+- [ ] Snapshot integration (Target: Q1 2027):
+  - capture the LoRA extension at the same Raft index as the existing snapshot;
+  - restore LoRA state before replay resumes at K+1;
+  - preserve the existing 2PC decision-store capture/restore owner and contract; do not make LoRA work conditional on a 2PC refactor.
+- [ ] Compaction handling: if a machine's durable `lastApplied < snapshot_index` at startup, restore from the snapshot first (Target: Q1 2027)
+
+**WP-R2: Manifest state machine** (`src/llm/lora_framework/adapter_manifest_*.cpp`)
+
+- [ ] Codec (Target: Q1 2027): canonical JSON (sorted keys), prefix `themisdb.lora.manifest.v1:`, 64 KiB cap, strict field validation, lowercase-hex digests, `request_id` UUIDv4.
+- [ ] Deterministic transition table from §3.2. Publish CAS against `publication_high_water`; alias CAS via `expected_alias_generation`; activation rounds. Persist the bounded, index-ordered dedup table as in §3.3 in the same state `WriteBatch` and snapshot (Target: Q1 2027)
+- [ ] Apply-time validation as in §3.3 (Target: Q1 2027):
+  - receipts are checked for membership in the manifest's committed static voter snapshot, digest, round, and `(incarnation, seq)` ordering;
+  - `activate` requires a latest `loaded` receipt for this round from every voter in that snapshot, plus the alias CAS;
+  - otherwise the command is a recorded rejection.
+- [ ] No wall-clock reads in apply: timeout is a leader-watchdog proposal, and terminal ordering is the committed log order (§3.3) (Target: Q1 2027)
+- [ ] Persistence: RocksDB keys `lora:m:<shard>:<adapter_id>:<version>`, `lora:alias:<shard>:<adapter_id>`, `lora:round:<shard>:<adapter_id>`, `lora:rcpt:<shard>:<adapter_id>:<version>:<round>:<node>`, `lora:dedup:<shard>:<request_id>`, `lora:sm:last_applied:<shard>`. State and `last_applied` are written in one `WriteBatch` with `sync=true` (Target: Q1 2027)
+- [ ] Observers: `onVersionStateChanged`, `onAliasChanged`, `onReceipt`. They are invoked after the durable write and outside locks, on an executor, never on the applier thread (Target: Q1 2027)
+- [ ] Snapshot extension `themisdb.lora.manifest-state.v1`: canonical binary/JSON with a SHA-256 checksum. Restore swaps the whole state atomically (Target: Q1 2027)
+
+**WP-D1: Blob store + transfer**
+
+- [ ] File-backed `AdapterBlobStore` (Target: Q1 2027):
+  - layout `<root>/sha256/<aa>/<digest>.<ext>`, `<root>/staging/<digest>.part` + `.progress` (last verified chunk);
+  - fsync of file and directory, atomic rename;
+  - streaming `putFile()` and chunk-sink `fetch()` APIs; digest/Merkle computation and transfer are bounded-memory;
+  - single-flight per digest;
+  - quota and size cap;
+  - reference counts per `(shard, adapter_id, version)` across all local groups;
+  - persisted `PublicationGrant{shard_id, digests, request_id, created_at_unix_s}` records that pin seed blobs until release (§3.4); this local retention timestamp is not Raft state or an apply-time input;
+  - GC after `purge` + grace.
+- [ ] Chunk Merkle helper: 1 MiB chunks, SHA-256 binary tree (duplicate last node on odd levels), proof generation and verification. Used by the trainer `put()` and by the client (Target: Q1 2027)
+- [ ] `TransferBlob` server in `src/sharding/shard_rpc_server.cpp` (Target: Q1 2027):
+  - authorization as in §3.4: **group source** (an applied manifest references the digest and the peer is a voter in the applied configuration) **or seed source** (an unexpired local `PublicationGrant`, and the peer is a voter per `GetLoRAManifestState` of that group, cached ≤ 30 s);
+  - reads only from the CAS;
+  - `max_serve_streams` semaphore plus a token bucket;
+  - deadline 5 min per call, `max_chunks` ≤ 256.
+- [ ] `ShardRPCClient::fetchBlobChunks(peer, shard_id, sha256, start_chunk, max_chunks, sink)` (Target: Q1 2027):
+  - verifies each chunk against its Merkle proof before the sink writes it;
+  - rejects stream mixing (digest/correlation mismatch);
+  - no internal retry (the reconciler owns retries).
+- [ ] Proto (Target: Q1 2027): reshape `BlobTransferRequest`/`BlobChunk`, delete `VerifyBlob`, add the `ProposeLoRAManifestCommand` and `GetLoRAManifestState` messages, regenerate.
+- [ ] Seed-grant release task on the trainer (Target: Q1 2027):
+  - polls `GetLoRAManifestState` per target shard;
+  - releases a grant when every voter of the open round reports `stored|loaded`, or on abort/retire, or after `source_retention_s`.
+
+**WP-D2: Reconciler, runtime, receipts, activation**
+
+- [ ] `AdapterReconciler` (one per node, all local shard groups) (Target: Q1 2027):
+  - inputs: state machine observers plus a full scan at startup;
+  - computes desired vs actual;
+  - bounded worker pool (`max_parallel_fetches`);
+  - source selection: group voters with a committed `stored|loaded` receipt, then `seed_nodes`; skip sources that failed recently;
+  - jittered exponential backoff;
+  - cancellation on retire.
+- [ ] After download (Target: Q1 2027): verify whole-file sha256, the provenance signature (`AdapterProvenanceVerifier`, `require_signed_hot_load=true`) and the base model identity. Then `IAdapterRuntime::stage()`, then a `loaded` receipt; on failure a `failed(code)` receipt.
+- [ ] `MultiLoRAAdapterRuntime` (production `IAdapterRuntime`) (Target: Q1 2027):
+  - slot id `sha256:<serving_digest>@<base_model_generation>` (D12);
+  - `MultiLoRAManager::loadLoRA` rejects an existing id whose path or digest differs instead of returning a cache hit (fixes `multi_lora_manager.cpp:539-572`);
+  - uses `MultiLoRAManager::loadLoRA` + `initializeLoRAWithModel(lora_id, model, BaseModelIdentity)`;
+  - updates the `AdapterRegistry::hotLoad` runtime index;
+  - staged adapters are pinned (not LRU-evictable) up to `max_active_adapters_per_node`; beyond that, `failed(capacity)`;
+  - capacity admission counts retained backend bytes per base-model generation, not only live slots.
+- [ ] Base-model generation recycling (D13) (Target: Q1 2027):
+  - triggered when retained adapter bytes exceed `max_adapter_backend_bytes`;
+  - loads generation g+1, stages every desired digest on it, then switches new requests to g+1;
+  - drains g (awaits completion; cancels after `drain_timeout_s` and still awaits), then frees g;
+  - readiness stays true only if g+1 holds every desired digest; the transition is visible in metrics.
+- [ ] Receipt reporting (Target: Q1 2027):
+  - `ProposeLoRAManifestCommand(receipt)` goes to the leader (leader hint / DIS-05 routing);
+  - every receipt carries `node_incarnation` (new per process start), a monotonic `seq` and the open `round_id`;
+  - the node re-reports until the receipt appears in the applied state;
+  - after a restart, the node reports from scratch under its new incarnation.
+- [ ] Activation driver, leader only, restartable after failover (Target: Q1 2027):
+  - watches the applied rounds and receipts;
+  - proposes `activate{round_id, expected_alias_generation}` when every voter of the current configuration has a latest `loaded` receipt;
+  - starts a local monotonic timer when it observes the open round and proposes `abort_activation{timeout}` on expiry; on leadership change, the new leader restarts the watchdog from its observation;
+  - proposes `abort_activation{fatal_receipt}` on a fatal receipt from a voter in the committed voter snapshot;
+  - a new leader resumes purely from the state machine state.
+- [ ] Rollback flow: `begin_activation(version)` opens a new round. Reconcilers re-stage the SUPERSEDED version (it may have been unloaded) and send fresh receipts for that round before `activate` (Target: Q1 2027)
+- [ ] Desired state → runtime (generation-fenced, asynchronous; never blocks apply) (Target: Q1 2027):
+  - on an applied alias change, the reconciler stages the desired digest if it is missing, then atomically swaps the local alias → handle mapping;
+  - each swap carries the applied `alias_generation`, and a swap with an older generation is discarded;
+  - on local load failure or eviction, the alias is withdrawn locally (503, readiness false, gossip capability withdrawn) and reconciliation retries.
+- [ ] Draining (Target: Q1 2027):
+  - runtime handles are immutable and reference-counted per request, held until the request completes;
+  - supersession, retire and purge first stop new admission for that digest, then wait for in-flight requests;
+  - after `drain_timeout_s`, in-flight requests are cancelled and **awaited**; an adapter is never detached while references remain;
+  - `superseded`: the version stays loaded if it is within `retain_loaded_previous`, otherwise it is drained and unloaded;
+  - `purge`: CAS GC after drain and grace.
+
+**WP-T1: Native AdaLoRA math** (`include/training/ada_lora_adapter.h`, `src/training/ada_lora_adapter.cpp`)
+
+- [ ] Layer state (Target: Q1 2027): `P (out×r)`, `Λ (r)`, `Q (r×in)`, scale `alpha/(r_init+1e-5)` (same as `themis_lora_train.py:75,427`), mask, `Ī/Ū` for P, Λ and Q, and the step counter.
+- [ ] Define every declared method (Target: Q1 2027):
+  - `updateImportanceFromGradients` (sensitivity `I=|w·g|`, EMA `Ī=β1Ī+(1−β1)I`, `Ū=β2Ū+(1−β2)|I−Ī|`, score `S_i = s(λ_i) + mean_j s(P_ji) + mean_j s(Q_ij)`, `s=Ī·Ū`);
+  - `setSensitivityBetas` ([0,1));
+  - `getTripletScores`;
+  - `setBudgetSchedule` / `budgetAt` (cubic; the edge rules from `E2E_LORA_BLOCKED_ITEMS.md` §B.6);
+  - `orthogonalityPenalty` (`‖PᵀP−I‖²_F + ‖QQᵀ−I‖²_F`) and its gradients (`4P(PᵀP−I)`, `4(QQᵀ−I)Q`).
+- [ ] Every `deltaT` steps inside the budget phase, `reallocateRanks(budget)` **masks** λ for low scores (a global top-b across layers with a deterministic tie-break; each layer keeps ≥ 1). P and Q keep training, so triplets can be reactivated. `finalize()` compacts to the active prefix and fixes `rank_pattern` (Target: Q1 2027)
+- [ ] Export fold `ΔW = c·P·diag(Λ_masked)·Q` → plain LoRA `lora_a/lora_b` with `alpha = target_alpha`, identical to `adalora_to_lora_lists` (Target: Q1 2027)
+- [ ] Checkpoint v3 (Target: Q1 2027):
+  - contents: P, Λ, Q, mask, EMA state, schedule, step, betas, `orth_reg_weight`, `delta_t`, alpha;
+  - `loadFromFile` parses into a fresh `Impl` and swaps only on success;
+  - every other version is rejected;
+  - remove the header warning (`ada_lora_adapter.h:62`).
+
+**WP-T2: Native backend adapter** (existing `AdaLoRATrainingPipeline` and backend interface)
+
+- [ ] Adapt the existing native pipeline to `ILoRATrainingBackend::train(request, progress, cancel)` (Target: Q1 2027):
+  - consumes the orchestrator's existing bounded snapshot/provider input;
+  - reuses the established native model/training lifecycle and verifies the configured base-model fingerprint;
+  - applies `AdaLoRAScheduleParams` (init_r, target_r, tinit, tfinal, deltaT, β1, β2, orth_reg_weight);
+  - runs a holdout eval and a baseline eval loss.
+- [ ] Pipeline refactor: remove only `load_for_inference` and the direct `loadLoRA` side effect. Keep existing provider/AQL/docs.db source contracts; the Raft publish entry point requires the orchestrator's pinned snapshot. Return the native adapter artifact and metrics to the same admission path as PEFT (Target: Q1 2027)
+- [ ] Use the existing safetensors package and PEFT converter/finalization path. Add native training metadata (`themis.training.engine=native`, actual target names/shapes and backend/device profile, `themis.adapter.rank_pattern`, `themis.training.adalora.*`) through the existing canonical metadata interface; do not add a parallel `AdapterPackageWriter` or signature format (Target: Q1 2027)
+
+**WP-T3: Orchestrator** (`src/llm/lora_framework/lora_orchestrator.cpp`)
+
+- [ ] Engine registry `setTrainingBackend(engine_name, backend)`. A job with an unknown or unconfigured engine fails with 503 `engine_unavailable`; there is no fallback (Target: Q1 2027)
+- [ ] Existing artifact finalization sequence plus Raft admission (Target: Q1 2027):
+  1. Reuse `verifyPackage()` / `checkStructure()` for package shape, base model, finite metrics and configured size/evaluation limits.
+  2. Reuse `finalizeProvenance()`: verify the pinned snapshot, sign canonical safetensors metadata, verify the signature, then regenerate GGUF through the existing converter so signed `themis.*` metadata is preserved.
+  3. Reuse `finalizeArtifact()` to validate the final GGUF and compute final file digests.
+  4. Stream the finalized file into `AdapterBlobStore.putFile()` to compute chunk Merkle roots and persist CAS bytes with bounded memory.
+
+  Do not sign a separately-authored GGUF metadata schema or run a second admission implementation.
+  Any ordering change must preserve the existing invariant: **safetensors metadata is signed
+  before GGUF conversion; the generated GGUF is verified against that provenance.**
+- [ ] `RaftAdapterPublisher : IAdapterPublisher` (Target: Q1 2027):
+  - creates the `PublicationGrant` before proposing;
+  - `ProposeLoRAManifestCommand(publish)` per target shard (leader routing; retry with the same `request_id`);
+  - returns per-shard `{committed_index, version}`.
+  - A publish failure fails the job and releases the grant; this replaces `registered=false`.
+- [ ] Job phases from §3.5 plus aggregation of per-shard and per-node receipts via `GetLoRAManifestState` (the trainer may not be a group member). `adalora_strategy_config.h` supplies the defaults (Target: Q1 2027)
+
+**WP-S1: Server wiring** (`src/main_server.cpp`, `src/server/http_server.cpp`, `include/server/http_server.h`)
+
+- [ ] Parse and validate the config from §3.6; fail-closed (Target: Q1 2027)
+- [ ] Construct, in this order (Target: Q1 2027):
+  1. signer/verifier;
+  2. `AdapterBlobStore`;
+  3. `RaftShardManager` with peer resolver + snapshot manager resolver;
+  4. state machine factory registration per shard;
+  5. `ShardRPCServer` services (Raft, `TransferBlob`, `ProposeLoRAManifestCommand`, `GetLoRAManifestState`);
+  6. `MultiLoRAAdapterRuntime`;
+  7. `AdapterReconciler`;
+  8. `LoRAOrchestrator` (engines, publisher, admission);
+  9. `LoRAApiHandler` (authorizer = server authorizer);
+  10. `/api/v1/llm/lora/*` routing in `HttpServer`.
+  Shutdown runs in reverse order.
+- [ ] Delete the inline handler (`http_server.cpp:6392-6438`) and the node-local load/unload routes (Target: Q1 2027)
+
+**WP-S2 / WP-S3: Routing**
+
+- [ ] `ActiveAdapterResolver` (Target: Q1 2027):
+  - maps `adapter_id[@version]` (+ optional shard) → applied desired digest → local runtime handle on the current generation;
+  - returns 503 `adapter_not_ready` (with `Retry-After`) unless the local runtime holds exactly that digest;
+  - returns 409 `ambiguous_adapter_alias` if the node's shards map the alias to different digests and no shard is given;
+  - the returned handle is reference-counted until the request completes.
+- [ ] Inject the resolver into `LlamaWrapper`'s request-LoRA bind (`llama_wrapper.cpp:3045-3047,3315-3317`) as the single enforcement point. Rewrite every ingress listed in §5 so that it passes the alias unchanged and no longer loads adapters itself. AQL `LORA_*` functions and the help app use the same path (Target: Q1 2027)
+- [ ] Readiness gate in `/api/v1/llm/ready` and gossip capability announce, both derived from the **local SERVING state** (exact digest present), not from applied `activate` alone. Capabilities are withdrawn on local failure (Target: Q1 2027)
+- [ ] Response-cache key = `prompt | model_id | adapter_digest | scale`, including `InferenceEngineEnhanced`'s own key (`inference_engine_enhanced.cpp:2026-2035`). Verify and fix if needed (Target: Q1 2027)
+
+### Phase 3: Error handling and edge cases (Target: Q1 2027)
+
+- [ ] Implement every row of §8 with explicit error codes, mapped to REST/RPC status codes (Target: Q1 2027)
+- [ ] Startup recovery (Target: Q1 2027):
+  - the state machine is loaded from RocksDB;
+  - the reconciler rescans the CAS, resumes staging and reloads ACTIVE plus retained SUPERSEDED versions;
+  - readiness stays false until done.
+- [ ] Static-membership guard (Target: Q1 2027): compare the local sorted voter set and digest with the set embedded in each published version; a mismatch fails closed and leaves the node not ready. No joiner promotion, voter removal or joint-consensus transition is performed by this feature.
+- [ ] Node restart after activation: the new incarnation reconciles the desired alias; the node stays not ready until it serves the exact digest. No Raft command is needed (Target: Q1 2027)
+- [ ] Term changes during `propose`: the result is "unknown" and is resolved by an idempotent retry with the same `request_id` (Target: Q1 2027)
+
+### Phase 4: Tests (Target: Q1 2027)
+
+See §9. Every listed target is registered in CTest with labels.
+
+### Phase 5: Performance and hardening (Target: Q2 2027)
+
+- [ ] Benchmarks `benchmarks/lora/bench_adapter_blob_transfer.cpp`, `bench_raft_apply_dispatch.cpp` and `bench_adapter_hot_load.cpp` against the targets in §10 (Target: Q2 2027)
+- [ ] Sanitizers (ASan/UBSan/TSan) on the R1, R2, D1 and D2 focused tests. Fuzz the command codec and the `TransferBlob` frame parser (Target: Q2 2027)
+- [ ] Chaos runs (Target: Q2 2027):
+  - kill a follower during fetch;
+  - kill the leader during activation;
+  - partition one node;
+  - corrupt one source chunk;
+  - fill the disk during staging.
+- [ ] Metrics (Prometheus) (Target: Q2 2027):
+  - `themis_lora_manifest_apply_total{op,result}`
+  - `themis_lora_blob_fetch_bytes_total`
+  - `themis_lora_blob_fetch_seconds`
+  - `themis_lora_activation_seconds`
+  - `themis_lora_node_state{state}`
+  - `themis_raft_sm_last_applied{shard,sm}`
+  - `themis_raft_sm_lag`
+
+### Phase 6: Documentation and acceptance (Target: Q2 2027)
+
+- [ ] Docs/wiki sync from §12 (Target: Q2 2027)
+- [ ] Execute the removals in §5 plus the grep gate; record the breaking changes in `CHANGELOG.md` (Target: Q2 2027)
+- [ ] Multi-process 3-node evidence run, stored as DIS-05 evidence (Target: Q2 2027)
+- [ ] Sign-off against §11 (Target: Q2 2027)
+
+---
+
+## 8. Error and edge-case matrix
+
+| Stage | Case | Behaviour |
+|-------|------|-----------|
+| Train | Empty or oversized dataset, invalid samples | 400 before job start |
+| Train | Engine not configured, Python/peft missing | 503 `engine_unavailable`; checked at startup and at submit |
+| Train | NaN/Inf loss, cancel, timeout, disk full in `work_root` | Job `failed{code}`; work dir removed; no publish |
+| Train | No improvement (`require_improvement`) | `failed{no_improvement}` |
+| Admit | Bad GGUF, `adapter.type≠lora`, shape/arch mismatch, missing `themis.*`, base sha mismatch, size > cap; signature missing/invalid during provenance finalization | `failed{admission:<reason>}`; artifact not stored in CAS |
+| Publish | Trainer restarts before every voter fetched the seed | The persisted `PublicationGrant` survives; the trainer serves again after restart |
+| Publish | Seed released or expired, and no voter holds the blob yet | `failed{no_source}` receipts → `abort_activation{fatal_receipt}`; the job is `failed{seed_lost}` |
+| Publish | Not leader / leader unknown | Follow the leader hint; bounded retry (same `request_id`); then `failed{no_leader}` |
+| Publish | Term change during propose | Retry with the same `request_id`; the state machine deduplicates |
+| Publish | CAS version conflict | Recorded rejection → job `failed{version_conflict}` |
+| Apply | Unknown `schema` / invalid transition | Recorded rejection; deterministic on all replicas |
+| Apply | Receipt from a non-voter, wrong digest, stale round or older `(incarnation, seq)` | Recorded rejection at apply time (not only at RPC admission) |
+| Apply | Stale `activate` (alias generation moved on, round closed) | Recorded rejection `alias_generation_mismatch` / `round_closed`; a newer active version is never overwritten |
+| Apply | Repeated request ID with changed payload while retained | Recorded rejection `request_id_conflict` |
+| Startup | Local static voter set differs from a published manifest's voter snapshot | `[AUDIT]` log; node not ready |
+| Apply | RocksDB I/O error | State machine `unhealthy`, cursor halted, retry with backoff; node not ready |
+| Fetch | No source reachable | Backoff; a `failed{no_source}` receipt after the deadline |
+| Fetch | Chunk proof mismatch | Discard the chunk, mark the source bad, switch source |
+| Fetch | Whole-file sha mismatch | Discard staging, refetch from another source; after 3 sources, `failed{integrity}` |
+| Fetch | Crash mid-transfer | Resume from the `.progress` last verified chunk (≤ 1 chunk re-transfer) |
+| Fetch | Unauthorized peer / unreferenced digest | `PERMISSION_DENIED`, logged as `[AUDIT]` |
+| Fetch | Disk quota | `failed{no_space}` receipt |
+| Load | Base model not loaded / mismatch | `failed{base_model_mismatch}` |
+| Load | Signature invalid | `failed{signature}`; blob quarantined |
+| Load | VRAM / adapter capacity | `failed{capacity}` → activation aborts |
+| Load | Retained backend bytes > `max_adapter_backend_bytes` | Base-model generation recycling (D13); readiness false only if g+1 cannot hold every desired digest |
+| Load | Existing slot id with a different path or digest | `loadLoRA` rejects it (D12); reconciler reports `failed{runtime_identity}` |
+| Activate | Leader watchdog timeout / fatal receipt | Leader commits `abort_activation`; the previous alias stays active |
+| Activate | Leader failover | The new leader's activation driver resumes from state machine state |
+| Activate | Membership changes during v1 | Not supported; the node fails closed on a voter-set mismatch. Membership lifecycle is a separate sharding capability |
+| Activate | Node restarts after its `loaded` receipt but before `activate` | Its new incarnation replaces the old receipt; activation waits for a fresh `loaded` |
+| Activate | Node evicts or fails after `activate` was committed | Local withdrawal (503, not ready, capabilities withdrawn); the reconciler restages; Raft apply is unaffected |
+| Serve | Alias not SERVING locally | 503 `adapter_not_ready` + `Retry-After` |
+| Serve | Alias maps to different digests on the node's shards, no shard given | 409 `ambiguous_adapter_alias` |
+| Retire / supersede / purge | In-flight requests | Stop new admission, await completion; after `drain_timeout_s`, cancel and await; never detach while referenced |
+| Snapshot | Follower behind compaction | Install snapshot → restore the LoRA extension at the captured index → reconcile |
+| Snapshot | Crash between capture and compaction | Existing snapshot/compaction ordering is preserved; LoRA resumes from its durable cursor and replays committed entries |
+
+---
+
+## 9. Test strategy
+
+Unit and focused tests (gtest, focused CTest targets, labels in brackets):
+
+| Target | Content | Labels |
+|--------|---------|--------|
+| `test_adalora_paper_math_focused` (`tests/training/`) | Hand-computed cases from `E2E_LORA_BLOCKED_ITEMS.md` §B. Λ masking/reactivation; fold parity with the Python formula (fixed vectors); v3 round-trip; v1/v2 rejected | `training;focused` |
+| `test_native_adalora_backend_focused` (`tests/training/`) | Config validation, cancel, progress, package metadata schema equality with PEFT, no direct load | `training;focused` |
+| `test_raft_state_machine_apply_focused` (`tests/sharding/`) | Ordering, at-least-once + durable LoRA index, restart resume, prefix isolation, compaction → restore, I/O failure halts without skipping. Snapshot integration: LoRA extension capture/restore matches the existing Raft snapshot index; existing 2PC snapshot behavior remains unchanged. Harness pattern from `tests/sharding/test_raft_proposal_recovery_focused.cpp` | `sharding;raft;focused` |
+| `test_adapter_manifest_state_machine_focused` (`tests/llm/`) | Codec limits and strictness, the full transition table, version and alias CAS, rounds, rollback via `begin_activation`, receipt validation (non-voter, digest, stale round, incarnation/seq), static voter-snapshot activation rule, activate/abort committed-order precedence, bounded dedup eviction and request-id payload conflict, snapshot capture/restore equality. **Replay determinism:** the same log applied to two fresh instances yields byte-identical snapshots | `llm;lora;focused` |
+| `test_adapter_blob_store_focused` (`tests/llm/`) | CAS put/get, Merkle proofs (odd counts, 1 chunk, 0 bytes rejected), resume, quota, refcount GC, single-flight, persisted publication grants | `llm;lora;focused` |
+| `test_adapter_blob_transfer_rpc_focused` (`tests/sharding/`) | In-process gRPC with test mTLS certs: authz (non-member, unreferenced digest, seed grant from a non-member trainer, expired grant), proof failure, stream mixing, deadline, `max_chunks` | `sharding;rpc;focused` |
+| `test_adapter_reconciler_focused` (`tests/llm/`) | With a test-only `IAdapterRuntime` double in `tests/`: source failover, seed fallback, receipts with incarnation/seq, generation-fenced alias swap, local withdrawal on failure, drain (no detach while referenced), capacity, restart rescan | `llm;lora;focused` |
+| `test_multi_lora_runtime_identity_focused` (`tests/llm/`) | `loadLoRA` rejects a reused id with a different path/digest; retained-bytes accounting; generation recycling switches, drains and frees | `llm;lora;focused` |
+| `test_lora_raft_distribution_3node_focused` (`tests/sharding/`) | 3 in-process static voters (callback transport) plus a 4th **non-member trainer** node. Covers: publish → seed fetch → loaded receipts → activate → alias switch; leader kill during activation; follower kill mid-fetch; follower restart after `loaded` before `activate`; corrupted source; config-digest mismatch fails closed; rollback via `begin_activation`; stale activate after a newer version; retire + purge with in-flight requests | `sharding;lora;integration` |
+| `test_lora_api_routes_focused` (`tests/server/`) | New routes, removed routes return 404, authz scopes, job phases, alias resolution via every rewritten ingress (HTTP, RAG, gRPC, AQL) reaches the single resolver | `server;lora;focused` |
+| `test_no_removed_lora_symbols` | Grep gate from §5 | `governance` |
+| `tests/python/test_themis_lora_train.py` | Existing Python unit tests stay green | `python` |
+
+Gated end-to-end:
+
+- `test_lora_e2e_train_distribute_serve_gated` (`tests/llm/`, labels `llm;lora;e2e;gated`).
+  - Requires `THEMIS_TEST_MODEL_PATH` (TinyLlama GGUF); PEFT scenario additionally requires `THEMIS_LORA_PEFT_PYTHON` and `THEMIS_LORA_HF_BASE`.
+  - Flow: REST train (inline samples, both engines) → `active` on 3 in-process nodes → inference with the adapter yields logits different from the base → rollback → retire.
+  - The test skips with an explicit reason when the gates are missing. It never passes silently.
+- `scripts/test/lora_raft_3node_e2e.ps1` / `.sh`: 3 real server processes with gRPC mTLS plus a non-member trainer process, the same scenario plus process kills. This is the DIS-05 evidence artifact.
+
+Registration follows existing test-directory conventions: `tests/llm/CMakeLists.txt` and
+`tests/training/CMakeLists.txt` auto-discover matching test sources; `tests/sharding/CMakeLists.txt`
+and `tests/server/CMakeLists.txt` use explicit registration. Targets that link `MultiLoRAManager`
+link `themis_llm` explicitly.
+
+---
+
+## 10. Performance targets (3-node LAN, 10 GbE, NVMe; measured, not estimated)
+
+| Metric | Target |
+|--------|--------|
+| Manifest commit latency (≤ 16 KiB command) | p99 ≤ 200 ms |
+| Apply dispatch overhead (non-matching entries) | ≥ 50 k entries/s per group |
+| `TransferBlob` throughput per stream | ≥ 200 MB/s; ≥ 400 MB/s with 4 parallel fetches |
+| Resume after interruption | ≤ 1 chunk (1 MiB) re-transferred |
+| Publish → ACTIVE, 100 MB adapter, 3 replicas | ≤ 10 s |
+| Hot-load (`stage`) of a 50 MB adapter | p95 ≤ 500 ms |
+| Rollback with a retained loaded version | ≤ 2 s cluster-wide |
+| Inference tokens/s with an active adapter vs the current `applyLoRA` path | ≥ 95 % |
+| Native trainer (TinyLlama, CPU) | Baseline recorded; regression gate ±10 % |
+
+---
+
+## 11. Production readiness checklist / acceptance (Definition of Done)
+
+- [ ] One REST call trains AdaLoRA (PEFT engine) on TinyLlama from a pinned snapshot. On 3 nodes the job reaches `active`; all replicas serve the same `serving_sha256`; the signature is verified on every node.
+- [ ] The native engine passes the hand-computed paper-math tests and reduces holdout loss on the gated TinyLlama run.
+- [ ] Follower kill mid-fetch → resume with ≤ 1 chunk re-transfer. Leader kill during activation → deterministic activate or abort. Follower restart between `loaded` and `activate` → activation waits for its fresh receipt.
+- [ ] A trainer outside every target group publishes successfully via its seed grant.
+- [ ] Replaying the same log on fresh replicas yields byte-identical LoRA state snapshots. Existing 2PC snapshot behavior remains covered by its own tests and is unchanged by this feature.
+- [ ] No request ever runs on a detached adapter during supersession, retire or generation recycling (verified under TSan).
+- [ ] Rollback ≤ 2 s; retire → unload and GC on all replicas after grace.
+- [ ] Every §5 row is addressed: retired paths are absent, rewritten paths pass their focused tests, and retained consumers remain functional. No compatibility shim, migration path, stub or simulation is introduced.
+- [ ] Sanitizer runs are clean; the fuzzers ran ≥ 1 h without findings.
+- [ ] The performance targets in §10 are met or deviations are documented with an owner.
+- [ ] Docs and wiki are synchronized (§12). Breaking changes are recorded in `CHANGELOG.md` and the module roadmaps.
+- [ ] DIS-05 multi-node evidence is attached.
+
+---
+
+## 12. Documentation and wiki sync obligations
+
+The following must stay in sync:
+
+- **Module docs:** `src/llm/{ROADMAP,ARCHITECTURE,API}.md`, `src/training/{ROADMAP,ARCHITECTURE}.md` (AdaLoRA rank allocation, v3 format, engine scopes) and `src/sharding/{ROADMAP,ARCHITECTURE,API}.md` (apply hook, `TransferBlob`, `ProposeLoRAManifestCommand`).
+- **Server and LoRA docs:** the server API docs and OpenAPI. Rewrite `docs/en/lora/LORA_RAFT_DISTRIBUTION.md` and delete `LORA_CROSS_SHARD_SYNC.md`, `LORA_CROSS_SHARD_TRANSFER.md` and `docs/de/implementation/IMPLEMENTATION_SUMMARY_LORA_TRANSFER.md`.
+- **Root SOT:** `ROADMAP.md`, `FUTURE_ENHANCEMENTS.md` (native full-layer training via `llama_opt`; Q1) and `CHANGELOG.md` (breaking).
+- **AI context:** `ai_context/developer_llm_wiki/MODULES_AND_APIS.md` and `ai_context/api_contracts/LORA_DISTRIBUTION_CONTRACT.md`.
+- **Doxygen** on all new public headers: ownership, thread safety and failure semantics.
+- **Generated docs:** regenerate `DOXYGEN.md` and `MODULE_GAPS.md` after the removals.
+
+---
+
+## 13. Dependencies, blockers, risks
+
+| Item | Type | Mitigation |
+|------|------|-----------|
+| DIS-05 (leader routing, multi-node evidence) — `src/sharding/ROADMAP.md:485-489` | Blocker for S1 / 3-process E2E | `ProposeLoRAManifestCommand` carries leader hints; the in-process 3-node test is not blocked |
+| LoRA snapshot extension not wired into the existing group restore lifecycle | Blocker for restart/recovery correctness | Part of R1; no voter joiner or membership change is claimed by this plan |
+| Signer/verifier keys and KMS config (policy P) | Blocker for any publish | WP-S1 config; fail-closed |
+| Multiple platform/build configurations | Verification risk | Use the workspace CMake presets/CI; report the exact focused commands and results |
+| VRAM per replica (every member loads every active adapter of its shards) | Capacity risk | `max_active_adapters_per_node`, activation abort on capacity, placement by `target_shards` |
+| Raft log growth from receipts (nodes × versions) | Operational risk | Snapshot extension + compaction; receipts are small (< 1 KiB) |
+| Static voter configuration must remain identical across replicas for v1 | Operational constraint | Embed voter ids and digest in every publish; fail closed on local mismatch; require a separate membership change before adding/removing voters |
+| Generation recycling (D13) temporarily doubles base-model memory | Capacity risk | Trigger threshold below free memory; Q5 (llama.cpp single-adapter free) would remove the need |
+| Seed availability (trainer outside the groups) | Liveness risk | Persisted grants, `source_retention_s`, release only after every voter holds the blob |
+| Python/peft footprint on trainer nodes | Ops risk | Engine availability is checked at startup; native engine as an explicit alternative |
+
+---
+
+## 14. Open questions (need a human decision before Phase 2 closes)
+
+The previously listed questions about shard-group scope (D3), activation policy (D8) and package
+replication (D9) are resolved for this plan; they are not implementation blockers.
+
+1. **Q1:** Patch vendored llama.cpp `opt_init` to train LoRA tensors natively on attention/MLP, as a future enhancement? (Recommended by §16; full-parameter cluster training rejected.)
+2. **Q2:** How should `POST /adapters/{id}/provenance` (attach after publish) and `src/retrieval` `LoRAManifestStore` relate to immutable, Raft-versioned adapters? Should they reference the digest only?
+3. **Q3:** `DistributedGateway`'s standalone `RaftConsensus` (no transport): remove, or rebuild on `RaftShardManager`?
+4. **Q4:** Trainer placement: any node, or a GPU trainer role with job scheduling?
+5. **Q5:** Patch vendored llama.cpp to free single adapters (removing the need for generation recycling, D13), or keep recycling?
+6. **Q6:** Seed retention: is `source_retention_s` = 24 h acceptable, or should the trainer stay pinned until the version is retired?
+7. **Q7-Q10:** Tenant scoping, erasure-driven retirement, external import and cross-shard version consistency; see §17.4.
+
+---
+
+## 15. Review findings and their resolution (2026-11-26)
+
+| ID | Finding | Resolution in this plan |
+|----|---------|-------------------------|
+| RV-1 | The first fetch fails when the trainer is outside the shard group | Seed source with persisted `PublicationGrant` + `GetLoRAManifestState` voter lookup (§3.1, §3.4, D5, WP-D1, WP-T3) |
+| RV-2 | "Voters at the apply index" had no implementation; membership is node-local | V1 pins the static voter set and digest into each committed manifest; membership changes are out of scope (D3, D8; §2 evidence `raft_shard_manager.cpp:539`) |
+| RV-3 | Snapshot state needed an exact index; 2PC snapshots its own extension | LoRA captures/restores its named extension at the existing snapshot index while preserving the 2PC store contract (D6, WP-R1) |
+| RV-4 | Receipts stayed valid after restart/removal; rollback reused old receipts | Receipts bound to round, incarnation and seq; apply-time validation; departed nodes ignored; `begin_activation` for rollback (§3.3, WP-D2) |
+| RV-5 | Committed activation was conflated with runtime availability | Desired vs runtime state, generation-fenced swap, exact-digest gating, local withdrawal (§3.2, D8, WP-D2, WP-S2) |
+| RV-6 | Runtime ids were unspecified; `loadLoRA` cache-hits by id | Digest-keyed slots, shard-qualified aliases, `loadLoRA` identity check, 409 on ambiguity (§3.2, D12, WP-D2) |
+| RV-7 | Publish CAS did not protect alias activation | `alias_generation` CAS, rounds, `publication_high_water` (§3.2, §3.3, WP-R2) |
+| RV-8 | No replicated time source for deadlines | Removed time from apply semantics; leader-local monotonic watchdog proposes timeout and committed log order selects the terminal command (D14, §3.3) |
+| RV-9 | Bounded dedup needed deterministic eviction | Eviction by `committed_index`; transition CAS and receipt sequence fences keep retries safe after eviction (§3.3, WP-R2) |
+| RV-10 | Admission required a signature before signing | Two-stage admission: structure → sign → verify → digest/Merkle → store (§3.1, WP-T3) |
+| RV-11 | The removal inventory missed dependents and ingress bypasses | Expanded §5, Phase 1 symbol-based inventory, single resolver in `LlamaWrapper` (§3.5, WP-S2, WP-X) |
+| RV-12 | Unload does not free adapter memory in b7974 | Generation recycling + retained-bytes accounting (D13, WP-D2, Q5) |
+| RV-13 | Supersession/retire could detach adapters from running requests | Immutable per-request handles; stop admission → await; cancel-and-await after timeout (WP-D2, §8) |
+---
+
+## 16. Feasibility: Tensor-Train data, llama.cpp full-layer training, distributed reasoning (verified 2026-11-26)
+
+### 16.1 Evidence
+
+| Building block | Verified state | Evidence |
+|----------------|----------------|----------|
+| llama.cpp training API | `llama_opt_init`/`llama_opt_epoch` with AdamW/SGD exist in b7974 | `llama.cpp/include/llama.h:1536-1562`, `llama.cpp/ggml/include/ggml-opt.h:77-88` |
+| Trainable tensors | Only **F32** base tensors; all per-layer tensors (attention/MLP/norms) and `output`; `tok_embd` excluded (FIXME); LoRA adapter tensors are never registered | `llama.cpp/src/llama-context.cpp:2734-2785` |
+| Upstream maturity | Upstream calls finetuning "WIP", FP32 only; 1B model needs about 24 GB; K/V cache forced to F32 (no F16 `OUT_PROD`) | `llama.cpp/examples/training/README.md`, `llama.cpp/examples/training/finetune.cpp:29-35` |
+| Data-parallel training | `ggml_opt` has no gradient all-reduce; one process, one dataset | `llama.cpp/include/llama.h:1553-1562` |
+| ThemisDB llama.cpp trainer | `LlamaCppTrainingBackend` is a header-only contract; the `.cpp` is a 23-line stub | `include/llm/llamacpp_training_backend.h`, `src/llm/llamacpp_training_backend.cpp:10` |
+| Distributed llama.cpp inference | ggml RPC backend exists but is documented as PoC, "fragile and insecure", not for open networks | `llama.cpp/tools/rpc/README.md` |
+| TT decomposition | CPU TT-SVD/rounding (in-house Golub-Reinsch, double) on dense tensors | `src/storage/tensor_train_decomposer.cpp:259-353,654-766` |
+| AdaLoRA↔TT bridge | Post-training export/import/rounding/similarity; GGML mapping and training-loop hooks are injection stubs (#271) | `include/training/adalora_tt_bridge.h` |
+| Distributed tensor training | `TensorTrainingCoordinator` averages float vectors from in-process workers; no transport, no model graph; gates historical/not revalidated | `src/distributed_tensor/tensor_training_coordinator.cc:200-222`, `src/distributed_tensor/PRODUCTION_ENABLE_GATES.md:4-38` |
+| Training sample providers | Only `DocsDbTrainingSampleProvider` and `AqlTrainingSampleProvider` (text/token samples); no tensor/TT provider | `include/training/docs_db_training_sample_provider.h:18`, `src/training/adalora_training_pipeline.cpp:95` |
+
+### 16.2 Assessment
+
+| Question | Verdict | Reason |
+|----------|---------|--------|
+| TT as **training data** | **No** for LLM training | `llama_opt_epoch` consumes token-id datasets; text samples are discrete and do not benefit from TT. TT helps only for dense numeric tensors (embeddings, sensor/feature cubes), which require a different model, not llama.cpp finetuning. |
+| TT for **adapter/delta storage** | **Yes, already partly present** | `AdaLoraTTBridge` gives dedup, similarity (adapter routing candidate) and globally optimal rank cut (`roundAndReallocate`). For rank-2 LoRA trains TT ≈ SVD; storage gains over AdaLoRA are small (AdaLoRA is already low-rank). Benefit is mainly dedup/similarity, not bytes. |
+| Full-layer training via llama.cpp | **Technically yes, operationally no** for the cluster path | Requires F32 GGUF (4 B/param) plus gradients and two AdamW moments: ~16 B/param + F32 activations/KV → 1B ≈ 16-24 GB, 7B ≈ 112 GB+, 70B infeasible. No multi-node gradient sync, upstream WIP. Output is a full model (7B F32 ≈ 28 GB; ≈ 4 GB after re-quantization) instead of a 10-200 MB adapter. Re-quantizing after training discards part of the update. |
+| Full-layer **LoRA** (attention/MLP adapters) via llama.cpp | **Yes, after a scoped vendored patch** (Q1) | Register LoRA adapter tensors as params in `opt_init`; keep the base quantized. This is the best-fit path: same artefact format, same Raft/CAS distribution, same `MultiLoRAManager`. |
+| Distribute full models via Themis network | Possible with the §3 CAS stream path, but **poor fit** | 100-1000× more bytes per version than adapters; every serving node must hold a separate base copy per variant (no shared base → Multi-LoRA advantage lost); activation becomes a model switch, not an adapter swap. |
+| Distributed "thinking" via split model (ggml RPC, pipeline/tensor parallel) | **No** for production | Insecure PoC transport, per-token network round trips; only useful when one model does not fit one node. Throughput/latency are worse than single-node. |
+| Distributed "thinking" via **adapter ensemble** across nodes | **Yes, best fit** | Each node serves the shared base with Raft-committed adapters; a coordinator fans out one query to k specialist adapters (or k samples) and aggregates (self-consistency vote, judge, or debate). Reuses `MultiLoRAManager`, the Raft manifest (§3), `JudgeEnsemble` (`include/rag/rag_judge.h:468`) and `EthicsInitializeDebateFunction` (`include/query/functions/ethics_functions.h:61`). |
+
+### 16.3 Expected benefit (literature-based; not measured in ThemisDB)
+
+- **Adapter ensemble/self-consistency:** published reasoning gains of several to >10 accuracy points
+  on math/multi-step benchmarks for k = 5-40 samples, at k× compute. Wall-clock latency stays close to
+  one generation when k nodes run in parallel. Specialist routing typically outperforms one generalist
+  adapter on in-domain tasks.
+- **Full fine-tuning vs (Ada)LoRA:** on instruction/domain adaptation the gap is usually small
+  (about 0-2 points); full fine-tuning helps mainly for large knowledge injection or continued pretraining.
+  This does not justify 16 B/param training memory, full-model distribution, or the loss of a shared base.
+- **TT:** adapter dedup/similarity routing and globally optimal rank cuts; low byte savings on top of AdaLoRA.
+
+All benefit numbers must be re-measured on ThemisDB workloads before any roadmap commitment
+(Phase 5 benchmarks, §10).
+
+### 16.4 Recommendation (best fit to the existing code)
+
+1. Keep the canonical path: AdaLoRA adapters → Raft manifest → CAS → `MultiLoRAManager` (§3).
+2. Q1 becomes the single llama.cpp change: register LoRA adapter tensors in `opt_init` so native
+   attention/MLP **LoRA** training is possible; implement `LlamaCppTrainingBackend` behind
+   `ILoRATrainingBackend` instead of keeping the stub. No full-parameter cluster training.
+3. Use TT only post-training (dedup, similarity-based adapter selection), not as training data.
+4. Add distributed reasoning as a separate follow-up: fan-out/aggregate coordinator over committed
+   adapters, reusing `JudgeEnsemble`; no ggml RPC model splitting.
+5. Full-parameter fine-tuning stays an offline/single-node research option (F32, ≤ ~3B models) and is
+   out of scope for this plan.
+
+---
+
+## 17. Completeness review: E2E, CRUD, distributed knowledge (2026-11-26)
+
+### 17.1 Coverage verdict
+
+| Area | Verdict | Notes |
+|------|---------|-------|
+| Distribution core (Raft manifest, receipts, CAS fetch, activation, drain, snapshot) | **Mostly complete** | Within one healthy shard group, §3.2-§3.4 and §8 cover ordering, idempotency, crash/restart, leader failover and integrity. Not yet in §8: multi-shard partial publish, quorum loss at publish and during an open activation round, and key revocation after activation (§17.2, G3, G9) |
+| CRUD: Create (train → publish) | Mostly complete | Missing: job cancel endpoint, per-alias job serialization, import of an externally trained adapter (G7) |
+| CRUD: Read | Partial | Local applied view only; no read-consistency contract (G8) |
+| CRUD: Update | **Undefined** | Versions are immutable, but mutable metadata (description, tags, owner, ACL) has no defined path (G6) |
+| CRUD: Delete | Partial | Retire/purge exist; deletion driven by source-data erasure, key revocation or base-model retirement is missing (G2, G3, G4) |
+| Tenancy | **Gap** | `MultiLoRAManager` already isolates tenants (`include/llm/multi_lora_manager.h:274,657`); the manifest, alias key, REST authz and resolver ignore tenant (G1) |
+| Distributed knowledge semantics | **Gap** | No rules for freshness, adapter vs. RAG precedence, cross-shard alias consistency, data classification/leakage, quality/safety gates (G5, G9-G12) |
+
+### 17.2 Missing edge cases (to add to §8 once decided)
+
+| Stage | Case | Required behaviour |
+|-------|------|--------------------|
+| Train | Two jobs for the same `(tenant, shard, adapter_id)` | Second job is queued or rejected `409 job_in_progress` at submit, not after training (avoids wasted compute plus late `version_conflict`) |
+| Train | `DELETE /jobs/{id}` while running / after publish | Running → cancel and clean up; after publish → 409, use retire |
+| Train | Snapshot source records deleted/erased after pin | Training continues on the pin; lineage records `dataset_id + merkle_root` so G2 can find the adapter later |
+| Publish | Multi-shard `target_shards`: shard A commits, shard B fails | Job `partially_published{per_shard}`; no implicit compensation; operator retires or retries B (G9) |
+| Publish | Shard group without quorum | Propose times out → `failed{no_quorum}`; current alias keeps serving |
+| Activate | Quorum lost during an open round | Round stays open; watchdog cannot commit abort; previous alias keeps serving; resumes after quorum returns |
+| Load | Signing key revoked after activation | Revocation is a Raft command; every node withdraws affected digests locally (503) and the alias falls back to the newest version with a valid key, else unset (G3) |
+| Load | Base model GGUF changes on a node | All adapters bound to the old `gguf_sha256` become `failed{base_model_mismatch}`; base-model rollout must be coordinated with adapter retraining (G4) |
+| Serve | Request tenant ≠ adapter tenant | 404 (not 403, to avoid alias enumeration); resolver checks tenant before digest |
+| Serve | Same digest published by two tenants | One runtime slot, two tenant-scoped aliases; refcount per `(tenant, shard, adapter_id, version)` |
+| Serve | Query routed to a shard whose alias version differs from another shard | Response reports `lora_used`; no cross-shard version promise unless G9 is chosen |
+| Serve | Adapter answer contradicts retrieved RAG context | Defined precedence (G10); response carries both provenance markers |
+| Purge | Digest referenced by another tenant/shard | GC only at refcount 0 across all local aliases |
+
+### 17.3 Guidelines that need an explicit decision
+
+| ID | Guideline | Recommended default (best fit) |
+|----|-----------|--------------------------------|
+| G1 | **Tenant scoping** | Add `tenant_id` to every manifest command and alias key `(tenant, shard, adapter_id)`; REST/gRPC authz from the request principal; reuse `MultiLoRAManager::setLoRATenant` |
+| G2 | **Data lineage and erasure** | Persist `dataset_id → [adapter versions]` from `training_snapshot`; an erasure on a lineage dataset marks dependent versions `retire_required`; operator/automation retires and retrains. Adapters are derived data, not anonymized |
+| G3 | **Signing key lifecycle** | `trusted_keys` changes and revocations are Raft-committed config commands, not only local YAML; revocation triggers local withdrawal; rotation re-signs only new versions |
+| G4 | **Base-model lifecycle** | Adapters are bound to `gguf_sha256`; a base-model change is a planned rollout: publish retrained adapters for the new base first, switch base generation, then retire old ones. No automatic rebasing |
+| G5 | **Data classification and leakage** | An adapter inherits the highest classification of its training snapshot; `target_shards` must satisfy residency rules of that classification; no cross-tenant training data. Add a memorization/canary-string check to the admission gate |
+| G6 | **Immutability** | Versions and artifacts are immutable; only descriptive metadata (description, tags) is updatable via a separate Raft command with `alias_generation`-independent CAS; never weights, scope, or base binding |
+| G7 | **External adapter import** | Either out of scope (only trained-in-cluster adapters) or an admin-only import that runs the same admission (signature, shape, base sha) and records `training_snapshot = external` |
+| G8 | **Read consistency** | Default local applied view with `applied_index`; optional `?consistency=leader` uses a ReadIndex round for admin UIs and job polling |
+| G9 | **Cross-shard knowledge consistency** | Default: per-shard independent versions (D3). Same global version on all shards would need 2PC across groups; only adopt if a use case requires identical answers across shards |
+| G10 | **Adapter vs. RAG precedence** | Retrieved, citable context wins for facts; adapters provide style/domain skill. Prompt template and response provenance state both; conflicts are surfaced, not silently merged |
+| G11 | **Quality and safety gate** | Beyond `eval_loss < baseline`: held-out task eval, toxicity/safety eval, regression set; thresholds in `adalora_optimization_strategy.yaml`; failing gate = `failed{quality_gate}` before publish |
+| G12 | **Knowledge freshness** | Record `training_snapshot.hlc_ts`; expose adapter age; retrain trigger policy (data drift, record delta %, max age) belongs to the orchestrator, not the Raft path |
+| G13 | **Progressive delivery** | v1 is all-voters activation without traffic split. Canary/A-B is a later serving-layer feature (resolver weights), not a Raft activation mode |
+| G14 | **Observability** | Metrics per stage (train duration, publish→active latency, fetch bytes/s, receipt failures by code, resolver 503/409 rates, retained adapter bytes); `[AUDIT]` for publish/activate/retire/revoke/purge with tenant and principal |
+| G15 | **Resource quotas** | Per-tenant limits on concurrent jobs, adapter count, total bytes, and active adapters per node; enforced at submit and at publish admission |
+
+### 17.4 New open questions
+
+- **Q7 (decided):** Tenant is mandatory in v1 (§3.3, §18.1).
+- **Q8 (decided):** Automatic owner-local erasure hold, retrain and retire; only adapter weights (optionally TT-compressed) are distributed, never training context (§18.3).
+- **Q9:** Is external adapter import (G7) in scope?
+- **Q10 (decided):** One owner shard trains per `DomainKey`; consumer shards load only adapters for base models they serve and follow the owner's ACTIVE version (§18.1-§18.2).
+
+---
+
+## 18. Knowledge-LoRA federation (authority scenario; decisions Q7, Q8, Q10)
+
+### 18.1 Target picture
+
+An authority's knowledge base (processes, files, decisions, guidance) grows continuously and stays
+on the shard that owns it. The ThemisDB network distributes **knowledge adapters only**: LoRA weight
+matrices trained against a small, cluster-wide **base-model catalog** (3-4 GGUF models, pinned by
+`gguf_sha256`). Documents, JSONL training sets, lineage indexes and embeddings never leave the owner
+shard; there is no transfer path for them (§3.4).
+
+| Concept | Rule |
+|---------|------|
+| `DomainKey` | `(tenant_id, domain, base_model.gguf_sha256)`; one alias per key |
+| Owner shard (Q10) | Exactly one shard trains and publishes per `DomainKey` (single writer, like a Raft leader for the domain). Its Raft group gives HA for the owner role; the owner itself is static configuration |
+| Consumer shard (Q10) | Loads only adapters whose `base_model.gguf_sha256` it serves; follows the owner's ACTIVE version via `follow` commands; never trains this domain |
+| Tenant (Q7) | Mandatory in every command, alias key, REST/gRPC authz and resolver lookup; no default tenant |
+| Distributed artefact (Q8) | Signed GGUF/safetensors adapter, optionally TT-compressed (§16, `AdaLoraTTBridge`) for transfer/dedup; never training context |
+
+### 18.2 Ownership and fencing
+
+- Static domain configuration: `domain → {owner_shard, owner_epoch, base_models[], consumers[]}`,
+  identical on all nodes, digest `domain_config_sha256` carried in every `publish`/`follow`.
+- Owner move = operator increments `owner_epoch` and redeploys the configuration. Apply rejects
+  `publish` with a stale epoch (`not_domain_owner`) and consumers reject `follow` from an older epoch.
+  The new owner starts with an empty lineage; its first version is a full retrain on its own data.
+- One running training job per `DomainKey` (submit-time `409 job_in_progress`, §17.2).
+- A shard can be owner for some domains and consumer for others. Training on a consumer is rejected
+  with `421 wrong_domain_owner`; training data is never forwarded.
+
+### 18.3 Lineage and erasure (Q8: automatic, owner-local)
+
+Best fit for ThemisDB and the authority's legal duties: the adapter is **derived personal data** when
+its training snapshot contained personal data. Distributing only weights does not anonymize it.
+
+1. Training writes an owner-local lineage index: `dataset_id + merkle_root → [record keys,
+   subject hashes]` and `version → dataset_id`. Raft commands carry only `dataset_id` and
+   `merkle_root`.
+2. A GDPR erase on the owner that hits a lineage record proposes `erasure_hold{versions[]}`:
+   - held versions cannot be (re)activated (`erasure_blocked`)
+   - the orchestrator automatically starts a retrain on a snapshot taken after the erasure
+   - after the retrained version is ACTIVE on owner and consumers, the held versions are retired
+     and purged. Consumers mirror retire and purge through `follow`
+3. `deadline_unix_s` is data for operators and audit (legal deadline), not an apply-time clock.
+   Missed deadline → alert and optional operator `retire` without replacement (alias unset → 503).
+4. Prevention beats erasure: pseudonymize or exclude direct identifiers before the snapshot
+   (existing PII pipeline), so most erasures do not touch adapters.
+
+### 18.4 Continuous knowledge growth
+
+| Topic | Guideline |
+|-------|-----------|
+| Training mode | Each version is trained from the **cumulative** pinned snapshot (full retrain) or warm-started from the previous ACTIVE version with a replay sample of older data. Pure incremental training on deltas only is forbidden (catastrophic forgetting) |
+| Cadence | Orchestrator policy per domain: record-delta threshold, max adapter age, or manual; never per write. Raft is not involved until `publish` |
+| Version size | One version per successful training run; no in-place updates (G6) |
+| Quality gate | Fixed regression set per domain plus held-out new data; a new version must not regress the regression set beyond the configured tolerance (G11) |
+| Freshness | Adapter age and `training_snapshot` HLC are exposed in the alias state and response provenance (G12) |
+
+### 18.5 Base-model catalog
+
+- 3-4 catalog entries at most, ideally one model family in sizes (e.g. 3B/8B) plus one specialist.
+- Each domain trains one adapter **per catalog model that has consumers**; adapters are not
+  portable between base models (different shapes/representations).
+- Cost: `domains × catalog models` training runs per cadence. Keep the catalog small; a base-model
+  upgrade is a planned rollout (G4): retrain all domains for the new base, activate, then retire.
+- Adapter size example (Llama-3-8B shape, attention+MLP, rank 16): ~42 M parameters,
+  ~84 MB F16 per version, compared with gigabytes of source documents.
+
+### 18.6 What a knowledge LoRA can and cannot carry
+
+| Fits well | Fits poorly |
+|-----------|-------------|
+| Terminology, writing style, form/process structure, routing of cases, typical reasoning patterns | Exact facts, figures, deadlines, case numbers, current legal status |
+| Stable domain competence | Content that changes faster than the training cadence |
+
+Authorities must justify decisions with sources. Guideline G10 therefore stays binding: citable
+facts come from retrieval on the owner shard. Consumers may send a **remote retrieval query** to the
+owner and receive answer passages with source references under the caller's authorization. This is
+a query over owner data, not a document transfer, and it is a follow-up feature outside this plan.
+
+### 18.7 Leakage and classification (critical)
+
+LoRA weights can memorize and reproduce training text (membership inference, verbatim extraction).
+Distributing an adapter is therefore distributing compressed knowledge, including any personal or
+classified content in its training set.
+
+- The adapter inherits the highest classification of its snapshot; `consumers[]` must be cleared for
+  that classification (G5). Apply rejects `follow` on a shard without clearance.
+- Admission gate: canary-string and extraction probes (prompt with prefixes of training records,
+  measure verbatim continuation) before `publish`; failure → `failed{memorization}`.
+- Optional differentially private training for sensitive domains, at an accuracy cost; decision per
+  domain, not global.
+
+### 18.8 Serving on consumers
+
+- Query routing selects **one** domain adapter (classifier or explicit domain parameter). Stacking
+  several knowledge adapters on one request is not supported in v1 (interference, unclear provenance).
+- Cross-domain questions use the ensemble pattern from §16 (parallel per-domain answers + judge).
+- Per-node limits on resident adapters per base model; eviction follows §3.2 runtime rules.
+
+### 18.9 Edge cases specific to the federation
+
+| Case | Required behaviour |
+|------|--------------------|
+| Consumer does not serve the adapter's base model | `follow` is not proposed; capability report shows `base_model_unavailable` |
+| Owner shard group down | Consumers keep serving their last followed ACTIVE version; no new versions; freshness ages visibly |
+| Two shards configured as owner for one `DomainKey` | Startup validation fails closed (`domain_config_conflict`) |
+| Owner epoch increased while a job runs | The job's `publish` is rejected `not_domain_owner`; the artefact is discarded |
+| Erasure hits the only ACTIVE version and retrain fails the quality gate | Alias stays held; operator decides retire without replacement before the legal deadline |
+| Consumer lacks classification clearance | `follow` rejected `classification_denied`; audit event |
+| Base model removed from the catalog | All dependent aliases retire after the replacement base is active (G4) |
+
+### 18.10 Expected benefit for the authority
+
+- No document replication between sites: data stays where it is legally owned; the network moves
+  ~10-200 MB adapters per version instead of document stores.
+- Every site serves the shared domain competence of all authorized domains on the same 3-4 base models.
+- Clear accountability: one owner per domain, signed and Raft-versioned adapters, auditable lineage
+  and erasure.
+- Limits: facts still need owner-side retrieval; adapter quality depends on the cadence and
+  quality gate; leakage controls are mandatory, not optional.
+
+---
+
+## 19. Implementation order: replace every stub and seam on the E2E path (2026-11-26)
+
+### 19.1 Inventory of stubs and seams on the canonical path
+
+| # | Seam / stub | Evidence | Production replacement | Step |
+|---|-------------|----------|------------------------|------|
+| S-1 | Planning baseline: trainable-LoRA patch existed only in an ignored local clone; CI fetched upstream b7974 | Baseline `.gitignore:262`, `cmake/Dependencies.cmake:1736-1754`; original three-file patch +290 | Tested fork submodule; integration PR #8410 | 0.1 |
+| S-2 | `LlamaCppTrainingBackend` is a 23-line stub | `src/llm/llamacpp_training_backend.cpp:10` | Real `llama_opt_*` LoRA trainer behind `ILoRATrainingBackend` | 2.1 |
+| S-3 | AdaLoRA paper math missing (sensitivity EMA, triplet scores, budget schedule) | `include/training/ada_lora_adapter.h:440` | WP-T1 | 2.2 |
+| S-4 | `AdaLoraTTBridge::TrainingStepFn` static injection (STUB #271, Phase 4) | `include/training/adalora_tt_bridge.h:304-312,407-428` | Direct call from the native trainer's rank-reallocation step; delete the injection hook | 2.3 |
+| S-5 | `AdaLoraTTBridge::MapAdapterFn` / `mapAdapter()` (STUB #271, Phase 3) | `include/training/adalora_tt_bridge.h:365-405` | Delete. Serving uses signed GGUF + `MultiLoRAManager`; TT is a storage/transfer/dedup format only (§16, §18.1) | 2.3 |
+| S-6 | No committed-entry apply in `RaftConsensus` (only transport callbacks) | `include/sharding/raft_consensus.h:89-98,207-247` | WP-R1 committed-prefix dispatcher | 1.1 |
+| S-7 | No LoRA state machine, codec, snapshot extension | – | WP-R2 | 1.2 |
+| S-8 | Adapter bytes have no streaming CAS/transfer | §2, `ShardArtifactFragmentStore` limits | WP-D1 | 3.1 |
+| S-9 | No reconciler/runtime/receipts | – | WP-D2 | 3.2 |
+| S-10 | Orchestrator loads directly into `MultiLoRAManager` (`unloadLoRA`/`loadLoRA`) | `src/llm/lora_framework/lora_orchestrator.cpp:1091-1114` | `IAdapterPublisher`/`RaftAdapterPublisher`; delete the direct-load hook | 4.1 |
+| S-11 | `LoRAApiHandler` is never constructed by the server; only `LLMApiHandler::setLoRAHandler` exists | `src/server/llm_api_handler.cpp:127`, `src/server/lora_api_handler.cpp:35` | WP-S1 bootstrap | 5.1 |
+| S-12 | `LoRATrainingService` `ModelPathProvider` bridge (stub #289, fail-closed) | `include/llm/lora_framework/lora_training_service.h:326`, `src/llm/lora_framework/lora_training_service.cpp:54,2153` | Bind to the base-model catalog (§18.5) if the Phase 1 inventory keeps the service on the path; otherwise remove with WP-X | 0.3 / 5.1 |
+| S-13 | Owner/consumer federation, erasure hold, classification gate | §18 | WP-F (new) | 6.x |
+
+Explicitly **not** on the canonical path (no change in this plan; must not be called by it, enforced
+by the WP-X grep gate): `InlineTrainingEngine` gradient stub #37 (`src/llm/inline_training_engine.cpp:341,902`),
+`MultiTaskLoRA` MTL-S01/S02 (`src/training/multi_task_lora.cpp:94,142`), GPU dtype-cast bridges
+(`include/llm/lora_framework/gpu_tensor.h:216`), Vulkan/DirectX fallbacks, `LoRAFeedbackStorage`
+stub #304, OCR placeholder samples.
+
+### 19.2 Ordering principles
+
+1. Build foundation first: the llama.cpp submodule and the Raft apply path have no upstream
+   dependencies and block everything else.
+2. Two independent tracks run in parallel after step 0: **Training** (steps 2.x) and **Cluster**
+   (steps 1.x → 3.x). They meet in step 4 (publish).
+3. Every step replaces a seam **and deletes** the stub/hook it replaces in the same change (no
+   dual path, no feature flag, no compatibility alias).
+4. A step is done only with focused tests green and its §12 docs updated.
+
+```text
+0 Foundation ──┬─► 1 Raft apply + state machine ──► 3 CAS/transfer + reconciler ─┐
+               └─► 2 Native llama.cpp AdaLoRA trainer (+ TT rank cut) ────────────┤
+                                                                                  ▼
+                                    4 Orchestrator publish (remove direct load)
+                                                  ▼
+                                    5 Server wiring + resolver + cache key
+                                                  ▼
+                                    6 Domain federation (owner/consumer, erasure, classification)
+                                                  ▼
+                                    7 Removals (WP-X) ► 8 Hardening/perf ► 9 Docs/acceptance
+```
+
+### 19.3 Steps
+
+#### Step 0: Foundation (Target: 2026-12)
+
+- [P] **0.1 llama.cpp fork as submodule** (S-1; integration PR #8410)
+  - Fork upstream llama.cpp to `makr-code/llama.cpp`; branch `themisdb` from tag `b7974`.
+  - Isolate the original three-file patch (+290), then review/fix and test it.
+    Real Attention K/V gradients also require cache-free full-sequence graph changes
+    in context/graph headers and `src/models/llama.cpp`; include those focused changes
+    and native tests/API documentation, not unrelated local modifications.
+    Preserve other local modifications in a separate backup; do not discard them.
+  - Patch commit message lists purpose, API (`train_lora_only`, `llama_lora_target_filter_attn_mlp`,
+    `llama_adapter_lora_init_trainable`, `llama_adapter_lora_save`), and the upstream base tag.
+  - Add the submodule at the existing `llama.cpp` root path with the pinned commit SHA.
+    Remove its ignore entry and preserve the loose clone outside this path.
+  - `cmake/Dependencies.cmake:1736-1754`: replace both FetchContent branches with
+    `add_subdirectory(llama.cpp)`; both CMake entry points fail closed when the submodule is missing
+    or `LLAMA_THEMIS_TRAINABLE_LORA` is not defined. `THEMIS_LLAMA_CPP_EXPECTED_COMMIT`
+    becomes the verified gitlink SHA rather than another independently maintained pin.
+  - All workflows that build LLM targets check out this submodule (11 workflows already use
+    `submodules:`; add it where missing, keep `actions/checkout@v5`).
+  - Upgrade policy: the fork prepares/tests upstream-integrated updates as draft PRs
+    to `themisdb`. After human merge, weekly Dependabot opens a ThemisDB pin PR
+    to `develop`; no automatic merge or remote-HEAD checkout in builds.
+  - Tests: build + a C test in the fork (`tests/test-lora-train.cpp`) that trains a tiny model for a
+    few steps, checks base weights unchanged, adapter B ≠ 0, loss decreasing, save→load roundtrip
+    preserving inference results; repeated deterministic exports are checked separately.
+  - Verified implementation evidence: Windows MSVC and Linux GCC tests exercise
+    all 14 Attention/MLP A/B pairs on generated F32/Q4_0 dense Llama models.
+    Native training is CPU-only, requires full-context batches and
+    `GGML_CPU_REPACK=OFF`; this does not complete steps 2.x or cluster serving.
+    The original 25-file dirty clone remains at `build/llama-original-20261126`.
+- [ ] **0.2 Static configuration contracts**: voter lists, domain config (§18.2), base-model catalog
+  (§18.5) with fail-closed startup validation and digests.
+- [ ] **0.3 Phase 1 symbol inventory** (§5, WP-X): every caller of the direct-load path,
+  `LoRAStorageService` cluster publish/push sync, `LoRATrainingService` (decides S-12).
+
+#### Step 1: Raft foundation (Target: Q1 2027, parallel with step 2)
+
+- [ ] **1.1 WP-R1** committed-prefix dispatcher in `RaftConsensus`/`RaftShardManager`: per shard,
+  apply each committed entry exactly once in index order to registered named state machines;
+  persisted `last_applied`; snapshot extension capture/restore at the same index; 2PC contract
+  unchanged (S-6).
+- [ ] **1.2 WP-R2** `AdapterManifestStateMachine` + canonical JSON codec + extension (S-7),
+  including `tenant_id` (Q7), `domain`/`owner_epoch`, `follow`, `erasure_hold` command shapes from §3.3.
+- Gate: `tests/sharding` focused tests for replay determinism, restart, snapshot install, recorded
+  rejections; explicit registration per sharding convention.
+
+#### Step 2: Native training on the patched llama.cpp (Target: Q1 2027, parallel with step 1)
+
+- [ ] **2.1 `LlamaCppTrainingBackend`** (S-2): load quantized base GGUF; create adapter with
+  `llama_adapter_lora_init_trainable(rank_max, alpha, seed, llama_lora_target_filter_attn_mlp)`;
+  `llama_opt_init{train_lora_only=true, AdamW}`; dataset from the pinned snapshot JSONL via
+  `ITrainingSampleProvider`; `llama_opt_epoch` with cancel/progress callbacks; save with
+  `llama_adapter_lora_save`. Deterministic seed. Delete the old header-only stub API
+  (`trainingStep`/`computeGradients`/`applyOptimizerStep`) and implement `ILoRATrainingBackend`.
+- [ ] **2.2 WP-T1 AdaLoRA math** (S-3): importance EMA (sensitivity × uncertainty), cubic budget
+  schedule, per-epoch rank masking on the LoRA rank dimension, orthogonality regularizer as an
+  extra loss term where the graph supports it; otherwise rank reallocation only (documented).
+- [ ] **2.3 TT bridge into the trainer** (S-4, S-5): between epochs the trainer calls
+  `AdaLoraTTBridge::roundAndReallocate()` directly for the globally optimal rank cut; after the final
+  epoch it exports TT for dedup/similarity at admission. Delete `TrainingStepFn`,
+  `setTrainingStepFn`, `clearTrainingStepFn`, `MapAdapterFn`, `setMapAdapterFn`,
+  `clearMapAdapterFn`, `mapAdapter()` and the STUB #271 notes.
+- [ ] **2.4 Engine selection** (D1): job spec `engine = "peft" | "native"`; no fallback.
+- [ ] **2.5 Native GPU training** (Target: Q2 2027 proposal): after the real CPU
+  graph is stable, qualify Vulkan Attention/MLP forward/backward and LoRA
+  optimizer execution on an explicitly selected device. Reuse 2.1/2.2,
+  providers and artifact admission; no parallel GPU trainer or silent CPU
+  fallback. Bind tenant/domain owner fencing, capability/dtype profile,
+  bounded VRAM and checkpoint/optimizer/RNG state.
+  CUDA follows Vulkan qualification with the same backend-specific gates;
+  neither backend may silently fall back to the other or to CPU.
+  - Gate: actual device traces, all-target updates, frozen base, finite
+    gradients/loss decrease, F32 CPU/GPU parity (`atol=1e-5`, `rtol=1e-4`),
+    GGUF export/load/inference, rank changes, resume/cancel/OOM/device loss
+    and concurrent inference admission. Cross-device byte identity is not
+    required; missing GPU hardware is reported as not run.
+  - Benchmark equal-workload time-to-target-loss, tokens/s, peak VRAM and
+    inference/DB p95/p99; require admitted memory bounds and the canonical
+    same-profile regression gate. No unmeasured speedup claim.
+  - Canonical acceptance context:
+    `src/training/ROADMAP.md` and `src/training/FUTURE_ENHANCEMENTS.md`;
+    distribute validated adapters only, never training documents.
+- Gate: `tests/llm` and `tests/training` (glob-registered) with a tiny GGUF model: loss decrease,
+  base frozen, rank budget reached, deterministic output digest for a fixed seed, cancel cleanup.
+
+#### Step 3: Transfer and runtime (Target: Q1 2027, after 1.2)
+
+- [ ] **3.1 WP-D1** `AdapterBlobStore` (file streaming, Merkle chunks, grants, GC) + `TransferBlob`
+  + `GetLoRAManifestState` RPC (S-8). No document/JSONL/lineage RPC exists.
+- [ ] **3.2 WP-D2** `AdapterReconciler`, `MultiLoRAAdapterRuntime`, receipts, activation driver
+  (S-9).
+- Gate: 3-node in-process cluster tests: fetch resume, corrupt chunk, receipt fencing, drain.
+
+#### Step 4: Publish (Target: Q1 2027, after 2.4 and 3.2)
+
+- [ ] **4.1 WP-T3** two-stage admission (structure → sign → verify → digest/Merkle → TT dedup →
+  memorization probe → store), `RaftAdapterPublisher`. Delete `setMultiLoRAManager` direct-load
+  lambda (`lora_orchestrator.cpp:1091-1114`) and its callers (S-10).
+- Gate: first full E2E test: train (native, tiny model) → publish → 3-node activate → serve.
+
+#### Step 5: Server (Target: Q1 2027)
+
+- [ ] **5.1 WP-S1** construct `LoRAApiHandler`, orchestrator, signer/verifier, `RaftShardManager`
+  state-machine registration and lifecycle in server bootstrap; bind `ModelPathProvider` to the
+  catalog or remove the service (S-11, S-12).
+- [ ] **5.2 WP-S2** `ActiveAdapterResolver` as the only bind point in `LlamaWrapper`, tenant check
+  before digest (404 on mismatch), readiness gate.
+- [ ] **5.3 WP-S3** inference cache key includes adapter digest + scale.
+
+#### Step 6: Domain federation (Target: Q2 2027)
+
+- [ ] **6.1 WP-F1** owner fencing (`owner_epoch`, `not_domain_owner`, `421 wrong_domain_owner`),
+  one job per `DomainKey`.
+- [ ] **6.2 WP-F2** leader-only `DomainFollower` on consumers (poll + gossip trigger), base-model
+  compatibility filter, classification clearance.
+- [ ] **6.3 WP-F3** owner-local lineage index, `erasure_hold`, automatic retrain, retire/purge mirror.
+- Gate: multi-group tests: owner down, epoch change mid-job, consumer without base model or
+  clearance, erasure on the only ACTIVE version (§18.9).
+
+#### Step 7-9: Removal, hardening, acceptance (Target: Q2 2027)
+
+- [ ] **7 WP-X** delete every path listed in §5 and the 0.3 inventory; CI grep gate for removed
+  symbols and for calls from the canonical path into the out-of-path stubs in §19.1.
+- [ ] **8 WP-P** §10 targets, soak, chaos (leader kill during round, network partition during fetch).
+- [ ] **9 WP-Doc** §12 sync; update `src/llm`, `src/training`, `src/sharding` ROADMAP/ARCHITECTURE,
+  root `ROADMAP.md`, `FUTURE_ENHANCEMENTS.md`, `CHANGELOG.md` (breaking), wiki.
+
+### 19.4 Critical path and effort
+
+Critical path: 0.1 → 1.1 → 1.2 → 3.1 → 3.2 → 4.1 → 5.1 → 6.x → 7.
+The training track (2.x) has slack as long as it lands before 4.1. The largest risks are 1.1
+(touches consensus) and 2.2 (AdaLoRA quality on llama.cpp; validate against the PEFT engine on the
+same snapshot before 4.1).

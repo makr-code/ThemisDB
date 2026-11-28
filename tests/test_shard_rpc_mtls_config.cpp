@@ -428,6 +428,10 @@ TEST(ShardRPCMTLSIntegrationTest, PrepareBindsCoordinatorToAuthenticatedPeer) {
 
     EXPECT_TRUE(client.prepare("txn-authenticated-coordinator", operations, token));
     EXPECT_EQ(handler.prepare_count.load(), 1);
+    EXPECT_FALSE(client.commit("txn-authenticated-coordinator", 1));
+    EXPECT_FALSE(client.abort("txn-authenticated-coordinator"));
+    EXPECT_EQ(handler.commit_count.load(), 0);
+    EXPECT_EQ(handler.abort_count.load(), 0);
     EXPECT_TRUE(client.commit("txn-authenticated-coordinator", 1, "coordinator-A"));
     EXPECT_TRUE(client.abort("txn-authenticated-coordinator", "coordinator-A"));
     EXPECT_EQ(handler.commit_count.load(), 1);

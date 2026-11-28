@@ -52,7 +52,8 @@ public:
      * @param property_name Exact auth-context property name, such as
      *        `x509_common_name` or `x509_subject_alternative_name`.
      * @param property_value Exact value returned by gRPC for that property.
-     * @param coordinator_shard_id Canonical shard ID allowed to issue PREPARE.
+     * @param coordinator_shard_id Canonical shard ID allowed to issue PREPARE
+     *        and terminal decisions for transactions it prepared.
      * @note Bindings are explicit; subject/SAN values are not normalized or
      *       treated as shard IDs unless configured here.
      */
@@ -92,8 +93,8 @@ public:
          * @note Multiple identity values may map to the same shard to support
          *       certificate rotation. Unmapped or ambiguously mapped identities
          *       are rejected before the request handler runs. For COMMIT and
-         *       ABORT this verifies membership only, not ownership of a specific
-         *       transaction.
+         *       ABORT requests must also carry this same coordinator ID; the
+         *       participant checks it against the coordinator recorded at PREPARE.
          */
         std::vector<CoordinatorIdentityBinding> coordinator_identity_bindings;
 
@@ -202,9 +203,9 @@ public:
          * @param transaction_data Serialized transaction data
          * @return true to vote commit, false to vote abort
          * @note For gRPC requests, the server invokes this only after the authenticated
-         *       an explicitly configured X.509 property/value binding resolves to
-         *       @p coordinator_shard_id; requests without a verified, configured,
-         *       unambiguous identity or with a mismatch are rejected.
+         *       peer's X.509 identity resolves through an explicit, unambiguous
+         *       property/value binding to @p coordinator_shard_id. Missing or
+         *       mismatched identities are rejected before this handler runs.
          */
         virtual bool onPrepare(
             const std::string& transaction_id,
@@ -215,10 +216,11 @@ public:
         /**
          * @brief Apply an authenticated coordinator's COMMIT decision.
          * @param transaction_id Transaction ID.
-         * @param coordinator_shard_id Identity resolved from the authenticated
+         * @param coordinator_shard_id Non-empty identity resolved from the authenticated
          *        X.509 peer; must match the coordinator bound at PREPARE.
          * @return true only when the transaction and recorded coordinator match;
-         *         default implementation rejects the request.
+         *         the default implementation rejects the request. Missing prepared
+         *         state or a mismatched identity must also be rejected.
          */
         virtual bool onCommitFromCoordinator(
             const std::string& transaction_id,
@@ -234,10 +236,11 @@ public:
         /**
          * @brief Apply an authenticated coordinator's ABORT decision.
          * @param transaction_id Transaction ID.
-         * @param coordinator_shard_id Identity resolved from the authenticated
+         * @param coordinator_shard_id Non-empty identity resolved from the authenticated
          *        X.509 peer; must match the coordinator bound at PREPARE.
          * @return true only when the transaction and recorded coordinator match;
-         *         default implementation rejects the request.
+         *         the default implementation rejects the request. Missing prepared
+         *         state or a mismatched identity must also be rejected.
          */
         virtual bool onAbortFromCoordinator(
             const std::string& transaction_id,

@@ -165,10 +165,14 @@ transaction history remains in memory and needs safe compaction. Its RPC clients
 still do not receive per-peer mTLS configuration. These limitations and the lack
 of clean-build and real-participant evidence remain production-safety blockers,
 not E2E evidence.
-Shard gRPC terminal RPCs now reject unauthenticated, unmapped, and ambiguous
-coordinator identities. This membership gate does not associate an authorized
-caller with the transaction's recorded coordinator or verify its decision;
-per-transaction authorization and authoritative decision verification remain open.
+Shard gRPC terminal RPCs reject unauthenticated, unmapped, and ambiguous
+coordinator identities. COMMIT/ABORT must carry the same coordinator ID that
+the authenticated certificate resolves to; the participant then matches it
+against the identity persisted at PREPARE, including after WAL recovery.
+Handlers that do not implement this authorization contract fail closed, and
+older clients omitting the ID are rejected. This binds the caller to the
+prepared transaction but does not independently verify the coordinator's
+durable decision; authoritative decision verification remains open.
 
 ### DIS-10 multi-process evidence boundary
 

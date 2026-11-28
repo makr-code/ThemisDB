@@ -416,9 +416,8 @@ bool TwoPhaseCommitParticipant::onAbortInternal(
     }
 
     auto it = transactions_.find(transaction_id);
-    if (coordinator_shard_id &&
-        (it == transactions_.end() ||
-         it->second.coordinator_shard_id != *coordinator_shard_id)) {
+    if (coordinator_shard_id && it != transactions_.end() &&
+        it->second.coordinator_shard_id != *coordinator_shard_id) {
         THEMIS_ERROR("2PC participant [{}] ABORT {} rejected: coordinator identity mismatch",
                      shard_id_, transaction_id);
         return false;

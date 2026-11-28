@@ -607,16 +607,31 @@ public:
         return request({{"method", "prepare"}, {"id", id},
                         {"coordinator", coordinator}, {"payload", payload}}).at("ok");
     }
-    bool onCommit(const std::string& id) override { return phaseTwo("commit", id); }
-    bool onAbort(const std::string& id) override { return phaseTwo("abort", id); }
+    bool onCommit(const std::string&) override { return false; }
+    bool onAbort(const std::string&) override { return false; }
+    bool onCommitFromCoordinator(
+        const std::string& id, const std::string& coordinator_id) override {
+        return phaseTwo("commit", id, coordinator_id);
+    }
+    bool onAbortFromCoordinator(
+        const std::string& id, const std::string& coordinator_id) override {
+        return phaseTwo("abort", id, coordinator_id);
+    }
     themis::sharding::ShardRPCServer::HealthInfo onHealthCheck() override { return {}; }
 
 private:
-    bool phaseTwo(const std::string& method, const std::string& id) {
+    bool phaseTwo(
+        const std::string& method,
+        const std::string& id,
+        const std::string& coordinator_id) {
+        if (coordinator_id != "canonical-coordinator") {
+            return false;
+        }
         if (stage_ == "crash_decision") {
             notifyAndWait(control_fd_, 'D');
         }
-        const bool acknowledged = request({{"method", method}, {"id", id}}).at("ok");
+        const bool acknowledged = request({
+            {"method", method}, {"id", id}, {"coordinator", coordinator_id}}).at("ok");
         // The participant really receives and durably applies the decision;
         // this fault drops its reply, never fabricates a successful ACK.
         return acknowledged && stage_ != "drop_ack";
@@ -723,9 +738,11 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
             response["ok"] = participant.onPrepare(
                 id, message.at("coordinator"), message.at("payload"));
         } else if (method == "commit") {
-            response["ok"] = participant.onCommit(id);
+            response["ok"] = participant.onCommitFromCoordinator(
+                id, message.value("coordinator", std::string{}));
         } else if (method == "abort") {
-            response["ok"] = participant.onAbort(id);
+            response["ok"] = participant.onAbortFromCoordinator(
+                id, message.value("coordinator", std::string{}));
         } else if (method == "inspect") {
             response["timeouts_aborted"] = participant.abortTimedOutTransactions();
             response["ready"] = participant.onHealthCheck().is_healthy;
@@ -936,11 +953,17 @@ TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAnd
             EXPECT_EQ(state.at("applied").get<bool>(), do_commit);
             EXPECT_EQ(state.at("value"), do_commit ? "durable-value" : "");
             EXPECT_EQ(state.at("apply_calls"), do_commit ? 1u : 0u);
-            EXPECT_TRUE(do_commit ? participant->handler().onCommit(id)
-                                  : participant->handler().onAbort(id));
+            EXPECT_TRUE(do_commit
+                ? participant->handler().onCommitFromCoordinator(
+                    id, "canonical-coordinator")
+                : participant->handler().onAbortFromCoordinator(
+                    id, "canonical-coordinator"));
             // An opposite terminal message must neither rewrite nor undo it.
-            EXPECT_FALSE(do_commit ? participant->handler().onAbort(id)
-                                   : participant->handler().onCommit(id));
+            EXPECT_FALSE(do_commit
+                ? participant->handler().onAbortFromCoordinator(
+                    id, "canonical-coordinator")
+                : participant->handler().onCommitFromCoordinator(
+                    id, "canonical-coordinator"));
             state = participant->handler().request({{"method", "inspect"}, {"id", id}});
             EXPECT_EQ(state.at("state"), static_cast<int>(terminal));
             EXPECT_EQ(state.at("apply_calls"), do_commit ? 1u : 0u);

@@ -188,10 +188,11 @@ public:
     bool prepare(const std::string& txn_id, const nlohmann::json& operations);
     
     /**
-     * @brief Send COMMIT request (2PC Phase 2)
-     * @param txn_id Transaction ID
-     * @param commit_timestamp Commit timestamp for MVCC
-     * @return true if committed successfully
+     * @brief Send legacy COMMIT without coordinator identity.
+     * @param txn_id Transaction ID.
+     * @param commit_timestamp Commit timestamp for MVCC.
+     * @return true only for local/test handlers; authenticated servers reject the
+     *         empty coordinator identity. Use the identity-bound overload.
      */
     bool commit(
         const std::string& txn_id,
@@ -213,9 +214,10 @@ public:
     );
     
     /**
-     * @brief Send ABORT request
-     * @param txn_id Transaction ID
-     * @return true if aborted successfully
+     * @brief Send legacy ABORT without coordinator identity.
+     * @param txn_id Transaction ID.
+     * @return true only for local/test handlers; authenticated servers reject the
+     *         empty coordinator identity. Use the identity-bound overload.
      */
     bool abort(const std::string& txn_id);
 

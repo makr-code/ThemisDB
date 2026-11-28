@@ -264,9 +264,19 @@ public:
         ++commits;
         return acknowledge;
     }
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id) override {
+        return !coordinator_id.empty() && onCommit(transaction_id);
+    }
     bool onAbort(const std::string&) override {
         ++aborts;
         return acknowledge;
+    }
+    bool onAbortFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id) override {
+        return !coordinator_id.empty() && onAbort(transaction_id);
     }
     themis::sharding::ShardRPCServer::HealthInfo onHealthCheck() override { return {}; }
     int prepares = 0;
