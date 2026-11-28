@@ -1862,6 +1862,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view tabl
  * @details Calls: empty(), Status::Error(), getPrimaryKey(), isOpen(), KeySchema::makeRelationalKey(), get(), BaseEntity::deserialize(), THEMIS_WARN().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table, const BaseEntity& entity, RocksDBWrapper::WriteBatchWrapper& batch) {
+	if (batch.db_ != &db_) {
+	  return Status::Error("put(batch): batch belongs to a different database");
+	}
 	if (table.empty()) {
 	  return Status::Error("put(tx): table darf nicht leer sein");
 	}
@@ -1912,6 +1915,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table,
  * @details Calls: empty(), Status::Error(), isOpen(), KeySchema::makeRelationalKey(), get(), BaseEntity::deserialize(), std::string(), THEMIS_WARN().
  */
 SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view table, std::string_view pk, RocksDBWrapper::WriteBatchWrapper& batch) {
+	if (batch.db_ != &db_) {
+	  return Status::Error("erase(batch): batch belongs to a different database");
+	}
 	if (table.empty()) {
 	  return Status::Error("erase(tx): table darf nicht leer sein");
 	}
@@ -5295,7 +5301,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	std::string_view table, 
 	const BaseEntity& entity, 
 	RocksDBWrapper::TransactionWrapper& txn) {
-	
+	if (txn.db_ != &db_) {
+	  return Status::Error("put(mvcc): transaction belongs to a different database");
+	}
 	if (table.empty()) {
 	  return Status::Error("put(mvcc): table darf nicht leer sein");
 	}
@@ -5358,7 +5366,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 	std::string_view table, 
 	std::string_view pk, 
 	RocksDBWrapper::TransactionWrapper& txn) {
-	
+	if (txn.db_ != &db_) {
+	  return Status::Error("erase(mvcc): transaction belongs to a different database");
+	}
 	if (table.empty()) {
 	  return Status::Error("erase(mvcc): table darf nicht leer sein");
 	}

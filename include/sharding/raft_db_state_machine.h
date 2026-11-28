@@ -82,9 +82,11 @@ public:
      * @param storage Openable RocksDB wrapper retained for this object's lifetime.
      * @param secondary_index Index manager bound to the same storage instance.
      * @param config Shard and shared database-generation identity.
-     * @throws std::invalid_argument if dependencies or identities are invalid.
-     * @note The index manager must be bound to the supplied storage. Both are
-     *       retained for the state machine's lifetime.
+     * @throws std::invalid_argument if dependencies or identities are invalid,
+     *         or the index manager is bound to a different storage wrapper.
+     * @note The wrapper identity is checked before any DB operation. Both
+     *       dependencies are retained for the state machine's lifetime; the
+     *       wrapper must not be moved while the manager uses it.
      */
     RaftDbStateMachine(
         std::shared_ptr<themis::RocksDBWrapper> storage,

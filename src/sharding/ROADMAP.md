@@ -157,6 +157,10 @@ discovery, move and reopen. A three-replica in-process test uses separate DB roo
 and identical manually provisioned indexes, and covers quorum loss, catch-up,
 and reopening one replica; it does not prove schema isolation, authenticated
 transport, or process-crash recovery.
+The Raft DB state-machine constructor rejects an index manager bound to a
+different wrapper before any DB operation. Secondary-index batch and transaction
+PUT/DELETE reject foreign handles before staging mutations. This object-identity
+check does not establish durable shard ownership or a database-generation mapping.
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.

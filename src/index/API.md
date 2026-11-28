@@ -119,6 +119,13 @@ entity/index mutation fails. These failures are not swallowed as success.
 Because an error can occur after earlier writes were staged in the transaction,
 the caller must roll back and must not commit that transaction.
 
+The caller-owned write-batch and transaction `put()`/`erase()` overloads reject
+handles belonging to a different `RocksDBWrapper` object before staging any
+mutation. This rejection leaves existing handle contents untouched; it does not
+roll them back. Other failures may occur after staging, so callers must roll back.
+The wrapper must outlive the manager and its handles and must not be moved while
+they are in use. Object identity is not a database-generation or ownership proof.
+
 ### Secondary-index metadata cache
 
 Each `RocksDBWrapper` owns its metadata cache; index managers and the schema

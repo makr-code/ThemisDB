@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -66,11 +67,160 @@ protected:
         return themis::KeySchema::makeRelationalKey(table, pk);
     }
 
+    std::vector<std::pair<std::string, std::string>> contents(
+        themis::RocksDBWrapper& db) {
+        std::vector<std::pair<std::string, std::string>> result;
+        auto iterator_result = db.newSafeIterator();
+        EXPECT_TRUE(iterator_result.has_value());
+        if (!iterator_result) {
+            return result;
+        }
+        auto iterator = std::move(iterator_result.value());
+        for (iterator.SeekToFirst(); iterator.Valid(); iterator.Next()) {
+            result.emplace_back(iterator.key(), iterator.value());
+        }
+        EXPECT_TRUE(iterator.statusMessage().empty()) << iterator.statusMessage();
+        return result;
+    }
+
     std::filesystem::path database_directory_;
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
     std::shared_ptr<RaftDbStateMachine> machine_;
 };
+
+TEST_F(RaftDbStateMachineTest, ConstructorRejectsForeignIndexBeforeDatabaseOperations) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "foreign").string();
+    auto other = std::make_shared<themis::RocksDBWrapper>(config);
+    auto other_index = std::make_shared<themis::SecondaryIndexManager>(*other);
+
+    // Neither wrapper needs to be open for identity validation.
+    config.db_path = (database_directory_ / "closed").string();
+    auto closed = std::make_shared<themis::RocksDBWrapper>(config);
+    EXPECT_THROW((void)RaftDbStateMachine(
+        closed, other_index, {"group-a", "generation-a"}), std::invalid_argument);
+    EXPECT_NO_THROW((void)RaftDbStateMachine(
+        other, other_index, {"group-a", "generation-a"}));
+    EXPECT_FALSE(closed->isOpen());
+    EXPECT_FALSE(other->isOpen());
+    ASSERT_TRUE(other->open());
+    ASSERT_TRUE(secondary_index_->createIndex("accounts", "email", false).ok);
+    ASSERT_TRUE(other_index->createIndex("accounts", "email", true).ok);
+    const auto first_before = contents(*storage_);
+    const auto other_before = contents(*other);
+    EXPECT_THROW((void)RaftDbStateMachine(
+        storage_, other_index, {"group-a", "generation-a"}), std::invalid_argument);
+    EXPECT_THROW((void)RaftDbStateMachine(
+        other, secondary_index_, {"group-a", "generation-a"}), std::invalid_argument);
+    EXPECT_EQ(contents(*storage_), first_before);
+    EXPECT_EQ(contents(*other), other_before);
+    EXPECT_NO_THROW((void)RaftDbStateMachine(
+        other, other_index, {"group-a", "generation-a"}));
+}
+
+TEST_F(RaftDbStateMachineTest, ForeignIndexHandlesCannotStageMutations) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "foreign").string();
+    themis::RocksDBWrapper other(config);
+    ASSERT_TRUE(other.open());
+    themis::SecondaryIndexManager other_index(other);
+    ASSERT_TRUE(secondary_index_->createIndex("accounts", "email", false).ok);
+    ASSERT_TRUE(other_index.createIndex("accounts", "email", true).ok);
+
+    const themis::BaseEntity::FieldMap original_fields{{"email", std::string("old@test")}};
+    const themis::BaseEntity::FieldMap replacement_fields{{"email", std::string("new@test")}};
+    const auto original = themis::BaseEntity::fromFields("existing", original_fields);
+    const auto replacement = themis::BaseEntity::fromFields("existing", replacement_fields);
+    ASSERT_TRUE(secondary_index_->put("accounts", original).ok);
+    ASSERT_TRUE(other_index.put("accounts", original).ok);
+
+    for (const bool owner_is_other : {false, true}) {
+        SCOPED_TRACE(owner_is_other);
+        auto& owner = owner_is_other ? other : *storage_;
+        auto& owner_index = owner_is_other ? other_index : *secondary_index_;
+        auto& foreign_index = owner_is_other ? *secondary_index_ : other_index;
+        for (const bool transactional : {false, true}) {
+            SCOPED_TRACE(transactional);
+            const auto first_before = contents(*storage_);
+            const auto other_before = contents(other);
+            for (const bool erase : {false, true}) {
+                SCOPED_TRACE(erase);
+                auto check_foreign = [&](auto& handle) {
+                    const auto status = erase
+                        ? foreign_index.erase("accounts", "existing", handle)
+                        : foreign_index.put("accounts", replacement, handle);
+                    EXPECT_FALSE(status.ok);
+                    EXPECT_FALSE(status.message.empty());
+                    EXPECT_TRUE(handle.commit());
+                };
+                if (transactional) {
+                    auto handle = owner.beginTransaction();
+                    ASSERT_NE(handle, nullptr);
+                    ASSERT_TRUE(handle->isActive());
+                    check_foreign(*handle);
+                } else {
+                    auto handle = owner.createWriteBatch();
+                    ASSERT_NE(handle, nullptr);
+                    check_foreign(*handle);
+                }
+                EXPECT_EQ(contents(*storage_), first_before);
+                EXPECT_EQ(contents(other), other_before);
+            }
+
+            const auto valid = themis::BaseEntity::fromFields("valid", replacement_fields);
+            if (transactional) {
+                auto handle = owner.beginTransaction();
+                ASSERT_NE(handle, nullptr);
+                ASSERT_TRUE(owner_index.put("accounts", valid, *handle).ok);
+                ASSERT_TRUE(handle->commit());
+                handle = owner.beginTransaction();
+                ASSERT_NE(handle, nullptr);
+                ASSERT_TRUE(owner_index.erase("accounts", "valid", *handle).ok);
+                ASSERT_TRUE(handle->commit());
+            } else {
+                auto handle = owner.createWriteBatch();
+                ASSERT_NE(handle, nullptr);
+                ASSERT_TRUE(owner_index.put("accounts", valid, *handle).ok);
+                ASSERT_TRUE(handle->commit());
+                handle = owner.createWriteBatch();
+                ASSERT_NE(handle, nullptr);
+                ASSERT_TRUE(owner_index.erase("accounts", "valid", *handle).ok);
+                ASSERT_TRUE(handle->commit());
+            }
+            EXPECT_EQ(contents(*storage_), first_before);
+            EXPECT_EQ(contents(other), other_before);
+        }
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, ForeignRejectionPreservesPreviouslyStagedWrites) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (database_directory_ / "foreign").string();
+    themis::RocksDBWrapper other(config);
+    ASSERT_TRUE(other.open());
+    const themis::BaseEntity::FieldMap fields{{"email", std::string("new@test")}};
+    const auto entity = themis::BaseEntity::fromFields("new", fields);
+    const std::vector<uint8_t> marker{'o', 'k'};
+    for (const bool transactional : {false, true}) {
+        const auto key = transactional ? "existing-transaction-write" : "existing-batch-write";
+        if (transactional) {
+            auto handle = other.beginTransaction();
+            ASSERT_NE(handle, nullptr);
+            ASSERT_TRUE(handle->put(key, marker));
+            EXPECT_FALSE(secondary_index_->put("accounts", entity, *handle).ok);
+            ASSERT_TRUE(handle->commit());
+        } else {
+            auto handle = other.createWriteBatch();
+            ASSERT_NE(handle, nullptr);
+            handle->put(key, marker);
+            EXPECT_FALSE(secondary_index_->put("accounts", entity, *handle).ok);
+            ASSERT_TRUE(handle->commit());
+        }
+        EXPECT_EQ(other.get(key), std::optional<std::vector<uint8_t>>(marker));
+        EXPECT_FALSE(other.get(entityKey("accounts", "new")).has_value());
+    }
+}
 
 TEST_F(RaftDbStateMachineTest, GenesisRefusesExistingDatabaseContents) {
     ASSERT_TRUE(storage_->put("existing-data", "preserve-me"));

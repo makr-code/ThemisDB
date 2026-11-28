@@ -93,6 +93,7 @@ namespace themis {
 
 class BaseEntity;
 class SecondaryIndexMetadataCache;
+class SecondaryIndexManager;
 
 /**
  * @brief High-level wrapper around RocksDB TransactionDB for MVCC support.
@@ -412,6 +413,7 @@ public:
         RocksDBWrapper* db_;
         std::unique_ptr<rocksdb::WriteBatch> batch_;
         friend class RocksDBWrapper;
+        friend class SecondaryIndexManager;
     };
 
     /// @brief Create a new write batch wrapper.
@@ -594,6 +596,7 @@ public:
         bool prepared_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         friend class RocksDBWrapper;
+        friend class SecondaryIndexManager;
     };
 
     std::unique_ptr<TransactionWrapper> beginTransaction(TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);

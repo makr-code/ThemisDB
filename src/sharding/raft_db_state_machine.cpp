@@ -201,6 +201,10 @@ RaftDbStateMachine::RaftDbStateMachine(
         throw std::invalid_argument(
             "RaftDbStateMachine requires storage, secondary index, shard ID, and database generation");
     }
+    if (!secondary_index_->isBoundTo(*storage_)) {
+        throw std::invalid_argument(
+            "RaftDbStateMachine secondary index belongs to a different storage wrapper");
+    }
 }
 
 RaftDbStateMachine::Result RaftDbStateMachine::initializeEmptyDatabase() {

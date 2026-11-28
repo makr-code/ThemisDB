@@ -72,6 +72,17 @@ public:
 
     explicit SecondaryIndexManager(RocksDBWrapper& db);
     explicit SecondaryIndexManager(RocksDBWrapper& db, const Config& config);
+
+    /**
+     * @brief Check whether this manager borrows the given wrapper instance.
+     * @param db Wrapper to compare; it must remain alive during the call.
+     * @return True only for the same wrapper object, not merely the same path.
+     * @note This does not validate open state, database generation, or ownership.
+     *       The borrowed wrapper must outlive the manager and must not be moved.
+     */
+    [[nodiscard]] bool isBoundTo(const RocksDBWrapper& db) const noexcept {
+        return &db_ == &db;
+    }
     
     // Phase 4: Set optional expression evaluator for advanced filtering
     void setExpressionEvaluator(std::shared_ptr<IExpressionEvaluator> evaluator);
@@ -316,8 +327,10 @@ public:
      * @param table Table containing the entity.
      * @param entity Entity to write and index.
      * @param batch Batch that receives the data and index mutations; the caller
-     *        controls when that batch is committed.
+     *        controls when that batch is committed. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be written.
+     *         A foreign batch is rejected before this call stages any mutation.
+     * @note Other errors may follow staged writes; roll back rather than commit.
      */
     Status put(std::string_view table, const BaseEntity& entity, RocksDBWrapper::WriteBatchWrapper& batch);
 
@@ -326,8 +339,10 @@ public:
      * @param table Table containing the entity.
      * @param pk Primary key of the entity to remove.
      * @param batch Batch that receives the data and index mutations; the caller
-     *        controls when that batch is committed.
+     *        controls when that batch is committed. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be removed.
+     *         A foreign batch is rejected before this call stages any mutation.
+     * @note Other errors may follow staged writes; roll back rather than commit.
      */
     Status erase(std::string_view table, std::string_view pk, RocksDBWrapper::WriteBatchWrapper& batch);
     
@@ -337,10 +352,10 @@ public:
      * @param table Table containing the entity.
      * @param entity Entity to write and index.
      * @param txn Transaction that receives the data and index mutations; the caller
-     *        controls commit or rollback.
+     *        controls commit or rollback. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be written.
-     * @note An error may follow earlier staged writes; callers must roll back the
-     *       transaction and must not commit it.
+     *         A foreign transaction is rejected before this call stages any mutation.
+     * @note Other errors may follow earlier staged writes; roll back rather than commit.
      */
     Status put(std::string_view table, const BaseEntity& entity, RocksDBWrapper::TransactionWrapper& txn);
 
@@ -349,10 +364,10 @@ public:
      * @param table Table containing the entity.
      * @param pk Primary key of the entity to remove.
      * @param txn Transaction that receives the data and index mutations; the caller
-     *        controls commit or rollback.
+     *        controls commit or rollback. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be removed.
-     * @note An error may follow earlier staged writes; callers must roll back the
-     *       transaction and must not commit it.
+     *         A foreign transaction is rejected before this call stages any mutation.
+     * @note Other errors may follow earlier staged writes; roll back rather than commit.
      */
     Status erase(std::string_view table, std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
 
