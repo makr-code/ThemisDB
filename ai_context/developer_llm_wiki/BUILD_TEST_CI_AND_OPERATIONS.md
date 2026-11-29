@@ -58,6 +58,19 @@ Status: Active
   The full-run expectation report still has four distributed/2PC failures
   (TX-4, TX-9, TX-10, TX-11) and a TX-3 throughput warning; the focused rerun
   does not supersede those findings or establish a green full suite.
+- The 2026-11-29 full VS Code run passed 418/420 in 8758.74 seconds.
+  `bench_lora_framework` produced a nonfinite CPU-time rate and expectation
+  postprocessing failed TX-3/4/9/10; TX-11 passed on 21 abort samples.
+  Framework cases now use wall time, and their two tokenizer-dependent
+  standalone training cases require explicit model configuration and reject
+  failed training. A focused 3/3 CTest rerun passed with those cases skipped;
+  one direct iteration of each succeeded with an explicitly configured GGUF.
+  They train a standalone layer with token-derived synthetic inputs, not a base
+  model. A subsequent full-suite pass remains unverified.
+- LoRA framework storage and checkpoint paths are isolated per benchmark
+  invocation. The list cases validate their requested adapter count; the old
+  shared directory contained 1,000 retained adapters and contaminated smaller
+  list workloads. The old directory is not deleted by the new cleanup.
 - Transaction diagnostics on 2026-11-29 reproduced TX-3 and distributed/2PC
   expectation failures. A separate local durable-file-flush probe supports,
   but does not prove, an I/O bottleneck; recovery and fencing must not be

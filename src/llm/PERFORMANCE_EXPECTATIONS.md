@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-09"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "GitHub Copilot (exact model backend not recorded)"
@@ -215,6 +215,30 @@ prompt = 512 tokens, generation = 256 tokens, context window = 4096.
   backward **113.451 us** in that focused rerun; all three gates passed.
   W7A completed all eight families in **287.92 seconds**. This is focused local
   evidence, not a new all-suite or representative release-baseline result.
+
+### Complete Windows benchmark CTest diagnostic run — 2026-11-29
+
+- The VS Code benchmark preset passed **418/420 CTests** in **8758.74 seconds**.
+  `bench_lora_framework` emitted nonfinite CPU-time-based rates and the
+  expectation postprocessing failed; this was not a green full run.
+- Framework cases now use wall time for their rates. The two training cases
+  require an explicitly configured GGUF tokenizer and reject unsuccessful
+  training; without model configuration they report a skip rather than
+  measuring failed attempts. A focused rerun passed **3/3 CTests** with 11
+  finite-rate cases and two explicit model skips. Missing and invalid configured
+  models produced case errors in both training cases.
+- One direct iteration of each training case with `models/default.gguf`
+  completed successfully. The default service configuration trains a standalone
+  LoRA layer using token-derived synthetic inputs, not a loaded base model;
+  these cases are not evidence of full-model training throughput. Benchmark
+  checkpoint writes now use a unique owned directory and remove it after the
+  service is destroyed, without changing whether checkpoints are enabled.
+- Filesystem storage and orchestrator cases also use unique owned directories.
+  Previously the fixed list directory retained 1,000 adapters from earlier
+  runs even for the 10-, 64- and 512-adapter cases. Setup and timed storage
+  failures now invalidate the case, and each list result must contain exactly
+  the requested number of adapters. The corrected cases therefore are not
+  directly comparable to measurements from contaminated directories.
 
 ## Sourcecode Verification (Module: llm/performance)
 

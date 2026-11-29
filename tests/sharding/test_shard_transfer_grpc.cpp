@@ -690,6 +690,39 @@ public:
     std::shared_ptr<themisdb::sharding::RaftDbStateMachine> machine;
 };
 
+// The parent waits for a matching observation before the next proposal. The
+// reads and marker are test-only IPC, not a transactional read API or a
+// linearizability assertion.
+[[nodiscard]] nlohmann::json raftDbObservation(LocalRaftDb& db) {
+    const auto watermark = db.machine->getAppliedWatermark();
+    if (!watermark.successful() || !watermark.watermark) {
+        throw std::runtime_error("cannot read DB watermark: " + watermark.error);
+    }
+    nlohmann::json observation{
+        {"generation", watermark.watermark->database_generation},
+        {"index", watermark.watermark->index},
+        {"term", watermark.watermark->term},
+        {"alice", nullptr},
+        {"bob", nullptr},
+        {"emails", nlohmann::json::object()}};
+    for (const auto* key : {"alice", "bob"}) {
+        const auto value = db.storage->get(
+            themis::KeySchema::makeRelationalKey("users", key));
+        if (value) {
+            observation[key] = *value;
+        }
+    }
+    for (const auto* email : {"first@example.test", "updated@example.test",
+                              "recreated@example.test"}) {
+        const auto matches = db.index->scanKeysEqual("users", "email", email);
+        if (!matches.first.ok) {
+            throw std::runtime_error("cannot scan test index: " + matches.first.message);
+        }
+        observation["emails"][email] = matches.second;
+    }
+    return observation;
+}
+
 [[nodiscard]] int runRaftDbReceiver(
     const fs::path& root, const std::string& port, const std::string& node_id,
     const std::vector<std::string>& members, pid_t parent) {
@@ -734,19 +767,14 @@ public:
     if (!server.start() || !manager.startShard(kRaftGroup)) {
         return EXIT_FAILURE;
     }
-    // Test-only IPC: publish a snapshot read from the live DB, not the Raft
-    // commit index. Atomic rename prevents the parent from seeing partial data.
+    // Test-only IPC: publish live DB observations, not the Raft commit index.
+    // Atomic rename prevents the parent from seeing a partially written marker.
     const auto marker = root / (node_id + ".db-watermark");
     const auto temporary = root / (node_id + ".db-watermark.tmp");
     while (true) {
-        const auto result = db.machine->getAppliedWatermark();
-        if (!result.successful() || !result.watermark) {
-            std::cerr << node_id << " cannot read DB watermark: " << result.error << '\n';
-            return EXIT_FAILURE;
-        }
+        const auto observation = raftDbObservation(db);
         std::ofstream out(temporary);
-        out << result.watermark->database_generation << '\n'
-            << result.watermark->index << '\n' << result.watermark->term << '\n';
+        out << observation.dump() << '\n';
         out.close();
         if (!out) {
             std::cerr << node_id << " cannot publish DB watermark\n";
@@ -2085,7 +2113,8 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
 
 void checkRaftDb(
     LocalRaftDb& db, std::uint64_t expected_index, std::uint64_t expected_term,
-    const std::optional<std::vector<std::uint8_t>>& expected_entity) {
+    const std::optional<std::vector<std::uint8_t>>& expected_entity,
+    const std::optional<std::string>& expected_email = std::nullopt) {
     const auto watermark = db.machine->getAppliedWatermark();
     ASSERT_TRUE(watermark.successful()) << watermark.error;
     ASSERT_TRUE(watermark.watermark.has_value());
@@ -2099,16 +2128,26 @@ void checkRaftDb(
         EXPECT_EQ(*value, *expected_entity);
         const auto entity = themis::BaseEntity::deserialize("alice", *value);
         const auto json = nlohmann::json::parse(entity.toJson());
-        ASSERT_TRUE(json.contains("name"));
-        EXPECT_EQ(json.at("name"), "Alice");
+        ASSERT_TRUE(expected_email.has_value());
+        EXPECT_EQ(json, (nlohmann::json{{"name", "Alice"}, {"email", *expected_email}}));
     }
+    EXPECT_EQ(expected_entity.has_value(), expected_email.has_value());
     EXPECT_FALSE(db.storage->get(
         themis::KeySchema::makeRelationalKey("users", "bob")).has_value());
+    for (const auto* email : {"first@example.test", "updated@example.test",
+                              "recreated@example.test"}) {
+        const auto matches = db.index->scanKeysEqual("users", "email", email);
+        ASSERT_TRUE(matches.first.ok) << matches.first.message;
+        const std::vector<std::string> expected =
+            expected_email && *expected_email == email
+                ? std::vector<std::string>{"alice"} : std::vector<std::string>{};
+        EXPECT_EQ(matches.second, expected) << email;
+    }
 }
 
 [[nodiscard]] ::testing::AssertionResult waitForDbWatermarks(
     const fs::path& root, RaftPeerProcess& follower2, RaftPeerProcess& follower3,
-    std::uint64_t expected_index, std::uint64_t expected_term,
+    const nlohmann::json& expected,
     std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     std::string observations;
@@ -2121,16 +2160,13 @@ void checkRaftDb(
                 return ::testing::AssertionFailure() << peer.first << ' ' << *failure;
             }
             std::ifstream in(root / (std::string(peer.first) + ".db-watermark"));
-            std::string generation;
-            std::uint64_t index = 0;
-            std::uint64_t term = 0;
-            if (!(in >> generation >> index >> term)) {
+            const auto observed = nlohmann::json::parse(in, nullptr, false);
+            if (observed.is_discarded()) {
                 details << peer.first << "=unavailable ";
                 converged = false;
             } else {
-                details << peer.first << '=' << generation << '/' << index << '/' << term << ' ';
-                converged = converged && generation == kDbGeneration &&
-                            index == expected_index && term == expected_term;
+                details << peer.first << '=' << observed.dump() << ' ';
+                converged = converged && observed == expected;
             }
         }
         observations = details.str();
@@ -2140,8 +2176,8 @@ void checkRaftDb(
         std::this_thread::sleep_for(10ms);
     } while (std::chrono::steady_clock::now() < deadline);
     return ::testing::AssertionFailure()
-        << "timed out waiting for both live DB watermarks " << kDbGeneration << '/'
-        << expected_index << '/' << expected_term << "; last observed: " << observations;
+        << "timed out waiting for both live DB observations " << expected.dump()
+        << "; last observed: " << observations;
 }
 
 // Test-only composition: production startup, durable DB ownership/generation,
@@ -2150,9 +2186,12 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
     const FixtureDirectory root(fs::temp_directory_path());
     const std::vector<std::string> members{"node1", "node2", "node3"};
     const auto certificates = writeRaftCertificates(root.path, members);
+    nlohmann::json genesis;
     for (const auto& member : members) {
         LocalRaftDb db(root.path / (member + ".db"), true);
+        ASSERT_TRUE(db.index->createIndex("users", "email", true).ok);
         ASSERT_NO_FATAL_FAILURE(checkRaftDb(db, 0, 0, std::nullopt));
+        genesis = raftDbObservation(db);
     }
     // Closed genesis backup deliberately produces a lagging DB for the
     // replay subtest; it is not a crash-atomic production restore protocol.
@@ -2165,11 +2204,21 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
     const auto address3 = follower3.start(root.path, "node3", members, {}, {}, true);
     ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"));
     ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"));
-    ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3, 0, 0, 5s));
+    ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3, genesis, 5s));
 
     std::uint64_t committed_index = 0;
     std::uint64_t committed_term = 0;
-    std::string committed_command;
+    const std::vector<std::string> commands{
+        themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "alice", R"({"name":"Alice","email":"first@example.test"})"),
+        themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "alice", R"({"name":"Alice","email":"updated@example.test"})"),
+        themisdb::sharding::RaftDbStateMachine::encodeEntityDeleteCommand("users", "alice"),
+        themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "alice", R"({"name":"Alice","email":"recreated@example.test"})")};
+    const std::vector<std::optional<std::string>> emails{
+        "first@example.test", "updated@example.test", std::nullopt,
+        "recreated@example.test"};
     std::optional<std::vector<std::uint8_t>> committed_entity;
     {
         LocalRaftDb db(root.path / "node1.db", false);
@@ -2190,60 +2239,61 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
             std::this_thread::sleep_for(10ms);
         }
         ASSERT_TRUE(leader->isLeader());
-        const auto put = themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
-            "users", "alice", R"({"name":"Alice"})");
-        committed_command = put;
-        ASSERT_TRUE(manager.proposeWrite(kRaftGroup, put).get());
-        committed_index = leader->getRaftState().getLog().getCommitIndex();
-        ASSERT_EQ(committed_index, 1u);
-        const auto entry = leader->getRaftState().getLog().getEntry(committed_index);
-        ASSERT_TRUE(entry.has_value());
-        committed_term = entry->term;
-        ASSERT_GT(committed_term, 0u);
-        ASSERT_EQ(entry->command, put);
-        committed_entity = db.storage->get(
-            themis::KeySchema::makeRelationalKey("users", "alice"));
-        ASSERT_TRUE(committed_entity.has_value());
-        ASSERT_NO_FATAL_FAILURE(
-            checkRaftDb(db, committed_index, committed_term, committed_entity));
+        for (std::size_t i = 0; i < commands.size(); ++i) {
+            SCOPED_TRACE(i);
+            ASSERT_TRUE(manager.proposeWrite(kRaftGroup, commands[i]).get());
+            committed_index = leader->getRaftState().getLog().getCommitIndex();
+            ASSERT_EQ(committed_index, i + 1);
+            const auto entry = leader->getRaftState().getLog().getEntry(committed_index);
+            ASSERT_TRUE(entry.has_value());
+            if (i == 0) {
+                committed_term = entry->term;
+                ASSERT_GT(committed_term, 0u);
+            }
+            ASSERT_EQ(entry->term, committed_term);
+            ASSERT_EQ(entry->command, commands[i]);
+            committed_entity = db.storage->get(
+                themis::KeySchema::makeRelationalKey("users", "alice"));
+            ASSERT_EQ(committed_entity.has_value(), emails[i].has_value());
+            ASSERT_NO_FATAL_FAILURE(
+                checkRaftDb(db, committed_index, committed_term, committed_entity, emails[i]));
 
-        // No test-issued commit RPC: only the leader's normal heartbeat can
-        // propagate its new commit index after this single proposal.
-        ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3,
-                                        committed_index, committed_term, 8s));
-        ASSERT_TRUE(leader->isLeader()) << "leader lost leadership during convergence";
-        ASSERT_EQ(leader->getCurrentTerm(), committed_term);
+            // No test-issued commit RPC or next proposal: the normal heartbeat
+            // must propagate this committed index and DB state to both peers.
+            ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3,
+                                            raftDbObservation(db), 8s));
+            ASSERT_TRUE(leader->isLeader()) << "leader lost leadership during convergence";
+            ASSERT_EQ(leader->getCurrentTerm(), committed_term);
+        }
         ASSERT_TRUE(follower2.crash());
         ASSERT_TRUE(follower3.crash());
         ASSERT_TRUE(leader->isLeader());
         const auto uncommitted =
             themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
                 "users", "bob", R"({"name":"Bob"})");
+        // Rejection says nothing about whether a retained proposal could
+        // commit later; only the prefix at this point is asserted.
         EXPECT_FALSE(manager.proposeWrite(kRaftGroup, uncommitted).get());
         EXPECT_EQ(leader->getRaftState().getLog().getCommitIndex(), committed_index);
         ASSERT_NO_FATAL_FAILURE(
-            checkRaftDb(db, committed_index, committed_term, committed_entity));
+            checkRaftDb(db, committed_index, committed_term, committed_entity, emails.back()));
     }
 
     // The processes are gone, so independently reopen their DBs and journals.
-    for (const auto& node : {"node2", "node3"}) {
+    for (const auto& node : {"node1", "node2", "node3"}) {
         LocalRaftDb db(root.path / (std::string(node) + ".db"), false);
         ASSERT_NO_FATAL_FAILURE(
-            checkRaftDb(db, committed_index, committed_term, committed_entity));
+            checkRaftDb(db, committed_index, committed_term, committed_entity, emails.back()));
         themisdb::sharding::RaftLog journal(
             (root.path / (std::string(node) + ".journal")).string());
         EXPECT_EQ(journal.getCommitIndex(), committed_index) << node;
-        const auto entry = journal.getEntry(committed_index);
-        ASSERT_TRUE(entry.has_value()) << node;
-        EXPECT_EQ(entry->term, committed_term) << node;
-        EXPECT_EQ(entry->command, committed_command) << node;
+        for (std::size_t i = 0; i < commands.size(); ++i) {
+            const auto entry = journal.getEntry(i + 1);
+            ASSERT_TRUE(entry.has_value()) << node << " index " << i + 1;
+            EXPECT_EQ(entry->term, committed_term) << node;
+            EXPECT_EQ(entry->command, commands[i]) << node;
+        }
     }
-    {
-        LocalRaftDb db(root.path / "node1.db", false);
-        ASSERT_NO_FATAL_FAILURE(
-            checkRaftDb(db, committed_index, committed_term, committed_entity));
-    }
-
     // Retain node2's committed journal but roll back only its closed DB to
     // genesis. Reopen and prove it is behind before starting the process.
     fs::remove_all(root.path / "node2.db");
@@ -2260,7 +2310,7 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
     {
         LocalRaftDb db(root.path / "node2.db", false);
         ASSERT_NO_FATAL_FAILURE(
-            checkRaftDb(db, committed_index, committed_term, committed_entity));
+            checkRaftDb(db, committed_index, committed_term, committed_entity, emails.back()));
     }
 }
 

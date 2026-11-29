@@ -183,6 +183,22 @@ committed entry remained intact. The same test-only election delay and explicit
 term/hard-state checks passed 15/15 direct-source runs. This is not evidence of a
 crash between journal commit and DB apply, crash-atomic restore or production
 startup and ownership.
+An isolated strict Linux root-CMake configuration registered both CTests.
+The normal target build timed out after 112/1365 actions on 2026-11-29; its
+CTest attempts did not run test code because the binary was absent. That
+frozen snapshot predates the later convergence and two-process test updates.
+After copying the updated test source into that snapshot, the resumed build
+failed in `http_server.cpp` on an incomplete `McpServer` type; it did not link
+or rerun CTest. This failure is evidence for that older snapshot, not the
+current server source.
+The current `http_server.cpp` includes the fix from `c0d244ddaa` and compiled
+in isolation with MCP disabled and WebSocket enabled. This does not establish a
+successful Raft target link or CTest execution.
+The older isolated root-CMake snapshot, with the server fix applied, later
+built the Raft test target. Its registered DB CTest passed twice; the transport
+CTest passed once and failed once when a leader election did not complete
+within five seconds. The failure is under investigation. This snapshot does
+not include the subsequent CRUD test changes.
 The integrated Linux multi-process runtime gate remains open in
 [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
 Multi-node commands above the transport's 1 MiB per-command limit are rejected

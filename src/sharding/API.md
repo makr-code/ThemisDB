@@ -322,6 +322,17 @@ term race without losing its committed entry; its test-only fix and explicit
 hard-state checks passed 15/15 direct-source runs.
 Production startup, ownership and
 coordinated recovery remain open.
+An isolated strict Linux root-CMake configuration registered both transport
+CTests; the normal target build timed out after 112/1365 actions, and the
+CTest attempts could not run without the test binary. The frozen snapshot
+was subsequently updated with the test source; its resumed build failed on an
+incomplete `McpServer` type in `http_server.cpp`. No link or subsequent CTest
+run occurred, and the older snapshot does not establish a current server error.
+The current `http_server.cpp` containing `c0d244ddaa` compiled in isolation
+with MCP disabled and WebSocket enabled. The older root-CMake snapshot with
+that fix later built the Raft target: its DB CTest passed twice; the transport
+CTest passed once and failed once during leader election. The failure is under
+investigation; this snapshot predates the CRUD test changes.
 `ManagerRejectsStateMachineForDifferentGroupBeforeReplay` asserts that rejection
 installs no Raft instance, mutates no entity, and leaves the watermark
 unchanged. The Windows Debug build passed with

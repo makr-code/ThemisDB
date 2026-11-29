@@ -206,6 +206,17 @@ two-process restart failure had the same election/term race while its committed
 entry remained intact; test-only election delay and hard-state checks passed
 15/15 direct-source runs. This does not prove a crash-atomic restore or
 production startup, membership, ownership or coordinated snapshots.
+An isolated strict Linux root-CMake configuration registered both transport
+CTests, but the normal target build timed out after 112/1365 actions. CTest
+could not execute either test without the binary. This frozen build snapshot
+was later updated with the test source, but its resumed build failed on an
+incomplete `McpServer` type in `http_server.cpp`. It did not link or rerun
+CTest; this is not evidence that the current server source still fails.
+Current `http_server.cpp` with the `c0d244ddaa` fix compiled in isolation
+with MCP disabled and WebSocket enabled. The older root-CMake snapshot with
+that fix subsequently built the Raft target: the DB CTest passed twice, while
+the transport CTest passed once and failed once during leader election. The
+failure remains under investigation; the snapshot predates CRUD test changes.
 `RaftDbStateMachine::getShardId()` is a documented const accessor for the
 configured logical group ID; it does not prove database ownership or generation
 identity. `RaftShardManager::initializeShard()` now rejects a resolver result

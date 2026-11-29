@@ -77,6 +77,18 @@ versehentlich Geschwisterfälle mit anderen Größen.
 | TX-11 | P99 <= 50 ms | `DistributedPhase4Fixture/DistributedThroughput_AbortPath` |
 
 ## Validierung
+- **Vollstaendiger VS-Code-CTest 2026-11-29:** 418/420 Tests bestanden in
+  8758.74 s; `bench_lora_framework` und das Erwartungs-Postprocessing
+  scheiterten. Das unveraenderte Mapping meldete TX-3 mit 5.229 k/s,
+  TX-4 mit 91.340 ms, TX-9 mit 43.415/s und TX-10 mit 67.394 ms p99 als
+  FAIL; TX-11 bestand mit 47.774 ms p99 bei 21 Aborts. Bei dieser Samplezahl
+  entspricht nearest-rank-p99 dem Maximum. Die Messungen auf dem gemeinsam
+  genutzten Rechner sind keine freigegebene Baseline. TX-3 hatte trotz
+  erfolgreicher vorheriger Smokes im Volltest keinen stabilen Gate-PASS.
+  Die beiden TX-3-Laeufe massen fuer zehn Puts 140.81 bzw. 120.31 us und
+  fuer Commit 74.82 bzw. 65.08 us. Der separate Storage-Komponentenfall
+  mass zehn sekundaere Writes mit 71.28 bzw. 52.45 us; er ist kein
+  TransactionManager-End-to-End-Profil.
 - **Direkte WAL-Diagnose 2026-11-29:** Der separate Fall
   `DistributedWALFixture/SynchronousAppendAndConfirm` misst einen
   `WALManager::append` mit `sync_on_write=true` und anschliessendes
