@@ -17,6 +17,7 @@
 #include "cdc/consumer_group.h"
 #include "cdc/changefeed.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -32,17 +33,17 @@ using namespace themis::cdc;
 class CdcPipelineBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& /*state*/) override {
-        db_path_ = "./data/bench_cdc_pipeline_tmp";
-        if (std::filesystem::exists(db_path_)) {
-            std::filesystem::remove_all(db_path_);
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            "data", "bench_cdc_pipeline");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = db_path_;
+        cfg.db_path             = directory_->path().string();
         cfg.memtable_size_mb    = 64;
         cfg.block_cache_size_mb = 128;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
-        db_->open();
+        if (!db_->open()) {
+            throw std::runtime_error("Failed to open CDC pipeline benchmark DB");
+        }
 
         auto* raw_db = db_->getDB();
 
@@ -57,9 +58,7 @@ public:
         changefeed_.reset();
         db_->close();
         db_.reset();
-        if (std::filesystem::exists(db_path_)) {
-            std::filesystem::remove_all(db_path_);
-        }
+        directory_.reset();
     }
 
     void seedEvents(int n) {
@@ -74,7 +73,7 @@ public:
     }
 
 protected:
-    std::string                          db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper>      db_;
     std::unique_ptr<Changefeed>          changefeed_;
     std::unique_ptr<ConsumerGroupManager> manager_;

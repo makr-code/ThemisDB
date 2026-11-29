@@ -4,7 +4,9 @@
 #include "timeseries/timeseries.h"
 #include "timeseries/gorilla.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 #include <benchmark/benchmark.h>
+#include <exception>
 #include <filesystem>
 #include <random>
 #include <cmath>
@@ -18,30 +20,26 @@ using namespace themis;
 
 class TimeseriesBenchmarkFixture : public benchmark::Fixture {
 public:
-    void SetUp(const ::benchmark::State& state) override {
-        // Use an absolute, per-fixture unique path to avoid Windows path parsing
-        // edge cases and cross-thread collisions in benchmark runs.
-        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-        tls_test_db_path_ = std::string("C:\\tmp\\bench_ts_") +
-            std::to_string(state.thread_index()) + "_" +
-            std::to_string(now);
-        std::error_code ec = {};
-        std::filesystem::remove_all(tls_test_db_path_, ec);
-        std::filesystem::create_directories(tls_test_db_path_);
-        
-        // Create RocksDB wrapper
-        RocksDBWrapper::Config config;
-        config.db_path = tls_test_db_path_;
-        config.memtable_size_mb = 256;
-        config.block_cache_size_mb = 512;
-        
-        tls_db_ = std::make_unique<RocksDBWrapper>(config);
-        if (!tls_db_->open()) {
-            throw std::runtime_error("Failed to open database");
+    void SetUp(::benchmark::State& state) override {
+        try {
+            tls_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                std::filesystem::temp_directory_path(), "bench_ts");
+            RocksDBWrapper::Config config;
+            config.db_path = tls_directory_->path().string();
+            config.memtable_size_mb = 256;
+            config.block_cache_size_mb = 512;
+
+            tls_db_ = std::make_unique<RocksDBWrapper>(config);
+            if (!tls_db_->open()) {
+                throw std::runtime_error("Failed to open database");
+            }
+            tls_ts_store_ = std::make_unique<TimeSeriesStore>(tls_db_->getRawDB(), nullptr);
+        } catch (const std::exception& error) {
+            tls_ts_store_.reset();
+            tls_db_.reset();
+            tls_directory_.reset();
+            state.SkipWithError(error.what());
         }
-        
-        // Create timeseries store
-        tls_ts_store_ = std::make_unique<TimeSeriesStore>(tls_db_->getRawDB(), nullptr);
     }
     
     void TearDown(const ::benchmark::State& /*state*/) override {
@@ -51,10 +49,7 @@ public:
         }
         tls_db_.reset();
         
-        // Clean up test database
-        std::error_code ec = {};
-        std::filesystem::remove_all(tls_test_db_path_, ec);
-        tls_test_db_path_.clear();
+        tls_directory_.reset();
     }
 
 protected:
@@ -63,12 +58,12 @@ protected:
     }
 
 private:
-    static thread_local std::string tls_test_db_path_;
+    static thread_local std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> tls_directory_;
     static thread_local std::unique_ptr<RocksDBWrapper> tls_db_;
     static thread_local std::unique_ptr<TimeSeriesStore> tls_ts_store_;
 };
 
-thread_local std::string TimeseriesBenchmarkFixture::tls_test_db_path_;
+thread_local std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> TimeseriesBenchmarkFixture::tls_directory_;
 thread_local std::unique_ptr<RocksDBWrapper> TimeseriesBenchmarkFixture::tls_db_;
 thread_local std::unique_ptr<TimeSeriesStore> TimeseriesBenchmarkFixture::tls_ts_store_;
 
@@ -77,6 +72,7 @@ thread_local std::unique_ptr<TimeSeriesStore> TimeseriesBenchmarkFixture::tls_ts
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, RawDataIngestion)(benchmark::State& state) {
+    if (!tsStore()) return;
     const std::string metric = "cpu_usage";
     const std::string entity = "server_1";
     
@@ -120,6 +116,7 @@ BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, RawDataIngestion)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, BatchIngestion)(benchmark::State& state) {
+    if (!tsStore()) return;
     const int batch_size = state.range(0);
     const std::string metric = "memory_usage";
     const std::string entity = "server_2";
@@ -164,6 +161,7 @@ BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, BatchIngestion)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, MultipleMetrics)(benchmark::State& state) {
+    if (!tsStore()) return;
     const int num_entities = state.range(0);
     
     std::vector<std::string> metrics = {"cpu", "memory", "disk_io", "network_in", "network_out"};
@@ -318,6 +316,7 @@ BENCHMARK(BM_GorillaDecompression)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, TimeRangeQuery)(benchmark::State& state) {
+    if (!tsStore()) return;
     const std::string metric = "temperature";
     const std::string entity = "sensor_1";
     
@@ -366,6 +365,7 @@ BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, TimeRangeQuery)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, Downsampling)(benchmark::State& state) {
+    if (!tsStore()) return;
     const std::string metric = "requests_per_sec";
     const std::string entity = "app_server";
     
@@ -414,6 +414,7 @@ BENCHMARK_REGISTER_F(TimeseriesBenchmarkFixture, Downsampling)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TimeseriesBenchmarkFixture, OutOfOrderWrites)(benchmark::State& state) {
+    if (!tsStore()) return;
     const std::string metric = "latency";
     const std::string entity = "service_1";
     
@@ -461,14 +462,17 @@ static void BM_DownsamplingThroughput(benchmark::State& state) {
     constexpr int64_t kBucketMs      = 60 * 1000LL;
     constexpr int64_t kNumBuckets    = 60;
 
-    const std::string db_path =
-        std::string("C:\\tmp\\bench_ts_ds_") +
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "bench_ts_ds");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory->path().string();
     cfg.memtable_size_mb = 256;
     cfg.block_cache_size_mb = 512;
     cfg.enable_wal = false;
@@ -547,7 +551,6 @@ static void BM_DownsamplingThroughput(benchmark::State& state) {
     }
 
     db.close();
-    fs::remove_all(db_path);
 }
 
 BENCHMARK(BM_DownsamplingThroughput)

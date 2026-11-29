@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-02"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Human_Author: "ThemisDB Team"
 
 **Version:** 2.0.0  
 **Status:** ✅ Produktionsreif  
-**Letzte Aktualisierung:** 2026-11-28<br>
+**Letzte Aktualisierung:** 2026-11-29<br>
 **Sprache:** Deutsch
 
 > **Zentrale Referenz** für alle Benchmark- und Performance-Tests in ThemisDB
@@ -58,6 +58,14 @@ ThemisDB verwendet mehrere Benchmark-Frameworks:
 - **Docker Benchmarks**: End-to-End Integrationstests
 
 ### Windows CTest: Messung und Laufzeitbudget
+
+**Datensicherheit:** Ein Volltest ist in gemeinsam genutzten Worktrees derzeit
+nicht generell sicher. Einige registrierte Benchmarks loeschen oder
+ueberschreiben feste relative Pfade, feste Temp-Dateien oder unter Windows
+laufwerkswurzel-relative `/tmp/...`-Pfade. Ein eigenes `TEMP`-Verzeichnis
+allein isoliert diese `/tmp/...`-Pfade nicht. Vor einem Volltest muessen alle
+betroffenen Pfade auf exklusive Besitzverhaeltnisse geprueft und isoliert
+werden; ein Lauf mit ausgeschlossenen Faellen ist kein Volltest.
 
 Der Benchmark-Preset `vscode-windows-benchmark-smokes` verwendet
 `build-msvc-windows-bench` und fuehrt die registrierten Benchmark-Tests seriell aus.

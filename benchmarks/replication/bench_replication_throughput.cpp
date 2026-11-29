@@ -19,6 +19,7 @@
 #include <benchmark/benchmark.h>
 #include "replication/replication_manager.h"
 #include "replication/multi_master_replication.h"
+#include "../benchmark_cleanup.h"
 #include <filesystem>
 #include <string>
 #include <chrono>
@@ -77,15 +78,6 @@ static MMWriteEntry makeMMEntry(uint64_t physical,
     return e;
 }
 
-static std::string uniqueWalDirectory(const std::string& scenario) {
-    static std::atomic<uint64_t> sequence{0};
-    const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto suffix = sequence.fetch_add(1, std::memory_order_relaxed);
-    const auto name = "themisdb_replication_" + scenario + "_" +
-                      std::to_string(timestamp) + "_" + std::to_string(suffix);
-    return (std::filesystem::temp_directory_path() / name).string();
-}
-
 } // anonymous namespace
 
 // ============================================================================
@@ -95,24 +87,19 @@ static std::string uniqueWalDirectory(const std::string& scenario) {
 class WalBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& /*state*/) override {
-        wal_dir_ = "./data/bench_replication_wal_tmp";
-        if (std::filesystem::exists(wal_dir_)) {
-            std::filesystem::remove_all(wal_dir_);
-        }
-        std::filesystem::create_directories(wal_dir_);
-        cfg_ = makeConfig(wal_dir_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            "data", "bench_replication_wal");
+        cfg_ = makeConfig(directory_->path().string());
         wal_ = std::make_unique<WALManager>(cfg_);
     }
 
     void TearDown(const ::benchmark::State& /*state*/) override {
         wal_.reset();
-        if (std::filesystem::exists(wal_dir_)) {
-            std::filesystem::remove_all(wal_dir_);
-        }
+        directory_.reset();
     }
 
 protected:
-    std::string                  wal_dir_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     ReplicationConfig            cfg_;
     std::unique_ptr<WALManager>  wal_;
 };
@@ -272,31 +259,30 @@ BENCHMARK(BM_CRDTMerge)
 static void BM_ReplicationManager_Initialize(benchmark::State& state) {
     for (auto _ : state) {
         state.PauseTiming();
-        const std::string wal_dir = uniqueWalDirectory("init");
-        std::filesystem::create_directories(wal_dir);
+        auto directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themisdb_replication_init");
+        const auto wal_dir = directory->path().string();
         state.ResumeTiming();
 
         {
-                auto config = makeConfig(wal_dir);
-                config.election_timeout_min_ms = 3000;
-                config.election_timeout_max_ms = 5000;
-                ReplicationManager mgr(config);
+            auto config = makeConfig(wal_dir);
+            config.election_timeout_min_ms = 3000;
+            config.election_timeout_max_ms = 5000;
+            ReplicationManager mgr(config);
             bool ok = mgr.initialize();
             benchmark::DoNotOptimize(ok);
 
             state.PauseTiming();
             mgr.shutdown();
         }
-        state.ResumeTiming();
-
-        state.PauseTiming();
         std::error_code cleanup_error;
-        std::filesystem::remove_all(wal_dir, cleanup_error);
-        state.ResumeTiming();
-        if (cleanup_error) {
-            state.SkipWithError(("Failed to remove WAL directory: " + cleanup_error.message()).c_str());
+        const bool cleaned = directory->cleanup(cleanup_error);
+        directory.reset();
+        if (!cleaned) {
+            state.SkipWithError("Failed to remove WAL directory: " + cleanup_error.message());
             break;
         }
+        state.ResumeTiming();
     }
 }
 
@@ -313,8 +299,9 @@ static void BM_ReplicationManager_PromoteToLeader(benchmark::State& state) {
 
     for (auto _ : state) {
         state.PauseTiming();
-        const std::string wal_dir = uniqueWalDirectory("failover");
-        std::filesystem::create_directories(wal_dir);
+        auto directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themisdb_replication_failover");
+        const auto wal_dir = directory->path().string();
 
         {
             ReplicationManager mgr(makeConfig(wal_dir));
@@ -335,16 +322,14 @@ static void BM_ReplicationManager_PromoteToLeader(benchmark::State& state) {
             mgr.shutdown();
         }
 
-        state.ResumeTiming();
-
-        state.PauseTiming();
         std::error_code cleanup_error;
-        std::filesystem::remove_all(wal_dir, cleanup_error);
-        state.ResumeTiming();
-        if (cleanup_error) {
-            state.SkipWithError(("Failed to remove WAL directory: " + cleanup_error.message()).c_str());
+        const bool cleaned = directory->cleanup(cleanup_error);
+        directory.reset();
+        if (!cleaned) {
+            state.SkipWithError("Failed to remove WAL directory: " + cleanup_error.message());
             break;
         }
+        state.ResumeTiming();
     }
 
     const double success_rate = state.iterations() == 0

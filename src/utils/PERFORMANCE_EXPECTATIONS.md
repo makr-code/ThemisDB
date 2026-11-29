@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,6 +39,12 @@ rotation implementations.
 
 ## Interpretation and gap
 
+- Audit-chain verification uses the shared lowercase hexadecimal encoder for
+  SHA-256 digests; hashing and chain checks are unchanged. In a five-sample
+  local diagnostic on Windows, verification of 1,000 records averaged 28.45 ms
+  before and 16.60 ms after the change. These single diagnostic runs are not a
+  stable baseline. Existing-chain and modified-payload checks passed; see
+  `src/security/PERFORMANCE_EXPECTATIONS.md` for the export-gate limits.
 - The historical numbers in
   [`benchmarks/utils/BENCHMARK_BASELINE.md`](../../benchmarks/utils/BENCHMARK_BASELINE.md)
   are not a current release baseline and must not be used to claim production

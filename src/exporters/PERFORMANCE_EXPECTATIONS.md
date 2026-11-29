@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "benchmarks/exporters/CMakeLists.txt; benchmarks/exporters/bench_exporters.cpp"
+Canonical_References: "benchmarks/exporters/CMakeLists.txt; benchmarks/exporters/bench_exporters.cpp; benchmarks/exporters/bench_csv_export.cpp; benchmarks/exporters/bench_parquet_export.cpp"
 Related: "Issue #7346; DOC-WEEKLY-2026-44"
 ---
 
@@ -36,17 +36,22 @@ Exact model backend not verifiable from final document text alone.
 | EXPP-2 | JSONL template and compressed paths remain bounded | BM_JsonlExport_FormatTemplate, BM_JsonlExport_Compressed |
 | EXPP-3 | streaming export throughput path remains bounded | BM_StreamingExport_Throughput |
 | EXPP-4 | incremental export full and delta paths remain bounded | BM_IncrementalExport_Full, BM_IncrementalExport_Delta |
-| EXPP-5 | large-row Parquet and CSV export paths remain bounded | No matching format-specific benchmark |
+| EXPP-5 | large-row Parquet and CSV export paths remain bounded | Dedicated cases exist; no release baseline mapped |
 
 The legacy `BM_Export_Parquet_1M` and `BM_Export_CSV_1M` cases both call
 `JSONLLLMExporter` in 100 batches; neither exercises a Parquet or CSV exporter.
-They must not be used as evidence for EXPP-5. A format-specific benchmark
-and an appropriate baseline are still needed.
+They must not be used as evidence for EXPP-5. The dedicated
+`BM_CsvExport_1M` and `BM_ParquetExport_1M` cases exercise the respective
+exporters; a release baseline and gate mapping are still needed.
 
 The incremental cases use explicit `_seq` fields. The delta case seeds a
 watermark at sequence `n - 10` and fails the benchmark if a measured export
-does not emit exactly the ten new rows. EXPP-4 remains incomplete if either
-case fails or is absent. The compressed JSONL case measures ZSTD compression.
+does not emit exactly the ten new rows. Watermark reseeding between iterations
+is excluded from the delta measurement. EXPP-4 remains incomplete if either
+case fails or is absent. Template cases map the input question and answer to
+the template fields and require all 1,000 records to be exported; older
+conversation-template results that skipped every record are not comparable.
+The compressed JSONL case measures ZSTD compression.
 
 ## Module Hard Gates (v1.0 docs baseline)
 
@@ -68,7 +73,7 @@ case fails or is absent. The compressed JSONL case measures ZSTD compression.
 - Verified mapping surfaces:
   - JSONL batch/template/compressed and streaming benchmark cases
   - incremental export full and delta cases
-  - no format-specific large-row Parquet/CSV benchmark is currently mapped
+  - dedicated CSV and Parquet benchmarks exist but are not mapped to a release baseline
 - Result:
   - The mapped JSONL and streaming cases exist in current benchmark sources.
   - The incremental delta fixture seeds `_seq` values and checks the exported row count.

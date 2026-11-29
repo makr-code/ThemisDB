@@ -54,11 +54,15 @@ foreach(_src IN LISTS SEC_BENCH_SOURCES)
         COMPONENT benchmarks
     )
 
+    set(_benchmark_timeout 120)
+    if(_stem STREQUAL "bench_audit_export_gates")
+        set(_benchmark_timeout 300)
+    endif()
     themis_register_benchmark_ctest(
         NAME    "${_target}"
         TARGET  "${_target}"
         MODULE  "security"
-        TIMEOUT 120
+        TIMEOUT "${_benchmark_timeout}"
     )
 
     message(STATUS "[benchmarks/security] Registered ${_target}")

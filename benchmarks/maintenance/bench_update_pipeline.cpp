@@ -15,6 +15,7 @@
 ///   - applyPatch (1 MB patch): < 100 ms
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "updates/update_state_machine.h"
 #include "updates/release_manifest.h"
 #include "updates/delta_update_engine.h"
@@ -131,11 +132,9 @@ BENCHMARK(BM_ReleaseManifest_JsonRoundTrip)
 class DeltaEngineBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& /*state*/) override {
-        work_dir_ = "./data/bench_delta_engine_tmp";
-        if (std::filesystem::exists(work_dir_)) {
-            std::filesystem::remove_all(work_dir_);
-        }
-        std::filesystem::create_directories(work_dir_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            "data", "bench_delta_engine");
+        work_dir_ = directory_->path().string();
 
         // Create a base file (1 KB of repeating bytes)
         base_path_  = work_dir_ + "/base.bin";
@@ -159,9 +158,11 @@ public:
         if (std::filesystem::exists(work_dir_)) {
             std::filesystem::remove_all(work_dir_);
         }
+        directory_.reset();
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::string                          work_dir_ = {};
     std::string                          base_path_ = {};
     std::string                          patch_path_ = {};

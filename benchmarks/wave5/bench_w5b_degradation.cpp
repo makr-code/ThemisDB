@@ -24,7 +24,7 @@
  *
  * Design principles (Wave 5 hygiene):
  *   - kW5CanonicalSeed = 42 for all RNG initialisation
- *   - All paths use OS temp dir + steady_clock suffix
+ *   - Database paths are exclusively reserved under the OS temp directory
  *   - I/O-bound benchmarks call UseRealTime()
  *
  * Baseline: benchmarks/baselines/wave5/bench_w5b_baseline.json
@@ -32,6 +32,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -40,8 +41,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <string>
@@ -66,11 +69,75 @@ static constexpr int      kW5BWriteFlood = 10'000;
 
 namespace w5b {
 
-static fs::path tempPath(std::string_view prefix) {
-    auto ts = std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
-    return fs::temp_directory_path() / (std::string(prefix) + "_" + ts);
+using Directory = themis::bench::ScopedBenchmarkDirectory;
+
+static std::unique_ptr<Directory> makeDirectory(benchmark::State& state, const char* prefix) {
+    try {
+        return std::make_unique<Directory>(fs::temp_directory_path(), prefix);
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
 }
+
+static std::unique_ptr<RocksDBWrapper> openDatabase(
+    benchmark::State& state, const RocksDBWrapper::Config& cfg) {
+    try {
+        auto db = std::make_unique<RocksDBWrapper>(cfg);
+        if (!db->open()) throw std::runtime_error("BM_W5B_IndexRebuild: open failed");
+        return db;
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
+
+// Setup failures must reach every thread; teardown waits even when all skip.
+class SharedFixtureSync {
+public:
+    template <typename Setup>
+    void setUp(benchmark::State& state, Setup setup) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (state.thread_index() == 0) {
+            try {
+                setup();
+            } catch (const std::exception& e) {
+                error_ = e.what();
+                failed_ = true;
+            } catch (...) {
+                error_ = "Unknown fixture setup failure";
+                failed_ = true;
+            }
+            ready_ = true;
+            cv_.notify_all();
+        } else {
+            cv_.wait(lock, [this] { return ready_; });
+        }
+        if (failed_) state.SkipWithError(error_);
+    }
+
+    template <typename Cleanup>
+    void tearDown(benchmark::State& state, Cleanup cleanup) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        ++finished_;
+        cv_.notify_all();
+        if (state.thread_index() == 0) {
+            cv_.wait(lock, [&] { return finished_ == state.threads(); });
+            cleanup();
+            finished_ = 0;
+            ready_ = false;
+            failed_ = false;
+            error_.clear();
+        }
+    }
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::string error_;
+    int finished_ = 0;
+    bool ready_ = false;
+    bool failed_ = false;
+};
 
 class Rng {
 public:
@@ -136,12 +203,13 @@ private:
  */
 class W5bLatencyInjectionFixture : public benchmark::Fixture {
 public:
-    void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = w5b::tempPath("w5b_latency");
-        fs::create_directories(dbPath_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+        directory_ = std::make_unique<w5b::Directory>(fs::temp_directory_path(), "w5b_latency");
+        readKeys_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 64;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -160,18 +228,20 @@ public:
             idx_->put("r", e);
             readKeys_.push_back("k_" + std::to_string(i));
         }
+        } catch (const std::exception& e) {
+            state.SkipWithError(e.what());
+        }
     }
 
     void TearDown(::benchmark::State& /*state*/) override {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
     }
 
 protected:
-    fs::path                               dbPath_;
+    std::unique_ptr<w5b::Directory>         directory_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
     std::vector<std::string>               readKeys_;
@@ -186,6 +256,7 @@ protected:
  */
 BENCHMARK_DEFINE_F(W5bLatencyInjectionFixture, ReadLatencyInjection)(
     benchmark::State& state) {
+    if (state.skipped()) return;
     const auto injectedDelay = std::chrono::microseconds(state.range(0));
     std::size_t ki = 0;
     w5b::Histogram hist;
@@ -237,14 +308,11 @@ BENCHMARK_REGISTER_F(W5bLatencyInjectionFixture, ReadLatencyInjection)
 class W5bWriteFloodFixture : public benchmark::Fixture {
 public:
     void SetUp(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
-        dbPath_ = w5b::tempPath("w5b_flood");
-        fs::create_directories(dbPath_);
+        sync_.setUp(state, [&] {
+        directory_ = std::make_unique<w5b::Directory>(fs::temp_directory_path(), "w5b_flood");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path                 = dbPath_.string();
+        cfg.db_path                 = directory_->path().string();
         cfg.block_cache_size_mb     = 64;
         cfg.compression_default     = "lz4";
         cfg.max_write_buffer_number = 4;
@@ -255,27 +323,28 @@ public:
         idx_ = std::make_unique<SecondaryIndexManager>(*db_);
         idx_->createIndex("flood", "t", false);
         seq_.store(0, std::memory_order_relaxed);
+        });
     }
 
     void TearDown(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
+        sync_.tearDown(state, [&] {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
+        });
     }
 
 protected:
-    fs::path                               dbPath_;
+    w5b::SharedFixtureSync                  sync_;
+    std::unique_ptr<w5b::Directory>         directory_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
     std::atomic<int>                       seq_{0};
 };
 
 BENCHMARK_DEFINE_F(W5bWriteFloodFixture, WriteFlood_Throughput)(benchmark::State& state) {
+    if (state.skipped()) return;
     w5b::Rng rng(kW5BSeed + static_cast<uint64_t>(state.thread_index()) + 5);
     for (auto _ : state) {
         const int id = seq_.fetch_add(1, std::memory_order_relaxed);
@@ -311,16 +380,15 @@ BENCHMARK_REGISTER_F(W5bWriteFloodFixture, WriteFlood_Throughput)
 static void BM_W5B_IndexRebuild_Cost(benchmark::State& state) {
     const int rebuildCount = static_cast<int>(state.range(0));
 
-    auto dbPath = w5b::tempPath("w5b_rebuild");
-    fs::create_directories(dbPath);
+    auto directory = w5b::makeDirectory(state, "w5b_rebuild");
+    if (!directory) return;
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path             = dbPath.string();
+    cfg.db_path             = directory->path().string();
     cfg.block_cache_size_mb = 128;
     cfg.compression_default = "lz4";
-    auto db = std::make_unique<RocksDBWrapper>(cfg);
-    if (!db->open())
-        throw std::runtime_error("BM_W5B_IndexRebuild: open failed");
+    auto db = w5b::openDatabase(state, cfg);
+    if (!db) return;
 
     SecondaryIndexManager idx(*db);
     idx.createIndex("corpus", "tag", false);
@@ -355,9 +423,6 @@ static void BM_W5B_IndexRebuild_Cost(benchmark::State& state) {
         static_cast<int64_t>(state.iterations()) * rebuildCount);
     state.SetLabel("index rebuild, " + std::to_string(rebuildCount) + " records");
 
-    db->close();
-    std::error_code ec = {};
-    fs::remove_all(dbPath, ec);
 }
 BENCHMARK(BM_W5B_IndexRebuild_Cost)
     ->Arg(500)
@@ -381,14 +446,12 @@ BENCHMARK(BM_W5B_IndexRebuild_Cost)
 class W5bMixedContention : public benchmark::Fixture {
 public:
     void SetUp(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
-        dbPath_ = w5b::tempPath("w5b_mixed");
-        fs::create_directories(dbPath_);
+        sync_.setUp(state, [&] {
+        directory_ = std::make_unique<w5b::Directory>(fs::temp_directory_path(), "w5b_mixed");
+        readKeys_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -407,21 +470,21 @@ public:
             readKeys_.push_back(k);
         }
         writeSeq_.store(kW5BCorpus);
+        });
     }
 
     void TearDown(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
+        sync_.tearDown(state, [&] {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
+        });
     }
 
 protected:
-    fs::path                               dbPath_;
+    w5b::SharedFixtureSync                  sync_;
+    std::unique_ptr<w5b::Directory>         directory_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
     std::vector<std::string>               readKeys_;
@@ -439,6 +502,7 @@ protected:
  * visible by comparing 2-thread vs. 8-thread runs.
  */
 BENCHMARK_DEFINE_F(W5bMixedContention, Mixed80_20)(benchmark::State& state) {
+    if (state.skipped()) return;
     const bool isWriter = (state.thread_index() % 5 == 0);
     std::size_t ki = static_cast<std::size_t>(state.thread_index()) * 13;
     w5b::Rng rng(kW5BSeed + state.thread_index());

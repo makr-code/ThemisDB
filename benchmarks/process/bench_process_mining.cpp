@@ -14,6 +14,7 @@
 #include <benchmark/benchmark.h>
 #include "analytics/process_mining.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 #include <filesystem>
 #include <random>
 
@@ -67,11 +68,28 @@ static EventLog createSyntheticEventLog(size_t num_cases, size_t events_per_case
  * @brief Setup database for benchmarking
  */
 static std::unique_ptr<RocksDBWrapper> setupDatabase(const std::string& path) {
-    std::filesystem::remove_all(path);
-    
     RocksDBWrapper::Config config;
     config.db_path = path;
     return std::make_unique<RocksDBWrapper>(config);
+}
+
+struct ProcessMiningDatabase {
+    themis::bench::ScopedBenchmarkDirectory directory;
+    std::unique_ptr<RocksDBWrapper> db;
+
+    explicit ProcessMiningDatabase(const char* prefix)
+        : directory(std::filesystem::temp_directory_path(), prefix),
+          db(setupDatabase(directory.path().string())) {}
+};
+
+static std::unique_ptr<ProcessMiningDatabase> setupDatabase(
+    ::benchmark::State& state, const char* prefix) {
+    try {
+        return std::make_unique<ProcessMiningDatabase>(prefix);
+    } catch (const std::exception& ex) {
+        state.SkipWithError(ex.what());
+        return nullptr;
+    }
 }
 
 // ============================================================================
@@ -84,8 +102,9 @@ static std::unique_ptr<RocksDBWrapper> setupDatabase(const std::string& path) {
 static void BM_ProcessMining_AlphaMiner(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_alpha");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_alpha");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         MiningConfig cfg; cfg.algorithm = MiningAlgorithm::ALPHA;
@@ -95,7 +114,6 @@ static void BM_ProcessMining_AlphaMiner(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_alpha");
 }
 BENCHMARK(BM_ProcessMining_AlphaMiner)
     ->Arg(10)
@@ -110,8 +128,9 @@ BENCHMARK(BM_ProcessMining_AlphaMiner)
 static void BM_ProcessMining_HeuristicMiner(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_heuristic");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_heuristic");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         MiningConfig cfg; cfg.algorithm = MiningAlgorithm::HEURISTIC;
@@ -121,7 +140,6 @@ static void BM_ProcessMining_HeuristicMiner(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_heuristic");
 }
 BENCHMARK(BM_ProcessMining_HeuristicMiner)
     ->Arg(10)
@@ -136,8 +154,9 @@ BENCHMARK(BM_ProcessMining_HeuristicMiner)
 static void BM_ProcessMining_InductiveMiner(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_inductive");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_inductive");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         MiningConfig cfg; cfg.algorithm = MiningAlgorithm::INDUCTIVE;
@@ -147,7 +166,6 @@ static void BM_ProcessMining_InductiveMiner(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_inductive");
 }
 BENCHMARK(BM_ProcessMining_InductiveMiner)
     ->Arg(10)
@@ -164,8 +182,9 @@ BENCHMARK(BM_ProcessMining_InductiveMiner)
  * @benchmark Event log extraction with varying log sizes
  */
 static void BM_ProcessMining_EventLogExtraction(::benchmark::State& state) {
-    auto db = setupDatabase("/tmp/bench_pm_extraction");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_extraction");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     // Pre-populate database with events
     size_t num_cases = state.range(0);
@@ -175,7 +194,7 @@ static void BM_ProcessMining_EventLogExtraction(::benchmark::State& state) {
             {"activity", "Activity A"},
             {"timestamp", int64_t(1000 + i * 1000)}
         });
-        db->put("event_log:" + event.getPrimaryKey(), event.serialize());
+        fixture->db->put("event_log:" + event.getPrimaryKey(), event.serialize());
     }
     
     EventLogConfig config;
@@ -190,7 +209,6 @@ static void BM_ProcessMining_EventLogExtraction(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * num_cases);
     
-    std::filesystem::remove_all("/tmp/bench_pm_extraction");
 }
 BENCHMARK(BM_ProcessMining_EventLogExtraction)
     ->Arg(100)
@@ -204,8 +222,9 @@ BENCHMARK(BM_ProcessMining_EventLogExtraction)
 static void BM_ProcessMining_LargeLogProcessing(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), state.range(1));
     
-    auto db = setupDatabase("/tmp/bench_pm_large");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_large");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     MiningConfig cfg; cfg.algorithm = MiningAlgorithm::HEURISTIC;
     for (auto _ : state) {
@@ -215,7 +234,6 @@ static void BM_ProcessMining_LargeLogProcessing(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.total_events);
     
-    std::filesystem::remove_all("/tmp/bench_pm_large");
 }
 BENCHMARK(BM_ProcessMining_LargeLogProcessing)
     ->Args({100, 10})   // 100 cases, 10 events each
@@ -233,8 +251,9 @@ BENCHMARK(BM_ProcessMining_LargeLogProcessing)
 static void BM_ProcessMining_DFGCreation(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_dfg");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_dfg");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         auto dfg = mining.createDFG(log);
@@ -243,7 +262,6 @@ static void BM_ProcessMining_DFGCreation(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_dfg");
 }
 BENCHMARK(BM_ProcessMining_DFGCreation)
     ->Arg(10)
@@ -258,8 +276,9 @@ BENCHMARK(BM_ProcessMining_DFGCreation)
 static void BM_ProcessMining_DFGWithPerformance(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_dfg_perf");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_dfg_perf");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         auto dfg = mining.createDFG(log); // Current API returns DFG only
@@ -268,7 +287,6 @@ static void BM_ProcessMining_DFGWithPerformance(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_dfg_perf");
 }
 BENCHMARK(BM_ProcessMining_DFGWithPerformance)
     ->Arg(100)
@@ -286,8 +304,9 @@ BENCHMARK(BM_ProcessMining_DFGWithPerformance)
 static void BM_ProcessMining_VariantAnalysis(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_variants");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_variants");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         auto variants = mining.analyzeVariants(log);
@@ -296,7 +315,6 @@ static void BM_ProcessMining_VariantAnalysis(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_variants");
 }
 BENCHMARK(BM_ProcessMining_VariantAnalysis)
     ->Arg(50)
@@ -311,8 +329,9 @@ BENCHMARK(BM_ProcessMining_VariantAnalysis)
 static void BM_ProcessMining_VariantClustering(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_clustering");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_clustering");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     for (auto _ : state) {
         auto clusters = mining.clusterVariants(log, 5); // 5 clusters
@@ -321,7 +340,6 @@ static void BM_ProcessMining_VariantClustering(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_clustering");
 }
 BENCHMARK(BM_ProcessMining_VariantClustering)
     ->Arg(100)
@@ -339,8 +357,9 @@ BENCHMARK(BM_ProcessMining_VariantClustering)
 static void BM_ProcessMining_ConformanceChecking(::benchmark::State& state) {
     auto log = createSyntheticEventLog(state.range(0), 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_conformance");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_conformance");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     {
         MiningConfig cfg; cfg.algorithm = MiningAlgorithm::HEURISTIC;
@@ -356,7 +375,6 @@ static void BM_ProcessMining_ConformanceChecking(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations() * log.traces.size());
     
-    std::filesystem::remove_all("/tmp/bench_pm_conformance");
 }
 BENCHMARK(BM_ProcessMining_ConformanceChecking)
     ->Arg(50)
@@ -374,8 +392,9 @@ BENCHMARK(BM_ProcessMining_ConformanceChecking)
 static void BM_ProcessMining_BPMNExport(::benchmark::State& state) {
     auto log = createSyntheticEventLog(100, 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_bpmn");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_bpmn");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     {
         MiningConfig cfg; cfg.algorithm = MiningAlgorithm::HEURISTIC;
@@ -389,7 +408,6 @@ static void BM_ProcessMining_BPMNExport(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(bpmn);
     }
     
-    std::filesystem::remove_all("/tmp/bench_pm_bpmn");
 }
 BENCHMARK(BM_ProcessMining_BPMNExport)->Unit(benchmark::kMicrosecond);
 
@@ -399,8 +417,9 @@ BENCHMARK(BM_ProcessMining_BPMNExport)->Unit(benchmark::kMicrosecond);
 static void BM_ProcessMining_PNMLExport(::benchmark::State& state) {
     auto log = createSyntheticEventLog(100, 10);
     
-    auto db = setupDatabase("/tmp/bench_pm_pnml");
-    ProcessMining mining(*db);
+    auto fixture = setupDatabase(state, "bench_pm_pnml");
+    if (!fixture) return;
+    ProcessMining mining(*fixture->db);
     
     MiningConfig cfg; cfg.algorithm = MiningAlgorithm::HEURISTIC;
     auto model = mining.discoverProcess(log, cfg).second;
@@ -410,7 +429,6 @@ static void BM_ProcessMining_PNMLExport(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(pnml);
     }
     
-    std::filesystem::remove_all("/tmp/bench_pm_pnml");
 }
 BENCHMARK(BM_ProcessMining_PNMLExport)->Unit(benchmark::kMicrosecond);
 

@@ -27,6 +27,7 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "cache/adaptive_query_cache.h"
 #include <nlohmann/json.hpp>
 #include <string>
@@ -651,13 +652,10 @@ static void BM_WarmupFromLog(benchmark::State& state) {
     const uint32_t num_workers = static_cast<uint32_t>(state.range(1));
 
     // Write the log once; reuse across iterations.
-    const std::string log_path =
-        "/tmp/bench_warmup_" + std::to_string(entry_count) + "_w" +
-        std::to_string(num_workers) + ".ndjson";
-
-    if (!std::filesystem::exists(log_path)) {
-        writeWarmupLog(log_path, entry_count);
-    }
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_warmup");
+    const std::string log_path = (directory.path() / "warmup.ndjson").string();
+    writeWarmupLog(log_path, entry_count);
 
     AdaptiveQueryCache::Config cfg = makeL1L2Config(entry_count * 2, entry_count * 4);
     cfg.max_parallel_workers = num_workers;

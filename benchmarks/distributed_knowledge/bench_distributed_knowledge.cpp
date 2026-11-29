@@ -260,6 +260,7 @@ BENCHMARK(BM_FederatedRAGMerge_N16x50)
     ->Args({8,  50})    // Comparative
     ->Args({4,  50})    // Comparative
     ->Iterations(100)
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -305,6 +306,7 @@ BENCHMARK(BM_FeedbackDedup_Throughput)
     ->Arg(10'000)       // DK-8 target validation: 10k msg/s baseline
     ->Arg(50'000)       // Extended validation
     ->Iterations(3)
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -340,6 +342,7 @@ static void BM_PublishFeedback_Latency(benchmark::State& state) {
 
 BENCHMARK(BM_PublishFeedback_Latency)
     ->Iterations(10'000)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 BENCHMARK_MAIN();

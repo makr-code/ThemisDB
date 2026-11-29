@@ -12,10 +12,12 @@
 #include <benchmark/benchmark.h>
 #include "plugins/plugin_manager.h"
 #include "plugins/plugin_interface.h"
+#include "../benchmark_cleanup.h"
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <random>
 
@@ -29,23 +31,18 @@ namespace fs = std::filesystem;
 
 class PluginBenchmarkFixture {
 public:
-    static std::string test_dir;
-    static std::once_flag setup_flag;
-    
-    static void setupOnce() {
-        std::call_once(setup_flag, []() {
-            test_dir = "/tmp/themis_plugin_bench";
-            fs::create_directories(test_dir);
-            
-            // Create mock plugin manifests
+    explicit PluginBenchmarkFixture(bool populate = true)
+        : directory(fs::temp_directory_path(), "themis_plugin_bench"),
+          test_dir(directory.path().string()) {
+        if (populate) {
             for (int i = 0; i < 100; i++) {
                 createManifest("plugin" + std::to_string(i), 
                               static_cast<PluginType>(i % 4));
             }
-        });
+        }
     }
     
-    static void createManifest(const std::string& name, PluginType type) {
+    void createManifest(const std::string& name, PluginType type) const {
         json manifest;
         manifest["name"] = name;
         manifest["version"] = "1.0.0";
@@ -54,44 +51,78 @@ public:
         manifest["description"] = "Benchmark plugin";
         manifest["library"] = name + ".so";
         
-        std::string path = test_dir + "/" + name + ".json";
-        std::ofstream file(path);
+        std::ofstream file;
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.open(directory.path() / (name + ".json"));
         file << manifest.dump(2);
+        file.close();
     }
+
+    themis::bench::ScopedBenchmarkDirectory directory;
+    std::string test_dir;
 };
 
-std::string PluginBenchmarkFixture::test_dir;
-std::once_flag PluginBenchmarkFixture::setup_flag;
+static std::unique_ptr<PluginBenchmarkFixture> makeFixture(benchmark::State& state,
+                                                           bool populate = true) {
+    try {
+        return std::make_unique<PluginBenchmarkFixture>(populate);
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
+
+struct SharedPluginFixture {
+    PluginBenchmarkFixture fixture;
+    PluginManager manager;
+};
+
+static std::shared_ptr<SharedPluginFixture> makeSharedFixture(benchmark::State& state) {
+    static std::mutex mutex;
+    static std::weak_ptr<SharedPluginFixture> shared;
+    try {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto fixture = shared.lock();
+        if (!fixture) {
+            fixture = std::make_shared<SharedPluginFixture>();
+            shared = fixture;
+        }
+        return fixture;
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
 
 // ============================================================================
 // Directory Scanning Benchmarks
 // ============================================================================
 
 static void BM_ScanEmptyDirectory(benchmark::State& state) {
+    auto fixture = makeFixture(state, false);
+    if (!fixture) return;
     PluginManager manager;
-    std::string empty_dir = "/tmp/themis_empty_bench";
-    fs::create_directories(empty_dir);
     
     for (auto _ : state) {
-        auto count_result = manager.scanPluginDirectory(empty_dir);
+        auto count_result = manager.scanPluginDirectory(fixture->test_dir);
         size_t count = count_result.has_value() ? *count_result : 0;
         benchmark::DoNotOptimize(count);
     }
     
-    fs::remove_all(empty_dir);
     state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_ScanEmptyDirectory);
 
 static void BM_ScanDirectoryWithPlugins(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     
     for (auto _ : state) {
         state.PauseTiming();
         PluginManager manager;
         state.ResumeTiming();
         
-        auto count_result = manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        auto count_result = manager.scanPluginDirectory(fixture->test_dir);
         size_t count = count_result.has_value() ? *count_result : 0;
         benchmark::DoNotOptimize(count);
     }
@@ -101,12 +132,13 @@ static void BM_ScanDirectoryWithPlugins(benchmark::State& state) {
 BENCHMARK(BM_ScanDirectoryWithPlugins);
 
 static void BM_ReScanDirectory(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
-        auto count_result = manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        auto count_result = manager.scanPluginDirectory(fixture->test_dir);
         size_t count = count_result.has_value() ? *count_result : 0;
         benchmark::DoNotOptimize(count);
     }
@@ -120,9 +152,10 @@ BENCHMARK(BM_ReScanDirectory);
 // ============================================================================
 
 static void BM_IsPluginLoaded(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         bool loaded = manager.isPluginLoaded("plugin0");
@@ -134,9 +167,10 @@ static void BM_IsPluginLoaded(benchmark::State& state) {
 BENCHMARK(BM_IsPluginLoaded);
 
 static void BM_GetPluginInfo(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto info = manager.getManifest("plugin0");
@@ -148,9 +182,10 @@ static void BM_GetPluginInfo(benchmark::State& state) {
 BENCHMARK(BM_GetPluginInfo);
 
 static void BM_GetAllPlugins(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto plugins = manager.listPlugins();
@@ -162,9 +197,10 @@ static void BM_GetAllPlugins(benchmark::State& state) {
 BENCHMARK(BM_GetAllPlugins);
 
 static void BM_GetPluginsByType(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     PluginType type = PluginType::COMPUTE_BACKEND;
     for (auto _ : state) {
@@ -177,9 +213,10 @@ static void BM_GetPluginsByType(benchmark::State& state) {
 BENCHMARK(BM_GetPluginsByType);
 
 static void BM_GetLoadedPlugins(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto plugins = manager.listLoadedPlugins();
@@ -195,9 +232,10 @@ BENCHMARK(BM_GetLoadedPlugins);
 // ============================================================================
 
 static void BM_LoadNonexistentPlugin(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto plugin = manager.loadPlugin("plugin0");
@@ -214,24 +252,26 @@ BENCHMARK(BM_LoadNonexistentPlugin);
 
 static void BM_ManifestParsing(benchmark::State& state) {
     const int num_manifests = state.range(0);
-    std::string bench_dir = "/tmp/themis_manifest_bench";
-    fs::create_directories(bench_dir);
-    
-    for (int i = 0; i < num_manifests; i++) {
-        PluginBenchmarkFixture::createManifest(
-            "manifest_plugin" + std::to_string(i),
-            PluginType::COMPUTE_BACKEND
-        );
+    auto fixture = makeFixture(state, false);
+    if (!fixture) return;
+
+    try {
+        for (int i = 0; i < num_manifests; i++) {
+            fixture->createManifest("manifest_plugin" + std::to_string(i),
+                                    PluginType::COMPUTE_BACKEND);
+        }
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return;
     }
     
     for (auto _ : state) {
         PluginManager manager;
-        auto count_result = manager.scanPluginDirectory(bench_dir);
+        auto count_result = manager.scanPluginDirectory(fixture->test_dir);
         size_t count = count_result.has_value() ? *count_result : 0;
         benchmark::DoNotOptimize(count);
     }
     
-    fs::remove_all(bench_dir);
     state.SetItemsProcessed(state.iterations() * num_manifests);
 }
 BENCHMARK(BM_ManifestParsing)->Arg(10)->Arg(50)->Arg(100);
@@ -241,9 +281,10 @@ BENCHMARK(BM_ManifestParsing)->Arg(10)->Arg(50)->Arg(100);
 // ============================================================================
 
 static void BM_LoadUnloadPlugin(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto load_result = manager.loadPlugin("plugin0");
@@ -261,9 +302,10 @@ BENCHMARK(BM_LoadUnloadPlugin);
 // ============================================================================
 
 static void BM_ReloadPlugin(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto result = manager.reloadPlugin("plugin0");
@@ -279,9 +321,10 @@ BENCHMARK(BM_ReloadPlugin);
 // ============================================================================
 
 static void BM_GetMetricsSnapshot(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     for (auto _ : state) {
         auto stats = manager.getMetrics().getAllStats();
@@ -297,11 +340,12 @@ BENCHMARK(BM_GetMetricsSnapshot);
 // ============================================================================
 
 static void BM_ConcurrentQueries(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
-    static PluginManager manager;
+    auto shared = makeSharedFixture(state);
+    if (!shared) return;
+    auto& manager = shared->manager;
     
     if (state.thread_index() == 0) {
-        (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        (void)manager.scanPluginDirectory(shared->fixture.test_dir);
     }
     
     std::random_device rd = {};
@@ -321,11 +365,12 @@ static void BM_ConcurrentQueries(benchmark::State& state) {
 BENCHMARK(BM_ConcurrentQueries)->ThreadRange(1, 16);
 
 static void BM_ConcurrentScans(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
-    static PluginManager manager;
+    auto shared = makeSharedFixture(state);
+    if (!shared) return;
+    auto& manager = shared->manager;
     
     for (auto _ : state) {
-        auto count_result = manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        auto count_result = manager.scanPluginDirectory(shared->fixture.test_dir);
         size_t count = count_result.has_value() ? *count_result : 0;
         benchmark::DoNotOptimize(count);
     }
@@ -335,11 +380,12 @@ static void BM_ConcurrentScans(benchmark::State& state) {
 BENCHMARK(BM_ConcurrentScans)->ThreadRange(1, 8);
 
 static void BM_ConcurrentGetAllPlugins(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
-    static PluginManager manager;
+    auto shared = makeSharedFixture(state);
+    if (!shared) return;
+    auto& manager = shared->manager;
     
     if (state.thread_index() == 0) {
-        (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        (void)manager.scanPluginDirectory(shared->fixture.test_dir);
     }
     
     for (auto _ : state) {
@@ -357,14 +403,17 @@ BENCHMARK(BM_ConcurrentGetAllPlugins)->ThreadRange(1, 16);
 
 static void BM_MemoryOverhead(benchmark::State& state) {
     const int num_plugins = state.range(0);
-    std::string memory_dir = "/tmp/themis_memory_bench";
-    fs::create_directories(memory_dir);
-    
-    for (int i = 0; i < num_plugins; i++) {
-        PluginBenchmarkFixture::createManifest(
-            "mem_plugin" + std::to_string(i),
-            PluginType::COMPUTE_BACKEND
-        );
+    auto fixture = makeFixture(state, false);
+    if (!fixture) return;
+
+    try {
+        for (int i = 0; i < num_plugins; i++) {
+            fixture->createManifest("mem_plugin" + std::to_string(i),
+                                    PluginType::COMPUTE_BACKEND);
+        }
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return;
     }
     
     for (auto _ : state) {
@@ -372,14 +421,13 @@ static void BM_MemoryOverhead(benchmark::State& state) {
         PluginManager manager;
         state.ResumeTiming();
         
-        manager.scanPluginDirectory(memory_dir);
+        manager.scanPluginDirectory(fixture->test_dir);
         
         state.PauseTiming();
         // Manager destructor called here
         state.ResumeTiming();
     }
     
-    fs::remove_all(memory_dir);
     state.SetItemsProcessed(state.iterations() * num_plugins);
 }
 BENCHMARK(BM_MemoryOverhead)->Arg(10)->Arg(100)->Arg(1000);
@@ -389,9 +437,10 @@ BENCHMARK(BM_MemoryOverhead)->Arg(10)->Arg(100)->Arg(1000);
 // ============================================================================
 
 static void BM_FilterPluginsByType(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     std::vector<PluginType> types = {
         PluginType::COMPUTE_BACKEND,
@@ -416,9 +465,10 @@ BENCHMARK(BM_FilterPluginsByType);
 // ============================================================================
 
 static void BM_BatchPluginQueries(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     PluginManager manager;
-    (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+    (void)manager.scanPluginDirectory(fixture->test_dir);
     
     const int batch_size = state.range(0);
     
@@ -456,7 +506,8 @@ BENCHMARK(BM_ManagerDestruction);
 // ============================================================================
 
 static void BM_TypicalWorkflow(benchmark::State& state) {
-    PluginBenchmarkFixture::setupOnce();
+    auto fixture = makeFixture(state);
+    if (!fixture) return;
     
     for (auto _ : state) {
         state.PauseTiming();
@@ -464,7 +515,7 @@ static void BM_TypicalWorkflow(benchmark::State& state) {
         state.ResumeTiming();
         
         // Scan directory
-        (void)manager.scanPluginDirectory(PluginBenchmarkFixture::test_dir);
+        (void)manager.scanPluginDirectory(fixture->test_dir);
         
         // Query some plugins
         auto compute_plugins = manager.getPluginsByType(PluginType::COMPUTE_BACKEND);

@@ -11,6 +11,8 @@
 
 #include <benchmark/benchmark.h>
 #include "llm/llm_response_cache.h"
+#include "../benchmark_cleanup.h"
+#include <memory>
 #include <random>
 #include <sstream>
 #include <mutex>
@@ -35,13 +37,26 @@ InferenceResponse createResponse(const std::string& text) {
     return response;
 }
 
+static std::unique_ptr<themis::bench::ScopedBenchmarkDirectory>
+createDirectory(benchmark::State& state) {
+    try {
+        return std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_llm_cache_bench");
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
+
 // Benchmark: Cache Put Operation
 static void BM_CachePut(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
     config.similarity_threshold = 0.90f;
     config.ttl_seconds = 3600;
     config.max_entries = 10000;
-    config.cache_dir = "/tmp/bench_llm_cache_put";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -58,9 +73,11 @@ BENCHMARK(BM_CachePut);
 
 // Benchmark: Cache Get - Hit (Exact Match)
 static void BM_CacheGetExactHit(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
     config.similarity_threshold = 0.90f;
-    config.cache_dir = "/tmp/bench_llm_cache_get_exact";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -86,9 +103,11 @@ BENCHMARK(BM_CacheGetExactHit);
 
 // Benchmark: Cache Get - Semantic Match
 static void BM_CacheGetSemanticMatch(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
     config.similarity_threshold = 0.85f;  // Lower threshold for semantic matching
-    config.cache_dir = "/tmp/bench_llm_cache_get_semantic";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -117,8 +136,10 @@ BENCHMARK(BM_CacheGetSemanticMatch);
 
 // Benchmark: Cache Get - Miss
 static void BM_CacheGetMiss(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
-    config.cache_dir = "/tmp/bench_llm_cache_get_miss";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -145,9 +166,11 @@ BENCHMARK(BM_CacheGetMiss);
 
 // Benchmark: Cache Mixed Operations (realistic workload)
 static void BM_CacheMixedWorkload(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
     config.similarity_threshold = 0.90f;
-    config.cache_dir = "/tmp/bench_llm_cache_mixed";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -180,9 +203,11 @@ BENCHMARK(BM_CacheMixedWorkload);
 
 // Benchmark: LRU Eviction Performance
 static void BM_CacheLRUEviction(benchmark::State& state) {
+    auto directory = createDirectory(state);
+    if (!directory) return;
     LLMResponseCache::Config config;
     config.max_entries = 100;  // Small cache to trigger evictions
-    config.cache_dir = "/tmp/bench_llm_cache_eviction";
+    config.cache_dir = directory->path().string();
     
     LLMResponseCache cache("bench_cache", config);
     
@@ -199,21 +224,42 @@ static void BM_CacheLRUEviction(benchmark::State& state) {
 }
 BENCHMARK(BM_CacheLRUEviction);
 
-// Benchmark: Concurrent Access (multithreaded)
-static void BM_CacheConcurrentAccess(benchmark::State& state) {
-    static LLMResponseCache::Config config;
-    config.cache_dir = "/tmp/bench_llm_cache_concurrent";
-    static LLMResponseCache cache("bench_cache", config);
-    
-    // Pre-populate
-    static std::once_flag flag;
-    std::call_once(flag, []() {
+struct ConcurrentCache {
+    themis::bench::ScopedBenchmarkDirectory directory{
+        std::filesystem::temp_directory_path(), "themis_llm_cache_concurrent"};
+    LLMResponseCache cache;
+
+    ConcurrentCache() : cache("bench_cache", makeConfig(directory.path())) {
         for (int i = 0; i < 1000; ++i) {
             auto prompt = generatePrompt(i);
             auto response = createResponse("Response " + std::to_string(i));
             cache.put(prompt, response);
         }
-    });
+    }
+
+    static LLMResponseCache::Config makeConfig(const std::filesystem::path& path) {
+        LLMResponseCache::Config config;
+        config.cache_dir = path.string();
+        return config;
+    }
+};
+
+// Benchmark: Concurrent Access (multithreaded)
+static void BM_CacheConcurrentAccess(benchmark::State& state) {
+    static std::mutex mutex;
+    static std::weak_ptr<ConcurrentCache> shared_cache;
+    std::shared_ptr<ConcurrentCache> fixture;
+    try {
+        std::lock_guard<std::mutex> lock(mutex);
+        fixture = shared_cache.lock();
+        if (!fixture) {
+            fixture = std::make_shared<ConcurrentCache>();
+            shared_cache = fixture;
+        }
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return;
+    }
     
     std::mt19937 rng(state.thread_index());
     std::uniform_int_distribution<> dist(0, 999);
@@ -221,7 +267,7 @@ static void BM_CacheConcurrentAccess(benchmark::State& state) {
     for (auto _ : state) {
         int id = dist(rng);
         auto prompt = generatePrompt(id);
-        auto result = cache.get(prompt);
+        auto result = fixture->cache.get(prompt);
         benchmark::DoNotOptimize(result);
     }
     

@@ -20,9 +20,11 @@
 #include <benchmark/benchmark.h>
 #include "themis/base/module_loader.h"
 #include "themis/base/hot_reload_manager.h"
+#include "../benchmark_cleanup.h"
 
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -34,26 +36,39 @@ namespace fs = std::filesystem;
 
 class ModuleLoaderFixture : public benchmark::Fixture {
 public:
-    void SetUp(const benchmark::State& /*s*/) override {
-        loader = std::make_unique<ModuleLoader>();
-        loader->setAllowUnsigned(true);
+    void SetUp(benchmark::State& state) override {
+        try {
+            directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                fs::temp_directory_path(), "themis_module_bench");
+            loader = std::make_unique<ModuleLoader>();
+            loader->setAllowUnsigned(true);
+        } catch (const std::exception& e) {
+            loader.reset();
+            directory.reset();
+            state.SkipWithError(e.what());
+            return;
+        }
     }
 
     void TearDown(const benchmark::State& /*s*/) override {
-        loader->unloadAllModules();
+        if (loader) loader->unloadAllModules();
         loader.reset();
+        directory.reset();
     }
 
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::unique_ptr<ModuleLoader> loader;
 };
 
 // ─── 1. loadModule() fast-fail (missing file) ────────────────────────────────
 
 BENCHMARK_F(ModuleLoaderFixture, LoadModule_MissingFile)(benchmark::State& state) {
+    if (!directory) return;
+    const auto prefix = (directory->path() / "bench_nonexistent_module_").string();
     int n = 0;
     for (auto _ : state) {
         auto result = loader->loadModule(
-            "/tmp/bench_nonexistent_module_" + std::to_string(n++) + ".so",
+            prefix + std::to_string(n++) + ".so",
             "bench_mod");
         benchmark::DoNotOptimize(result.success);
     }
@@ -63,6 +78,7 @@ BENCHMARK_F(ModuleLoaderFixture, LoadModule_MissingFile)(benchmark::State& state
 // ─── 2. unloadModule() on unknown name ───────────────────────────────────────
 
 BENCHMARK_F(ModuleLoaderFixture, UnloadModule_Unknown)(benchmark::State& state) {
+    if (!directory) return;
     for (auto _ : state) {
         loader->unloadModule("nonexistent_bench_module");
     }
@@ -72,6 +88,7 @@ BENCHMARK_F(ModuleLoaderFixture, UnloadModule_Unknown)(benchmark::State& state) 
 // ─── 3. isModuleLoaded() query — always false path ───────────────────────────
 
 BENCHMARK_F(ModuleLoaderFixture, IsModuleLoaded_NotLoaded)(benchmark::State& state) {
+    if (!directory) return;
     for (auto _ : state) {
         bool loaded = loader->isModuleLoaded("bench_nonexistent");
         benchmark::DoNotOptimize(loaded);
@@ -82,24 +99,25 @@ BENCHMARK_F(ModuleLoaderFixture, IsModuleLoaded_NotLoaded)(benchmark::State& sta
 // ─── 4. loadAllModules() on empty / nonexistent directory ───────────────────
 
 BENCHMARK_F(ModuleLoaderFixture, LoadAllModules_EmptyDir)(benchmark::State& state) {
-    const char* kEmptyDir = "/tmp/bench_empty_module_dir";
-    fs::create_directories(kEmptyDir);
+    if (!directory) return;
+    const auto empty_dir = directory->path().string();
 
     for (auto _ : state) {
-        size_t count = loader->loadAllModules(kEmptyDir);
+        size_t count = loader->loadAllModules(empty_dir);
         benchmark::DoNotOptimize(count);
     }
 
-    fs::remove_all(kEmptyDir);
     state.SetLabel("loadAllModules() on empty directory");
 }
 
 // ─── 5. getMetrics() overhead ────────────────────────────────────────────────
 
 BENCHMARK_F(ModuleLoaderFixture, GetMetrics)(benchmark::State& state) {
+    if (!directory) return;
+    const auto prefix = (directory->path() / "bench_miss_").string();
     // Trigger a few load attempts to populate metrics.
     for (int i = 0; i < 10; ++i) {
-        loader->loadModule("/tmp/bench_miss_" + std::to_string(i) + ".so", "bench");
+        loader->loadModule(prefix + std::to_string(i) + ".so", "bench");
     }
 
     for (auto _ : state) {
@@ -114,12 +132,21 @@ BENCHMARK_F(ModuleLoaderFixture, GetMetrics)(benchmark::State& state) {
 static void BM_GetAllLoadedModules_Growth(benchmark::State& state) {
     const int kEvents = static_cast<int>(state.range(0));
 
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "themis_module_growth");
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return;
+    }
     ModuleLoader loader;
     loader.setAllowUnsigned(true);
+    const auto prefix = (directory->path() / "bench_growth_").string();
 
     // Trigger load attempts (all fail fast — no real .so)
     for (int i = 0; i < kEvents; ++i) {
-        loader.loadModule("/tmp/bench_growth_" + std::to_string(i) + ".so", "bench_growth");
+        loader.loadModule(prefix + std::to_string(i) + ".so", "bench_growth");
     }
 
     for (auto _ : state) {
@@ -135,28 +162,41 @@ BENCHMARK(BM_GetAllLoadedModules_Growth)->Arg(0)->Arg(10)->Arg(100)->Arg(1000);
 
 class HotReloadLoadFixture : public benchmark::Fixture {
 public:
-    void SetUp(const benchmark::State& /*s*/) override {
-        HotReloadManager::Config cfg;
-        cfg.verifySignature = false;
-        cfg.preserveState   = false;
-        cfg.enableRollback  = false;
-        mgr    = std::make_unique<HotReloadManager>(cfg);
-        loader = std::make_unique<ModuleLoader>();
-        loader->setAllowUnsigned(true);
+    void SetUp(benchmark::State& state) override {
+        try {
+            directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                fs::temp_directory_path(), "themis_reload_bench");
+            HotReloadManager::Config cfg;
+            cfg.verifySignature = false;
+            cfg.preserveState   = false;
+            cfg.enableRollback  = false;
+            mgr    = std::make_unique<HotReloadManager>(cfg);
+            loader = std::make_unique<ModuleLoader>();
+            loader->setAllowUnsigned(true);
+        } catch (const std::exception& e) {
+            mgr.reset();
+            loader.reset();
+            directory.reset();
+            state.SkipWithError(e.what());
+            return;
+        }
     }
 
     void TearDown(const benchmark::State& /*s*/) override {
         mgr.reset();
         loader.reset();
+        directory.reset();
     }
 
-    std::unique_ptr<HotReloadManager> mgr;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::unique_ptr<ModuleLoader>     loader;
+    std::unique_ptr<HotReloadManager> mgr;
 };
 
 // ─── 7. Module registration throughput ───────────────────────────────────────
 
 BENCHMARK_F(HotReloadLoadFixture, Registration_Throughput)(benchmark::State& state) {
+    if (!directory) return;
     int n = 0;
     for (auto _ : state) {
         std::string name = "bench_reg_" + std::to_string(n++);
@@ -169,11 +209,13 @@ BENCHMARK_F(HotReloadLoadFixture, Registration_Throughput)(benchmark::State& sta
 // ─── 8. Register + reload + unregister cycle ─────────────────────────────────
 
 BENCHMARK_F(HotReloadLoadFixture, RegisterReloadUnregister_Cycle)(benchmark::State& state) {
+    if (!directory) return;
+    const auto missing_module = (directory->path() / "nonexistent.so").string();
     int n = 0;
     for (auto _ : state) {
         std::string name = "bench_cycle_" + std::to_string(n++);
         mgr->registerModule(name, *loader);
-        auto result = mgr->reloadModule(name, "/nonexistent.so");
+        auto result = mgr->reloadModule(name, missing_module);
         benchmark::DoNotOptimize(result.success);
         mgr->unregisterModule(name);
     }
@@ -183,6 +225,8 @@ BENCHMARK_F(HotReloadLoadFixture, RegisterReloadUnregister_Cycle)(benchmark::Sta
 // ─── 9. Concurrent reload scalability ────────────────────────────────────────
 
 BENCHMARK_DEFINE_F(HotReloadLoadFixture, ConcurrentReload_Scalability)(benchmark::State& state) {
+    if (!directory) return;
+    const auto missing_module = (directory->path() / "nonexistent.so").string();
     const int kThreads = static_cast<int>(state.range(0));
 
     // Pre-register modules
@@ -196,10 +240,10 @@ BENCHMARK_DEFINE_F(HotReloadLoadFixture, ConcurrentReload_Scalability)(benchmark
         threads.reserve(static_cast<size_t>(kThreads));
 
         for (int t = 0; t < kThreads; ++t) {
-            threads.emplace_back([this, t, &attempts]() {
+            threads.emplace_back([this, t, &attempts, &missing_module]() {
                 const std::string name = "concurrent_" + std::to_string(t);
                 for (int r = 0; r < 4; ++r) {
-                    auto res = mgr->reloadModule(name, "/nonexistent.so");
+                    auto res = mgr->reloadModule(name, missing_module);
                     attempts.fetch_add(1, std::memory_order_relaxed);
                     (void)res;
                 }
@@ -221,9 +265,11 @@ BENCHMARK_REGISTER_F(HotReloadLoadFixture, ConcurrentReload_Scalability)
 // ─── 10. Hot-reload stats latency ────────────────────────────────────────────
 
 BENCHMARK_F(HotReloadLoadFixture, StatsLatency)(benchmark::State& state) {
+    if (!directory) return;
+    const auto missing_module = (directory->path() / "nonexistent.so").string();
     mgr->registerModule("stats_target", *loader);
     for (int i = 0; i < 20; ++i) {
-        mgr->reloadModule("stats_target", "/nonexistent.so");
+        mgr->reloadModule("stats_target", missing_module);
     }
 
     for (auto _ : state) {

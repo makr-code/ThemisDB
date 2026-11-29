@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,9 +39,10 @@ An entry carries query text, an aligned float vector, string metadata, insertion
 2. When the vector index is active, lookup asks it for the nearest item and converts the configured cosine distance to similarity (`1 - distance`). A candidate below the threshold is a miss.
 3. When no vector index is active, lookup scans live entries and computes cosine similarity; the best entry must meet the same threshold.
 4. Expired candidates do not produce hits. Hits update access/similarity statistics and estimated cost-savings accounting; a miss returns `std::nullopt`.
-5. `store(query_text, embedding, metadata)` validates the dimension, inserts the entry, and applies the configured capacity/TTL behavior. `clearExpired()` removes expired entries; `clear()` removes cache contents.
+5. `store(query_text, embedding, metadata)` validates the dimension, inserts the entry, and applies the configured capacity/TTL behavior. If an active index rejects an insertion, the store returns false, the new entry is not retained, and the index is disabled so remaining entries use the in-memory fallback. An eviction may already have occurred. `clearExpired()` removes expired entries; `clear()` removes cache contents.
 
 The indexed search requests one nearest neighbor. The fallback scan is used when the index is absent, not a documented guarantee that every index search error is retried by scanning.
+The index database is opened at construction; an open or index-initialization failure leaves the cache in in-memory fallback mode. The public API does not expose whether that fallback is active, and index-backed storage does not imply cache entries are restored across instances.
 
 ## Correctness and evaluation constraints
 

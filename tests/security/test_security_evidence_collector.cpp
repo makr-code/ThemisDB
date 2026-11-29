@@ -41,6 +41,7 @@
 #include "security/security_evidence_collector.h"
 #include "security/mock_key_provider.h"
 #include "security/rbac.h"
+#include "utils/audit_logger.h"
 
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -191,6 +192,32 @@ TEST_F(SecurityEvidenceCollectorTest, WithinRetentionWindow_FalseWhenBeyondReten
 
     EXPECT_FALSE(bundle.within_retention_window)
         << "A window starting 2h ago must be outside a 1-hour retention period";
+}
+
+TEST_F(SecurityEvidenceCollectorTest, AuditLogPreservesCollectedRecords) {
+    utils::AuditLoggerConfig cfg;
+    cfg.encrypt_then_sign = false;
+    cfg.log_path = (tmp_dir_ / "audit.jsonl").string();
+    cfg.chain_state_file = (tmp_dir_ / "audit_chain.json").string();
+    utils::AuditLogger logger(nullptr, nullptr, cfg);
+    logger.logEvent({{"action", "DATA_READ"}, {"seq", 1}});
+    logger.logEvent({{"action", "DATA_WRITE"}, {"seq", 2}});
+
+    const auto from = now() - std::chrono::hours(1);
+    const auto to = now() + std::chrono::hours(1);
+    utils::AuditLogger::SearchQuery query;
+    query.from = from;
+    query.to = to;
+    const auto expected = logger.searchEntries(query);
+    ASSERT_EQ(expected.size(), 2u);
+
+    SecurityEvidenceCollector collector(make_config(), provider_, rbac_.get(), &logger);
+    const auto bundle = collector.collect(from, to);
+    ASSERT_TRUE(bundle.audit_log.chain_intact);
+    ASSERT_EQ(bundle.audit_log.total_events, 2u);
+    ASSERT_EQ(bundle.audit_log.entries.size(), expected.size());
+    EXPECT_EQ(bundle.audit_log.entries[0], expected[0].record);
+    EXPECT_EQ(bundle.audit_log.entries[1], expected[1].record);
 }
 
 // ============================================================================

@@ -10,6 +10,7 @@
 
 
 #include "utils/audit_logger.h"
+#include "utils/hash_util.h"
 #include <iostream>
 #include <stdexcept>
 #include "utils/error_contracts.h"
@@ -887,11 +888,7 @@ bool AuditLogger::verifyChainIntegrity() {
             std::vector<uint8_t> bytes(to_hash.begin(), to_hash.end());
             auto hash_bytes = sha256(bytes);
             
-            std::ostringstream oss = {};
-            for (auto b : hash_bytes) {
-                oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
-            }
-            expected_prev_hash = oss.str();
+            expected_prev_hash = themis::hash::bytes_to_hex(hash_bytes.data(), hash_bytes.size());
         }
         
         THEMIS_INFO("Audit log chain verified: {} entries, last_hash={}...", 

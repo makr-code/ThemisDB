@@ -11,12 +11,14 @@
 // run queries with and without prefilter enabled.
 
 #include <benchmark/benchmark.h>
+#include <memory>
 #include <random>
 #include <filesystem>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -45,6 +47,7 @@ struct PrefilterEnv {
     size_t N = 30000; // 30k vectors
     std::vector<std::vector<float>> data;
     std::vector<std::string> pks;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::shared_ptr<RocksDBWrapper> db;
     std::shared_ptr<VectorIndexManager> vix;
     bool ready = false;
@@ -55,9 +58,14 @@ struct PrefilterEnv {
         if(ready) {
           return;
         }
-        const std::string path = "data/themis_bench_vector_prefilter";
-        std::error_code ec; std::filesystem::remove_all(path, ec);
-        RocksDBWrapper::Config cfg; cfg.db_path = path; cfg.memtable_size_mb=128; cfg.block_cache_size_mb=256;
+        vix.reset();
+        db.reset();
+        directory.reset();
+        data.clear();
+        pks.clear();
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_vector_prefilter");
+        RocksDBWrapper::Config cfg; cfg.db_path = directory->path().string(); cfg.memtable_size_mb=128; cfg.block_cache_size_mb=256;
         cfg.compression_default="lz4"; cfg.compression_bottommost="zstd";
         db = std::make_shared<RocksDBWrapper>(cfg); if(!db->open()) throw std::runtime_error("RocksDB open failed");
         vix = std::make_shared<VectorIndexManager>(*db);

@@ -1125,6 +1125,124 @@ constexpr std::string_view kRaft2PCDecisionPrefix = "themisdb.2pc.decision.v1:";
 
 } // namespace
 
+TEST(RaftTwoPhaseCommitAuthorityTest, MultiVoterAuthorityFailsClosedAcrossRealMajorityAndTermChange) {
+    using namespace themisdb::sharding;
+    TemporaryTransactionLog storage("themis_2pc_authority_multivoter");
+    const auto directory = storage.logPath().parent_path();
+    RaftConsensus::Config config;
+    config.raft_config.cluster_members = {"n1", "n2", "n3"};
+    config.raft_config.node_id = "n1";
+    config.raft_config.persistence_path = (directory / "n1.journal").string();
+    config.max_consecutive_failures = 1;
+    auto old_leader = std::make_shared<RaftConsensus>(config);
+    config.raft_config.node_id = "n2";
+    config.raft_config.persistence_path = (directory / "n2.journal").string();
+    auto new_leader = std::make_shared<RaftConsensus>(config);
+    config.raft_config.node_id = "n3";
+    config.raft_config.persistence_path = (directory / "n3.journal").string();
+    RaftState third(config.raft_config);
+
+    auto elect_with_peer = [](RaftState& candidate, RaftState& voter) {
+        candidate.startElection();
+        const VoteRequest request{
+            candidate.getNodeId(), candidate.getCurrentTerm(),
+            candidate.getLog().getLastLogIndex(), candidate.getLog().getLastLogTerm()};
+        const auto vote = voter.handleVoteRequest(request);
+        EXPECT_TRUE(vote.vote_granted);
+        EXPECT_EQ(vote.term, request.term);
+        candidate.receiveVote(vote.voter_id, vote.vote_granted, request.term);
+        EXPECT_TRUE(candidate.isLeader());
+    };
+    auto command = [](const std::string& transaction, int64_t timestamp) {
+        const nlohmann::json payload = {
+            {"schema", "themisdb.2pc.decision.v1"},
+            {"raft_group_id", "group"},
+            {"coordinator_id", "coord"},
+            {"transaction_id", transaction},
+            {"decision", "commit"},
+            {"commit_timestamp_ns", timestamp}
+        };
+        return std::string(kRaft2PCDecisionPrefix) + payload.dump();
+    };
+
+    elect_with_peer(old_leader->getRaftState(), new_leader->getRaftState());
+    ASSERT_TRUE(old_leader->isLeader());
+    old_leader->setReplicationCallback(
+        [&](const std::string& peer, const AppendEntriesRequest& request) {
+            if (peer != "n2") {
+                throw std::runtime_error("peer disconnected");
+            }
+            return new_leader->getRaftState().handleAppendEntries(request);
+        });
+    ASSERT_EQ(old_leader->proposeWithIndex(command("first", 1)), 1u);
+    ASSERT_EQ(new_leader->getRaftState().getLog().getLastLogIndex(), 1u);
+    AppendEntriesRequest heartbeat;
+    heartbeat.term = old_leader->getCurrentTerm();
+    heartbeat.leader_id = "n1";
+    heartbeat.prev_log_index = 1;
+    heartbeat.prev_log_term = heartbeat.term;
+    heartbeat.leader_commit = 1;
+    const auto committed = new_leader->getRaftState().handleAppendEntries(heartbeat);
+    ASSERT_TRUE(committed.success);
+    ASSERT_EQ(new_leader->getRaftState().getLog().getCommitIndex(), 1u);
+    old_leader->receiveAppendEntriesResponse("n2", committed);
+
+    // Isolate n1 and elect n2 using n3's actual durable vote.
+    old_leader->setReplicationCallback(
+        [](const std::string&, const AppendEntriesRequest&) -> AppendEntriesResponse {
+            throw std::runtime_error("partitioned");
+        });
+    elect_with_peer(new_leader->getRaftState(), third);
+    ASSERT_TRUE(new_leader->isLeader());
+    new_leader->setReplicationCallback(
+        [&](const std::string& peer, const AppendEntriesRequest& request) {
+            if (peer != "n3") {
+                throw std::runtime_error("peer disconnected");
+            }
+            return third.handleAppendEntries(request);
+        });
+    ASSERT_EQ(new_leader->proposeWithIndex(command("second", 2)), 2u);
+    ASSERT_EQ(third.getLog().getLastLogIndex(), 2u);
+    ASSERT_EQ(new_leader->getRaftState().getLog().getCommitIndex(), 2u);
+    ASSERT_GT(new_leader->getCurrentTerm(), old_leader->getCurrentTerm());
+    ASSERT_TRUE(old_leader->isLeader());
+    ASSERT_TRUE(old_leader->hasQuorum()); // Deliberately stale health estimate.
+
+    RaftTwoPhaseCommitDecisionStore old_store(old_leader, "group");
+    RaftTwoPhaseCommitDecisionStore new_store(new_leader, "group");
+    EXPECT_THROW((void)old_store.lookup()("coord", "second"), std::runtime_error);
+    EXPECT_THROW((void)old_store.writer()("coord", "first", {true, 1}), std::runtime_error);
+    EXPECT_THROW((void)old_store.writer()("coord", "new", {true, 3}), std::runtime_error);
+    EXPECT_EQ(old_leader->getRaftState().getLog().getLastLogIndex(), 1u);
+    EXPECT_THROW((void)new_store.lookup()("coord", "second"), std::runtime_error);
+    EXPECT_THROW((void)new_store.writer()("coord", "second", {true, 2}), std::runtime_error);
+    EXPECT_THROW((void)old_store.captureSnapshotState(1, heartbeat.term), std::runtime_error);
+
+    RaftSnapshotManager::Config snapshot_config;
+    snapshot_config.snapshot_directory = (directory / "snapshots").string();
+    RaftSnapshotManager snapshots(snapshot_config);
+    EXPECT_THROW((void)old_store.createAndInstallSnapshot(
+        snapshots, 1, heartbeat.term, {'d', 'b'}), std::runtime_error);
+    EXPECT_EQ(old_leader->getRaftState().getSnapshotIndex(), 0u);
+    EXPECT_FALSE(snapshots.loadSnapshot(1).has_value());
+
+    old_leader->receiveAppendEntriesResponse(
+        "n2", AppendEntriesResponse{old_leader->getCurrentTerm(), false, 0});
+    old_leader->receiveAppendEntriesResponse(
+        "n3", AppendEntriesResponse{old_leader->getCurrentTerm(), false, 0});
+    ASSERT_FALSE(old_leader->hasQuorum());
+    EXPECT_THROW((void)old_store.lookup()("coord", "second"), std::runtime_error);
+    old_leader->removeReplicaNode("n2");
+    old_leader->addReplicaNode("n2");
+    ASSERT_TRUE(old_leader->hasQuorum());
+    EXPECT_THROW((void)old_store.lookup()("coord", "second"), std::runtime_error);
+
+    old_leader->receiveAppendEntriesResponse(
+        "n2", AppendEntriesResponse{new_leader->getCurrentTerm(), false, 0});
+    EXPECT_FALSE(old_leader->isLeader());
+    EXPECT_THROW((void)old_store.lookup()("coord", "second"), std::runtime_error);
+}
+
 TEST_F(TwoPhaseCommitCoordinatorTest,
        RecoveryReconcilesQuorumDecisionCommittedBeforeLocalWalDecision) {
     TemporaryTransactionLog coordinator_log("themis_2pc_raft_reconcile");

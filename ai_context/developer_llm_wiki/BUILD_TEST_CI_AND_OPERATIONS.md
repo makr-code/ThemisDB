@@ -67,6 +67,30 @@ Status: Active
   one direct iteration of each succeeded with an explicitly configured GGUF.
   They train a standalone layer with token-derived synthetic inputs, not a base
   model. A subsequent full-suite pass remains unverified.
+- A second full run on 2026-11-29 passed 416/420 in 9145.03 seconds. Audit
+  file-export p99 exceeded its gate once; distributed-knowledge merge and
+  vector-search concurrent throughput emitted nonfinite CPU-time rates.
+  Rate-producing cases now use wall time, and audit exports use uniquely owned
+  temporary directories and reject failed writes. A focused four-benchmark
+  rerun passed 6/6 CTests with finite JSON; the isolated audit p99 was
+  6.822 ms versus 649.074 ms in the full run. Neither that rerun nor the
+  synthetic vector fixture establishes release performance compliance.
+- The audit export latency and rate cases now collect and write 1,000 checked
+  hash-chained records instead of estimating throughput from an empty logger.
+  Two focused runs under a concurrent Debug build missed the 10,000 events/s
+  rate gate (5,288 and 6,445 events/s). The fixture uses plaintext and a mock
+  key provider; the recovery case does not induce a disconnect. Neither is
+  evidence of encrypted production delivery or failure recovery. See
+  `src/security/PERFORMANCE_EXPECTATIONS.md` for measurement details.
+- Both audit-export CTest registrations now allow a 300-second process budget
+  for the real 1,000-record workload; latency and rate thresholds are
+  unchanged. After the audit hash-encoding change, both focused CTests
+  completed but still failed their rate gate under a concurrent Debug build.
+- Several other registered benchmarks use fixed shared paths or drive-root
+  `/tmp` paths and can delete or overwrite existing data. The full suite must
+  not run in a shared environment until these paths are individually isolated;
+  setting `TEMP` alone does not isolate drive-root paths. See
+  `docs/performance/BENCHMARK_RUNBOOK.md`.
 - LoRA framework storage and checkpoint paths are isolated per benchmark
   invocation. The list cases validate their requested adapter count; the old
   shared directory contained 1,000 retained adapters and contaminated smaller

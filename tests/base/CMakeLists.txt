@@ -1,5 +1,18 @@
 # base module tests
 
+add_executable(module_base_benchmark_directory_cleanup_focused
+    "${CMAKE_CURRENT_SOURCE_DIR}/benchmark_directory_cleanup_test.cpp")
+target_link_libraries(module_base_benchmark_directory_cleanup_focused PRIVATE
+    GTest::gtest GTest::gtest_main)
+themis_register_module_focused_test(
+    MODULE base
+    NAME benchmark_directory_cleanup_base_FocusedTests
+    TARGET module_base_benchmark_directory_cleanup_focused
+    TIER unit
+    TIMEOUT 120
+    LABELS base
+)
+
 # Wave D: Soak test — registered separately with extended timeout and soak label
 # so it is excluded from the standard test run but accessible via `ctest -L soak`.
 set(_soak_src    "${CMAKE_CURRENT_SOURCE_DIR}/test_base_soak.cpp")

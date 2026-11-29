@@ -8,6 +8,7 @@
 #include <thread>
 #include <chrono>
 
+#include "../benchmark_cleanup.h"
 #include "security/mock_key_provider.h"
 #include "security/encryption.h"
 #include "document/encrypted_entities.h"
@@ -93,7 +94,8 @@ struct CryptoEnv {
 };
 
 struct DBEnv {
-    std::string db_path = "data/bench_encryption_db";
+    themis::bench::ScopedBenchmarkDirectory directory{"data", "bench_encryption"};
+    std::string db_path = (directory.path() / "db").string();
     std::shared_ptr<RocksDBWrapper> db;
     std::unique_ptr<SecondaryIndexManager> secIdx;
 

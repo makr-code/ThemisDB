@@ -18,10 +18,12 @@
 #include "query/query_engine.h"
 #include "index/secondary_index.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 #include <filesystem>
 #include <atomic>
 #include <string>
 #include <chrono>
+#include <mutex>
 
 using namespace themis;
 using namespace std::chrono_literals;
@@ -33,19 +35,16 @@ using namespace std::chrono_literals;
 class TaskSchedulerBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& /*state*/) override {
-        static std::atomic<int> fixture_id{0};
-        db_path_ = "./data/bench_task_scheduler_tmp_" +
-                   std::to_string(fixture_id.fetch_add(1, std::memory_order_relaxed));
-        if (std::filesystem::exists(db_path_)) {
-            std::filesystem::remove_all(db_path_);
-        }
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            "data", "bench_task_scheduler");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path       = db_path_ + "/db";
+        cfg.db_path       = (directory_->path() / "db").string();
         cfg.enable_blobdb = false;
         storage_          = std::make_unique<RocksDBWrapper>(cfg);
-        storage_->open();
+        if (!storage_->open()) {
+            throw std::runtime_error("Failed to open scheduler benchmark DB");
+        }
 
         idx_    = std::make_unique<SecondaryIndexManager>(*storage_);
         engine_ = std::make_unique<QueryEngine>(*storage_, *idx_);
@@ -75,13 +74,11 @@ public:
         idx_.reset();
         storage_->close();
         storage_.reset();
-        if (std::filesystem::exists(db_path_)) {
-            std::filesystem::remove_all(db_path_);
-        }
+        directory_.reset();
         TaskScheduler::clearRequestContext();
     }
 
-    std::string                             db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper>         storage_;
     std::unique_ptr<SecondaryIndexManager>  idx_;
     std::unique_ptr<QueryEngine>            engine_;
@@ -89,19 +86,15 @@ public:
 };
 
 struct ConcurrentTaskSchedulerBenchEnv {
-    const std::string db_path = "./data/bench_task_scheduler_concurrent";
+    themis::bench::ScopedBenchmarkDirectory directory{"data", "bench_task_scheduler_concurrent"};
     std::unique_ptr<RocksDBWrapper> storage;
     std::unique_ptr<SecondaryIndexManager> index;
     std::unique_ptr<QueryEngine> engine;
     std::unique_ptr<TaskScheduler> scheduler;
 
     ConcurrentTaskSchedulerBenchEnv() {
-        std::error_code cleanup_error;
-        std::filesystem::remove_all(db_path, cleanup_error);
-        std::filesystem::create_directories(db_path);
-
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path + "/db";
+        cfg.db_path = (directory.path() / "db").string();
         cfg.enable_blobdb = false;
         storage = std::make_unique<RocksDBWrapper>(cfg);
         if (!storage->open()) {
@@ -128,13 +121,18 @@ struct ConcurrentTaskSchedulerBenchEnv {
             storage->close();
         }
         storage.reset();
-        std::error_code cleanup_error;
-        std::filesystem::remove_all(db_path, cleanup_error);
     }
 };
 
-ConcurrentTaskSchedulerBenchEnv& concurrentTaskSchedulerBenchEnv() {
-    static ConcurrentTaskSchedulerBenchEnv env;
+std::shared_ptr<ConcurrentTaskSchedulerBenchEnv> concurrentTaskSchedulerBenchEnv() {
+    static std::mutex mutex;
+    static std::weak_ptr<ConcurrentTaskSchedulerBenchEnv> shared_env;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto env = shared_env.lock();
+    if (!env) {
+        env = std::make_shared<ConcurrentTaskSchedulerBenchEnv>();
+        shared_env = env;
+    }
     return env;
 }
 
@@ -282,9 +280,9 @@ static void BM_ConcurrentRegister(benchmark::State& state) {
     benchmark_context.granted_permissions = {"task:register"};
     TaskScheduler::ScopedRequestContext request_context(benchmark_context);
 
-    ConcurrentTaskSchedulerBenchEnv* env = nullptr;
+    std::shared_ptr<ConcurrentTaskSchedulerBenchEnv> env;
     try {
-        env = &concurrentTaskSchedulerBenchEnv();
+        env = concurrentTaskSchedulerBenchEnv();
     } catch (const std::exception& ex) {
         state.SkipWithError(ex.what());
         return;

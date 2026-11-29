@@ -4,6 +4,7 @@
 #include "cdc/changefeed.h"
 #include "cdc/cdc_metrics.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 #include <benchmark/benchmark.h>
 #include <filesystem>
 #include <thread>
@@ -11,8 +12,6 @@
 #include <chrono>
 #include <vector>
 #include <random>
-#include <sstream>
-#include <cstdio>
 
 using namespace themis;
 
@@ -20,52 +19,26 @@ using namespace themis;
 // Test Setup
 // ============================================================================
 
-static bool cleanupBenchmarkDatabase(
-    const std::filesystem::path& path,
-    benchmark::State* state = nullptr) {
+static bool cleanupOwnedDirectory(themis::bench::ScopedBenchmarkDirectory& directory,
+                                  benchmark::State& state) {
     std::error_code error;
-    constexpr size_t kCleanupAttempts = 6;
-    for (size_t attempt = 0; attempt < kCleanupAttempts; ++attempt) {
-        error.clear();
-        std::filesystem::remove_all(path, error);
-        if (!error) {
-            return true;
-        }
-        if (attempt + 1 < kCleanupAttempts) {
-            std::this_thread::sleep_for(
-                std::chrono::milliseconds(10 * (1 << attempt)));
-        }
+    if (!directory.cleanup(error)) {
+        state.SkipWithError("Changefeed benchmark database cleanup failed: " + error.message());
+        return false;
     }
-
-    const std::string message = "Changefeed benchmark database cleanup failed: " + error.message();
-    if (state != nullptr) {
-        state->SkipWithError(message.c_str());
-    } else {
-        std::fprintf(stderr, "%s (%s)\n", message.c_str(), path.string().c_str());
-    }
-    return false;
+    return true;
 }
 
 class ChangefeedBenchmarkFixture : public benchmark::Fixture {
 public:
-    void SetUp(const ::benchmark::State& state) override {
-        // Create unique thread-safe test database path
-        const auto unique_id = static_cast<unsigned long long>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        std::ostringstream suffix = {};
-        suffix << "bench_changefeed_tmp_t" << state.thread_index() << "_" << unique_id;
-        const auto db_dir = std::filesystem::absolute(
-            std::filesystem::path("data") / suffix.str());
-        test_db_path_ = db_dir.string();
-        
-        // Clean up any existing test database before opening RocksDB.
-        if (!cleanupBenchmarkDatabase(test_db_path_)) {
-            throw std::runtime_error("Failed to clear changefeed benchmark database");
-        }
+    void SetUp(const ::benchmark::State& /*state*/) override {
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::absolute("data"), "bench_changefeed");
+        const auto& db_dir = directory_->path();
         
         // Create RocksDB wrapper with absolute paths and WAL directory
         RocksDBWrapper::Config config;
-        config.db_path = test_db_path_;
+        config.db_path = db_dir.string();
         config.wal_dir = (db_dir / "wal").string();
         config.memtable_size_mb = 128;
         config.block_cache_size_mb = 256;
@@ -84,11 +57,11 @@ public:
         db_->close();
         db_.reset();
         
-        cleanupBenchmarkDatabase(test_db_path_);
+        directory_.reset();
     }
     
 protected:
-    std::string test_db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<Changefeed> changefeed_;
 };
@@ -250,17 +223,17 @@ BENCHMARK_REGISTER_F(ChangefeedBenchmarkFixture, ConcurrentSubscribers)
 
 static void BM_EventTypeMix(benchmark::State& state) {
     // Setup
-    std::string test_db_path = "./data/bench_changefeed_event_mix_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_event_mix");
     
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 128;
     
     auto db = std::make_unique<RocksDBWrapper>(config);
-    db->open();
+    if (!db->open()) {
+        state.SkipWithError("Failed to open RocksDB");
+        return;
+    }
     auto changefeed = std::make_unique<Changefeed>(db->getRawDB(), nullptr);
     
     std::mt19937 rng(42);
@@ -294,8 +267,7 @@ static void BM_EventTypeMix(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
     
@@ -314,17 +286,17 @@ BENCHMARK(BM_EventTypeMix)
 
 static void BM_BurstWrites(benchmark::State& state) {
     // Setup
-    std::string test_db_path = "./data/bench_changefeed_burst_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_burst");
     
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 256;
     
     auto db = std::make_unique<RocksDBWrapper>(config);
-    db->open();
+    if (!db->open()) {
+        state.SkipWithError("Failed to open RocksDB");
+        return;
+    }
     auto changefeed = std::make_unique<Changefeed>(db->getRawDB(), nullptr);
     
     const int burst_size = state.range(0);
@@ -349,8 +321,7 @@ static void BM_BurstWrites(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
     
@@ -373,17 +344,17 @@ BENCHMARK(BM_BurstWrites)
 
 static void BM_ReplicationLag(benchmark::State& state) {
     // Setup
-    std::string test_db_path = "./data/bench_changefeed_lag_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_lag");
     
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 128;
     
     auto db = std::make_unique<RocksDBWrapper>(config);
-    db->open();
+    if (!db->open()) {
+        state.SkipWithError("Failed to open RocksDB");
+        return;
+    }
     auto changefeed = std::make_unique<Changefeed>(db->getRawDB(), nullptr);
     
     // Pre-populate with events
@@ -430,8 +401,7 @@ static void BM_ReplicationLag(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
     
@@ -452,13 +422,10 @@ static void BM_ReplicationLagWAN(benchmark::State& state) {
     const int simulated_rtt_ms = static_cast<int>(state.range(0));
     const int batch_size = 100;
 
-    std::string test_db_path = "./data/bench_changefeed_lag_wan_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_lag_wan");
 
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 128;
 
     auto db = std::make_unique<RocksDBWrapper>(config);
@@ -521,7 +488,7 @@ static void BM_ReplicationLagWAN(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
 }
@@ -541,13 +508,10 @@ BENCHMARK(BM_ReplicationLagWAN)
 // ============================================================================
 
 static void BM_RecordEventLatency(benchmark::State& state) {
-    std::string test_db_path = "./data/bench_changefeed_record_latency_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_record_latency");
 
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 128;
 
     auto db = std::make_unique<RocksDBWrapper>(config);
@@ -586,7 +550,7 @@ static void BM_RecordEventLatency(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
 }
@@ -604,13 +568,10 @@ BENCHMARK(BM_RecordEventLatency)
 static void BM_ListEventsLatency(benchmark::State& state) {
     const int num_events = static_cast<int>(state.range(0));
 
-    std::string test_db_path = "./data/bench_changefeed_list_latency_tmp";
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory("data", "bench_changefeed_list_latency");
 
     RocksDBWrapper::Config config;
-    config.db_path = test_db_path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 256;
 
     auto db = std::make_unique<RocksDBWrapper>(config);
@@ -662,7 +623,7 @@ static void BM_ListEventsLatency(benchmark::State& state) {
     changefeed.reset();
     db->close();
     db.reset();
-    if (!cleanupBenchmarkDatabase(test_db_path, &state)) {
+    if (!cleanupOwnedDirectory(directory, state)) {
         return;
     }
 }

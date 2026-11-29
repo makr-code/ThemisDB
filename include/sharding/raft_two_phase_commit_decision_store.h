@@ -22,10 +22,13 @@ namespace themis::sharding {
 /**
  * @brief Provides 2PC decision writer and lookup callbacks backed by Raft.
  *
- * The supplied consensus instance must be the current leader of the decision
- * group and have a healthy durable journal and quorum. Calls fail closed when
- * those conditions are absent. One store instance may be shared by coordinators
- * using the same Raft instance; writes through the instance are serialized.
+ * Authority operations currently require a writable single-voter leader with
+ * a healthy durable journal. Multi-voter lookup, write, and snapshot capture or
+ * creation throw: replica health does not prove current leadership or quorum,
+ * and a quorum-bound read barrier is not yet available. Snapshot restoration
+ * remains available on followers and in multi-voter groups. One store instance
+ * may be shared by coordinators using the same Raft instance; writes through
+ * the instance are serialized.
  *
  * The store exposes capture/restore methods for the named Raft snapshot
  * extension. Callers must capture that extension before compaction and restore
@@ -72,8 +75,9 @@ public:
      * @return Callback returning true only after a quorum-committed matching decision.
      * @throws std::invalid_argument from the callback for empty or oversized IDs,
      *         or an invalid COMMIT timestamp.
-     * @throws std::runtime_error from the callback when Raft history is unavailable,
-     *         corrupt, or outside the supported snapshot boundary.
+     * @throws std::runtime_error from the callback when authority is unavailable,
+     *         including for multi-voter groups, or history is corrupt or outside
+     *         the supported snapshot boundary.
      * @note The callback retains the store state and serializes operations sharing
      *       the same Raft instance within this process.
      */
@@ -84,8 +88,9 @@ public:
      * @return Callback returning nullopt only when the current leader's committed
      *         history contains no decision for the coordinator/transaction pair.
      * @throws std::invalid_argument from the callback for empty or oversized IDs.
-     * @throws std::runtime_error from the callback when leadership, quorum,
-     *         durable history, or log integrity cannot be established.
+     * @throws std::runtime_error from the callback when authority is unavailable,
+     *         including for multi-voter groups, or durable history or log integrity
+     *         cannot be established.
      * @note The callback retains the store state and serializes operations sharing
      *       the same Raft instance within this process.
      */
@@ -135,8 +140,8 @@ public:
      * @throws std::runtime_error if the payload is corrupt, belongs to another group,
      *         conflicts with retained Raft history, or does not match the installed
      *         Raft log anchor.
-     * @note Restore is safe on followers; lookup and write still require current
-     *       leader, quorum, and a healthy durable journal.
+     * @note Restore is safe on followers and multi-voter groups; lookup and write
+     *       still require writable single-voter authority and a healthy journal.
      */
     void restoreSnapshotState(
         uint64_t snapshot_index,

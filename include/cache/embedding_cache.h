@@ -55,9 +55,10 @@ public:
     };
     
     /**
-     * @brief Embedding Cache.
-     * @param[in] config Input parameter.
-     * @return Return value.
+     * @brief Construct an embedding cache and optionally initialize its vector index.
+     * @param config Cache limits, vector dimension and index storage directory.
+     * @note If the index database cannot be opened or initialized, queries use
+     *       the in-memory brute-force fallback instead.
      */
     explicit EmbeddingCache(const Config& config);
     ~EmbeddingCache();
@@ -74,6 +75,15 @@ public:
      */
     std::optional<CacheEntry> query(const std::vector<float>& query_embedding) const;
     
+    /**
+     * @brief Store an embedding and its associated query and metadata.
+     * @param query_text Query associated with the embedding.
+     * @param embedding Vector whose length must equal the configured dimension.
+     * @param metadata Caller-provided metadata.
+     * @return False for a dimension mismatch or a failed active-index insertion;
+     *         otherwise true. An insertion failure disables the index so existing
+     *         entries remain searchable in memory. An eviction may already have occurred.
+     */
     bool store(const std::string& query_text, 
                const std::vector<float>& embedding,
                const std::string& metadata = "");

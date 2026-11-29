@@ -13,12 +13,15 @@
 #include "plugins/plugin_manager.h"
 #include "plugins/plugin_hot_plug_monitor.h"
 #include "plugins/plugin_interface.h"
+#include "../benchmark_cleanup.h"
 #include <nlohmann/json.hpp>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <thread>
 #include <chrono>
 #include <vector>
+#include <memory>
 
 using namespace themis::plugins;
 using json = nlohmann::json;
@@ -38,21 +41,28 @@ constexpr int DEBOUNCE_WAIT_MS = 600;
 class HotPlugBenchmarkFixture : public benchmark::Fixture {
 public:
     std::string test_dir = {};
-    PluginManager* manager;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    PluginManager* manager = nullptr;
     
-    void SetUp(const benchmark::State& state) override {
-        test_dir = "/tmp/themis_hotplug_bench_" + std::to_string(state.thread_index());
-        fs::create_directories(test_dir);
-        manager = &PluginManager::instance();
-        manager->disableHotPlug();
+    void SetUp(benchmark::State& state) override {
+        try {
+            directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                fs::temp_directory_path(), "themis_hotplug_bench");
+            test_dir = directory->path().string();
+            manager = &PluginManager::instance();
+            manager->disableHotPlug();
+        } catch (const std::exception& error) {
+            manager = nullptr;
+            directory.reset();
+            state.SkipWithError(error.what());
+        }
     }
     
-    void TearDown(const benchmark::State& state) override {
+    void TearDown(const benchmark::State&) override {
+        if (!manager) return;
         manager->disableHotPlug();
         manager->unloadAllPlugins();
-        if (fs::exists(test_dir)) {
-            fs::remove_all(test_dir);
-        }
+        directory.reset();
     }
     
     void createTestManifest(const std::string& name) {
@@ -88,6 +98,7 @@ public:
 // ============================================================================
 
 BENCHMARK_F(HotPlugBenchmarkFixture, EnableDisableMonitoring)(benchmark::State& state) {
+    if (!manager) return;
     for (auto _ : state) {
         HotPlugConfig config;
         config.enabled = true;
@@ -102,6 +113,7 @@ BENCHMARK_F(HotPlugBenchmarkFixture, EnableDisableMonitoring)(benchmark::State& 
 }
 
 BENCHMARK_F(HotPlugBenchmarkFixture, MonitoringOverhead)(benchmark::State& state) {
+    if (!manager) return;
     HotPlugConfig config;
     config.enabled = true;
     config.auto_load = false;
@@ -134,6 +146,7 @@ BENCHMARK_F(HotPlugBenchmarkFixture, MonitoringOverhead)(benchmark::State& state
 
 BENCHMARK_DEFINE_F(HotPlugBenchmarkFixture, FileCreationDetectionLatency)(
     benchmark::State& state) {
+    if (!manager) return;
     HotPlugConfig config;
     config.enabled = true;
     config.auto_load = false;
@@ -167,6 +180,7 @@ BENCHMARK_REGISTER_F(HotPlugBenchmarkFixture, FileCreationDetectionLatency)
     ->UseManualTime();
 
 BENCHMARK_DEFINE_F(HotPlugBenchmarkFixture, MultipleFileCreations)(benchmark::State& state) {
+    if (!manager) return;
     const int num_files = state.range(0);
     double total_elapsed_seconds = 0.0;
     
@@ -215,6 +229,7 @@ BENCHMARK_REGISTER_F(HotPlugBenchmarkFixture, MultipleFileCreations)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(HotPlugBenchmarkFixture, AutoLoadDisabledVsEnabled)(benchmark::State& state) {
+    if (!manager) return;
     const bool auto_load = state.range(0);
     
     int iteration = 0;
@@ -247,6 +262,7 @@ BENCHMARK_REGISTER_F(HotPlugBenchmarkFixture, AutoLoadDisabledVsEnabled)
 // ============================================================================
 
 BENCHMARK_F(HotPlugBenchmarkFixture, ConcurrentFileCreations)(benchmark::State& state) {
+    if (!manager) return;
     HotPlugConfig config;
     config.enabled = true;
     config.auto_load = false;
@@ -293,6 +309,7 @@ BENCHMARK_F(HotPlugBenchmarkFixture, ConcurrentFileCreations)(benchmark::State& 
 // ============================================================================
 
 BENCHMARK_DEFINE_F(HotPlugBenchmarkFixture, MonitorMemoryFootprint)(benchmark::State& state) {
+    if (!manager) return;
     const int num_watches = state.range(0);
     
     for (auto _ : state) {
@@ -302,7 +319,7 @@ BENCHMARK_DEFINE_F(HotPlugBenchmarkFixture, MonitorMemoryFootprint)(benchmark::S
         std::vector<std::string> watch_dirs = {};
 
         for (int i = 0; i < num_watches; i++) {
-            std::string dir = test_dir + "_watch_" + std::to_string(i);
+            std::string dir = test_dir + "/watch_" + std::to_string(i);
             fs::create_directories(dir);
             watch_dirs.push_back(dir);
         }
@@ -339,6 +356,7 @@ BENCHMARK_REGISTER_F(HotPlugBenchmarkFixture, MonitorMemoryFootprint)
 // ============================================================================
 
 BENCHMARK_F(HotPlugBenchmarkFixture, RapidEnableDisable)(benchmark::State& state) {
+    if (!manager) return;
     HotPlugConfig config;
     config.enabled = true;
     config.auto_load = false;
@@ -353,6 +371,7 @@ BENCHMARK_F(HotPlugBenchmarkFixture, RapidEnableDisable)(benchmark::State& state
 }
 
 BENCHMARK_F(HotPlugBenchmarkFixture, MixedOperations)(benchmark::State& state) {
+    if (!manager) return;
     HotPlugConfig config;
     config.enabled = true;
     config.auto_load = false;

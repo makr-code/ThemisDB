@@ -2,12 +2,15 @@
 
 #include "analytics/analytics_export.h"
 #include "analytics/arrow_export.h"
+#include "benchmark_cleanup.h"
 
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <variant>
 #include <vector>
 
@@ -50,8 +53,16 @@ const ArrowRecordBatch& syntheticDataset1M() {
 static void BM_ParquetExport_1M(benchmark::State& state) {
 #ifdef THEMIS_HAS_ARROW
     const auto& batch = syntheticDataset1M();
-    std::filesystem::create_directories("./data");
-    const std::string output_path = "./data/bench_parquet_export_1m.parquet";
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_parquet_export");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
+    const std::string output_path =
+        (directory->path() / "bench_parquet_export_1m.parquet").string();
 
     auto exporter = ExporterFactory::createExporter(ExportFormat::FMT_ARROW_PARQUET);
     if (!exporter) {
@@ -68,12 +79,22 @@ static void BM_ParquetExport_1M(benchmark::State& state) {
 
     for (auto _ : state) {
         const auto result = exporter->exportToFile(batch, output_path, options);
-        if (result.status != ExportStatus::SUCCESS) {
-            state.SkipWithError(result.message.c_str());
+        if (result.status != ExportStatus::SUCCESS || result.rows_exported != kRows) {
+            const std::string error = result.status != ExportStatus::SUCCESS
+                ? result.message
+                : "Parquet exporter did not report all rows as exported";
+            state.SkipWithError(error.c_str());
             break;
         }
         benchmark::DoNotOptimize(result.bytes_written);
-        std::filesystem::remove(output_path);
+        std::error_code cleanup_error;
+        const bool removed = std::filesystem::remove(output_path, cleanup_error);
+        if (cleanup_error || !removed) {
+            const std::string error = "Failed to remove benchmark Parquet output" +
+                (cleanup_error ? ": " + cleanup_error.message() : ": file was not present");
+            state.SkipWithError(error.c_str());
+            break;
+        }
     }
 
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations() * kRows));

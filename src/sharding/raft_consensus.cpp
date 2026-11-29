@@ -23,6 +23,45 @@
 namespace themisdb {
 namespace sharding {
 
+namespace {
+
+struct VoterHealthCount {
+    size_t healthy = 0;
+    bool local_present = false;
+};
+
+// The caller holds replica_mutex_. RaftState validates membership at construction
+// and does not permit replacing it during the lifetime of the instance.
+VoterHealthCount countVoterHealth(
+    const std::vector<std::string>& members,
+    const std::string& local_id,
+    const std::map<std::string, ReplicaState>& replicas,
+    PartitionStatus* status) {
+    VoterHealthCount count;
+    for (const auto& member : members) {
+        if (!local_id.empty() && member == local_id) {
+            count.local_present = true;
+            ++count.healthy;
+            continue;
+        }
+        const auto replica = replicas.find(member);
+        const bool reachable = replica != replicas.end() &&
+            (replica->second.health == ReplicaHealth::HEALTHY ||
+             replica->second.health == ReplicaHealth::DEGRADED);
+        if (reachable) {
+            ++count.healthy;
+            if (status) {
+                status->reachable_nodes.push_back(member);
+            }
+        } else if (status) {
+            status->unreachable_nodes.push_back(member);
+        }
+    }
+    return count;
+}
+
+} // namespace
+
 RaftConsensus::RaftConsensus(const Config& config)
     : config_(config), raft_state_(config.raft_config) {
     initializeReplicaStates();
@@ -151,6 +190,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
             if (response.term > request.term) {
                 return std::nullopt;
             }
+            // replicateToFollower returns only the prefix verified by this batch.
             if (response.term == request.term && response.success &&
                 response.match_index >= captured_entry.index) {
                 acks++;
@@ -584,11 +624,7 @@ void RaftConsensus::sendHeartbeats() {
                     hb.commit_index, hb.term);
                 const auto response = replicateToFollower(
                     member, request, replication_cb);
-                success = response.term == hb.term && response.success &&
-                    response.match_index >=
-                        (request.entries.empty()
-                             ? request.prev_log_index
-                             : request.entries.back().index);
+                success = response.term == hb.term && response.success;
             } catch (const std::exception& error) {
                 THEMIS_WARN("[RaftConsensus] heartbeat replication to {} failed: {}",
                             member, error.what());
@@ -607,10 +643,9 @@ void RaftConsensus::sendHeartbeats() {
 /**
  * @brief Replicate To Follower.
  * @param[in] node_id Identifier of the node.
- * @param[in] entry Input parameter.
+ * @param[in] request Input parameter.
  * @param[in] callback Input parameter.
- * @return True when the operation succeeds.
- * @details Calls: callback(), updateReplicaHealth().
+ * @return The verified response, bounded to the requested prefix on success.
  */
 AppendEntriesResponse RaftConsensus::replicateToFollower(
                                         const std::string& node_id,
@@ -637,15 +672,13 @@ AppendEntriesResponse RaftConsensus::replicateToFollower(
     if (response.term > request.term) {
         receiveAppendEntriesResponse(node_id, response);
     } else if (success) {
-        auto verified_prefix = response;
-        verified_prefix.match_index = required_match_index;
-        receiveAppendEntriesResponse(node_id, verified_prefix);
+        response.match_index = required_match_index;
+        receiveAppendEntriesResponse(node_id, response);
     } else if (!response.success) {
         receiveAppendEntriesResponse(node_id, response);
     } else {
-        auto rejected = response;
-        rejected.success = false;
-        receiveAppendEntriesResponse(node_id, rejected);
+        response.success = false;
+        receiveAppendEntriesResponse(node_id, response);
     }
     return response;
 }
@@ -795,26 +828,14 @@ PartitionStatus RaftConsensus::detectPartition() {
     PartitionStatus status;
     status.is_partitioned = false;
     status.detected_at = std::chrono::steady_clock::now();
-    
+    const auto members = raft_state_.getClusterMembers();
+    const auto local_id = raft_state_.getNodeId();
+
     std::lock_guard<std::mutex> lock(replica_mutex_);
-    
-    // Count healthy nodes
-    int healthy_count = 1;  // Count self
-    status.reachable_nodes.reserve(replica_states_.size());
-    status.unreachable_nodes.reserve(replica_states_.size());
-    for (const auto& pair : replica_states_) {
-        if (pair.second.health == ReplicaHealth::HEALTHY ||
-            pair.second.health == ReplicaHealth::DEGRADED) {
-            status.reachable_nodes.push_back(pair.first);
-            healthy_count++;
-        } else {
-            status.unreachable_nodes.push_back(pair.first);
-        }
-    }
-    
-    // Check if we have quorum
-    size_t quorum_size = raft_state_.getQuorumSize();
-    status.has_quorum = (static_cast<size_t>(healthy_count) >= quorum_size);
+    status.reachable_nodes.reserve(members.size());
+    status.unreachable_nodes.reserve(members.size());
+    const auto count = countVoterHealth(members, local_id, replica_states_, &status);
+    status.has_quorum = count.local_present && count.healthy >= (members.size() / 2 + 1);
     
     // Partition detected if we can't reach quorum
     if (!status.has_quorum) {
@@ -823,7 +844,8 @@ PartitionStatus RaftConsensus::detectPartition() {
     
     // Generate partition ID based on reachable nodes
     std::sort(status.reachable_nodes.begin(), status.reachable_nodes.end());
-    status.partition_id = raft_state_.getNodeId();
+    std::sort(status.unreachable_nodes.begin(), status.unreachable_nodes.end());
+    status.partition_id = local_id;
     for (const auto& node : status.reachable_nodes) {
         status.partition_id += ":" + node;
     }
@@ -848,22 +870,11 @@ void RaftConsensus::updateReplicaHealth(const std::string& node_id, bool success
 }
 
 bool RaftConsensus::checkQuorum() const {
-    /**
-     * @brief Lock.
-     * @param[in] replica_mutex_ Input parameter.
-     * @return Return value.
-     */
+    const auto members = raft_state_.getClusterMembers();
+    const auto local_id = raft_state_.getNodeId();
     std::lock_guard<std::mutex> lock(replica_mutex_);
-    
-    int healthy_count = 1;  // Count self
-    for (const auto& pair : replica_states_) {
-        if (pair.second.health == ReplicaHealth::HEALTHY ||
-            pair.second.health == ReplicaHealth::DEGRADED) {
-            healthy_count++;
-        }
-    }
-    
-    return static_cast<size_t>(healthy_count) >= raft_state_.getQuorumSize();
+    const auto count = countVoterHealth(members, local_id, replica_states_, nullptr);
+    return count.local_present && count.healthy >= (members.size() / 2 + 1);
 }
 
 /**

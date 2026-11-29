@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -333,6 +333,50 @@ with MCP disabled and WebSocket enabled. The older root-CMake snapshot with
 that fix later built the Raft target: its DB CTest passed twice; the transport
 CTest passed once and failed once during leader election. The failure is under
 investigation; this snapshot predates the CRUD test changes.
+The later three-process test exercises create, update, delete and recreate,
+checking entity, unique-index and watermark convergence on both followers.
+These are test-only observations, not a linearizable read API or replicated
+schema provisioning. Direct-source repetitions were intermittent (8/10 and
+19/20, then 15/15). An isolated Linux root-CMake Debug build of the current
+test target succeeded with system packages and diagnostic dependency mode; both
+registered CTests passed twice. This is not a strict production dependency
+build, and two passes do not resolve the earlier instability. Follower RPC
+deadlines and replay-connect timeouts remain under investigation.
+An isolated manager-group diagnosis reproduced an election blocked by the
+transient read-only guard after peer return in three runs. A test callback
+could subsequently reach a real peer voter, but was not delivered to the
+candidate as a recovery mechanism. This controlled in-process diagnosis does
+not cover mTLS, RPC identity, crashes or independently electing peers, and does
+not explain every observed election failure. Production recovery needs
+group-specific quorum evidence without weakening vote, commit or failure
+fencing.
+In a separate controlled diagnosis, a tracked non-voter made the
+health-derived `hasQuorum()` estimate true after a real voter became
+unreachable. A subsequent proposal did not commit. Quorum and partition
+estimates now count only configured voters; missing voter records are
+unreachable. Focused isolated tests cover non-voters, tracked self, missing
+voters and minority writes. This remains a health estimate, not proof of
+actual votes, durable acknowledgements or committed membership.
+Configured voter records initially report healthy without contact, and
+previously successful health records do not by themselves prove current
+authority. An isolated two-term diagnosis reproduced a stale leader's 2PC
+lookup returning no decision after another majority committed one. The
+diagnosis used durable in-process peers, not mTLS. Multi-voter decision
+authority operations are now disabled pending a quorum-bound read barrier;
+do not rely on health-derived quorum for linearizable decision lookup.
+AppendEntries success is now bounded to the prefix actually sent in that RPC
+before it contributes to progress or proposal quorum. A focused regression
+reproduced an unsent proposal being committed from an overstated ACK before
+this correction; it now verifies rejection and later genuine catch-up.
+Raft worker shutdown remains unsafe for callbacks exceeding the join deadline:
+an isolated Windows probe observed `stop()` and destruction returning while a
+controlled callback was still blocked. The probe did not execute a
+use-after-free; cancellation, worker lifetime and manager teardown need a
+coordinated fix before a shutdown-safe read barrier can be enabled.
+An isolated Linux root-CMake Debug build of the updated Raft persistence, 2PC
+and gRPC test targets passed their four registered CTests (73 persistence,
+94 2PC, seven transport and one CRUD case). The build used system packages
+and diagnostic dependency mode; it is not a production dependency build.
 `ManagerRejectsStateMachineForDifferentGroupBeforeReplay` asserts that rejection
 installs no Raft instance, mutates no entity, and leaves the watermark
 unchanged. The Windows Debug build passed with
@@ -546,12 +590,25 @@ local-WAL-only behavior.
 managed shard, restores any installed decision snapshot, and retains that
 shard's Raft instance. Assigning the shared store to CrossShard configuration
 installs both callbacks and retains the store's lifetime. The store requires
-the current leader, a quorum, and a healthy durable journal; it serializes
+the current writable single-voter leader and a healthy durable journal; it serializes
 writers sharing the same Raft instance,
 scans committed and retained-uncommitted entries, and rejects conflicting
 decisions. The lookup returns only committed decisions. A missing or corrupt
 log entry, unavailable authority, term change, or conflicting history fails
 closed.
+For multi-voter groups, lookup, every writer path, and decision-snapshot
+capture or creation throw until a safe quorum-bound read barrier is provided.
+Snapshot restoration remains available. This is an intentional availability
+and compatibility restriction, not a proof of multi-node 2PC recovery.
+An isolated Linux root-CMake Debug build of this restriction used system
+packages and diagnostic dependency mode. Its first five-CTest run passed two:
+CRUD and DB state machine; transport failed and persistence and 2PC timed out.
+A retry passed all three previously failing CTests. These intermittent failures
+remain unexplained and the retry is not stability evidence.
+In a later three-repeat run, CRUD, 2PC, persistence and DB state-machine
+CTests each passed three times; transport failed on its second repetition
+because no follower election marker appeared after leader SIGKILL. A shorter
+election-timeout experiment did not fix the failure and was reverted.
 
 When configured, a normal commit must pass the authority before local decision
 WAL or phase two; recovery checks the authority first, rejects

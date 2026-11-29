@@ -16,6 +16,7 @@
 #include <queue>
 #include <shared_mutex>
 #include <unordered_map>
+#include <utility>
 
 #include "index/vector_index.h"
 #include "storage/base_entity.h"
@@ -65,6 +66,12 @@ EmbeddingCache::EmbeddingCache(const Config &config) : config_(config), impl_(st
             db_config.create_if_missing = true;
 
             impl_->db           = std::make_unique<RocksDBWrapper>(db_config);
+            if (!impl_->db->open()) {
+                THEMIS_WARN("Failed to open embedding cache database at {}; using in-memory search",
+                            impl_->cache_dir);
+                impl_->db.reset();
+                return;
+            }
             impl_->vector_index = std::make_unique<VectorIndexManager>(*impl_->db);
 
             // Store metric for distance-to-similarity conversion
@@ -299,12 +306,6 @@ bool EmbeddingCache::store(const std::string &query_text, const std::vector<floa
     entry.access_count    = 0;
     entry.last_similarity = 1.0f;
 
-    // Record in eviction heap before inserting into the map.
-    impl_->eviction_heap.push({entry.timestamp_ms, pk});
-
-    // Store in map
-    impl_->entries[pk] = entry;
-
     // Add to vector index if available
     if (impl_->vector_index) {
         BaseEntity entity;
@@ -318,9 +319,15 @@ bool EmbeddingCache::store(const std::string &query_text, const std::vector<floa
         auto status = impl_->vector_index->addEntity(entity, "embedding");
         if (!status.ok) {
             THEMIS_WARN("Failed to add entry to vector index: {}", status.message);
-            // Continue anyway - entry is in map
+            impl_->vector_index.reset();
+            impl_->db.reset();
+            stats_.total_entries = impl_->entries.size();
+            return false;
         }
     }
+
+    impl_->eviction_heap.push({entry.timestamp_ms, pk});
+    impl_->entries[pk] = std::move(entry);
 
     // Update stats
     stats_.total_entries = impl_->entries.size();

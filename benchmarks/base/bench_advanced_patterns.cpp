@@ -34,9 +34,11 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "utils/logger.h"
+#include "../benchmark_cleanup.h"
 
 namespace fs = std::filesystem;
 using namespace themis;
+using themis::bench::ScopedBenchmarkDirectory;
 
 // ============================================================================
 // UTILITIES & HELPERS
@@ -90,10 +92,9 @@ private:
 class DatabaseFixture {
 public:
     explicit DatabaseFixture(const std::string& name, bool use_optimized_config = false, bool use_best_practices = false) {
-        db_path_ = "C:\\tmp\\bench_" + name + "_" + 
-                  std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_" + name);
+        db_path_ = directory_->path().string();
         
         RocksDBWrapper::Config cfg;
         cfg.db_path = db_path_;
@@ -127,13 +128,14 @@ public:
     
     ~DatabaseFixture() {
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
     
     RocksDBWrapper& getDb() { return *db_; }
     const std::string& getPath() const { return db_path_; }
 
 private:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -315,6 +317,7 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase1Final, Phase1Final_32Threads)->UseRea
 
 class ParallelityBenchPhase2Final : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> fixture_phase2_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     
@@ -322,16 +325,14 @@ protected:
         // Phase 2F: Enable WriteOptions::disableWAL for benchmark mode
         // CRITICAL: Configure disableWAL for Phase 2F
         RocksDBWrapper::Config cfg;
-        cfg.db_path = "C:\\tmp\\bench_phase2_final_" + 
-                     std::to_string(reinterpret_cast<uintptr_t>(this));
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2_final");
+        cfg.db_path = directory_->path().string();
         cfg.disable_wal_for_benchmark = true;  // ← KEY: Phase 2F setting!
         cfg.allow_concurrent_memtable_write = true;
         cfg.enable_pipelined_write = true;
         cfg.enable_wal = false;
         cfg.max_write_buffer_number = 8;
-        
-        fs::remove_all(cfg.db_path);
-        fs::create_directories(cfg.db_path);
         
         fixture_phase2_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!fixture_phase2_->open()) {
@@ -346,6 +347,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         fixture_phase2_.reset();
+        directory_.reset();
     }
 };
 
@@ -450,15 +452,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2Final, Phase2Final_32Threads)->UseRea
 
 class ParallelityBenchPhase2G : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_wp_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_wp");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         // WritePrepared policy (keep WAL enabled)
@@ -478,7 +481,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnWrites(int thread_id, int records) {
@@ -505,15 +508,16 @@ protected:
 
 class ParallelityBenchPhase2G_2H : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g2h_wp_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g2h_wp");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         // WritePrepared policy (keep WAL enabled); same as Phase 2G
@@ -545,7 +549,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnWrites(int thread_id, int records) {
@@ -691,15 +695,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G, Phase2G_32Threads)->UseRealTime();
 
 class ParallelityBenchPhase2G_NonTxn : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_ntx_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_ntx");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         // Enable WritePrepared policy but do not use Transaction API in workload
@@ -719,7 +724,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 };
 
@@ -824,15 +829,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_NonTxn, Phase2GNTX_32Threads)->UseR
 
 class ParallelityBenchPhase2G_Unprepared_NonTxn : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_unprep_ntx_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_unprep_ntx");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         // Enable WriteUnprepared policy; workload uses no Transaction API
@@ -852,7 +858,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 };
 
@@ -957,15 +963,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Unprepared_NonTxn, Phase2GUNTX_32Th
 
 class ParallelityBenchPhase2G_Txn10 : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_txn10_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_txn10");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -984,7 +991,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -1076,15 +1083,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10, Phase2G_Txn10_32Threads)->Us
 
 class ParallelityBenchPhase2G_Txn5 : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_txn5_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_txn5");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1103,7 +1111,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -1195,15 +1203,16 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn5, Phase2G_Txn5_32Threads)->UseR
 
 class ParallelityBenchPhase2G_Txn10_DualQueue : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_phase2g_txn10dq_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_phase2g_txn10dq");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1222,7 +1231,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -1315,6 +1324,7 @@ BENCHMARK_REGISTER_F(ParallelityBenchPhase2G_Txn10_DualQueue, Phase2G_Txn10DQ_32
 // Non-transactional baseline using TransactionDB::Put (WritePrepared policy) to gauge wrapper/secondary index overhead.
 class RocksDBRaw_NonTxn : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<rocksdb::TransactionDB> db_;
     std::string db_path_ = {};
     rocksdb::WriteOptions write_opts_;
@@ -1322,9 +1332,9 @@ protected:
     std::string first_error_;
 
     void SetUp(const benchmark::State&) override {
-        db_path_ = "C:\\tmp\\bench_raw_ntx_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_raw_ntx");
+        db_path_ = directory_->path().string();
 
         rocksdb::Options options;
         options.create_if_missing = true;
@@ -1346,7 +1356,7 @@ protected:
 
     void TearDown(const benchmark::State&) override {
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 };
 
@@ -1478,6 +1488,7 @@ BENCHMARK_REGISTER_F(RocksDBRaw_NonTxn, RocksRawNTX_32Threads)->UseRealTime();
 // Transactional baseline using TransactionDB::BeginTransaction (WritePrepared policy) with chunked commits.
 class RocksDBRaw_Txn10 : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<rocksdb::TransactionDB> db_;
     std::string db_path_ = {};
     rocksdb::WriteOptions write_opts_;
@@ -1485,9 +1496,9 @@ protected:
     std::string first_error_;
 
     void SetUp(const benchmark::State&) override {
-        db_path_ = "C:\\tmp\\bench_raw_txn10_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_raw_txn10");
+        db_path_ = directory_->path().string();
 
         rocksdb::Options options;
         options.create_if_missing = true;
@@ -1509,7 +1520,7 @@ protected:
 
     void TearDown(const benchmark::State&) override {
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -1641,15 +1652,16 @@ BENCHMARK_REGISTER_F(RocksDBRaw_Txn10, RocksRawTxn10_32Threads)->UseRealTime();
 
 class ThemisNoPipe_NonTxn : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_themis_npipe_ntx_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_themis_npipe_ntx");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1668,7 +1680,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 };
 
@@ -1754,15 +1766,16 @@ BENCHMARK_REGISTER_F(ThemisNoPipe_NonTxn, ThemisNoPipe_NTX_32Threads)->UseRealTi
 
 class ThemisNoPipe_Txn10 : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_themis_npipe_txn10_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_themis_npipe_txn10");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1781,7 +1794,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -1855,15 +1868,16 @@ BENCHMARK_REGISTER_F(ThemisNoPipe_Txn10, ThemisNoPipe_Txn10_32Threads)->UseRealT
 
 class ThemisWithPipe_NonTxn : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_themis_pipe_ntx_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_themis_pipe_ntx");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1882,7 +1896,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 };
 
@@ -1968,15 +1982,16 @@ BENCHMARK_REGISTER_F(ThemisWithPipe_NonTxn, ThemisWithPipe_NTX_32Threads)->UseRe
 
 class ThemisWithPipe_Txn10 : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
     std::string db_path_ = {};
 
     void SetUp(const benchmark::State&) override {
         RocksDBWrapper::Config cfg;
-        db_path_ = "C:\\tmp\\bench_themis_pipe_txn10_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(db_path_);
-        fs::create_directories(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_themis_pipe_txn10");
+        db_path_ = directory_->path().string();
         cfg.db_path = db_path_;
 
         cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -1995,7 +2010,7 @@ protected:
     void TearDown(const benchmark::State&) override {
         sim_.reset();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
     void doTxnChunked(int thread_id, int total_records, int chunk) {
@@ -2320,16 +2335,17 @@ BENCHMARK_REGISTER_F(ParallelityBench, ParallelInserts_32Threads)->UseRealTime()
  */
 class ParallelityBenchOptimized : public benchmark::Fixture {
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
+
     void SetUp(const benchmark::State&) override {
         // Setup shared shared metadata (but not actual DB)
-        base_path_ = "C:\\tmp\\bench_parallelity_opt_" + 
-                    std::to_string(reinterpret_cast<uintptr_t>(this));
-        fs::remove_all(base_path_);
-        fs::create_directories(base_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "advanced_patterns_parallelity_opt");
+        base_path_ = directory_->path().string();
     }
     
     void TearDown(const benchmark::State&) override {
-        fs::remove_all(base_path_);
+        directory_.reset();
     }
 
 protected:
@@ -2342,7 +2358,8 @@ BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_1Thread) (benchm
         ParallelExecutor executor(1);
         executor.execute([this](int thread_id) {
             // OPTIMIZED: Per-thread DB instance + thread-local counters
-            std::string db_path = base_path_ + "\\db_" + std::to_string(thread_id);
+            std::string db_path =
+                (fs::path(base_path_) / ("db_" + std::to_string(thread_id))).string();
             RocksDBWrapper::Config cfg;
             cfg.db_path = db_path;
             RocksDBWrapper db(cfg);
@@ -2368,7 +2385,8 @@ BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_4Threads) (bench
         ParallelExecutor executor(4);
         executor.execute([this](int thread_id) {
             // OPTIMIZED: Per-thread DB instance + thread-local counters
-            std::string db_path = base_path_ + "\\db_" + std::to_string(thread_id);
+            std::string db_path =
+                (fs::path(base_path_) / ("db_" + std::to_string(thread_id))).string();
             RocksDBWrapper::Config cfg;
             cfg.db_path = db_path;
             RocksDBWrapper db(cfg);
@@ -2394,7 +2412,8 @@ BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_8Threads) (bench
         ParallelExecutor executor(8);
         executor.execute([this](int thread_id) {
             // OPTIMIZED: Per-thread DB instance + thread-local counters
-            std::string db_path = base_path_ + "\\db_" + std::to_string(thread_id);
+            std::string db_path =
+                (fs::path(base_path_) / ("db_" + std::to_string(thread_id))).string();
             RocksDBWrapper::Config cfg;
             cfg.db_path = db_path;
             RocksDBWrapper db(cfg);
@@ -2420,7 +2439,8 @@ BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_16Threads) (benc
         ParallelExecutor executor(16);
         executor.execute([this](int thread_id) {
             // OPTIMIZED: Per-thread DB instance + thread-local counters
-            std::string db_path = base_path_ + "\\db_" + std::to_string(thread_id);
+            std::string db_path =
+                (fs::path(base_path_) / ("db_" + std::to_string(thread_id))).string();
             RocksDBWrapper::Config cfg;
             cfg.db_path = db_path;
             RocksDBWrapper db(cfg);
@@ -2446,7 +2466,8 @@ BENCHMARK_DEFINE_F(ParallelityBenchOptimized, OptimizedParallel_32Threads) (benc
         ParallelExecutor executor(32);
         executor.execute([this](int thread_id) {
             // OPTIMIZED: Per-thread DB instance + thread-local counters
-            std::string db_path = base_path_ + "\\db_" + std::to_string(thread_id);
+            std::string db_path =
+                (fs::path(base_path_) / ("db_" + std::to_string(thread_id))).string();
             RocksDBWrapper::Config cfg;
             cfg.db_path = db_path;
             RocksDBWrapper db(cfg);
@@ -3260,12 +3281,11 @@ static void BM_Phase2H_BgThreads(benchmark::State& state) {
     int num_threads = state.range(0);
     int bg_compactions = state.range(1);
     
-    std::string path = "C:\\tmp\\bench_phase2h_bgthreads_" + std::to_string(num_threads) + "_" + std::to_string(bg_compactions);
-    fs::remove_all(path);
-    fs::create_directories(path);
+    ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), "advanced_patterns_phase2h_bgthreads");
     
     RocksDBWrapper::Config config;
-    config.db_path = path;
+    config.db_path = directory.path().string();
     config.memtable_size_mb = 128;
     config.block_cache_size_mb = 512;
     config.max_write_buffer_number = 4;
@@ -3345,12 +3365,11 @@ BENCHMARK(BM_Phase2H_BgThreads)
 static void BM_Phase2H_FullOptimized(benchmark::State& state) {
     int num_threads = state.range(0);
     
-    std::string path = "C:\\tmp\\bench_phase2h_full_" + std::to_string(num_threads);
-    fs::remove_all(path);
-    fs::create_directories(path);
+    ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), "advanced_patterns_phase2h_full");
     
     RocksDBWrapper::Config config;
-    config.db_path = path;
+    config.db_path = directory.path().string();
     
     // Write buffer optimizations
     config.memtable_size_mb = 128;

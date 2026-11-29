@@ -1,5 +1,6 @@
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "acceleration/cpu_backend.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -115,7 +116,7 @@ CPUVectorBackend& cpuBackend() {
 }
 
 struct HnswSearchEnv {
-    std::string db_path;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::unique_ptr<RocksDBWrapper> db;
     std::unique_ptr<VectorIndexManager> index;
     std::vector<std::vector<float>> dataset;
@@ -127,14 +128,17 @@ HnswSearchEnv& cosineHnswEnv() {
     static HnswSearchEnv env;
     static std::once_flag init_once;
     std::call_once(init_once, [&]() {
+        env.index.reset();
+        env.db.reset();
+        env.directory.reset();
+        env.dataset.clear();
         env.dim = 128;
         env.count = 4000;
-        env.db_path = (std::filesystem::temp_directory_path() / "themis_bench_ann_cpu_gpu_dispatch_hnsw").string();
-        std::error_code ec = {};
-        std::filesystem::remove_all(env.db_path, ec);
+        env.directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_ann_cpu_gpu_dispatch_hnsw");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = env.db_path;
+        cfg.db_path = env.directory->path().string();
         cfg.memtable_size_mb = 64;
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";

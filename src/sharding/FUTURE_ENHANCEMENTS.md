@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-28
+Last Updated: 2026-11-29
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -126,6 +126,20 @@ paths; POSIX and multi-process crash recovery remain unverified.
 `RaftTwoPhaseCommitDecisionStore` can capture
 and restore committed decisions through that boundary, including the previous
 snapshot state and checks for conflicts with the retained log.
+Decision-snapshot capture and creation, lookup and all writer paths currently
+throw for multi-voter groups until a quorum-bound read barrier is implemented;
+multi-voter snapshot restoration remains available. Single-voter authority
+remains supported. This intentionally reduces availability and changes
+compatibility for multi-voter users.
+An isolated Linux root-CMake Debug snapshot using system packages and
+diagnostic dependency mode passed CRUD and DB-state-machine CTests but failed
+transport and timed out in persistence and 2PC on its first five-CTest run.
+All three previously failing CTests passed on retry; the intermittent failures
+remain unexplained.
+In a later three-repeat run, CRUD, 2PC, persistence and DB state-machine
+CTests each passed three times; transport failed on its second repetition
+when no follower election marker appeared after leader SIGKILL. A shorter
+election-timeout experiment did not fix the failure and was reverted.
 `createAndInstallSnapshot()` on the decision store now captures and persists
 the named extension with the application snapshot before compacting Raft, then
 advances the shared in-memory snapshot state. Callers still choose the snapshot
@@ -217,6 +231,43 @@ with MCP disabled and WebSocket enabled. The older root-CMake snapshot with
 that fix subsequently built the Raft target: the DB CTest passed twice, while
 the transport CTest passed once and failed once during leader election. The
 failure remains under investigation; the snapshot predates CRUD test changes.
+The subsequent three-process CRUD sequence checks entity, unique-index and
+watermark convergence through test-only IPC; schemas remain locally
+pre-provisioned. Direct-source repetitions were intermittent (8/10 and 19/20,
+then 15/15). An isolated Linux root-CMake Debug build of the current test target
+succeeded with system packages and diagnostic dependency mode; both registered
+CTests passed twice. This is not a strict production dependency build and does
+not resolve the earlier instability. Investigate follower RPC deadlines and
+replay-connect timeouts without treating
+these observations as proof of production reads or crash-atomic recovery.
+An isolated manager-group diagnosis reproduced partition read-only state
+preventing election after peer return in three controlled in-process runs.
+It did not exercise mTLS or independently electing peers. Define and validate a
+group-aware recovery mechanism without weakening quorum or local failure
+fencing, including authenticated multi-process regression coverage.
+Voter-only health accounting has been corrected: a controlled diagnosis showed
+a tracked non-voter making the health-based quorum estimate true after a voter
+became unreachable, although the subsequent proposal did not commit. Focused
+isolated tests cover the correction; a health estimate is not proof of actual
+votes, durable acknowledgements or committed membership.
+Configured voters initially report healthy without contact; old success is
+not fresh authority. An isolated two-term diagnosis reproduced a stale leader
+returning no 2PC decision after another majority committed one. Multi-voter
+authority operations are now fail-closed until a fresh quorum-bound
+decision-read mechanism exists; the diagnosis used durable in-process peers,
+not mTLS.
+Successful AppendEntries responses are bounded to the sent prefix before
+proposal-quorum accounting. A focused regression reproduced a commit for an
+unsent entry from an overstated ACK before this correction and verifies real
+catch-up afterward.
+An isolated Windows shutdown probe observed `stop()` and destruction returning
+while controlled Raft callbacks remained blocked; it did not execute a
+use-after-free. Cancellation, worker lifetime and manager teardown must be
+resolved before enabling a shutdown-safe read barrier.
+An isolated Linux root-CMake Debug build of the updated persistence, 2PC and
+gRPC test targets passed four CTests: 73 persistence, 94 2PC, seven transport
+and one CRUD case. System packages and diagnostic dependency mode were used;
+this is not a production dependency build.
 `RaftDbStateMachine::getShardId()` is a documented const accessor for the
 configured logical group ID; it does not prove database ownership or generation
 identity. `RaftShardManager::initializeShard()` now rejects a resolver result

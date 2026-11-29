@@ -21,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <openssl/rand.h>
 #include <openssl/err.h>
 
@@ -230,8 +231,8 @@ AuditLogExport SecurityEvidenceCollector::collectAuditLog(
     auto entries = audit_logger_->searchEntries(q);
 
     result.entries.reserve(entries.size());
-    for (const auto& e : entries) {
-        result.entries.push_back(e.record);
+    for (auto& e : entries) {
+        result.entries.push_back(std::move(e.record));
     }
 
     return result;

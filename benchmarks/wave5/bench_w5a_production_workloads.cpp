@@ -14,7 +14,7 @@
  *
  * Design principles (Wave 5 hygiene):
  *   - kW5CanonicalSeed = 42 for all RNG initialisation (reproducible runs)
- *   - All I/O paths use OS temp dir + per-run steady_clock suffix
+ *   - Database paths are exclusively reserved under the OS temp directory
  *   - I/O-bound registrations call UseRealTime()
  *   - Warmup iterations are performed inside SetUp() before measurement
  *   - Burst variants use Arg(1) > 0 to signal 5× peak concurrency
@@ -27,12 +27,13 @@
  *   BM_W5A_GraphBFS_2Hop           ≤ 500 µs/op  (5k nodes, 5 edges/node)
  *   BM_W5A_BatchIngest_Sustained   ≥  20 000 rec/s
  *
- * CI output: --benchmark_out=bench_w5a.json --benchmark_out_format=json
+ * JSON output must be placed in an exclusively reserved directory.
  * Baseline: benchmarks/baselines/wave5/bench_w5a_baseline.json
  */
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -43,8 +44,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <vector>
@@ -71,11 +74,75 @@ static constexpr int      kBurstMultiplier = 3;
 
 namespace w5a {
 
-static fs::path makeTempPath(std::string_view prefix) {
-    auto suffix = std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
-    return fs::temp_directory_path() / (std::string(prefix) + "_" + suffix);
+using Directory = themis::bench::ScopedBenchmarkDirectory;
+
+static std::unique_ptr<Directory> makeDirectory(benchmark::State& state, const char* prefix) {
+    try {
+        return std::make_unique<Directory>(fs::temp_directory_path(), prefix);
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
 }
+
+static std::unique_ptr<RocksDBWrapper> openDatabase(
+    benchmark::State& state, const RocksDBWrapper::Config& cfg) {
+    try {
+        auto db = std::make_unique<RocksDBWrapper>(cfg);
+        if (!db->open()) throw std::runtime_error("BM_W5A_BatchIngest: DB open failed");
+        return db;
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
+
+// Setup failures must reach every thread; teardown waits even when all skip.
+class SharedFixtureSync {
+public:
+    template <typename Setup>
+    void setUp(benchmark::State& state, Setup setup) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (state.thread_index() == 0) {
+            try {
+                setup();
+            } catch (const std::exception& e) {
+                error_ = e.what();
+                failed_ = true;
+            } catch (...) {
+                error_ = "Unknown fixture setup failure";
+                failed_ = true;
+            }
+            ready_ = true;
+            cv_.notify_all();
+        } else {
+            cv_.wait(lock, [this] { return ready_; });
+        }
+        if (failed_) state.SkipWithError(error_);
+    }
+
+    template <typename Cleanup>
+    void tearDown(benchmark::State& state, Cleanup cleanup) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        ++finished_;
+        cv_.notify_all();
+        if (state.thread_index() == 0) {
+            cv_.wait(lock, [&] { return finished_ == state.threads(); });
+            cleanup();
+            finished_ = 0;
+            ready_ = false;
+            failed_ = false;
+            error_.clear();
+        }
+    }
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::string error_;
+    int finished_ = 0;
+    bool ready_ = false;
+    bool failed_ = false;
+};
 
 class Rng {
 public:
@@ -127,14 +194,12 @@ private:
 class W5aCrudFixture : public benchmark::Fixture {
 public:
     void SetUp(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
-        dbPath_ = w5a::makeTempPath("w5a_crud");
-        fs::create_directories(dbPath_);
+        sync_.setUp(state, [&] {
+        directory_ = std::make_unique<w5a::Directory>(fs::temp_directory_path(), "w5a_crud");
+        readKeys_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path            = dbPath_.string();
+        cfg.db_path            = directory_->path().string();
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -165,21 +230,21 @@ public:
             idx_->put("rec", e);
         }
         writeCounter_.store(kDefaultRecords + kWarmupRecords);
+        });
     }
 
     void TearDown(::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-            return;
-        }
+        sync_.tearDown(state, [&] {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
+        });
     }
 
 protected:
-    fs::path                                dbPath_;
+    w5a::SharedFixtureSync                  sync_;
+    std::unique_ptr<w5a::Directory>          directory_;
     std::unique_ptr<RocksDBWrapper>         db_;
     std::unique_ptr<SecondaryIndexManager>  idx_;
     std::vector<std::string>                readKeys_;
@@ -195,6 +260,7 @@ protected:
  * both hot-cache and cold-cache behaviour within a single benchmark run.
  */
 BENCHMARK_DEFINE_F(W5aCrudFixture, SteadyStateRead)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::size_t idx = 0;
     for (auto _ : state) {
         const auto& key = readKeys_[idx % readKeys_.size()];
@@ -217,6 +283,7 @@ BENCHMARK_REGISTER_F(W5aCrudFixture, SteadyStateRead)
  * on two fields.  Each iteration generates a unique key to avoid merge paths.
  */
 BENCHMARK_DEFINE_F(W5aCrudFixture, SteadyStateWrite)(benchmark::State& state) {
+    if (state.skipped()) return;
     for (auto _ : state) {
         const int id = writeCounter_.fetch_add(1, std::memory_order_relaxed);
         BaseEntity e("w_" + std::to_string(id));
@@ -240,6 +307,7 @@ BENCHMARK_REGISTER_F(W5aCrudFixture, SteadyStateWrite)
  * Models short-duration traffic spikes (e.g. cold start, cache invalidation).
  */
 BENCHMARK_DEFINE_F(W5aCrudFixture, BurstRead)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::size_t idx = static_cast<std::size_t>(state.thread_index()) * 7;
     for (auto _ : state) {
         const auto& key = readKeys_[idx % readKeys_.size()];
@@ -271,12 +339,13 @@ class W5aVectorFixture : public benchmark::Fixture {
 public:
     static constexpr std::size_t kQueryBatch = 256;
 
-    void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = w5a::makeTempPath("w5a_vec");
-        fs::create_directories(dbPath_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+        directory_ = std::make_unique<w5a::Directory>(fs::temp_directory_path(), "w5a_vec");
+        queries_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -302,6 +371,9 @@ public:
         queries_.reserve(kQueryBatch);
         for (std::size_t i = 0; i < kQueryBatch; ++i)
             queries_.push_back(qrng.vec(kVectorDim));
+        } catch (const std::exception& e) {
+            state.SkipWithError(e.what());
+        }
     }
 
     void TearDown(::benchmark::State& /*state*/) override {
@@ -310,12 +382,11 @@ public:
             db_->close();
             db_.reset();
         }
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
     }
 
 protected:
-    fs::path                            dbPath_;
+    std::unique_ptr<w5a::Directory>       directory_;
     std::unique_ptr<RocksDBWrapper>     db_;
     std::unique_ptr<VectorIndexManager> idx_;
     std::vector<std::vector<float>>     queries_;
@@ -329,6 +400,7 @@ protected:
  * vectors to prevent loop folding by the optimiser.
  */
 BENCHMARK_DEFINE_F(W5aVectorFixture, Search1NN)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::size_t qi = 0;
     for (auto _ : state) {
         auto [status, results] = idx_->searchKnn(queries_[qi % queries_.size()], 1);
@@ -351,6 +423,7 @@ BENCHMARK_REGISTER_F(W5aVectorFixture, Search1NN)
  * ranking workloads.  Higher k stresses the priority-queue in the index.
  */
 BENCHMARK_DEFINE_F(W5aVectorFixture, Search10NN)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::size_t qi = 0;
     for (auto _ : state) {
         auto [status, results] = idx_->searchKnn(queries_[qi % queries_.size()], 10);
@@ -378,12 +451,12 @@ BENCHMARK_REGISTER_F(W5aVectorFixture, Search10NN)
  */
 class W5aGraphFixture : public benchmark::Fixture {
 public:
-    void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = w5a::makeTempPath("w5a_graph");
-        fs::create_directories(dbPath_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+        directory_ = std::make_unique<w5a::Directory>(fs::temp_directory_path(), "w5a_graph");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -411,6 +484,9 @@ public:
                 }
             }
         }
+        } catch (const std::exception& e) {
+            state.SkipWithError(e.what());
+        }
     }
 
     void TearDown(::benchmark::State& /*state*/) override {
@@ -419,12 +495,11 @@ public:
             db_->close();
             db_.reset();
         }
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
     }
 
 protected:
-    fs::path                           dbPath_;
+    std::unique_ptr<w5a::Directory>      directory_;
     std::unique_ptr<RocksDBWrapper>    db_;
     std::unique_ptr<GraphIndexManager> graph_;
     w5a::Rng                           rng_{kW5CanonicalSeed + 7};
@@ -437,6 +512,7 @@ protected:
  * Representative of friend-of-a-friend and co-citation queries.
  */
 BENCHMARK_DEFINE_F(W5aGraphFixture, BFS2Hop)(benchmark::State& state) {
+    if (state.skipped()) return;
     int src = 0;
     for (auto _ : state) {
         const std::string node = "n_" + std::to_string(src % kGraphNodes);
@@ -468,17 +544,16 @@ static void BM_W5A_BatchIngest_Sustained(benchmark::State& state) {
         ? static_cast<int>(state.range(0))
         : 100;
 
-    auto dbPath = w5a::makeTempPath("w5a_ingest");
-    fs::create_directories(dbPath);
+    auto directory = w5a::makeDirectory(state, "w5a_ingest");
+    if (!directory) return;
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path             = dbPath.string();
+    cfg.db_path             = directory->path().string();
     cfg.block_cache_size_mb = 128;
     cfg.compression_default = "lz4";
     cfg.disable_wal_for_benchmark = false;
-    auto db = std::make_unique<RocksDBWrapper>(cfg);
-    if (!db->open())
-        throw std::runtime_error("BM_W5A_BatchIngest: DB open failed");
+    auto db = w5a::openDatabase(state, cfg);
+    if (!db) return;
 
     SecondaryIndexManager idx(*db);
     idx.createIndex("evt", "src", false);
@@ -515,9 +590,6 @@ static void BM_W5A_BatchIngest_Sustained(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * batchSize);
     state.SetLabel("batch ingest, " + std::to_string(batchSize) + " rec/batch");
 
-    db->close();
-    std::error_code ec = {};
-    fs::remove_all(dbPath, ec);
 }
 BENCHMARK(BM_W5A_BatchIngest_Sustained)
     ->Arg(50)

@@ -296,7 +296,17 @@ struct RaftTwoPhaseCommitDecisionStore::State {
           operation_mutex(operationMutexFor(raft.get())) {}
 
     void requireAuthority() const {
-        const auto& log = raft->getRaftState().getLog();
+        const auto& state = raft->getRaftState();
+        const auto members = state.getClusterMembers();
+        // Replica health is only an estimate: it cannot establish that this
+        // leader still holds a quorum or that its committed history is current.
+        // Until a quorum-bound read barrier exists, do not serve authority
+        // operations in multi-voter groups, even if a recent write succeeded.
+        if (members.size() != 1 || members.front() != state.getNodeId()) {
+            throw std::runtime_error(
+                "2PC decision authority requires a quorum-bound read barrier for multi-voter Raft groups");
+        }
+        const auto& log = state.getLog();
         if (!log.hasDurableJournal() || !log.isPersistenceHealthy()) {
             throw std::runtime_error(
                 "2PC decision authority requires a healthy durable Raft journal");
@@ -306,9 +316,9 @@ struct RaftTwoPhaseCommitDecisionStore::State {
             throw std::runtime_error(
                 "2PC decision authority snapshot state does not match the compacted Raft log");
         }
-        if (!raft->isLeader() || !raft->hasQuorum()) {
+        if (!raft->isLeader() || !raft->hasQuorum() || raft->isReadOnly()) {
             throw std::runtime_error(
-                "2PC decision authority requires the current Raft leader and quorum");
+                "2PC decision authority requires a writable current Raft leader and quorum");
         }
     }
 

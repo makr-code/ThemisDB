@@ -51,6 +51,7 @@
 
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
 namespace fs = std::filesystem;
 
@@ -79,15 +80,19 @@ static constexpr int kBaselineMaxAgeDays = 30;
 
 namespace {
 
-void RemoveAll(const std::string& path) {
-    std::error_code ec = {};
-    fs::remove_all(path, ec);
-}
-
-std::string UniqueDbPath(const std::string& tag) {
-    using namespace std::chrono;
-    auto ts = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
-    return fs::temp_directory_path().string() + "/w8d_" + tag + "_" + std::to_string(ts);
+void CleanupDirectory(std::unique_ptr<ScopedBenchmarkDirectory>& directory,
+                      benchmark::State& state) {
+    if (!directory) return;
+    const auto path = directory->path();
+    directory.reset();
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec || exists) {
+        const auto message = "W8D: benchmark directory cleanup failed: " +
+                             path.string() + (ec ? ": " + ec.message() : "");
+        if (!state.skipped()) state.SkipWithError(message);
+        else std::fprintf(stderr, "%s\n", message.c_str());
+    }
 }
 
 RocksDBWrapper::Config DefaultConfig(const std::string& db_path) {
@@ -160,8 +165,8 @@ const std::vector<HotPathEntry>& HotPathRegistry() {
 class OperabilityFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("operability");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8d_operability");
+        db_path_ = directory_->path().string();
 
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -177,12 +182,13 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };

@@ -9,6 +9,7 @@
 #include <benchmark/benchmark.h>
 
 #include "../benchmark_artifact_preflight.h"
+#include "../benchmark_cleanup.h"
 #include "aql/aql_lora_finetuner.h"
 #include "index/secondary_index.h"
 #include "llm/lora_framework/lora_training_service.h"
@@ -20,9 +21,11 @@
 #include "training/training_pipeline.h"
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -207,10 +210,18 @@ static void BM_LoRADataPath_JsonObject(benchmark::State& state) {
 BENCHMARK(BM_LoRADataPath_JsonObject)->Iterations(100);
 
 static void BM_LoRADataPath_JsonFile(benchmark::State& state) {
-    const auto path = fs::temp_directory_path() / "themis_lora_benchmark_dataset.json";
+    std::optional<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory.emplace(fs::temp_directory_path(), "themis_lora_data_path_json");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
+    const auto path = directory->path() / "themis_lora_benchmark_dataset.json";
     {
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         output << makeJsonDataset(128).dump();
+        output.close();
         if (!output) {
             state.SkipWithError("failed to write benchmark JSON dataset fixture");
             return;
@@ -224,8 +235,6 @@ static void BM_LoRADataPath_JsonFile(benchmark::State& state) {
         sample_count = dataset.size();
         benchmark::DoNotOptimize(dataset);
     }
-    std::error_code error;
-    fs::remove(path, error);
     state.counters["samples_per_dataset"] = static_cast<double>(sample_count);
     state.counters["path_preparation_only"] = 1.0;
 }
@@ -288,10 +297,18 @@ BENCHMARK(BM_LoRATrainFromJsonObject)->UseRealTime()->Iterations(1);
 
 static void BM_LoRATrainFromJsonFile(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(state, themis::bench::resolveModelPath(), "base GGUF model");
-    const auto path = fs::temp_directory_path() / "themis_lora_benchmark_training_dataset.json";
+    std::optional<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory.emplace(fs::temp_directory_path(), "themis_lora_training_json");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
+    const auto path = directory->path() / "themis_lora_benchmark_training_dataset.json";
     {
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         output << makeJsonDataset(16).dump();
+        output.close();
         if (!output) {
             state.SkipWithError("failed to write model-backed JSON dataset fixture");
             return;
@@ -299,8 +316,6 @@ static void BM_LoRATrainFromJsonFile(benchmark::State& state) {
     }
     themis::aql::AQLDatasetBuilder builder;
     const auto dataset = builder.loadFromJson(path.string()).build("benchmark_json_file");
-    std::error_code error;
-    fs::remove(path, error);
     benchmarkModelBackedTraining(state, dataset, "json_file");
 }
 BENCHMARK(BM_LoRATrainFromJsonFile)->UseRealTime()->Iterations(1);

@@ -11,12 +11,12 @@
 
 #include <benchmark/benchmark.h>
 #include "benchmark_artifact_preflight.h"
+#include "../benchmark_cleanup.h"
 #include "llm/llm_plugin_manager.h"
 #include "llama_cpp/llama_cpp_plugin.h"
 #include <filesystem>
 #include <fstream>
 #include <array>
-#include <cstdint>
 #include <cstdlib>
 #include <vector>
 #include <string>
@@ -46,21 +46,6 @@ public:
         if (model_configured_) {
             model_path_ = themis::bench::resolveModelPath();
             lora_path_ = themis::bench::resolveLoraPath();
-        }
-        std::error_code error;
-        const auto temporary_dir = fs::temp_directory_path(error);
-        if (!error) {
-            test_dir_ = (temporary_dir /
-                ("themis_bench_raid_lora_" +
-                 std::to_string(reinterpret_cast<std::uintptr_t>(this)))).string();
-        }
-    }
-
-    void TearDown(const ::benchmark::State& state) override {
-        (void)state;
-        if (!test_dir_.empty()) {
-            std::error_code error;
-            fs::remove_all(test_dir_, error);
         }
     }
     
@@ -163,7 +148,6 @@ public:
     }
 
 protected:
-    std::string test_dir_;
     std::string model_path_;
     std::string lora_path_;
     bool model_configured_ = false;
@@ -498,8 +482,12 @@ BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_DataDistribution_RAIDStriping)
 (benchmark::State& state) {
     const int num_shards = state.range(0);
     const int num_records = state.range(1);
-    if (test_dir_.empty()) {
-        state.SkipWithError("Unable to resolve a temporary directory for RAID data benchmark");
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "themis_bench_raid_lora");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
         return;
     }
     
@@ -507,7 +495,7 @@ BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_DataDistribution_RAIDStriping)
     shard_paths.reserve(static_cast<size_t>(num_shards));
     for (int i = 0; i < num_shards; i++) {
         const auto shard_path =
-            fs::path(test_dir_) / ("shard_" + std::to_string(i));
+            directory->path() / ("shard_" + std::to_string(i));
         fs::create_directories(shard_path);
         shard_paths.push_back(shard_path / "data.txt");
     }

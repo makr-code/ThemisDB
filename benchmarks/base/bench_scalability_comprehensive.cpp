@@ -22,6 +22,7 @@
 
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "../benchmark_cleanup.h"
 
 using namespace themis;
 
@@ -59,34 +60,38 @@ public:
 
 class ScalabilityBenchFixture : public benchmark::Fixture {
 public:
-    void SetUp(const ::benchmark::State& state) override {
-        db_path_ = std::filesystem::temp_directory_path() / ("bench_scale_" + std::to_string(reinterpret_cast<uintptr_t>(this)));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+            directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+                std::filesystem::temp_directory_path(), "bench_scale");
+            RocksDBWrapper::Config cfg;
+            cfg.db_path = (directory_->path() / "db").string();
+            cfg.memtable_size_mb = 512;
+            cfg.block_cache_size_mb = 1024;
+            cfg.disable_wal_for_benchmark = true;
+            cfg.allow_concurrent_memtable_write = true;
 
-        RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_.string();
-        cfg.memtable_size_mb = 512;
-        cfg.block_cache_size_mb = 1024;
-        cfg.disable_wal_for_benchmark = true;
-        cfg.allow_concurrent_memtable_write = true;
+            db_ = std::make_unique<RocksDBWrapper>(cfg);
+            if (!db_->open()) {
+                throw std::runtime_error("Failed to open database");
+            }
 
-        db_ = std::make_unique<RocksDBWrapper>(cfg);
-        if (!db_->open()) {
-            throw std::runtime_error("Failed to open database");
+            dataset_size_ = state.range(0);
+            populateDataset();
+        } catch (const std::exception& e) {
+            db_.reset();
+            directory_.reset();
+            state.SkipWithError(e.what());
         }
-
-        dataset_size_ = state.range(0);
-        populateDataset();
     }
 
-    void TearDown(const ::benchmark::State& state) override {
+    void TearDown(const ::benchmark::State&) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        directory_.reset();
     }
 
 protected:
-    std::filesystem::path db_path_;
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     size_t dataset_size_ = 0;
 
@@ -98,7 +103,9 @@ protected:
                 {"data", rng.generateString(100)},
                 {"index", static_cast<int64_t>(i)}
             });
-            db_->put("entity:" + entity.getPrimaryKey(), entity.serialize());
+            if (!db_->put("entity:" + entity.getPrimaryKey(), entity.serialize())) {
+                throw std::runtime_error("Failed to populate database");
+            }
         }
     }
 };
@@ -108,6 +115,7 @@ protected:
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RandomRead_ScalingDataSize)(benchmark::State& state) {
+    if (!db_) return;
     DeterministicRNG rng(42);
 
     for (auto _ : state) {
@@ -125,6 +133,7 @@ BENCHMARK_REGISTER_F(ScalabilityBenchFixture, RandomRead_ScalingDataSize)
     ->Arg(1000)->Arg(10000)->Arg(100000);
 
 BENCHMARK_DEFINE_F(ScalabilityBenchFixture, SequentialRead_ScalingDataSize)(benchmark::State& state) {
+    if (!db_) return;
     size_t counter = 0;
 
     for (auto _ : state) {
@@ -142,6 +151,7 @@ BENCHMARK_REGISTER_F(ScalabilityBenchFixture, SequentialRead_ScalingDataSize)
     ->Arg(1000)->Arg(10000)->Arg(100000);
 
 BENCHMARK_DEFINE_F(ScalabilityBenchFixture, RangeScan_ScalingDataSize)(benchmark::State& state) {
+    if (!db_) return;
     DeterministicRNG rng(42);
     const size_t scan_size = 100;
 
@@ -173,6 +183,7 @@ BENCHMARK_REGISTER_F(ScalabilityBenchFixture, RangeScan_ScalingDataSize)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ScalabilityBenchFixture, AppendWrite_ScalingDataSize)(benchmark::State& state) {
+    if (!db_) return;
     DeterministicRNG rng(42);
     size_t write_counter = dataset_size_;
 
@@ -193,6 +204,7 @@ BENCHMARK_REGISTER_F(ScalabilityBenchFixture, AppendWrite_ScalingDataSize)
     ->Arg(1000)->Arg(10000)->Arg(100000);
 
 BENCHMARK_DEFINE_F(ScalabilityBenchFixture, UpdateWrite_ScalingDataSize)(benchmark::State& state) {
+    if (!db_) return;
     DeterministicRNG rng(42);
 
     for (auto _ : state) {
@@ -217,14 +229,12 @@ BENCHMARK_REGISTER_F(ScalabilityBenchFixture, UpdateWrite_ScalingDataSize)
 // Memory Bounds Benchmarks
 // ============================================================================
 
-static void BM_LargeRecordInsertion(benchmark::State& state) {
-    auto timestamp = std::chrono::system_clock::now().time_since_epoch().count();
-    auto db_path = std::filesystem::temp_directory_path() / ("bench_large_records_" + std::to_string(timestamp));
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+static void BM_LargeRecordInsertion(benchmark::State& state) try {
+    bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_large_records");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = (directory.path() / "db").string();
     cfg.memtable_size_mb = 256;
     cfg.block_cache_size_mb = 512;
     cfg.disable_wal_for_benchmark = true;
@@ -253,7 +263,8 @@ static void BM_LargeRecordInsertion(benchmark::State& state) {
         state.counters["RecordSize"] = record_size;
     }
 
-    std::filesystem::remove_all(db_path);
+} catch (const std::exception& e) {
+    state.SkipWithError(e.what());
 }
 BENCHMARK(BM_LargeRecordInsertion)
     ->Unit(benchmark::kMillisecond)
@@ -266,13 +277,12 @@ BENCHMARK(BM_LargeRecordInsertion)
 // Batch Size Scaling
 // ============================================================================
 
-static void BM_BatchSizeScaling(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / "bench_batch_scale";
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+static void BM_BatchSizeScaling(benchmark::State& state) try {
+    bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_batch_scale");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = (directory.path() / "db").string();
     cfg.disable_wal_for_benchmark = true;
 
     {
@@ -300,7 +310,8 @@ static void BM_BatchSizeScaling(benchmark::State& state) {
         state.counters["BatchSize"] = batch_size;
     }
 
-    std::filesystem::remove_all(db_path);
+} catch (const std::exception& e) {
+    state.SkipWithError(e.what());
 }
 BENCHMARK(BM_BatchSizeScaling)
     ->Unit(benchmark::kMillisecond)
@@ -310,13 +321,12 @@ BENCHMARK(BM_BatchSizeScaling)
 // Query Complexity Scaling
 // ============================================================================
 
-static void BM_FullScanScaling(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / "bench_fullscan";
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+static void BM_FullScanScaling(benchmark::State& state) try {
+    bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_fullscan");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = (directory.path() / "db").string();
     cfg.disable_wal_for_benchmark = true;
 
     {
@@ -333,7 +343,10 @@ static void BM_FullScanScaling(benchmark::State& state) {
             BaseEntity entity("scan_" + std::to_string(i), BaseEntity::FieldMap{
                 {"value", rng.generateInt(0, 1000000)}
             });
-            db.put("entity:" + entity.getPrimaryKey(), entity.serialize());
+            if (!db.put("entity:" + entity.getPrimaryKey(), entity.serialize())) {
+                state.SkipWithError("Failed to populate database");
+                return;
+            }
         }
 
         for (auto _ : state) {
@@ -352,7 +365,8 @@ static void BM_FullScanScaling(benchmark::State& state) {
         state.counters["DatasetSize"] = dataset_size;
     }
 
-    std::filesystem::remove_all(db_path);
+} catch (const std::exception& e) {
+    state.SkipWithError(e.what());
 }
 BENCHMARK(BM_FullScanScaling)
     ->Unit(benchmark::kMillisecond)
@@ -362,14 +376,13 @@ BENCHMARK(BM_FullScanScaling)
 // Memory Pressure Simulation
 // ============================================================================
 
-static void BM_MemoryPressure(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / "bench_mem_pressure";
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+static void BM_MemoryPressure(benchmark::State& state) try {
+    bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_mem_pressure");
 
     // Configure with limited memory to simulate pressure
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = (directory.path() / "db").string();
     cfg.memtable_size_mb = 16;  // Small memtable
     cfg.block_cache_size_mb = 32;  // Small cache
     cfg.disable_wal_for_benchmark = true;
@@ -389,7 +402,10 @@ static void BM_MemoryPressure(benchmark::State& state) {
             BaseEntity entity("prefill_" + std::to_string(i), BaseEntity::FieldMap{
                 {"data", rng.generateString(1000)}
             });
-            db.put("entity:" + entity.getPrimaryKey(), entity.serialize());
+            if (!db.put("entity:" + entity.getPrimaryKey(), entity.serialize())) {
+                state.SkipWithError("Failed to populate database");
+                return;
+            }
         }
 
         for (auto _ : state) {
@@ -414,7 +430,8 @@ static void BM_MemoryPressure(benchmark::State& state) {
         state.SetItemsProcessed(state.iterations() * 100);
     }
 
-    std::filesystem::remove_all(db_path);
+} catch (const std::exception& e) {
+    state.SkipWithError(e.what());
 }
 BENCHMARK(BM_MemoryPressure)
     ->Unit(benchmark::kMillisecond);
@@ -423,13 +440,12 @@ BENCHMARK(BM_MemoryPressure)
 // Data Growth Over Time
 // ============================================================================
 
-static void BM_ContinuousGrowth(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / "bench_growth";
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+static void BM_ContinuousGrowth(benchmark::State& state) try {
+    bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_growth");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = (directory.path() / "db").string();
     cfg.disable_wal_for_benchmark = true;
 
     {
@@ -467,7 +483,8 @@ static void BM_ContinuousGrowth(benchmark::State& state) {
         state.counters["TotalRecords"] = total_records;
     }
 
-    std::filesystem::remove_all(db_path);
+} catch (const std::exception& e) {
+    state.SkipWithError(e.what());
 }
 BENCHMARK(BM_ContinuousGrowth)
     ->Unit(benchmark::kMillisecond)

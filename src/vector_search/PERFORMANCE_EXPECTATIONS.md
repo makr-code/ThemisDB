@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,12 @@ These are targets to validate, not statements that the production runtime has
 met them. Historical values such as 8.2 ms P99, 1,800 ops/sec, and 31% memory
 overhead are not retained because the current checked-in evidence does not
 substantiate them.
+
+The dedicated fixture's throughput cases use wall time. The previous
+CPU-time-based concurrent rate became nonfinite in a Windows full run because
+the parent thread's measured CPU time rounded to zero. A focused rerun produced
+finite rates, but the flat-index workload remains synthetic and is not
+production HNSW evidence.
 
 ## Validation requirements
 

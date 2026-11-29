@@ -14,6 +14,8 @@
 #include "security/security_evidence_collector.h"
 #include "security/mock_key_provider.h"
 #include "security/rbac.h"
+#include "utils/audit_logger.h"
+#include "../benchmark_cleanup.h"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -58,6 +60,53 @@ static std::unique_ptr<RBAC> make_rbac() {
     return rbac;
 }
 
+static constexpr size_t kAuditEvents = 1000;
+
+struct AuditFixture {
+    themis::bench::ScopedBenchmarkDirectory directory{fs::temp_directory_path(), "bench_audit"};
+    std::shared_ptr<MockKeyProvider> provider = make_provider();
+    std::unique_ptr<RBAC> rbac = make_rbac();
+    utils::AuditLogger logger;
+    SecurityEvidenceCollector collector;
+    std::chrono::system_clock::time_point from;
+    std::chrono::system_clock::time_point to;
+
+    static utils::AuditLoggerConfig loggerConfig(const fs::path& path) {
+        utils::AuditLoggerConfig cfg;
+        cfg.log_path = (path / "audit.jsonl").string();
+        cfg.chain_state_file = (path / "chain.json").string();
+        cfg.encrypt_then_sign = false;
+        return cfg;
+    }
+
+    AuditFixture()
+        : logger(nullptr, nullptr, loggerConfig(directory.path())),
+          collector(SecurityEvidenceCollector::Config{}, provider, rbac.get(), &logger),
+          from(std::chrono::system_clock::now() - std::chrono::hours(1)) {
+        for (size_t i = 0; i < kAuditEvents; ++i) {
+            logger.logEvent({{"action", "DATA_READ"}, {"user", "benchmark"}, {"seq", i}});
+        }
+        logger.flush();
+        to = std::chrono::system_clock::now() + std::chrono::seconds(1);
+    }
+
+    bool valid(const SecurityEvidenceBundle& bundle) const {
+        return bundle.audit_log.total_events == kAuditEvents &&
+               bundle.audit_log.entries.size() == kAuditEvents &&
+               bundle.audit_log.chain_intact;
+    }
+
+    bool matchesFile(const std::string& path, const SecurityEvidenceBundle& bundle) const {
+        std::ifstream in(path);
+        if (!in) {
+            return false;
+        }
+        const auto json = nlohmann::json::parse(in, nullptr, false);
+        return json.is_object() && json.contains("audit_log") &&
+               json["audit_log"] == bundle.audit_log.toJson();
+    }
+};
+
 // Global gate manifest for results collection
 struct GateManifest {
     struct Gate {
@@ -82,10 +131,16 @@ struct GateManifest {
 
     std::vector<Gate> gates;
     mutable std::mutex mu;
+    bool case_failed = false;
 
     void addGate(const Gate& gate) {
         std::lock_guard<std::mutex> lock(mu);
         gates.push_back(gate);
+    }
+
+    void markFailure() {
+        std::lock_guard<std::mutex> lock(mu);
+        case_failed = true;
     }
 
     nlohmann::json toJson() const {
@@ -106,28 +161,41 @@ struct GateManifest {
 
 static GateManifest g_gate_manifest;
 
+static void failCase(benchmark::State& state, const char* message) {
+    g_gate_manifest.markFailure();
+    state.SkipWithError(message);
+}
+
 // ============================================================================
 // Benchmark: Basic Export Latency
 // ============================================================================
 
 void BenchmarkExportLatency(benchmark::State& state) {
-    auto provider = make_provider();
-    auto rbac = make_rbac();
-
-    SecurityEvidenceCollector::Config cfg;
-    cfg.retention_period = std::chrono::hours(365 * 24);
-
-    SecurityEvidenceCollector collector(cfg, provider, rbac.get(), nullptr);
-
-    auto from = std::chrono::system_clock::now() - std::chrono::hours(1);
-    auto to = std::chrono::system_clock::now();
+    AuditFixture fixture;
 
     std::vector<uint64_t> latencies;
 
+    size_t file_count = 0;
     for (auto _ : state) {
-        auto start = std::chrono::high_resolution_clock::now();
-        benchmark::DoNotOptimize(collector.collect(from, to));
-        auto end = std::chrono::high_resolution_clock::now();
+        const auto path = (fixture.directory.path() /
+                           ("latency_" + std::to_string(file_count++) + ".json")).string();
+        auto start = std::chrono::steady_clock::now();
+        auto bundle = fixture.collector.collect(fixture.from, fixture.to);
+        const bool exported = fixture.collector.exportToFile(bundle, path);
+        auto end = std::chrono::steady_clock::now();
+        if (!exported || !fixture.valid(bundle)) {
+            failCase(state, "Audit export failed or did not contain 1000 intact events");
+            return;
+        }
+        if (file_count == 1) {
+            state.PauseTiming();
+            const bool matches = fixture.matchesFile(path, bundle);
+            state.ResumeTiming();
+            if (!matches) {
+                failCase(state, "Audit export file did not match the collected events");
+                return;
+            }
+        }
 
         uint64_t latency = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         latencies.push_back(latency);
@@ -177,38 +245,120 @@ BENCHMARK(BenchmarkExportLatency)
 // ============================================================================
 
 void BenchmarkExportRate(benchmark::State& state) {
-    auto provider = make_provider();
-    auto rbac = make_rbac();
+    AuditFixture fixture;
+    std::vector<double> latencies_s;
+    std::vector<double> collect_ms;
+    std::vector<double> file_ms;
 
-    SecurityEvidenceCollector::Config cfg;
-    cfg.retention_period = std::chrono::hours(365 * 24);
-
-    SecurityEvidenceCollector collector(cfg, provider, rbac.get(), nullptr);
-
-    auto from = std::chrono::system_clock::now() - std::chrono::hours(1);
-    auto to = std::chrono::system_clock::now();
-
-    uint64_t total_latency = 0;
-    uint64_t count = 0;
-
+    size_t file_count = 0;
     for (auto _ : state) {
-        auto start = std::chrono::high_resolution_clock::now();
-        benchmark::DoNotOptimize(collector.collect(from, to));
-        auto end = std::chrono::high_resolution_clock::now();
-
-        uint64_t latency = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
-        total_latency += latency;
-        count++;
+        const auto path = (fixture.directory.path() /
+                           ("rate_" + std::to_string(file_count++) + ".json")).string();
+        auto start = std::chrono::steady_clock::now();
+        auto bundle = fixture.collector.collect(fixture.from, fixture.to);
+        auto collected = std::chrono::steady_clock::now();
+        const bool exported = fixture.collector.exportToFile(bundle, path);
+        auto end = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(end - start).count();
+        if (!exported || !fixture.valid(bundle) || seconds <= 0.0) {
+            failCase(state, "Audit export failed, was incomplete, or had invalid duration");
+            return;
+        }
+        if (file_count == 1) {
+            state.PauseTiming();
+            const bool matches = fixture.matchesFile(path, bundle);
+            state.ResumeTiming();
+            if (!matches) {
+                failCase(state, "Audit export file did not match the collected events");
+                return;
+            }
+        }
+        latencies_s.push_back(seconds);
+        collect_ms.push_back(std::chrono::duration<double, std::milli>(collected - start).count());
+        file_ms.push_back(std::chrono::duration<double, std::milli>(end - collected).count());
     }
 
-    if (count > 0) {
-        // Estimate events per second based on batch processing
-        // Assume 1000 events per export batch
-        uint64_t avg_latency_us = total_latency / count;
-        double avg_latency_s = static_cast<double>(avg_latency_us) / 1e6;
-        double events_per_sec = 1000.0 / avg_latency_s; // 1000 events per batch
+    if (!latencies_s.empty()) {
+        std::sort(latencies_s.begin(), latencies_s.end());
+        const auto p99_idx = static_cast<size_t>(latencies_s.size() * 0.99);
+        const double events_per_sec = static_cast<double>(kAuditEvents) / latencies_s[p99_idx];
+        std::sort(collect_ms.begin(), collect_ms.end());
+        std::sort(file_ms.begin(), file_ms.end());
 
         state.counters["events_per_sec"] = events_per_sec;
+        state.counters["collect_p99_ms"] = collect_ms[p99_idx];
+        state.counters["file_p99_ms"] = file_ms[p99_idx];
+
+        utils::AuditLogger::SearchQuery query;
+        query.from = fixture.from;
+        query.to = fixture.to;
+        const auto profile_bundle = fixture.collector.collect(fixture.from, fixture.to);
+        if (!fixture.valid(profile_bundle)) {
+            failCase(state, "Audit profiling bundle did not contain 1000 intact events");
+            return;
+        }
+        constexpr int profile_samples = 5;
+        double verify_ms = 0;
+        double report_ms = 0;
+        double search_ms = 0;
+        double copy_ms = 0;
+        double config_ms = 0;
+        double json_ms = 0;
+        for (int i = 0; i < profile_samples; ++i) {
+            auto start = std::chrono::steady_clock::now();
+            const bool intact = fixture.logger.verifyChainIntegrity();
+            auto end = std::chrono::steady_clock::now();
+            if (!intact) {
+                failCase(state, "Audit profiling detected a broken chain");
+                return;
+            }
+            verify_ms += std::chrono::duration<double, std::milli>(end - start).count();
+            start = std::chrono::steady_clock::now();
+            const auto report = fixture.logger.generateComplianceReport(fixture.from, fixture.to);
+            end = std::chrono::steady_clock::now();
+            if (!report.chain_intact || report.total_events != kAuditEvents) {
+                failCase(state, "Audit profiling report was incomplete");
+                return;
+            }
+            report_ms += std::chrono::duration<double, std::milli>(end - start).count();
+            start = std::chrono::steady_clock::now();
+            const auto entries = fixture.logger.searchEntries(query);
+            end = std::chrono::steady_clock::now();
+            if (entries.size() != kAuditEvents) {
+                failCase(state, "Audit profiling search was incomplete");
+                return;
+            }
+            search_ms += std::chrono::duration<double, std::milli>(end - start).count();
+            start = std::chrono::steady_clock::now();
+            std::vector<nlohmann::json> copied;
+            copied.reserve(entries.size());
+            for (const auto& entry : entries) {
+                copied.push_back(entry.record);
+            }
+            benchmark::DoNotOptimize(copied);
+            end = std::chrono::steady_clock::now();
+            copy_ms += std::chrono::duration<double, std::milli>(end - start).count();
+            query.action = "config_change";
+            start = std::chrono::steady_clock::now();
+            const auto config_entries = fixture.logger.searchEntries(query);
+            end = std::chrono::steady_clock::now();
+            if (!config_entries.empty()) {
+                failCase(state, "Audit profiling found unexpected configuration events");
+                return;
+            }
+            config_ms += std::chrono::duration<double, std::milli>(end - start).count();
+            query.action.clear();
+            start = std::chrono::steady_clock::now();
+            benchmark::DoNotOptimize(profile_bundle.toJson().dump(2));
+            end = std::chrono::steady_clock::now();
+            json_ms += std::chrono::duration<double, std::milli>(end - start).count();
+        }
+        state.counters["profile_verify_mean_ms"] = verify_ms / profile_samples;
+        state.counters["profile_report_mean_ms"] = report_ms / profile_samples;
+        state.counters["profile_search_mean_ms"] = search_ms / profile_samples;
+        state.counters["profile_copy_mean_ms"] = copy_ms / profile_samples;
+        state.counters["profile_config_mean_ms"] = config_ms / profile_samples;
+        state.counters["profile_json_mean_ms"] = json_ms / profile_samples;
 
         GateManifest::Gate gate;
         gate.name = "audit_export_rate_p99";
@@ -232,31 +382,38 @@ BENCHMARK(BenchmarkExportRate)
 // ============================================================================
 
 void BenchmarkFileExportThroughput(benchmark::State& state) {
-    auto provider = make_provider();
-    auto rbac = make_rbac();
-
-    SecurityEvidenceCollector::Config cfg;
-    cfg.retention_period = std::chrono::hours(365 * 24);
-
-    SecurityEvidenceCollector collector(cfg, provider, rbac.get(), nullptr);
-
-    auto from = std::chrono::system_clock::now() - std::chrono::hours(1);
-    auto to = std::chrono::system_clock::now();
+    AuditFixture fixture;
 
     // Use a temporary directory for file operations
-    auto tmp_dir = fs::temp_directory_path() / "bench_export_throughput";
-    fs::create_directories(tmp_dir);
+    themis::bench::ScopedBenchmarkDirectory tmp_dir(
+        fs::temp_directory_path(), "bench_export_throughput");
 
     std::vector<uint64_t> latencies;
 
     int file_count = 0;
     for (auto _ : state) {
-        auto bundle = collector.collect(from, to);
-        std::string path = (tmp_dir / ("export_" + std::to_string(file_count++) + ".json")).string();
+        auto bundle = fixture.collector.collect(fixture.from, fixture.to);
+        if (!fixture.valid(bundle)) {
+            failCase(state, "Audit export did not contain 1000 intact events");
+            return;
+        }
+        std::string path = (tmp_dir.path() / ("export_" + std::to_string(file_count++) + ".json")).string();
 
         auto start = std::chrono::high_resolution_clock::now();
-        benchmark::DoNotOptimize(collector.exportToFile(bundle, path));
+        if (!fixture.collector.exportToFile(bundle, path)) {
+            failCase(state, "Audit benchmark file export failed");
+            return;
+        }
         auto end = std::chrono::high_resolution_clock::now();
+        if (file_count == 1) {
+            state.PauseTiming();
+            const bool matches = fixture.matchesFile(path, bundle);
+            state.ResumeTiming();
+            if (!matches) {
+                failCase(state, "Audit export file did not match the collected events");
+                return;
+            }
+        }
 
         uint64_t latency = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
         latencies.push_back(latency);
@@ -282,7 +439,6 @@ void BenchmarkFileExportThroughput(benchmark::State& state) {
         g_gate_manifest.addGate(gate);
     }
 
-    fs::remove_all(tmp_dir);
 }
 
 BENCHMARK(BenchmarkFileExportThroughput)
@@ -306,15 +462,15 @@ void BenchmarkRecoveryTime(benchmark::State& state) {
     auto from = std::chrono::system_clock::now() - std::chrono::hours(1);
     auto to = std::chrono::system_clock::now();
 
-    auto tmp_dir = fs::temp_directory_path() / "bench_recovery_time";
-    fs::create_directories(tmp_dir);
+    themis::bench::ScopedBenchmarkDirectory tmp_dir(
+        fs::temp_directory_path(), "bench_recovery_time");
 
     std::vector<uint64_t> recovery_times;
 
     int file_count = 0;
     for (auto _ : state) {
         auto bundle = collector.collect(from, to);
-        std::string path = (tmp_dir / ("export_" + std::to_string(file_count++) + ".json")).string();
+        std::string path = (tmp_dir.path() / ("export_" + std::to_string(file_count++) + ".json")).string();
 
         // Simulate disconnect by attempting export with retry
         auto start = std::chrono::high_resolution_clock::now();
@@ -329,12 +485,12 @@ void BenchmarkRecoveryTime(benchmark::State& state) {
 
         auto end = std::chrono::high_resolution_clock::now();
 
-        if (success) {
-            uint64_t recovery_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-            recovery_times.push_back(recovery_ms);
+        if (!success) {
+            failCase(state, "Audit benchmark recovery export failed after retries");
+            return;
         }
-
-        benchmark::DoNotOptimize(success);
+        uint64_t recovery_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+        recovery_times.push_back(recovery_ms);
     }
 
     if (!recovery_times.empty()) {
@@ -356,7 +512,6 @@ void BenchmarkRecoveryTime(benchmark::State& state) {
         g_gate_manifest.addGate(gate);
     }
 
-    fs::remove_all(tmp_dir);
 }
 
 BENCHMARK(BenchmarkRecoveryTime)
@@ -437,7 +592,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Check overall pass/fail
-    bool all_pass = true;
+    bool all_pass = !g_gate_manifest.case_failed;
     for (const auto& gate : g_gate_manifest.gates) {
         if (!gate.passed) {
             all_pass = false;

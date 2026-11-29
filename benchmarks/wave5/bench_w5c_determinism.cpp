@@ -23,7 +23,7 @@
  *
  * Design principles (Wave 5 hygiene):
  *   - kW5CanonicalSeed = 42 for all RNG initialisation
- *   - All I/O paths use OS temp dir + steady_clock suffix
+ *   - Database paths are exclusively reserved under the OS temp directory
  *   - UseRealTime() for I/O-bound benchmarks
  *   - Warmup: explicit 3-phase (cold / warm / hot) before SetIterations
  *
@@ -32,6 +32,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -69,10 +70,27 @@ static constexpr double   kW5CMaxCV      = 0.05; ///< 5% coefficient-of-variatio
 
 namespace w5c {
 
-static fs::path tempPath(std::string_view prefix) {
-    auto ts = std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
-    return fs::temp_directory_path() / (std::string(prefix) + "_" + ts);
+using Directory = themis::bench::ScopedBenchmarkDirectory;
+
+static std::unique_ptr<Directory> makeDirectory(benchmark::State& state, const char* prefix) {
+    try {
+        return std::make_unique<Directory>(fs::temp_directory_path(), prefix);
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
+}
+
+static std::unique_ptr<RocksDBWrapper> openDatabase(
+    benchmark::State& state, const RocksDBWrapper::Config& cfg, const char* name) {
+    try {
+        auto db = std::make_unique<RocksDBWrapper>(cfg);
+        if (!db->open()) throw std::runtime_error(std::string(name) + ": open failed");
+        return db;
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
 }
 
 class Rng {
@@ -155,12 +173,13 @@ static std::string fmtStats(const Stats& s) {
  */
 class W5cVarianceFixture : public benchmark::Fixture {
 public:
-    void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = w5c::tempPath("w5c_var");
-        fs::create_directories(dbPath_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+        directory_ = std::make_unique<w5c::Directory>(fs::temp_directory_path(), "w5c_var");
+        keys_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 64;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -198,18 +217,20 @@ public:
             auto blob = db_->get(KeySchema::makeRelationalKey("d", keys_[i % keys_.size()]));
             (void)blob;
         }
+        } catch (const std::exception& e) {
+            state.SkipWithError(e.what());
+        }
     }
 
     void TearDown(::benchmark::State& /*state*/) override {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
     }
 
 protected:
-    fs::path                               dbPath_;
+    std::unique_ptr<w5c::Directory>         directory_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
     std::vector<std::string>               keys_;
@@ -223,6 +244,7 @@ protected:
  * Acceptance: CV ≤ 5% (enforced by release_gate_manifest_w5.json).
  */
 BENCHMARK_DEFINE_F(W5cVarianceFixture, ReadVariance)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::size_t ki = 0;
     std::vector<double> latencies;
     latencies.reserve(state.max_iterations);
@@ -259,6 +281,7 @@ BENCHMARK_REGISTER_F(W5cVarianceFixture, ReadVariance)
  * that inflate the tail and violate the CV gate.
  */
 BENCHMARK_DEFINE_F(W5cVarianceFixture, WriteVariance)(benchmark::State& state) {
+    if (state.skipped()) return;
     int seq = static_cast<int>(keys_.size());
     std::vector<double> latencies;
     latencies.reserve(state.max_iterations);
@@ -305,16 +328,15 @@ BENCHMARK_REGISTER_F(W5cVarianceFixture, WriteVariance)
 static void BM_W5C_WarmupConvergence(benchmark::State& state) {
     const int phase = static_cast<int>(state.range(0));
 
-    auto dbPath = w5c::tempPath("w5c_conv");
-    fs::create_directories(dbPath);
+    auto directory = w5c::makeDirectory(state, "w5c_conv");
+    if (!directory) return;
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path             = dbPath.string();
+    cfg.db_path             = directory->path().string();
     cfg.block_cache_size_mb = 64;
     cfg.compression_default = "lz4";
-    auto db = std::make_unique<RocksDBWrapper>(cfg);
-    if (!db->open())
-        throw std::runtime_error("BM_W5C_WarmupConvergence: open failed");
+    auto db = w5c::openDatabase(state, cfg, "BM_W5C_WarmupConvergence");
+    if (!db) return;
 
     SecondaryIndexManager idx(*db);
     idx.createIndex("wc", "t", false);
@@ -350,9 +372,6 @@ static void BM_W5C_WarmupConvergence(benchmark::State& state) {
     const char* phaseName[] = {"cold", "warm", "hot"};
     state.SetLabel(phaseName[phase < 3 ? phase : 2]);
 
-    db->close();
-    std::error_code ec = {};
-    fs::remove_all(dbPath, ec);
 }
 BENCHMARK(BM_W5C_WarmupConvergence)
     ->Arg(0)   // cold — no warmup
@@ -431,16 +450,15 @@ BENCHMARK(BM_W5C_RngDeterminism)
  * Output format: JSON via --benchmark_out (consumed by report_variance_w5.py).
  */
 static void BM_W5C_CanonicalWarmup_Throughput(benchmark::State& state) {
-    auto dbPath = w5c::tempPath("w5c_canonical");
-    fs::create_directories(dbPath);
+    auto directory = w5c::makeDirectory(state, "w5c_canonical");
+    if (!directory) return;
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path             = dbPath.string();
+    cfg.db_path             = directory->path().string();
     cfg.block_cache_size_mb = 64;
     cfg.compression_default = "lz4";
-    auto db = std::make_unique<RocksDBWrapper>(cfg);
-    if (!db->open())
-        throw std::runtime_error("BM_W5C_CanonicalWarmup: open failed");
+    auto db = w5c::openDatabase(state, cfg, "BM_W5C_CanonicalWarmup");
+    if (!db) return;
     SecondaryIndexManager idx(*db);
     idx.createIndex("cw", "tag", false);
 
@@ -487,9 +505,6 @@ static void BM_W5C_CanonicalWarmup_Throughput(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.SetLabel("canonical 3-phase warmup; steady-state read");
 
-    db->close();
-    std::error_code ec = {};
-    fs::remove_all(dbPath, ec);
 }
 BENCHMARK(BM_W5C_CanonicalWarmup_Throughput)
     ->Unit(benchmark::kMicrosecond)

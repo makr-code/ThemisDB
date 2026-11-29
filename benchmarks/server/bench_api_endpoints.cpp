@@ -32,6 +32,7 @@
 
 #include "api/graphql.h"
 #include "api/graphql_cache.h"
+#include "../benchmark_cleanup.h"
 
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
@@ -155,9 +156,9 @@ static std::string generateUuidV4() {
 
 static constexpr uint16_t kBenchPort = 18480;
 static const std::string  kBenchHost = "127.0.0.1";
-static const std::string  kBenchDb   = "data/bench_api_endpoints_db";
 
 struct ServerEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::shared_ptr<themis::RocksDBWrapper>          storage;
     std::shared_ptr<themis::SecondaryIndexManager>   secondary_index;
     std::shared_ptr<themis::GraphIndexManager>       graph_index;
@@ -176,15 +177,17 @@ struct ServerEnv {
           return true;
         }
         try {
-            std::filesystem::remove_all(kBenchDb);
+            directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                std::filesystem::temp_directory_path(), "bench_api_endpoints_db");
 
             themis::RocksDBWrapper::Config cfg;
-            cfg.db_path             = kBenchDb;
+            cfg.db_path             = directory->path().string();
             cfg.memtable_size_mb    = 64;
             cfg.block_cache_size_mb = 128;
             storage = std::make_shared<themis::RocksDBWrapper>(cfg);
             if (!storage->open()) {
                 state.SkipWithError("bench_api_endpoints: failed to open RocksDB");
+                cleanup();
                 return false;
             }
 
@@ -209,11 +212,12 @@ struct ServerEnv {
             return true;
         } catch (const std::exception& ex) {
             state.SkipWithError(ex.what());
+            cleanup();
             return false;
         }
     }
 
-    ~ServerEnv() {
+    void cleanup() {
         if (server) {
             server->stop();
             server.reset();
@@ -226,9 +230,11 @@ struct ServerEnv {
             storage->close();
             storage.reset();
         }
-        std::error_code cleanup_error;
-        std::filesystem::remove_all(kBenchDb, cleanup_error);
+        directory.reset();
+        ready = false;
     }
+
+    ~ServerEnv() { cleanup(); }
 };
 
 // Helper: send one HTTP request over a new connection, return response status

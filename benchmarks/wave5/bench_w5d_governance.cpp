@@ -23,15 +23,12 @@
  * Repro steps (see RUNBOOK_W5.md §3 for full instructions):
  *   cmake --preset windows-release
  *   cmake --build --preset windows-release --target bench_w5d_governance
- *   .\bench_w5d_governance --benchmark_out=bench_w5d.json \
- *       --benchmark_out_format=json --benchmark_filter=BM_W5D
- *   python benchmarks/wave5/report_variance_w5.py \
- *       --input bench_w5d.json \
- *       --baseline benchmarks/baselines/wave5/bench_w5d_baseline.json
+ *   .\bench_w5d_governance --benchmark_filter="^W5dGateFixture/"
+ *   JSON output, when requested, must use an exclusively reserved directory.
  *
  * Design principles (Wave 5 hygiene):
  *   - kW5CanonicalSeed = 42
- *   - All I/O paths use OS temp dir + steady_clock suffix
+ *   - Database paths are exclusively reserved under the OS temp directory
  *   - 3-phase warmup (cold/warm/hot) applied in every fixture SetUp
  *   - UseRealTime() for all I/O-bound benchmarks
  *
@@ -40,6 +37,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -81,11 +79,7 @@ static constexpr double kGateBatchMaxMs    =   5.0;
 
 namespace w5d {
 
-static fs::path tempPath(std::string_view prefix) {
-    auto ts = std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
-    return fs::temp_directory_path() / (std::string(prefix) + "_" + ts);
-}
+using Directory = themis::bench::ScopedBenchmarkDirectory;
 
 class Rng {
 public:
@@ -141,12 +135,13 @@ static Percentiles computePercentiles(std::vector<double>& v) {
  */
 class W5dGateFixture : public benchmark::Fixture {
 public:
-    void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = w5d::tempPath("w5d_gate");
-        fs::create_directories(dbPath_);
+    void SetUp(::benchmark::State& state) override {
+        try {
+        directory_ = std::make_unique<w5d::Directory>(fs::temp_directory_path(), "w5d_gate");
+        keys_.clear();
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = dbPath_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.block_cache_size_mb = 128;
         cfg.compression_default = "lz4";
         db_ = std::make_unique<RocksDBWrapper>(cfg);
@@ -191,18 +186,20 @@ public:
         }
 
         writeSeq_ = kW5DWarmupCold + kW5DCorpus;
+        } catch (const std::exception& e) {
+            state.SkipWithError(e.what());
+        }
     }
 
     void TearDown(::benchmark::State& /*state*/) override {
         idx_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        std::error_code ec = {};
-        fs::remove_all(dbPath_, ec);
+        directory_.reset();
     }
 
 protected:
-    fs::path                               dbPath_;
+    std::unique_ptr<w5d::Directory>         directory_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
     std::vector<std::string>               keys_;
@@ -225,6 +222,7 @@ protected:
  * gate_pass=0.0 triggers a CI regression signal.
  */
 BENCHMARK_DEFINE_F(W5dGateFixture, Gate1_ReadLatency)(benchmark::State& state) {
+    if (state.skipped()) return;
     std::vector<double> latencies;
     latencies.reserve(state.max_iterations);
     std::size_t ki = 0;
@@ -272,6 +270,7 @@ BENCHMARK_REGISTER_F(W5dGateFixture, Gate1_ReadLatency)
  * Emits gate_pass, throughput counters.
  */
 BENCHMARK_DEFINE_F(W5dGateFixture, Gate2_WriteThroughput)(benchmark::State& state) {
+    if (state.skipped()) return;
     double elapsed_s = 0.0;
     for (auto _ : state) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -315,6 +314,7 @@ BENCHMARK_REGISTER_F(W5dGateFixture, Gate2_WriteThroughput)
  * scan window is representative of paginated list API calls.
  */
 BENCHMARK_DEFINE_F(W5dGateFixture, Gate3_RangeScanLatency)(benchmark::State& state) {
+    if (state.skipped()) return;
     const int scanWindow = 100;
     std::vector<double> latencies;
     latencies.reserve(state.max_iterations);
@@ -368,6 +368,7 @@ BENCHMARK_REGISTER_F(W5dGateFixture, Gate3_RangeScanLatency)
  * The batch preparation is excluded from timing (PauseTiming / ResumeTiming).
  */
 BENCHMARK_DEFINE_F(W5dGateFixture, Gate4_BatchCommitLatency)(benchmark::State& state) {
+    if (state.skipped()) return;
     const int kBatch = 100;
     std::vector<double> latencies;
     latencies.reserve(state.max_iterations);

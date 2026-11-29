@@ -4,6 +4,7 @@
 #include "sharding/raft_db_state_machine.h"
 #include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
+#include "sharding/raft_two_phase_commit_decision_store.h"
 #include "storage/key_schema.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -1133,6 +1134,45 @@ TEST_F(RaftDbStateMachineTest, FollowerApplyFailureRequiresStartupReplayBeforeAc
     EXPECT_EQ(watermark.watermark->index, 1);
     EXPECT_TRUE(storage_->get(entityKey("users", "follower")).has_value());
     EXPECT_TRUE(raft->getRaftState().handleAppendEntries(request).success);
+}
+
+TEST_F(RaftDbStateMachineTest, TwoPhaseAuthorityFailsClosedAfterRealDbApplyFailure) {
+    ASSERT_TRUE(machine_->initializeEmptyDatabase().successful());
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "authority-raft.wal").string();
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    raft->getRaftState().startElection();
+    ASSERT_TRUE(raft->isLeader());
+    themis::sharding::RaftTwoPhaseCommitDecisionStore store(raft, "group-a");
+    ASSERT_TRUE(store.writer()("coord", "first", {true, 1}));
+    ASSERT_TRUE(store.lookup()("coord", "first").has_value());
+    auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful());
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1u);
+    EXPECT_EQ(watermark.watermark->term, raft->getCurrentTerm());
+
+    // A real unsupported committed command causes the actual DB drain to fail
+    // after commit, leaving the durable watermark behind and latching failure.
+    EXPECT_FALSE(raft->proposeWithIndex("unsupported-db-command").has_value());
+    ASSERT_TRUE(raft->isReadOnly());
+    ASSERT_EQ(raft->getRaftState().getLog().getCommitIndex(), 2u);
+    watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful());
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1u);
+    EXPECT_THROW((void)store.lookup()("coord", "first"), std::runtime_error);
+    EXPECT_THROW((void)store.writer()("coord", "first", {true, 1}), std::runtime_error);
+    EXPECT_THROW((void)store.captureSnapshotState(1, raft->getCurrentTerm()), std::runtime_error);
 }
 
 TEST_F(RaftDbStateMachineTest, RejectedGapGenerationAndUniqueIndexFailureDoNotAdvanceWatermark) {

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -58,6 +59,7 @@ struct VecUtil {
 };
 
 struct RadiusSearchEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::shared_ptr<RocksDBWrapper> db;
     std::shared_ptr<VectorIndexManager> vim;
     std::shared_ptr<ApproximateRadiusSearch> radius_search;
@@ -77,24 +79,21 @@ struct RadiusSearchEnv {
           return;
         }
         
-        // Clean state if reinitializing
-        if (ready) {
-            radius_search.reset();
-            vim.reset();
-            db.reset();
-            dataset.clear();
-            ready = false;
-        }
+        radius_search.reset();
+        vim.reset();
+        db.reset();
+        directory.reset();
+        dataset.clear();
+        ready = false;
         
         N = dataset_size;
         metric = m;
         
-        const std::string db_path = "data/themis_bench_radius_search";
-        std::error_code ec; 
-        std::filesystem::remove_all(db_path, ec);
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_radius_search");
 
         RocksDBWrapper::Config cfg; 
-        cfg.db_path = db_path; 
+        cfg.db_path = directory->path().string();
         cfg.memtable_size_mb = 256; 
         cfg.block_cache_size_mb = 512;
         cfg.compression_default = "lz4"; 

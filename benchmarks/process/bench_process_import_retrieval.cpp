@@ -14,7 +14,7 @@
  *   - LlmProcessDescriptor: buildSystemPrompt() size vs. generation latency
  *   - LlmProcessDescriptor: summarizeList() over N models
  *
- * Self-contained — ProcessModelManager tests use a temporary RocksDB path under /tmp.
+ * Self-contained — ProcessModelManager tests use an exclusive temporary RocksDB path.
  */
 
 #include <benchmark/benchmark.h>
@@ -23,13 +23,12 @@
 #include "process/process_model_manager.h"
 #include "process/llm_process_descriptor.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
+#include <exception>
 #include <filesystem>
 #include <sstream>
 #include <string>
-#ifndef _WIN32
-#  include <unistd.h>
-#endif
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -165,40 +164,54 @@ BENCHMARK(BM_EpkImport_EventCount)
 
 class ProcessManagerFixture : public ::benchmark::Fixture {
 public:
-    void SetUp(const ::benchmark::State& /*s*/) override {
-        db_path_ = "/tmp/bench_process_mgr_" + std::to_string(::getpid());
-        fs::remove_all(db_path_);
-
-        RocksDBWrapper::Config cfg;
-        cfg.db_path    = db_path_;
-        cfg.enable_wal = false;
-        db_ = std::make_unique<RocksDBWrapper>(cfg);
-        if (!db_->open()) {
-            throw std::runtime_error("Cannot open RocksDB for process benchmark");
+    void SetUp(::benchmark::State& state) override {
+        try {
+            directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                fs::temp_directory_path(), "bench_process_mgr");
+            RocksDBWrapper::Config cfg;
+            cfg.db_path    = directory_->path().string();
+            cfg.enable_wal = false;
+            db_ = std::make_unique<RocksDBWrapper>(cfg);
+            if (!db_->open()) {
+                throw std::runtime_error("Cannot open RocksDB for process benchmark");
+            }
+            mgr_ = std::make_unique<ProcessModelManager>(*db_);
+        } catch (const std::exception& error) {
+            mgr_.reset();
+            db_.reset();
+            directory_.reset();
+            state.SkipWithError(error.what());
         }
-
-        mgr_ = std::make_unique<ProcessModelManager>(*db_);
     }
 
     void TearDown(const ::benchmark::State& /*s*/) override {
         mgr_.reset();
-        db_->close();
+        if (db_) db_->close();
         db_.reset();
-        fs::remove_all(db_path_);
+        directory_.reset();
     }
 
-    std::string                          db_path_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper>      db_;
     std::unique_ptr<ProcessModelManager> mgr_;
 };
 
 BENCHMARK_F(ProcessManagerFixture, SaveLoad_RoundTrip)(::benchmark::State& state) {
+    if (!mgr_) return;
     auto rec = makeRecord(0);
 
     for (auto _ : state) {
         auto save_result = mgr_->save(rec);
+        if (!save_result.ok) {
+            state.SkipWithError(save_result.message.c_str());
+            break;
+        }
         ::benchmark::DoNotOptimize(save_result.ok);
         auto loaded = mgr_->load(rec.id);
+        if (!loaded || loaded->id != rec.id) {
+            state.SkipWithError("Saved process model could not be loaded");
+            break;
+        }
         ::benchmark::DoNotOptimize(loaded.has_value());
     }
 
@@ -207,11 +220,16 @@ BENCHMARK_F(ProcessManagerFixture, SaveLoad_RoundTrip)(::benchmark::State& state
 }
 
 BENCHMARK_F(ProcessManagerFixture, Save_Throughput)(::benchmark::State& state) {
+    if (!mgr_) return;
     int idx = 0;
 
     for (auto _ : state) {
         auto rec = makeRecord(idx++);
         auto ok  = mgr_->save(rec);
+        if (!ok.ok) {
+            state.SkipWithError(ok.message.c_str());
+            break;
+        }
         ::benchmark::DoNotOptimize(ok.ok);
     }
 
@@ -220,15 +238,24 @@ BENCHMARK_F(ProcessManagerFixture, Save_Throughput)(::benchmark::State& state) {
 }
 
 BENCHMARK_DEFINE_F(ProcessManagerFixture, List_Scan)(::benchmark::State& state) {
+    if (!mgr_) return;
     const int kModels = static_cast<int>(state.range(0));
 
     // Pre-populate
     for (int i = 0; i < kModels; ++i) {
-        mgr_->save(makeRecord(i));
+        const auto result = mgr_->save(makeRecord(i));
+        if (!result.ok) {
+            state.SkipWithError(result.message.c_str());
+            return;
+        }
     }
 
     for (auto _ : state) {
         auto records = mgr_->list();
+        if (records.size() != static_cast<size_t>(kModels)) {
+            state.SkipWithError("Process model list has an unexpected size");
+            break;
+        }
         ::benchmark::DoNotOptimize(records.size());
     }
 

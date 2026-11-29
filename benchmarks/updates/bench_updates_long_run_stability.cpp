@@ -5,12 +5,14 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "updates/canary_rollout.h"
 #include "updates/delta_update_engine.h"
 #include "updates/hot_reload_engine.h"
 #include "updates/tenant_update_scheduler.h"
 
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -40,12 +42,15 @@ public:
 };
 
 static void LongRunStability_MixedUpdateWorkload(::benchmark::State& state) {
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "themis_bench_updates");
+    const std::string download_dir = directory.path().string();
     for (auto _ : state) {
         const auto before = std::chrono::steady_clock::now();
 
         TenantUpdateScheduler scheduler;
         StubHotReloadEngine engine;
-        DeltaUpdateEngine delta_engine{".", "/tmp/themis_bench_updates"};
+        DeltaUpdateEngine delta_engine{".", download_dir};
 
         const std::string tenant = "tenant-bench";
         const std::string version = "1.5.0";

@@ -21,8 +21,8 @@
  *   DCH-08  Flake bound — CV across repetitions < 3% (noise floor)
  *
  * Harness invariants enforced here:
- *   - All DB paths use UniqueDbPath() with nanosecond timestamps.
- *   - All fixtures call RemoveAll() in both SetUp and TearDown.
+ *   - Each DB path is exclusively reserved by ScopedBenchmarkDirectory.
+ *   - Fixtures release DB resources before removing their owned directories.
  *   - PRNG seeds are always derived from kW8CanonicalSeed + a unique offset.
  *   - UseRealTime() is applied to all I/O-bound benchmarks.
  *   - kFlakeCvGatePct = 3.0; CV > 3% triggers a soft gate warning.
@@ -43,6 +43,7 @@
 
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
 namespace fs = std::filesystem;
 
@@ -74,15 +75,21 @@ static constexpr double kTimerResolutionUs = 1.0;
 
 namespace {
 
-void RemoveAll(const std::string& path) {
-    std::error_code ec = {};
-    fs::remove_all(path, ec);
-}
-
-std::string UniqueDbPath(const std::string& tag) {
-    using namespace std::chrono;
-    auto ts = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
-    return fs::temp_directory_path().string() + "/w8c_" + tag + "_" + std::to_string(ts);
+bool CleanupDirectory(std::unique_ptr<ScopedBenchmarkDirectory>& directory,
+                      benchmark::State& state) {
+    if (!directory) return true;
+    const auto path = directory->path();
+    directory.reset();
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec || exists) {
+        const auto message = "W8C: benchmark directory cleanup failed: " +
+                             path.string() + (ec ? ": " + ec.message() : "");
+        if (!state.skipped()) state.SkipWithError(message);
+        else std::fprintf(stderr, "%s\n", message.c_str());
+        return false;
+    }
+    return true;
 }
 
 RocksDBWrapper::Config DefaultConfig(const std::string& db_path) {
@@ -135,8 +142,8 @@ double cv_percent(const std::vector<double>& v) {
 class CIHarnessFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("ci_harness");
-        RemoveAll(db_path_);  // ensure clean state even if previous run leaked
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8c_ci_harness");
+        db_path_ = directory_->path().string();
 
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -153,16 +160,15 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
-        // Post-teardown: verify path was cleaned (DCH-07 invariant)
-        cleanup_verified_ = !fs::exists(db_path_);
+        cleanup_verified_ = CleanupDirectory(directory_, state);
     }
 
     bool cleanup_verified() const { return cleanup_verified_; }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
     bool                            cleanup_verified_{false};
@@ -226,8 +232,8 @@ BENCHMARK_REGISTER_F(CIHarnessFixture, DCH01_SeedReproducibility)
 /**
  * @brief DCH-02: Temp-dir isolation — each fixture gets a unique path.
  *
- * Runs kIsolationRuns independent open/close cycles, each on a uniquely
- * named path, and verifies that no two paths collide.
+ * Reserves kIsolationRuns directories concurrently and verifies that no two
+ * owned paths collide. Directory reservation is included in the measurement.
  * Emits `path_collision_count`; must be 0 for the gate to pass.
  */
 BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
@@ -236,11 +242,15 @@ BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
     for (auto _ : state) {
         state.PauseTiming();
         std::vector<std::string> paths;
+        std::vector<std::unique_ptr<ScopedBenchmarkDirectory>> directories;
         paths.reserve(kIsolationRuns);
+        directories.reserve(kIsolationRuns);
         state.ResumeTiming();
 
         for (int i = 0; i < kIsolationRuns; ++i) {
-            paths.push_back(UniqueDbPath("iso_" + std::to_string(i)));
+            directories.push_back(std::make_unique<ScopedBenchmarkDirectory>(
+                fs::temp_directory_path(), "w8c_iso_" + std::to_string(i)));
+            paths.push_back(directories.back()->path().string());
         }
 
         state.PauseTiming();
@@ -251,6 +261,10 @@ BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
         state.counters["path_collision_count"] = static_cast<double>(collisions);
         state.counters["isolation_gate_passed"] =
             benchmark::Counter(collisions == 0 ? 1.0 : 0.0);
+        for (auto& directory : directories) {
+            CleanupDirectory(directory, state);
+        }
+        if (state.skipped()) return;
         state.ResumeTiming();
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kIsolationRuns);
@@ -337,8 +351,8 @@ BENCHMARK_REGISTER_F(CIHarnessFixture, DCH03_IterationCountStability)
 class WarmupEffectFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("warmup_effect");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8c_warmup_effect");
+        db_path_ = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
             throw std::runtime_error("W8C: failed to open RocksDB for warmup fixture");
@@ -349,12 +363,13 @@ public:
         // No warmup applied here — DCH-04 measures the cold→warm transition itself.
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -480,8 +495,9 @@ class ParallelIsolationFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
         instance_id_ = g_fixture_instance_count.fetch_add(1, std::memory_order_relaxed);
-        db_path_ = UniqueDbPath("par_iso_" + std::to_string(instance_id_));
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "w8c_par_iso_" + std::to_string(instance_id_));
+        db_path_ = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
             throw std::runtime_error("W8C: parallel isolation fixture open failed");
@@ -491,13 +507,14 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
     int                             instance_id_{0};
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -543,8 +560,8 @@ BENCHMARK_REGISTER_F(ParallelIsolationFixture, DCH06_ParallelIsolation)
 class TeardownVerifyFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("teardown_verify");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8c_teardown_verify");
+        db_path_ = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
             throw std::runtime_error("W8C: teardown verify fixture open failed");
@@ -554,15 +571,16 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
-        teardown_clean_ = !fs::exists(db_path_);
+        teardown_clean_ = CleanupDirectory(directory_, state);
+        state.counters["teardown_clean"] = benchmark::Counter(teardown_clean_ ? 1.0 : 0.0);
     }
 
     bool teardown_clean() const { return teardown_clean_; }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
     bool                            teardown_clean_{false};
@@ -582,8 +600,6 @@ BENCHMARK_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)(benchmark::State&
         std::string val = {};
         benchmark::DoNotOptimize(db_->get("tv_" + key.substr(key.rfind('_') + 1), val));
     }
-    // The actual teardown check runs in TearDown(); emit a placeholder counter.
-    state.counters["teardown_clean"] = benchmark::Counter(1.0); // verified post-run
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
 BENCHMARK_REGISTER_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)

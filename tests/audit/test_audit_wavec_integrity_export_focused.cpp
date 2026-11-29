@@ -419,6 +419,27 @@ TEST_F(AuditWaveCProductionTest, RecoveryAfterPartialLogTruncationDetectsTamper)
     EXPECT_FALSE(verifier.verifyChainIntegrity());
 }
 
+TEST_F(AuditWaveCProductionTest, VerifiesExistingChainAndDetectsModifiedPayload) {
+    nlohmann::json first = {
+        {"chain_entry", 1},
+        {"payload", {{"data", {{"action", "read"}}}, {"type", "plaintext"}}},
+        {"prev_hash", std::string(64, '0')},
+        {"ts", 1}
+    };
+    const nlohmann::json second = {
+        {"chain_entry", 2},
+        {"prev_hash", "43dad5f825821b99fc7b2f57c9f7253e54785217cd69d774955ca25ea03e0076"},
+        {"ts", 2}
+    };
+    writeLines(log_path_, {first.dump(), second.dump()});
+    auto logger = makeLogger();
+    ASSERT_TRUE(logger.verifyChainIntegrity());
+
+    first["payload"]["data"]["action"] = "write";
+    writeLines(log_path_, {first.dump(), second.dump()});
+    EXPECT_FALSE(logger.verifyChainIntegrity());
+}
+
 TEST_F(AuditWaveCProductionTest, HighVolumeExportHandlesSustainedLoad) {
     auto logger = makeLogger();
     constexpr int kTotalEvents = 10000;

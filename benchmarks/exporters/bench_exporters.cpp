@@ -21,9 +21,13 @@
 #include "exporters/exporter_interface.h"
 #include "storage/base_entity.h"
 #include "bench_fixtures.h"
+#include "benchmark_cleanup.h"
 
+#include <exception>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <sstream>
 
@@ -61,6 +65,69 @@ static ExportOptions makeOptions(const std::string& path) {
     return opts;
 }
 
+static std::unique_ptr<themis::bench::ScopedBenchmarkDirectory>
+createBenchmarkDirectory(benchmark::State& state, const std::string& prefix) {
+    try {
+        return std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), prefix);
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return {};
+    }
+}
+
+static bool validateExportErrors(const ExportStats& stats, benchmark::State& state) {
+    if (stats.failed_entities == 0 && stats.errors.empty()) {
+        return true;
+    }
+
+    std::string message = "Export reported failure";
+    if (!stats.errors.empty()) {
+        message += ": " + stats.errors.front();
+    }
+    state.SkipWithError(message.c_str());
+    return false;
+}
+
+static bool validateExport(const ExportStats& stats, size_t expected_entities,
+                           benchmark::State& state) {
+    if (!validateExportErrors(stats, state)) {
+        return false;
+    }
+    if (stats.exported_entities == expected_entities) {
+        return true;
+    }
+
+    state.SkipWithError("Export did not write the expected entities");
+    return false;
+}
+
+static bool removeBenchmarkFile(const std::filesystem::path& path,
+                                benchmark::State& state,
+                                bool must_exist = true) {
+    std::error_code error;
+    const bool removed = std::filesystem::remove(path, error);
+    if (error || (must_exist && !removed)) {
+        const std::string message = "Failed to remove benchmark file " + path.string() +
+            (error ? ": " + error.message() : ": file was not present");
+        state.SkipWithError(message.c_str());
+        return false;
+    }
+    return true;
+}
+
+static bool requireBenchmarkFile(const std::filesystem::path& path,
+                                 benchmark::State& state) {
+    std::error_code error;
+    if (!std::filesystem::exists(path, error) || error) {
+        const std::string message = "Expected benchmark file was not created: " +
+            path.string() + (error ? ": " + error.message() : "");
+        state.SkipWithError(message.c_str());
+        return false;
+    }
+    return true;
+}
+
 // ============================================================================
 // JSONL LLM Exporter — batch throughput
 // ============================================================================
@@ -69,8 +136,9 @@ static ExportOptions makeOptions(const std::string& path) {
 /// State.range(0) = number of entities to export.
 static void BM_JsonlExport_BatchThroughput(benchmark::State& state) {
     const int n = static_cast<int>(state.range(0));
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / ("bench_jsonl_" + std::to_string(n) + "_tmp.jsonl")).string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_jsonl_batch");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / ("bench_jsonl_" + std::to_string(n) + "_tmp.jsonl")).string();
 
     const auto entities = makeEntities(n);
     JSONLLLMConfig cfg;
@@ -80,8 +148,9 @@ static void BM_JsonlExport_BatchThroughput(benchmark::State& state) {
     for (auto _ : state) {
         auto opts = makeOptions(out);
         auto stats = exporter.exportEntities(entities, opts);
+        if (!validateExport(stats, entities.size(), state)) break;
         benchmark::DoNotOptimize(stats.exported_entities);
-        std::filesystem::remove(out);
+        if (!removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -106,13 +175,16 @@ BENCHMARK(BM_JsonlExport_BatchThroughput)
 static void BM_JsonlExport_FormatTemplate(benchmark::State& state) {
     const int template_id = static_cast<int>(state.range(0));
     const int n = 1000;
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / ("bench_template_" + std::to_string(template_id) + "_tmp.jsonl")).string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_jsonl_template");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / ("bench_template_" + std::to_string(template_id) + "_tmp.jsonl")).string();
 
     const auto entities = makeEntities(n);
     JSONLLLMConfig cfg;
     cfg.style = JSONLFormat::Style::INSTRUCTION_TUNING;
     cfg.format_template_type = static_cast<FormatTemplateType>(template_id);
+    cfg.template_field_mapping.user_field = "question";
+    cfg.template_field_mapping.assistant_field = "answer";
     JSONLLLMExporter exporter(cfg);
 
     std::string label = {};
@@ -127,8 +199,9 @@ static void BM_JsonlExport_FormatTemplate(benchmark::State& state) {
     for (auto _ : state) {
         auto opts = makeOptions(out);
         auto stats = exporter.exportEntities(entities, opts);
+        if (!validateExport(stats, entities.size(), state)) break;
         benchmark::DoNotOptimize(stats.exported_entities);
-        std::filesystem::remove(out);
+        if (!removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -149,8 +222,9 @@ BENCHMARK(BM_JsonlExport_FormatTemplate)
 
 static void BM_JsonlExport_Compressed(benchmark::State& state) {
     const int n = 1000;
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / "bench_jsonl_compressed_tmp.jsonl.zst").string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_jsonl_compressed");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / "bench_jsonl_compressed_tmp.jsonl.zst").string();
 
     const auto entities = makeEntities(n);
     JSONLLLMConfig cfg;
@@ -162,8 +236,9 @@ static void BM_JsonlExport_Compressed(benchmark::State& state) {
         opts.compression_type  = "zstd";
         opts.compression_level = 6;
         auto stats = exporter.exportEntities(entities, opts);
+        if (!validateExport(stats, entities.size(), state)) break;
         benchmark::DoNotOptimize(stats.bytes_written);
-        std::filesystem::remove(out);
+        if (!removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -180,8 +255,9 @@ BENCHMARK(BM_JsonlExport_Compressed)
 
 static void BM_StreamingExport_Throughput(benchmark::State& state) {
     const int n = static_cast<int>(state.range(0));
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / ("bench_streaming_" + std::to_string(n) + "_tmp.jsonl")).string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_streaming_export");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / ("bench_streaming_" + std::to_string(n) + "_tmp.jsonl")).string();
 
     const auto entities = makeEntities(n);
     StreamingExporter exporter;
@@ -193,9 +269,10 @@ static void BM_StreamingExport_Throughput(benchmark::State& state) {
         opts.progress_callback  = [&cb_calls](const ExportStats&) { ++cb_calls; };
 
         auto stats = exporter.exportEntities(entities, opts);
+        if (!validateExport(stats, entities.size(), state)) break;
         benchmark::DoNotOptimize(stats.exported_entities);
         benchmark::DoNotOptimize(cb_calls);
-        std::filesystem::remove(out);
+        if (!removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -215,22 +292,26 @@ BENCHMARK(BM_StreamingExport_Throughput)
 /// Full export baseline: export all N entities.
 static void BM_IncrementalExport_Full(benchmark::State& state) {
     const int n = static_cast<int>(state.range(0));
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / ("bench_incr_full_" + std::to_string(n) + "_tmp.jsonl")).string();
-    const std::string watermark = (temp_dir.path() / ("bench_incr_full_" + std::to_string(n) + "_wm.json")).string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_incremental_full");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / ("bench_incr_full_" + std::to_string(n) + "_tmp.jsonl")).string();
+    const std::string watermark = (temp_dir->path() / ("bench_incr_full_" + std::to_string(n) + "_wm.json")).string();
 
     const auto entities = makeEntities(n, true);
 
     for (auto _ : state) {
-        std::filesystem::remove(watermark);  // force full export each iteration
         IncrementalExportConfig cfg;
         cfg.watermark_path = watermark;
-        IncrementalExporter exporter(cfg);
-        auto opts = makeOptions(out);
-        auto stats = exporter.exportEntities(entities, opts);
+        ExportStats stats;
+        {
+            IncrementalExporter exporter(cfg);
+            auto opts = makeOptions(out);
+            stats = exporter.exportEntities(entities, opts);
+        }
+        if (!validateExport(stats, entities.size(), state)) break;
         benchmark::DoNotOptimize(stats.exported_entities);
-        std::filesystem::remove(out);
-        std::filesystem::remove(watermark);
+        if (!removeBenchmarkFile(out, state) ||
+            !removeBenchmarkFile(watermark, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -247,9 +328,10 @@ BENCHMARK(BM_IncrementalExport_Full)
 static void BM_IncrementalExport_Delta(benchmark::State& state) {
     const int n         = static_cast<int>(state.range(0));
     const int n_new     = 10;
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / ("bench_incr_delta_" + std::to_string(n) + "_tmp.jsonl")).string();
-    const std::string watermark = (temp_dir.path() / ("bench_incr_delta_" + std::to_string(n) + "_wm.json")).string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_incremental_delta");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / ("bench_incr_delta_" + std::to_string(n) + "_tmp.jsonl")).string();
+    const std::string watermark = (temp_dir->path() / ("bench_incr_delta_" + std::to_string(n) + "_wm.json")).string();
 
     IncrementalExportConfig cfg;
     cfg.watermark_path = watermark;
@@ -261,32 +343,38 @@ static void BM_IncrementalExport_Delta(benchmark::State& state) {
         auto seed_entities = makeEntities(n - n_new, true);
         auto opts = makeOptions(out);
         const auto stats = seeder.exportEntities(seed_entities, opts);
-        if (stats.exported_entities != seed_entities.size()) {
-            state.SkipWithError("Failed to seed the incremental watermark with the expected rows");
-            return;
-        }
-        std::filesystem::remove(out);
+        if (!validateExport(stats, seed_entities.size(), state)) return;
     }
+    if (!requireBenchmarkFile(watermark, state) ||
+        !removeBenchmarkFile(out, state)) return;
 
     auto delta_entities = makeEntities(n, true);
 
     for (auto _ : state) {
-        IncrementalExporter exporter(cfg);
-        auto opts = makeOptions(out);
-        auto stats = exporter.exportEntities(delta_entities, opts);
-        if (stats.exported_entities != static_cast<size_t>(n_new)) {
-            state.SkipWithError("Incremental export did not emit exactly the new sequence range");
-            break;
+        ExportStats stats;
+        {
+            IncrementalExporter exporter(cfg);
+            auto opts = makeOptions(out);
+            stats = exporter.exportEntities(delta_entities, opts);
         }
+        if (!validateExport(stats, static_cast<size_t>(n_new), state)) break;
         benchmark::DoNotOptimize(stats.exported_entities);
-        std::filesystem::remove(out);
-        // Re-seed watermark for next iteration
-        std::filesystem::remove(watermark);
-        IncrementalExporter reseeder(cfg);
-        auto seed_entities = makeEntities(n - n_new, true);
-        auto seed_opts = makeOptions(out);
-        reseeder.exportEntities(seed_entities, seed_opts);
-        std::filesystem::remove(out);
+        if (!removeBenchmarkFile(out, state) ||
+            !removeBenchmarkFile(watermark, state)) break;
+        state.PauseTiming();
+        ExportStats reseed_stats;
+        {
+            IncrementalExporter reseeder(cfg);
+            auto seed_entities = makeEntities(n - n_new, true);
+            auto seed_opts = makeOptions(out);
+            reseed_stats = reseeder.exportEntities(seed_entities, seed_opts);
+        }
+        const bool reseed_ok =
+            validateExport(reseed_stats, static_cast<size_t>(n - n_new), state) &&
+            requireBenchmarkFile(watermark, state) &&
+            removeBenchmarkFile(out, state);
+        if (!reseed_ok) break;
+        state.ResumeTiming();
     }
 
     state.SetItemsProcessed(state.iterations() * n_new);
@@ -308,8 +396,9 @@ BENCHMARK(BM_IncrementalExport_Delta)
 /// Parquet-target 1M row export throughput (PR proxy benchmark).
 static void BM_Export_Parquet_1M(benchmark::State& state) {
     const int n = 1000000;  // 1M entities
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / "bench_export_1m_tmp.jsonl").string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_export_parquet_proxy");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / "bench_export_1m_tmp.jsonl").string();
 
     JSONLLLMConfig cfg;
     cfg.style = JSONLFormat::Style::INSTRUCTION_TUNING;
@@ -322,12 +411,17 @@ static void BM_Export_Parquet_1M(benchmark::State& state) {
 
         auto opts = makeOptions(out);
         // Simulate 1M export by batching 100 x 10K entities
+        bool export_ok = true;
         for (int batch = 0; batch < 100; ++batch) {
             auto batch_entities = makeEntities(10000);
             auto stats = exporter.exportEntities(batch_entities, opts);
+            if (!validateExport(stats, batch_entities.size(), state)) {
+                export_ok = false;
+                break;
+            }
             benchmark::DoNotOptimize(stats.bytes_written);
         }
-        std::filesystem::remove(out);
+        if (!export_ok || !removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);
@@ -342,8 +436,9 @@ BENCHMARK(BM_Export_Parquet_1M)
 /// CSV-target 1M row export throughput (CSV proxy benchmark).
 static void BM_Export_CSV_1M(benchmark::State& state) {
     const int n = 1000000;  // 1M entities
-    themis::bench::TempDir temp_dir;
-    const std::string out = (temp_dir.path() / "bench_export_csv_1m_tmp.jsonl").string();
+    auto temp_dir = createBenchmarkDirectory(state, "bench_export_csv_proxy");
+    if (!temp_dir) return;
+    const std::string out = (temp_dir->path() / "bench_export_csv_1m_tmp.jsonl").string();
 
     JSONLLLMConfig cfg;
     cfg.style = JSONLFormat::Style::INSTRUCTION_TUNING;
@@ -355,12 +450,17 @@ static void BM_Export_CSV_1M(benchmark::State& state) {
 
         auto opts = makeOptions(out);
         // Simulate 1M CSV export by batching 100 x 10K entities
+        bool export_ok = true;
         for (int batch = 0; batch < 100; ++batch) {
             auto batch_entities = makeEntities(10000);
             auto stats = exporter.exportEntities(batch_entities, opts);
+            if (!validateExport(stats, batch_entities.size(), state)) {
+                export_ok = false;
+                break;
+            }
             benchmark::DoNotOptimize(stats.bytes_written);
         }
-        std::filesystem::remove(out);
+        if (!export_ok || !removeBenchmarkFile(out, state)) break;
     }
 
     state.SetItemsProcessed(state.iterations() * n);

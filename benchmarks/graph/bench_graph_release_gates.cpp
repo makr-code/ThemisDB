@@ -67,20 +67,18 @@ static constexpr int kRepetitions = 5;
 
 class GraphOptimizationFixture : public benchmark::Fixture {
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> graph_index_;
     std::unique_ptr<GraphQueryOptimizer> optimizer_;
     std::unique_ptr<KnowledgeGraphReasoner> reasoner_;
 
     void SetUp(const ::benchmark::State& /*state*/) override {
-        std::string db_path = "./data/bench_graph_release_tmp";
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(db_path, cleanup_error)) {
-            throw std::runtime_error("Failed to clear graph release benchmark DB: " + cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            "data", "bench_graph_release");
 
         RocksDBWrapper::Config config;
-        config.db_path = db_path;
+        config.db_path = directory_->path().string();
         config.memtable_size_mb = 256;
         config.block_cache_size_mb = 512;
 
@@ -121,11 +119,7 @@ protected:
             db_->close();
         }
         db_.reset();
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory("./data/bench_graph_release_tmp", cleanup_error)) {
-            std::fprintf(stderr, "Graph release benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
-        }
+        directory_.reset();
     }
 };
 

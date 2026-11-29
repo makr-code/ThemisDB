@@ -18,8 +18,10 @@
 
 #include <benchmark/benchmark.h>
 #include "cache/embedding_cache.h"
+#include "../benchmark_cleanup.h"
 #include <vector>
 #include <string>
+#include <memory>
 #include <random>
 #include <cmath>
 
@@ -71,15 +73,26 @@ std::vector<std::vector<float>> generateEmbeddingDataset(size_t count, size_t di
 // Cache Configuration Helpers
 // ═══════════════════════════════════════════════════════════
 
-EmbeddingCache::Config createCacheConfig(size_t max_entries, size_t dim, bool use_index) {
+EmbeddingCache::Config createCacheConfig(size_t max_entries, size_t dim, bool use_index,
+                                        const std::filesystem::path& directory) {
     EmbeddingCache::Config cfg;
     cfg.max_entries = max_entries;
     cfg.embedding_dim = dim;
     cfg.ttl_seconds = 3600;
     cfg.similarity_threshold = 0.95f;
     cfg.use_vector_index = use_index;
-    cfg.cache_dir = "/tmp/themis_bench_cache";
+    cfg.cache_dir = directory.string();
     return cfg;
+}
+
+std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> createDirectory(benchmark::State& state) {
+    try {
+        return std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_embedding_bench");
+    } catch (const std::exception& e) {
+        state.SkipWithError(e.what());
+        return nullptr;
+    }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -92,7 +105,9 @@ EmbeddingCache::Config createCacheConfig(size_t max_entries, size_t dim, bool us
  */
 static void BM_EmbeddingCache_Store_NoIndex(benchmark::State& state) {
     size_t dim = 1536; // OpenAI ada-002
-    auto config = createCacheConfig(100000, dim, false);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(100000, dim, false, directory->path());
     EmbeddingCache cache(config);
     
     std::mt19937 rng(42);
@@ -118,7 +133,9 @@ BENCHMARK(BM_EmbeddingCache_Store_NoIndex);
  */
 static void BM_EmbeddingCache_Store_WithIndex(benchmark::State& state) {
     size_t dim = 1536; // OpenAI ada-002
-    auto config = createCacheConfig(100000, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(100000, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     std::mt19937 rng(42);
@@ -130,6 +147,10 @@ static void BM_EmbeddingCache_Store_WithIndex(benchmark::State& state) {
         
         bool success = cache.store(query, embedding, "{}");
         benchmark::DoNotOptimize(success);
+        if (!success) {
+            state.SkipWithError("Indexed embedding cache store failed");
+            break;
+        }
         benchmark::ClobberMemory();
     }
     
@@ -150,7 +171,9 @@ static void BM_EmbeddingCache_Query_NoIndex(benchmark::State& state) {
     size_t dim = 1536;
     size_t cache_size = state.range(0);
     
-    auto config = createCacheConfig(cache_size * 2, dim, false);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, false, directory->path());
     EmbeddingCache cache(config);
     
     // Populate cache
@@ -187,13 +210,18 @@ static void BM_EmbeddingCache_Query_WithIndex(benchmark::State& state) {
     size_t dim = 1536;
     size_t cache_size = state.range(0);
     
-    auto config = createCacheConfig(cache_size * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     // Populate cache
     auto embeddings = generateEmbeddingDataset(cache_size, dim);
     for (size_t i = 0; i < embeddings.size(); ++i) {
-        cache.store("query_" + std::to_string(i), embeddings[i], "{}");
+        if (!cache.store("query_" + std::to_string(i), embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     // Query with similar embeddings
@@ -203,6 +231,10 @@ static void BM_EmbeddingCache_Query_WithIndex(benchmark::State& state) {
         // Query a cached embedding (should hit)
         auto result = cache.query(embeddings[query_idx % embeddings.size()]);
         benchmark::DoNotOptimize(result.has_value());
+        if (!result) {
+            state.SkipWithError("Indexed embedding cache lookup missed");
+            break;
+        }
         benchmark::ClobberMemory();
         query_idx++;
     }
@@ -228,13 +260,18 @@ static void BM_EmbeddingCache_Query_Miss(benchmark::State& state) {
     size_t dim = 1536;
     size_t cache_size = 10000;
     
-    auto config = createCacheConfig(cache_size * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     // Populate cache
     auto cached_embeddings = generateEmbeddingDataset(cache_size, dim);
     for (size_t i = 0; i < cached_embeddings.size(); ++i) {
-        cache.store("query_" + std::to_string(i), cached_embeddings[i], "{}");
+        if (!cache.store("query_" + std::to_string(i), cached_embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     // Generate different embeddings for queries (will miss)
@@ -244,6 +281,10 @@ static void BM_EmbeddingCache_Query_Miss(benchmark::State& state) {
         auto query_embedding = generateRandomEmbedding(dim, rng);
         auto result = cache.query(query_embedding);
         benchmark::DoNotOptimize(result.has_value());
+        if (result) {
+            state.SkipWithError("Indexed embedding cache lookup unexpectedly hit");
+            break;
+        }
         benchmark::ClobberMemory();
     }
     
@@ -264,7 +305,9 @@ static void BM_EmbeddingCache_BatchStore(benchmark::State& state) {
     size_t dim = 1536;
     size_t batch_size = state.range(0);
     
-    auto config = createCacheConfig(100000, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(100000, dim, true, directory->path());
     
     for (auto _ : state) {
         state.PauseTiming();
@@ -273,7 +316,10 @@ static void BM_EmbeddingCache_BatchStore(benchmark::State& state) {
         state.ResumeTiming();
         
         for (size_t i = 0; i < embeddings.size(); ++i) {
-            cache.store("batch_" + std::to_string(i), embeddings[i], "{}");
+            if (!cache.store("batch_" + std::to_string(i), embeddings[i], "{}")) {
+                state.SkipWithError("Indexed embedding cache batch store failed");
+                break;
+            }
         }
         
         benchmark::ClobberMemory();
@@ -297,13 +343,18 @@ static void BM_EmbeddingCache_BatchQuery(benchmark::State& state) {
     size_t cache_size = 10000;
     size_t batch_size = state.range(0);
     
-    auto config = createCacheConfig(cache_size * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     // Populate cache
     auto cached_embeddings = generateEmbeddingDataset(cache_size, dim);
     for (size_t i = 0; i < cached_embeddings.size(); ++i) {
-        cache.store("query_" + std::to_string(i), cached_embeddings[i], "{}");
+        if (!cache.store("query_" + std::to_string(i), cached_embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     // Generate query batch
@@ -313,6 +364,10 @@ static void BM_EmbeddingCache_BatchQuery(benchmark::State& state) {
         for (const auto& query_emb : query_batch) {
             auto result = cache.query(query_emb);
             benchmark::DoNotOptimize(result.has_value());
+            if (!result) {
+                state.SkipWithError("Indexed embedding cache batch lookup missed");
+                break;
+            }
         }
         benchmark::ClobberMemory();
     }
@@ -338,13 +393,18 @@ static void BM_EmbeddingCache_Eviction(benchmark::State& state) {
     size_t dim = 1536;
     size_t max_entries = 1000;
     
-    auto config = createCacheConfig(max_entries, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(max_entries, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     // Fill cache to capacity
     auto embeddings = generateEmbeddingDataset(max_entries, dim);
     for (size_t i = 0; i < embeddings.size(); ++i) {
-        cache.store("init_" + std::to_string(i), embeddings[i], "{}");
+        if (!cache.store("init_" + std::to_string(i), embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     std::mt19937 rng(789);
@@ -355,6 +415,10 @@ static void BM_EmbeddingCache_Eviction(benchmark::State& state) {
         auto new_embedding = generateRandomEmbedding(dim, rng);
         bool success = cache.store("new_" + std::to_string(counter++), new_embedding, "{}");
         benchmark::DoNotOptimize(success);
+        if (!success) {
+            state.SkipWithError("Indexed embedding cache eviction store failed");
+            break;
+        }
         benchmark::ClobberMemory();
     }
     
@@ -376,14 +440,19 @@ static void BM_EmbeddingCache_SimilarityThreshold(benchmark::State& state) {
     size_t cache_size = 10000;
     float threshold = static_cast<float>(state.range(0)) / 100.0f;
     
-    auto config = createCacheConfig(cache_size * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, true, directory->path());
     config.similarity_threshold = threshold;
     EmbeddingCache cache(config);
     
     // Populate cache
     auto embeddings = generateEmbeddingDataset(cache_size, dim);
     for (size_t i = 0; i < embeddings.size(); ++i) {
-        cache.store("query_" + std::to_string(i), embeddings[i], "{}");
+        if (!cache.store("query_" + std::to_string(i), embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     size_t query_idx = 0;
@@ -391,6 +460,10 @@ static void BM_EmbeddingCache_SimilarityThreshold(benchmark::State& state) {
     for (auto _ : state) {
         auto result = cache.query(embeddings[query_idx % embeddings.size()]);
         benchmark::DoNotOptimize(result.has_value());
+        if (!result) {
+            state.SkipWithError("Indexed embedding cache threshold lookup missed");
+            break;
+        }
         benchmark::ClobberMemory();
         query_idx++;
     }
@@ -416,7 +489,9 @@ static void BM_EmbeddingCache_MemoryUsage(benchmark::State& state) {
     size_t dim = 1536;
     size_t num_entries = state.range(0);
     
-    auto config = createCacheConfig(num_entries * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(num_entries * 2, dim, true, directory->path());
     
     for (auto _ : state) {
         state.PauseTiming();
@@ -425,7 +500,10 @@ static void BM_EmbeddingCache_MemoryUsage(benchmark::State& state) {
         state.ResumeTiming();
         
         for (size_t i = 0; i < embeddings.size(); ++i) {
-            cache.store("mem_" + std::to_string(i), embeddings[i], "{}");
+            if (!cache.store("mem_" + std::to_string(i), embeddings[i], "{}")) {
+                state.SkipWithError("Indexed embedding cache memory store failed");
+                break;
+            }
         }
         
         benchmark::ClobberMemory();
@@ -454,13 +532,18 @@ static void BM_EmbeddingCache_CostSavings(benchmark::State& state) {
     size_t cache_size = 10000;
     double hit_rate = static_cast<double>(state.range(0)) / 100.0;
     
-    auto config = createCacheConfig(cache_size * 2, dim, true);
+    auto directory = createDirectory(state);
+    if (!directory) return;
+    auto config = createCacheConfig(cache_size * 2, dim, true, directory->path());
     EmbeddingCache cache(config);
     
     // Populate cache
     auto embeddings = generateEmbeddingDataset(cache_size, dim);
     for (size_t i = 0; i < embeddings.size(); ++i) {
-        cache.store("query_" + std::to_string(i), embeddings[i], "{}");
+        if (!cache.store("query_" + std::to_string(i), embeddings[i], "{}")) {
+            state.SkipWithError("Indexed embedding cache population failed");
+            return;
+        }
     }
     
     // Simulate queries with target hit rate
@@ -475,12 +558,20 @@ static void BM_EmbeddingCache_CostSavings(benchmark::State& state) {
             // Cache hit
             auto result = cache.query(embeddings[hits % embeddings.size()]);
             benchmark::DoNotOptimize(result.has_value());
+            if (!result) {
+                state.SkipWithError("Indexed embedding cache savings lookup missed");
+                break;
+            }
             hits++;
         } else {
             // Cache miss
             auto new_emb = generateRandomEmbedding(dim, rng);
             auto result = cache.query(new_emb);
             benchmark::DoNotOptimize(result.has_value());
+            if (result) {
+                state.SkipWithError("Indexed embedding cache savings lookup unexpectedly hit");
+                break;
+            }
             misses++;
         }
         benchmark::ClobberMemory();

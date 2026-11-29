@@ -124,6 +124,7 @@ void BM_VS_BM_01_InsertThroughput(benchmark::State& state) {
 BENCHMARK(BM_VS_BM_01_InsertThroughput)
     ->Arg(128)
     ->Arg(256)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond)
     ->MinTime(0.5);
 
@@ -181,6 +182,7 @@ BENCHMARK(BM_VS_BM_03_HNSWBuildTime)
     ->Args({128, 1000})
     ->Args({256, 1000})
     ->Args({128, 5000})
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond)
     ->MinTime(0.2);
 
@@ -232,6 +234,7 @@ void BM_VS_BM_04_ConcurrentSearchThroughput(benchmark::State& state) {
                            benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_VS_BM_04_ConcurrentSearchThroughput)
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond)
     ->MinTime(0.5);
 

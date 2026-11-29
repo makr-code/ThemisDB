@@ -63,8 +63,8 @@ struct ReplicaState {
  */
 struct PartitionStatus {
     bool is_partitioned = 0;                                ///< True when partition symptoms are detected.
-    std::vector<std::string> reachable_nodes;           ///< Peers reachable from this node.
-    std::vector<std::string> unreachable_nodes;         ///< Peers currently unreachable.
+    std::vector<std::string> reachable_nodes;           ///< Configured remote voters tracked as healthy or degraded.
+    std::vector<std::string> unreachable_nodes;         ///< Configured remote voters unreachable or missing from tracking.
     bool has_quorum;                                    ///< True when reachable set still forms quorum.
     std::string partition_id;                           ///< Deterministic identifier for current reachable set.
     std::chrono::steady_clock::time_point detected_at;  ///< Time partition status was computed.
@@ -85,6 +85,8 @@ public:
      * @brief Transport contract for one follower AppendEntries RPC.
      * @note Successful responses must attest the request term and its complete
      *       matched prefix, and may be returned only after durable follower append.
+     *       Consensus progress and quorum accounting never use a reported match
+     *       index beyond the prefix sent in this request.
      */
     using ReplicationCallback = std::function<AppendEntriesResponse(
         const std::string& node_id, const AppendEntriesRequest& request)>;
@@ -176,14 +178,19 @@ public:
     bool isLeader() const;
     
     /**
-     * @brief Check if cluster has quorum
-        * @return True when enough healthy replicas are reachable.
+     * @brief Check the estimated reachability of the configured voter quorum.
+     * @return True when the local voter and enough distinct configured remote
+     *         voters are tracked as healthy or degraded.
+     * @note Missing voter records are unreachable; tracked non-voters and a
+     *       tracked local replica are ignored. This is a health estimate, not
+     *       proof of actual votes, durable acknowledgements, or committed membership.
      */
     bool hasQuorum() const;
     
     /**
-     * @brief Get current partition status
-        * @return Snapshot of latest partition detection result.
+     * @brief Get current partition status.
+     * @return Snapshot of the latest detection result, listing only configured
+     *         remote voters; missing voter records are listed as unreachable.
      */
     PartitionStatus getPartitionStatus() const;
     
@@ -404,7 +411,11 @@ private:
      * @param node_id Follower identifier.
      * @param request Leader term, matched prefix and entries to replicate.
      * @param callback Transport callback to invoke.
-     * @return The follower response; malformed or negative responses do not count as quorum ACKs.
+     * @return The verified response. A same-term success acknowledges exactly
+     *         the requested prefix, never an overclaimed index. A short
+     *         same-term or lower-term success is rejected. Negative responses
+     *         retain their conflict hint; higher-term responses are preserved
+     *         to fence the leader regardless of their success flag.
      */
     AppendEntriesResponse replicateToFollower(const std::string& node_id,
                                                const AppendEntriesRequest& request,

@@ -5836,7 +5836,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_audit_export_gates
       TARGET bench_audit_export_gates
       MODULE "audit_export"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_audit_export_high_volume)

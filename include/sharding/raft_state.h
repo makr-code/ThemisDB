@@ -323,8 +323,10 @@ public:
     std::string getNodeId() const;
 
     /**
-     * @brief Get cluster members
-     * @return List of all cluster member IDs
+     * @brief Get cluster members.
+     * @return Validated unique, non-empty voter IDs, including the local ID.
+     * @note The list cannot be replaced during this instance's lifetime; it
+     *       is caller-supplied and is not proof of durable committed membership.
      */
     std::vector<std::string> getClusterMembers() const;
 

@@ -2,47 +2,28 @@
 // Vergleicht MVCC TransactionWrapper vs. WriteBatch Performance
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
 #include <filesystem>
+#include <memory>
 #include <random>
-#include <cstdio>
-#include <thread>
-#include <chrono>
-
-namespace {
-
-bool removeBenchmarkDatabase(const std::filesystem::path& path, std::error_code& error) {
-    constexpr size_t kCleanupAttempts = 6;
-    for (size_t attempt = 0; attempt < kCleanupAttempts; ++attempt) {
-        error.clear();
-        std::filesystem::remove_all(path, error);
-        if (!error) {
-            return true;
-        }
-        if (attempt + 1 < kCleanupAttempts) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10 * (1 << attempt)));
-        }
-    }
-    return false;
-}
-
-} // namespace
+#include <stdexcept>
 
 using namespace themis;
 
 class MVCCFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        std::error_code cleanup_error;
-        if (!removeBenchmarkDatabase("data/bench_mvcc", cleanup_error)) {
-            throw std::runtime_error("Failed to clear MVCC benchmark DB: " +
-                                     cleanup_error.message());
-        }
+        secIdx_.reset();
+        db_.reset();
+        directory_.reset();
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_mvcc");
         
         RocksDBWrapper::Config config;
-        config.db_path = "data/bench_mvcc";
+        config.db_path = directory_->path().string();
         config.memtable_size_mb = 128;
         config.block_cache_size_mb = 256;
         
@@ -60,11 +41,7 @@ public:
         secIdx_.reset();
         db_->close();
         db_.reset();
-        std::error_code cleanup_error;
-        if (!removeBenchmarkDatabase("data/bench_mvcc", cleanup_error)) {
-            std::fprintf(stderr, "MVCC benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
-        }
+        directory_.reset();
     }
 
     BaseEntity createTestEntity(const std::string& pk, int age) {
@@ -75,6 +52,7 @@ public:
         return e;
     }
 
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> secIdx_;
 };

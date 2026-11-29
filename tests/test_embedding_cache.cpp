@@ -1,4 +1,68 @@
 #include <gtest/gtest.h>
+#include "cache/embedding_cache.h"
+#include "storage/key_schema.h"
+#include "storage/rocksdb_wrapper.h"
+#include "../benchmarks/benchmark_cleanup.h"
+
+#include <filesystem>
+#include <fstream>
+
+TEST(EmbeddingCacheIndexRegression, StoresAndFindsIndexedEntries) {
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "themis_embedding_cache_test");
+    themis::EmbeddingCache::Config config;
+    config.cache_dir = directory.path().string();
+    config.embedding_dim = 3;
+    config.use_vector_index = true;
+
+    {
+        themis::EmbeddingCache cache(config);
+        ASSERT_TRUE(cache.store("first", {1.0f, 0.0f, 0.0f}, "first metadata"));
+        ASSERT_TRUE(cache.store("second", {0.0f, 1.0f, 0.0f}, "second metadata"));
+
+        const auto first = cache.query({1.0f, 0.0f, 0.0f});
+        ASSERT_TRUE(first.has_value());
+        EXPECT_EQ(first->query_text, "first");
+        EXPECT_EQ(first->metadata, "first metadata");
+        const auto second = cache.query({0.0f, 1.0f, 0.0f});
+        ASSERT_TRUE(second.has_value());
+        EXPECT_EQ(second->query_text, "second");
+        EXPECT_FALSE(cache.query({0.0f, 0.0f, 1.0f}).has_value());
+    }
+
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = config.cache_dir;
+    db_config.create_if_missing = false;
+    themis::RocksDBWrapper db(db_config);
+    ASSERT_TRUE(db.open());
+    EXPECT_TRUE(db.get(themis::KeySchema::makeVectorKey("embedding_cache", "emb_0")).has_value());
+    EXPECT_TRUE(db.get(themis::KeySchema::makeVectorKey("embedding_cache", "emb_1")).has_value());
+}
+
+TEST(EmbeddingCacheIndexRegression, DatabaseOpenFailureUsesInMemoryFallback) {
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "themis_embedding_cache_test");
+    const auto blocker = directory.path() / "not_a_directory";
+    {
+        std::ofstream file(blocker);
+        ASSERT_TRUE(file.good());
+        file << "block directory creation";
+        file.close();
+        ASSERT_FALSE(file.fail());
+    }
+
+    themis::EmbeddingCache::Config config;
+    config.cache_dir = (blocker / "db").string();
+    config.embedding_dim = 3;
+    config.use_vector_index = true;
+    themis::EmbeddingCache cache(config);
+    ASSERT_TRUE(cache.store("fallback", {1.0f, 0.0f, 0.0f}, "metadata"));
+    const auto result = cache.query({1.0f, 0.0f, 0.0f});
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->query_text, "fallback");
+    EXPECT_EQ(result->metadata, "metadata");
+    EXPECT_FALSE(cache.query({0.0f, 1.0f, 0.0f}).has_value());
+}
 
 // Disable embedding cache tests
 #if 0

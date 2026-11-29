@@ -40,8 +40,10 @@
 #include <benchmark/benchmark.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -53,6 +55,7 @@
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
 namespace fs = std::filesystem;
 
@@ -85,15 +88,19 @@ static constexpr std::size_t kLargePayloadBytes = 16'384;
 
 namespace {
 
-void RemoveAll(const std::string& path) {
-    std::error_code ec = {};
-    fs::remove_all(path, ec);
-}
-
-std::string UniqueDbPath(const std::string& tag) {
-    using namespace std::chrono;
-    auto ts = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
-    return fs::temp_directory_path().string() + "/w8a_" + tag + "_" + std::to_string(ts);
+void CleanupDirectory(std::unique_ptr<ScopedBenchmarkDirectory>& directory,
+                      benchmark::State& state) {
+    if (!directory) return;
+    const auto path = directory->path();
+    directory.reset();
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec);
+    if (ec || exists) {
+        const auto message = "W8A: benchmark directory cleanup failed: " +
+                             path.string() + (ec ? ": " + ec.message() : "");
+        if (!state.skipped()) state.SkipWithError(message);
+        else std::fprintf(stderr, "%s\n", message.c_str());
+    }
 }
 
 RocksDBWrapper::Config DefaultConfig(const std::string& db_path) {
@@ -149,8 +156,8 @@ private:
 class IncidentCRUDFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("crud_incident");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_crud_incident");
+        db_path_ = directory_->path().string();
 
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -174,12 +181,13 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -275,8 +283,8 @@ BENCHMARK_REGISTER_F(IncidentCRUDFixture, IRS07_DeleteTombstoneReadCost)
 class WriteStormFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("write_storm");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_write_storm");
+        db_path_ = directory_->path().string();
 
         RocksDBWrapper::Config cfg = DefaultConfig(db_path_);
         cfg.max_write_buffer_number         = 8;
@@ -289,12 +297,13 @@ public:
         ops_completed_.store(0, std::memory_order_relaxed);
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::atomic<int64_t>            ops_completed_{0};
@@ -319,18 +328,28 @@ BENCHMARK_DEFINE_F(WriteStormFixture, IRS02_WriteStormThroughput)(benchmark::Sta
         ops_completed_.store(0, std::memory_order_relaxed);
         std::vector<std::thread> writers;
         writers.reserve(kWriterThreads);
+        std::array<std::exception_ptr, kWriterThreads> writer_errors{};
         state.ResumeTiming();
 
         const auto start = std::chrono::steady_clock::now();
-        for (int t = 0; t < kWriterThreads; ++t) {
-            writers.emplace_back([this, t] {
-                KeyGenerator kg(kW8CanonicalSeed + 200 + static_cast<uint64_t>(t));
-                for (int i = 0; i < kWritesPerThread; ++i) {
-                    db_->put(kg.NextKey(kDefaultRecordCount * 4),
-                             "storm_val_" + std::to_string(i));
-                }
-                ops_completed_.fetch_add(kWritesPerThread, std::memory_order_relaxed);
-            });
+        try {
+            for (int t = 0; t < kWriterThreads; ++t) {
+                writers.emplace_back([this, t, &writer_errors] {
+                    try {
+                        KeyGenerator kg(kW8CanonicalSeed + 200 + static_cast<uint64_t>(t));
+                        for (int i = 0; i < kWritesPerThread; ++i) {
+                            db_->put(kg.NextKey(kDefaultRecordCount * 4),
+                                     "storm_val_" + std::to_string(i));
+                        }
+                        ops_completed_.fetch_add(kWritesPerThread, std::memory_order_relaxed);
+                    } catch (...) {
+                        writer_errors[t] = std::current_exception();
+                    }
+                });
+            }
+        } catch (...) {
+            for (auto& w : writers) w.join();
+            throw;
         }
         for (auto& w : writers) {
           w.join();
@@ -338,6 +357,9 @@ BENCHMARK_DEFINE_F(WriteStormFixture, IRS02_WriteStormThroughput)(benchmark::Sta
         total_operations += ops_completed_.load(std::memory_order_relaxed);
         total_elapsed_seconds += std::chrono::duration<double>(
             std::chrono::steady_clock::now() - start).count();
+        for (const auto& error : writer_errors) {
+            if (error) std::rethrow_exception(error);
+        }
     }
     // This hard gate uses aggregate completed writes over their measured wall time.
     state.counters["items_per_second"] = benchmark::Counter(
@@ -359,8 +381,8 @@ BENCHMARK_REGISTER_F(WriteStormFixture, IRS02_WriteStormThroughput)
 class HotPrefixScanFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("hotprefix");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_hotprefix");
+        db_path_ = directory_->path().string();
 
         db_  = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -384,15 +406,16 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         idx_.reset();
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
     static constexpr int kHotPrefixRange = 500; // narrow prefix space → hot keys
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                            db_path_;
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> idx_;
@@ -436,8 +459,8 @@ BENCHMARK_REGISTER_F(HotPrefixScanFixture, IRS04_HotPrefixRangeScan)
 class IngestReadFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("ingest_read");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_ingest_read");
+        db_path_ = directory_->path().string();
 
         db_ = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -448,12 +471,13 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -471,33 +495,45 @@ BENCHMARK_DEFINE_F(IngestReadFixture, IRS05_IngestWithConcurrentRead)(benchmark:
     static constexpr int kBatchSize = 200;
     std::atomic<bool> stop_reader{false};
     std::atomic<int64_t> read_ops{0};
+    std::exception_ptr reader_error;
 
     // Background reader thread
-    std::thread reader([this, &stop_reader, &read_ops] {
-        KeyGenerator rkg(kW8CanonicalSeed + 500);
-        while (!stop_reader.load(std::memory_order_relaxed)) {
-            std::string val = {};
-            db_->get(rkg.NextKey(kDefaultRecordCount), val);
-            read_ops.fetch_add(1, std::memory_order_relaxed);
+    std::thread reader([this, &stop_reader, &read_ops, &reader_error] {
+        try {
+            KeyGenerator rkg(kW8CanonicalSeed + 500);
+            while (!stop_reader.load(std::memory_order_relaxed)) {
+                std::string val = {};
+                db_->get(rkg.NextKey(kDefaultRecordCount), val);
+                read_ops.fetch_add(1, std::memory_order_relaxed);
+            }
+        } catch (...) {
+            reader_error = std::current_exception();
         }
     });
 
-    KeyGenerator kg(kW8CanonicalSeed + 50);
-    int counter = 0;
-    for (auto _ : state) {
-        std::vector<RocksDBWrapper::KeyValuePair> batch;
-        batch.reserve(kBatchSize);
-        for (int i = 0; i < kBatchSize; ++i) {
-            const std::string key = kg.NextKey(kDefaultRecordCount * 2);
-            const std::string value = "ingest_" + std::to_string(counter++);
-            batch.push_back({key, std::vector<uint8_t>(value.begin(), value.end())});
+    try {
+        KeyGenerator kg(kW8CanonicalSeed + 50);
+        int counter = 0;
+        for (auto _ : state) {
+            std::vector<RocksDBWrapper::KeyValuePair> batch;
+            batch.reserve(kBatchSize);
+            for (int i = 0; i < kBatchSize; ++i) {
+                const std::string key = kg.NextKey(kDefaultRecordCount * 2);
+                const std::string value = "ingest_" + std::to_string(counter++);
+                batch.push_back({key, std::vector<uint8_t>(value.begin(), value.end())});
+            }
+            db_->putBatch(batch);
         }
-        db_->putBatch(batch);
+        state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kBatchSize);
+    } catch (...) {
+        stop_reader.store(true, std::memory_order_relaxed);
+        reader.join();
+        throw;
     }
-    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kBatchSize);
 
     stop_reader.store(true, std::memory_order_relaxed);
     reader.join();
+    if (reader_error) std::rethrow_exception(reader_error);
     state.counters["bg_read_ops"] =
         benchmark::Counter(static_cast<double>(read_ops.load()), benchmark::Counter::kIsRate);
 }
@@ -517,8 +553,8 @@ BENCHMARK_REGISTER_F(IngestReadFixture, IRS05_IngestWithConcurrentRead)
 class IndexRebuildFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("idx_rebuild");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_idx_rebuild");
+        db_path_ = directory_->path().string();
 
         db_  = std::make_unique<RocksDBWrapper>(DefaultConfig(db_path_));
         if (!db_->open()) {
@@ -533,12 +569,13 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -587,8 +624,8 @@ BENCHMARK_REGISTER_F(IndexRebuildFixture, IRS06_IndexRebuildLatency)
 class LargePayloadFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("large_payload");
-        RemoveAll(db_path_);
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w8a_large_payload");
+        db_path_ = directory_->path().string();
 
         RocksDBWrapper::Config cfg = DefaultConfig(db_path_);
         cfg.block_cache_size_mb = 512;
@@ -608,12 +645,13 @@ public:
         }
     }
 
-    void TearDown(const ::benchmark::State&) override {
+    void TearDown(::benchmark::State& state) override {
         db_.reset();
-        RemoveAll(db_path_);
+        CleanupDirectory(directory_, state);
     }
 
 protected:
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::string                     db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
 };

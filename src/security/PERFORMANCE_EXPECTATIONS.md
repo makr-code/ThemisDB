@@ -2,11 +2,11 @@
 Author: ThemisDB Contributors
 Created: unknown
 Creation_Date_Note: Original document creation date is not established; no date is inferred.
-Last Updated: 2026-10-31
+Last Updated: 2026-11-29
 Status: review
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: themisdb-doc-orchestrator
+AI_Contributor: "themisdb-doc-orchestrator, GitHub Copilot"
 Human_Review: false
 Human_Author: unknown
 Source_Level: level1
@@ -62,6 +62,45 @@ an auto-registered target from the security subdirectory.
 | Release gates | `benchmarks/security/bench_security_release_gates.cpp` | promotion-blocking hot-path latency limits |
 
 ## Validierung
+- The Windows full run on 2026-11-29 reported audit file-export p99
+  649.074 ms against the 500 ms gate, using 50 samples. A focused rerun
+  measured 6.822 ms; this variance does not establish a stable pass or isolate
+  the outlier's cause. File-export and recovery benchmark directories are now
+  uniquely owned; failed exports invalidate the case.
+- `bench_audit_export_gates.cpp` now seeds 1,000 real, hash-chained audit
+  records, verifies the collected count and chain, and checks a written file
+  against its collected audit contents. Latency and rate include collection
+  and file export; rate is 1,000 divided by the sampled p99 batch latency.
+  The file-only gate measures serialization and file export. The fixture uses
+  plaintext records and a mock key provider, without PKI or SIEM delivery, so
+  it does not establish encrypted production or remote-delivery performance.
+  In a focused Windows run with a concurrent Debug build, latency p99 was
+  263.053 ms, file-export p99 373.236 ms and rate 5,288 events/s (FAIL against
+  10,000/s). A second focused run measured 6,445 events/s, with collection
+  p99 94.679 ms and file-stage p99 66.015 ms; these stage percentiles are
+  independent and must not be added as a batch p99. A quiet-host rerun is
+  required; these results are not comparable to the earlier empty-logger
+  measurements. After the hash-encoding optimization, the two registered CTests
+  completed in 68.16 and 60.07 seconds but failed the unchanged rate gate at
+  3,243 and 6,630 events/s respectively, under a concurrent Debug build. The
+  benchmark process budget is 300 seconds for each registration after a
+  120-second timeout with a 26.1-second individual file-export outlier.
+- A five-sample direct diagnostic averaged 28.45 ms in chain verification
+  before the shared hex-encoder change and 16.60 ms afterward. This is not a
+  controlled or statistically stable comparison; verification, SHA-256, audit
+  contents and gate thresholds were not relaxed.
+- A later two-registration run measured 10,363 events/s (PASS) and 7,272
+  events/s (FAIL); no stable gate pass is established. A five-sample
+  diagnostic measured 2.10 ms to copy 1,000 returned JSON records. The
+  collector now moves those owned records instead; a focused real-logger test
+  checks record contents and ordering, and the 35-test focused executable
+  passed in an isolated temporary directory. One subsequent direct run still
+  measured only 6,218 events/s, so this is not evidence that the gate is fixed.
+  A subsequent CTest under shared-host build activity measured 839.7 events/s,
+  680.847 ms batch-latency p99 and 1,190.58 ms file-latency p99; all three
+  gates failed.
+- The recovery case still uses an empty logger and does not induce a
+  disconnection; its retry timing is not evidence of recovery from failure.
 - Erwartungswerte gelten als erfüllt, wenn die zugeordneten Benchmarks im Release-Profil reproduzierbar laufen und die Zielwerte erreichen.
 - Bei `proxy`/`not_measurable`-Ziel-IDs ist ein dedizierter Messpfad als Folgeaufgabe zu tracken; bis dahin gilt das dokumentierte Proxy-Ziel.
 

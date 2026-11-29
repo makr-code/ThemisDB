@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,10 @@ measurements of a live shard topology or the full federation runtime.
 
 ## Validation
 
+- The rate-producing cases in `bench_distributed_knowledge.cpp` use wall time.
+  Windows CPU-time rounding previously emitted a nonfinite rate for the
+  four-shard merge in a full CTest run; a focused rerun produced valid finite
+  rates. These in-process results do not satisfy the live-topology gate DKG-4.
 - Expectations are met when mapped benchmarks run reproducibly in release profile and remain inside configured thresholds.
 - A baseline is valid only when hardware, compiler, build profile, commit, and workload are recorded and the comparison uses the same workload configuration.
 - Missing case data, a missing baseline, or a regression above 10 percent is a failed gate, not a pending performance claim.

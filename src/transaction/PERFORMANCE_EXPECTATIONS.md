@@ -77,6 +77,12 @@ versehentlich Geschwisterfälle mit anderen Größen.
 | TX-11 | P99 <= 50 ms | `DistributedPhase4Fixture/DistributedThroughput_AbortPath` |
 
 ## Validierung
+- **Zweiter Voll-CTest 2026-11-29:** 416/420 Tests bestanden in 9145.03 s.
+  TX-3 bestand; TX-4 verfehlte mit 74.120 ms, TX-9 mit 65/s,
+  TX-10 mit 58.100 ms p99 und TX-11 mit 59.116 ms p99 ihre bestehenden
+  Gates. Das Audit-Gate und zwei Benchmark-JSONs scheiterten separat.
+  Der anschliessende fokussierte Lauf dieser drei Benchmarks bestand; er
+  ersetzt weder den Volltest noch die fehlgeschlagenen Transaktions-Gates.
 - **Vollstaendiger VS-Code-CTest 2026-11-29:** 418/420 Tests bestanden in
   8758.74 s; `bench_lora_framework` und das Erwartungs-Postprocessing
   scheiterten. Das unveraenderte Mapping meldete TX-3 mit 5.229 k/s,

@@ -1,10 +1,13 @@
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "analytics/diff_engine.h"
 #include "cdc/changefeed.h"
 #include "storage/rocksdb_wrapper.h"
 #include <filesystem>
 #include <chrono>
+#include <memory>
 #include <random>
+#include <stdexcept>
 
 using namespace themis;
 using namespace themis::analytics;
@@ -12,16 +15,20 @@ using namespace themis::analytics;
 class DiffEngineBenchmark : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        test_db_path_ = "./data/themis_diff_engine_bench";
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
-        }
+        diff_engine_.reset();
+        changefeed_.reset();
+        db_.reset();
+        directory_.reset();
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_diff_engine_bench");
         
         RocksDBWrapper::Config config;
-        config.db_path = test_db_path_;
+        config.db_path = directory_->path().string();
         config.enable_wal = true;
         db_ = std::make_unique<RocksDBWrapper>(config);
-        db_->open();
+        if (!db_->open()) {
+            throw std::runtime_error("Failed to open RocksDB for diff engine benchmark");
+        }
         
         auto txn_db = db_->getRawDB();
         changefeed_ = std::make_unique<Changefeed>(txn_db);
@@ -35,10 +42,7 @@ public:
         diff_engine_.reset();
         changefeed_.reset();
         db_.reset();
-        
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
-        }
+        directory_.reset();
     }
     
     void populateData(int64_t num_changes) {
@@ -61,7 +65,7 @@ public:
     }
     
 protected:
-    std::string test_db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<Changefeed> changefeed_;
     std::unique_ptr<DiffEngine> diff_engine_;

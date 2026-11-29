@@ -1736,17 +1736,54 @@ TEST(RaftPeerGrpc, AuthenticatedVoteAndDurableAppendEntries) {
         'd', 'u', 'r', 'a', 'b', 'l', 'e', '-', 's', 't', 'a', 't', 'e'};
     auto source_decisions = manager.createTwoPhaseCommitDecisionStore(
         "payments", source_snapshots);
-    ASSERT_TRUE(source_decisions->writer()(
+    EXPECT_THROW((void)source_decisions->writer()(
+        "grpc-snapshot-coordinator", "grpc-snapshot-transaction",
+        {true, std::optional<int64_t>{123}}), std::runtime_error);
+    EXPECT_THROW((void)source_decisions->lookup()(
+        "grpc-snapshot-coordinator", "grpc-snapshot-transaction"), std::runtime_error);
+
+    // Prepare an existing decision snapshot using an independent single-voter
+    // authority, then replicate its real log command over mTLS. This exercises
+    // snapshot transfer and follower restoration without bypassing the
+    // multi-voter authority's fail-closed contract.
+    themisdb::sharding::RaftConsensus::Config seed_config;
+    seed_config.raft_config.node_id = "snapshot-seed";
+    seed_config.raft_config.cluster_members = {"snapshot-seed"};
+    seed_config.raft_config.persistence_path = (root.path / "seed.journal").string();
+    auto seed = std::make_shared<themisdb::sharding::RaftConsensus>(seed_config);
+    ASSERT_GT(leader->getCurrentTerm(), 0u);
+    seed->getRaftState().becomeFollower(leader->getCurrentTerm() - 1);
+    seed->getRaftState().startElection();
+    ASSERT_TRUE(seed->isLeader());
+    ASSERT_TRUE(seed->proposeWithIndex("durable-decision").has_value());
+    themis::sharding::RaftTwoPhaseCommitDecisionStore seed_decisions(seed, "payments");
+    ASSERT_TRUE(seed_decisions.writer()(
         "grpc-snapshot-coordinator", "grpc-snapshot-transaction",
         {true, std::optional<int64_t>{123}}));
+    const auto decision_entry = seed->getRaftState().getLog().getEntry(2);
+    ASSERT_TRUE(decision_entry.has_value());
+    ASSERT_TRUE(manager.proposeWrite("payments", decision_entry->command).get());
     const auto snapshot_index =
         leader->getRaftState().getLog().getCommitIndex();
     const auto snapshot_entry =
         leader->getRaftState().getLog().getEntry(snapshot_index);
     ASSERT_TRUE(snapshot_entry.has_value());
-    ASSERT_TRUE(source_decisions->createAndInstallSnapshot(
-        source_snapshots, snapshot_index, snapshot_entry->term,
-        application_state));
+    ASSERT_EQ(snapshot_index, 2u);
+    ASSERT_EQ(snapshot_entry->term, decision_entry->term);
+    EXPECT_THROW((void)source_decisions->captureSnapshotState(
+        snapshot_index, snapshot_entry->term), std::runtime_error);
+    EXPECT_THROW((void)source_decisions->createAndInstallSnapshot(
+        source_snapshots, snapshot_index, snapshot_entry->term, application_state),
+        std::runtime_error);
+    EXPECT_EQ(leader->getRaftState().getSnapshotIndex(), 0u);
+    themisdb::sharding::RaftSnapshotExtensions seed_extensions;
+    seed_extensions.emplace(
+        std::string(themis::sharding::RaftTwoPhaseCommitDecisionStore::
+                        kSnapshotExtensionName),
+        seed_decisions.captureSnapshotState(snapshot_index, snapshot_entry->term));
+    ASSERT_TRUE(source_snapshots.createAndInstall(
+        leader->getRaftState(), snapshot_index, snapshot_entry->term,
+        application_state, seed_extensions));
     ShardRPCClient client(client_config);
     const auto follower_term_before_rejected_snapshot = raft->getCurrentTerm();
     EXPECT_THROW((void)client.installRaftSnapshot(

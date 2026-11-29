@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-28
+Last Updated: 2026-11-29
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -199,6 +199,54 @@ built the Raft test target. Its registered DB CTest passed twice; the transport
 CTest passed once and failed once when a leader election did not complete
 within five seconds. The failure is under investigation. This snapshot does
 not include the subsequent CRUD test changes.
+The current three-process test adds create, update, delete and recreate with
+follower entity, unique-index and watermark checks. Direct-source runs remained
+intermittent (8/10 and 19/20, followed by 15/15). An isolated Linux root-CMake
+Debug build of the current test target succeeded with system packages and
+diagnostic dependency mode; both registered CTests passed twice. This is not a
+strict production dependency build and does not resolve the earlier instability.
+Test-only observations and local schema provisioning do not establish
+production read consistency or replicated schema management.
+An isolated manager-group diagnosis reproduced partition read-only state
+blocking election after peer return three times using controlled in-process
+callbacks. It did not exercise mTLS or independently electing peers. Resolve
+this separately without weakening quorum or local-failure fencing, and verify
+the recovery path with authenticated multi-process tests.
+Another controlled diagnosis showed that a separately tracked non-voter could
+make the health-based quorum estimate true after a voter became unreachable;
+the subsequent proposal did not commit. Quorum and partition estimates now
+count only configured voters and treat missing voter records as unreachable.
+Focused isolated tests cover the correction; an estimate still does not prove
+actual votes, durable acknowledgements or committed membership.
+Configured voters initially report healthy without contact, and old success
+does not establish current authority. An isolated two-term diagnosis
+reproduced a stale leader's 2PC lookup reporting no decision after another
+majority committed one. The diagnosis is not an mTLS E2E result. Multi-voter
+decision lookup, writes and decision-snapshot capture/creation now throw until
+a fresh quorum-bound authority mechanism is available; snapshot restore remains
+available. This is an intentional availability and compatibility restriction.
+An overstated AppendEntries ACK previously allowed a proposal beyond a
+payload-limited batch to be counted as replicated. Consensus now bounds
+successful ACKs to the sent prefix; focused tests reproduce the former
+failure and cover genuine catch-up, empty heartbeats and conflict hints.
+With the ACK and 2PC safety changes, an isolated root-CMake Debug build in
+diagnostic dependency mode passed all five registered persistence, 2PC, DB,
+transport and CRUD CTests once (78, 95, 30, 7 and 1 GTests respectively).
+Earlier intermittent failures remain unresolved.
+In a subsequent three-repeat run, the CRUD, 2PC, persistence and DB
+state-machine CTests each passed three times. The transport CTest failed on
+its second repetition because no follower election marker appeared after the
+leader was killed; its remaining repetition was not run. The cause remains
+under investigation; a shorter election-timeout experiment did not fix the
+failure and was reverted.
+An isolated Windows shutdown probe observed `stop()` and destruction returning
+while controlled Raft callbacks remained blocked past the join deadline.
+The probe did not execute a use-after-free. Safe worker lifetime, cancellation
+and manager teardown remain open prerequisites for a read barrier.
+An isolated Linux root-CMake Debug build of the updated persistence, 2PC and
+gRPC test targets passed four CTests: 73 persistence, 94 2PC, seven transport
+and one CRUD case. It used system packages and diagnostic dependency mode, not
+the production dependency configuration.
 The integrated Linux multi-process runtime gate remains open in
 [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
 Multi-node commands above the transport's 1 MiB per-command limit are rejected
@@ -713,6 +761,16 @@ open/in-progress work here.
 - [~] Deliver authenticated Raft peer RPCs for vote requests and AppendEntries over the supported shard transport; bind the verified mTLS peer identity to configured membership, enforce bounded RPC deadlines, and wire requests to the durable `RaftState` handlers. Acceptance: mismatched/non-member identities, stale terms/logs, unavailable journals, partial prefixes, and timeouts cannot count toward quorum; two- and three-process crash/restart tests prove durable ACK and election behavior. No membership change or Parallel Commit optimization is in scope until this gate passes (Target: M2 · 2027-06-30)
   - Implementation update (2026-11-21): protobuf RPCs, SAN-bound mTLS server identity checks, client-side server-SAN verification, bounded five-second deadlines, durable-handler dispatch, and `RaftShardManager` vote/append/heartbeat callback wiring are present. AppendEntries also rejects empty/non-member leaders before changing term. Linux-only test cases now cover volatile-follower vote/append rejection, manager-driven election, durable follower append, follower SIGKILL/restart from the same journal, persisted log-conflict/vote rejection, stale terms, missing log prefixes, RPC timeout, three-node quorum loss, separate leader SIGKILL/restart, and follower re-election after leader loss. These test sources have not been compiled or run in the current Windows benchmark configuration. Linux runtime evidence and the full 2PC state-machine gate remain open.
 - [~] Verify the CrossShard 2PC adapter to canonical `TwoPhaseCommitCoordinator`: payload/fencing parity, durable decision ordering, endpoint restoration, legacy-record fail-closed behavior, and both public-path regression coverage (DIS-05; Target: M2)
+  - Safety restriction (2026-11-29): multi-voter decision-store lookup, write
+    and snapshot capture/creation fail closed pending a quorum-bound read
+    barrier. Single-voter authority and multi-voter snapshot restoration remain
+    supported. Earlier multi-voter results below are historical, not current
+    availability or production-readiness evidence.
+  - Validation update: in an isolated Linux root-CMake Debug snapshot using
+    system packages and diagnostic dependency mode, the first five-CTest run
+    passed CRUD and DB state machine but failed transport and timed out in
+    persistence and 2PC. A retry passed the three previously failing CTests;
+    their intermittent failures remain unexplained.
   - Implementation update (2026-11-24): `RaftTwoPhaseCommitDecisionStore` supplies the canonical writer/lookup callbacks from a durable Raft instance. It requires leader/quorum/journal health, serializes writes for stores sharing the same instance, rejects conflicting committed or retained-uncommitted entries, and fails closed on compacted history. The coordinator gates local decision WAL and phase two; recovery reconciles only committed authority decisions, including the MVCC timestamp. Focused source tests use the production adapter through both the canonical coordinator and CrossShard facade, and cover the local-WAL crash window, idempotency, conflicting retained tails, unavailable authority, decision visibility before participant apply, and compaction recovery. Raft snapshots now support named, checksummed extensions in a versioned format while retaining legacy-format reads and writes when no extensions are supplied. The decision store can capture committed decisions through a snapshot boundary and restore them against the installed boundary, including retained-log conflict checks. Its snapshot-aware constructor loads the snapshot at the journal's installed boundary and restores the decision extension before returning; a missing snapshot or extension fails startup. `RaftShardManager::createTwoPhaseCommitDecisionStore()` now creates that snapshot-aware adapter for an initialized group, and CrossShard configuration accepts the shared store and installs its callbacks as one unit. The public CrossShard configuration removes the direct writer/lookup fields for v3.0.0; the lower-level `TwoPhaseCommitCoordinator::Config` callback seam remains available. Snapshot creation remains explicit; the factory and callback injection must still be called by the application, and follower installation remains unwired. A Windows test-registration issue caused by linking the unused GMock DLL was fixed using the same GTest-only link set as the Raft persistence focused target. DIS-05 remains open: leader routing is external, and multi-node crash/failover plus runtime test evidence remain required.
   - Snapshot operation update (2026-11-24): `RaftTwoPhaseCommitDecisionStore::createAndInstallSnapshot()` captures the decision extension, persists it with the application snapshot, compacts the matching Raft state, and advances shared in-memory snapshot state in one serialized call. Callers still choose the committed boundary and supply complete application state. `RaftState::installSnapshotFromLeader()` atomically replaces the receiver's durable journal boundary and hard state, preserving a matching suffix and rejecting conflicts with committed history. `RaftSnapshotManager::installTransferredSnapshot()` validates and atomically installs the complete snapshot file; its chunk overload checks ordered framing, aggregate size and per-chunk SHA-256. `InstallRaftSnapshot` now streams those chunks over mTLS, validates peer/group/deadline/limits, and only acknowledges after an explicitly configured installer restores application/2PC state and the durable Raft boundary matches. `RaftShardManager` can trigger this transfer when follower progress is behind compaction, then resume AppendEntries. The production application must still wire a crash-recoverable installer and refresh any active decision-store instance; default configuration remains fail-closed. Multi-process snapshot/crash-recovery runtime evidence and leader routing remain open; the gate is tracked in [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
 - [~] hardening distributed failure-path behavior under shard outage and quorum stress (Target: Q3 2026)
@@ -864,6 +922,8 @@ pending deterministic parity commands and separately specified recovery. Keep
   configuration epoch/database generation, root trust and seed provisioning,
   node authentication, failure/revocation/key rotation, non-empty DB adoption
   or rejection, data/key/index path, and compatibility/migration behavior.
+  The [draft ADR](../../docs/architecture/ADR-sharding-peer-identity-genesis.md)
+  proposes fail-closed boundaries; it is unapproved and its open gates remain.
   **Accept when** every accepted identity maps unambiguously to one group,
   member, database generation, and trust root; invalid or ambiguous identity,
   duplicate/missing mappings, unsupported key rotation, and non-empty DB

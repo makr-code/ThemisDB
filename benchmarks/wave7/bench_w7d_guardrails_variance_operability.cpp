@@ -42,6 +42,7 @@
 #include <thread>
 #include <vector>
 
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
@@ -72,17 +73,6 @@ static constexpr double   kWriteCvGatePercent = 8.0;    ///< %
 // ---------------------------------------------------------------------------
 
 namespace {
-
-void RemoveAll(const std::string& path) {
-    std::error_code ec = {};
-    fs::remove_all(path, ec);
-}
-
-std::string UniqueDbPath(const std::string& tag) {
-    using namespace std::chrono;
-    auto ts = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
-    return fs::temp_directory_path().string() + "/w7d_" + tag + "_" + std::to_string(ts);
-}
 
 RocksDBWrapper::Config DefaultCfg(const std::string& db_path) {
     RocksDBWrapper::Config cfg;
@@ -141,9 +131,8 @@ double CoefficientOfVariation(const std::vector<double>& samples) {
 class GuardrailBaseFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = UniqueDbPath("gvo");
-        RemoveAll(db_path_);
-        db_ = std::make_unique<RocksDBWrapper>(DefaultCfg(db_path_));
+        directory_ = std::make_unique<ScopedBenchmarkDirectory>(fs::temp_directory_path(), "w7d_gvo");
+        db_ = std::make_unique<RocksDBWrapper>(DefaultCfg(directory_->path().string()));
         if (!db_->open()) {
           throw std::runtime_error("W7D: open failed");
         }
@@ -159,10 +148,10 @@ public:
     }
     void TearDown(const ::benchmark::State&) override {
         db_.reset();
-        RemoveAll(db_path_);
+        directory_.reset();
     }
 protected:
-    std::string db_path_;
+    std::unique_ptr<ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
