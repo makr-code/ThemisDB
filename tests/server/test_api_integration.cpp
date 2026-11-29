@@ -45,6 +45,8 @@ static const std::string  kDbPath = "data/themis_api_integration_test";
 
 class ApiIntegrationTest : public ::testing::Test {
 protected:
+    virtual bool enableWebSocket() const { return false; }
+
     static bool isRedirectStatus(http::status status) {
         return status == http::status::moved_permanently ||
                status == http::status::found ||
@@ -74,6 +76,7 @@ protected:
         scfg.host        = kHost;
         scfg.port        = kPort;
         scfg.num_threads = 2;
+        scfg.enable_websocket = enableWebSocket();
 
         server_ = std::make_unique<themis::server::HttpServer>(
             scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
@@ -213,6 +216,29 @@ protected:
     std::shared_ptr<themis::VectorIndexManager>      vector_index_;
     std::shared_ptr<themis::TransactionManager>      tx_manager_;
 };
+
+#ifdef THEMIS_ENABLE_WEBSOCKET
+class ApiWebSocketIntegrationTest : public ApiIntegrationTest {
+protected:
+    bool enableWebSocket() const override { return true; }
+};
+
+TEST_F(ApiWebSocketIntegrationTest, McpWebSocketRejectsDisabledTransport) {
+    net::io_context ioc;
+    tcp::resolver resolver(ioc);
+    beast::websocket::stream<beast::tcp_stream> stream(ioc);
+    stream.next_layer().connect(resolver.resolve(kHost, std::to_string(kPort)));
+
+    beast::websocket::response_type response;
+    beast::error_code error;
+    stream.handshake(response, kHost + ":" + std::to_string(kPort),
+                     "/mcp/ws?test=1", error);
+    EXPECT_TRUE(error);
+    EXPECT_EQ(response.result(), http::status::not_found);
+    EXPECT_EQ(json::parse(response.body())["error"],
+              "MCP WebSocket transport is disabled");
+}
+#endif
 
 // ===========================================================================
 // Health / Readiness / Liveness
