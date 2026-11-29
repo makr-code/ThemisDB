@@ -31,6 +31,8 @@
 #include <unistd.h>
 #  ifdef __linux__
 #    include <sys/sendfile.h>
+#  elif defined(__APPLE__) || defined(__FreeBSD__)
+#    include <sys/socket.h>
 #  endif
 #endif
 
