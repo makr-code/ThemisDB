@@ -444,6 +444,15 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/reusable-benchmark-runner.yml", gates)
         self.assertIn("ctest --test-dir build-macos", gates)
 
+    def test_mainline_linux_ctest_installs_llama_vulkan_dependencies(self) -> None:
+        gates = MAINLINE_VALIDATION_GATES.read_text(encoding="utf-8")
+        linux_job = extract_yaml_job_block(gates, "linux-ctest")
+        setup = linux_job.split("setup_command: |-", 1)[1].split("configure_command:", 1)[0]
+        install = setup.split("sudo apt-get install -y --no-install-recommends", 1)[1]
+        install = install.split('echo "CTest gate dependencies installed"', 1)[0]
+        packages = install.replace("\\", " ").split()
+        self.assertTrue({"libvulkan-dev", "glslc", "spirv-headers"} <= set(packages))
+
     def test_dis10_release_platform_test_links_zlib_and_registers_evidence_environment(self) -> None:
         sharding_cmake = SHARDING_CMAKELISTS.read_text(encoding="utf-8")
         reusable_workflow = REUSABLE_CMAKE_WORKFLOW.read_text(encoding="utf-8")

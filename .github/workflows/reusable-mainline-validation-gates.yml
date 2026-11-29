@@ -47,7 +47,7 @@ jobs:
           build-essential cmake ninja-build pkg-config librocksdb-dev libgtest-dev libgmock-dev \
           libssl-dev zlib1g-dev libzstd-dev libfmt-dev libspdlog-dev nlohmann-json3-dev \
           libtbb-dev libyaml-cpp-dev libmimalloc-dev libcurl4-openssl-dev libvulkan-dev \
-          glslc libcpp-httplib-dev libboost-dev libboost-system-dev libboost-filesystem-dev \
+          glslc spirv-headers libcpp-httplib-dev libboost-dev libboost-system-dev libboost-filesystem-dev \
           libgrpc++-dev libprotobuf-dev protobuf-compiler-grpc libpugixml-dev dpkg-dev rpm
         echo "CTest gate dependencies installed"
       configure_command: >-
