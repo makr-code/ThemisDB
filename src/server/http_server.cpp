@@ -15448,8 +15448,12 @@ void HttpServer::Session::processRequest() {
                                             : ws_target.substr(0, ws_qpos);
 
             if (ws_path == "/mcp/ws") {
-                if (!server_->config_.enable_mcp || !server_->mcp_server_ ||
-                    !server_->mcp_server_->isRunning()) {
+                bool mcp_available = false;
+#ifdef THEMIS_ENABLE_MCP
+                mcp_available = server_->config_.enable_mcp && server_->mcp_server_ &&
+                                server_->mcp_server_->isRunning();
+#endif
+                if (!mcp_available) {
                     response_.result(http::status::not_found);
                     response_.set(http::field::content_type, "application/json");
                     response_.body() = R"({"error":"MCP WebSocket transport is disabled"})";
@@ -15908,8 +15912,12 @@ void HttpServer::SslSession::processRequest() {
                                             : ws_target.substr(0, ws_qpos);
 
             if (ws_path == "/mcp/ws") {
-                if (!server_->config_.enable_mcp || !server_->mcp_server_ ||
-                    !server_->mcp_server_->isRunning()) {
+                bool mcp_available = false;
+#ifdef THEMIS_ENABLE_MCP
+                mcp_available = server_->config_.enable_mcp && server_->mcp_server_ &&
+                                server_->mcp_server_->isRunning();
+#endif
+                if (!mcp_available) {
                     response_.result(http::status::not_found);
                     response_.set(http::field::content_type, "application/json");
                     response_.body() = R"({"error":"MCP WebSocket transport is disabled"})";
