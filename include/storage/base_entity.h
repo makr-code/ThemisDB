@@ -62,6 +62,12 @@ using Value = std::variant<
 ///   - Integrated LLM engine with zero-copy data access
 ///   - Field-level encryption within base entity
 ///   - Temporal versioning via MVCC snapshots
+///
+/// Cache-backed operations treat an empty blob as an empty entity. A malformed
+/// non-empty JSON or binary blob throws std::runtime_error instead of being
+/// represented as an empty field map; after a parse failure, cache-backed
+/// operations continue to throw until the blob is replaced or the entity is
+/// cleared.
 class BaseEntity {
 public:
     using Blob = std::vector<uint8_t>;
@@ -82,6 +88,17 @@ public:
      */
     explicit BaseEntity(std::string_view pk);
     BaseEntity(std::string_view pk, const FieldMap& fields);
+
+    /**
+     * @brief Construct an entity backed by a serialized blob.
+     * @param pk Primary key used to identify the entity in storage.
+     * @param blob Serialized JSON or binary entity bytes; an empty blob is a
+     *        valid empty entity.
+     * @param format Encoding used to decode non-empty bytes.
+     * @throws std::runtime_error on a cache-backed read if the non-empty blob
+     *         is malformed.
+     * @note Decoding is lazy; construction does not validate the blob.
+     */
     BaseEntity(std::string_view pk, Blob blob, Format format = Format::BINARY);
     
     /// Get primary key
@@ -101,10 +118,17 @@ public:
     
     // ===== Field Access (lazy parsing) =====
     
-    /// Check if field exists
+    /// @brief Check whether the named field exists.
+    /// @param field_name Field name to search for.
+    /// @return True when the field is present; false when absent.
+    /// @throws std::runtime_error if a malformed non-empty blob cannot be decoded.
     bool hasField(std::string_view field_name) const;
     
-    /// Get field value (returns nullopt if not found)
+    /// @brief Returns a copy of the named field.
+    /// @param field_name Field to retrieve.
+    /// @return Field copy, or nullopt when absent.
+    /// @throws std::bad_alloc if allocating the returned value fails.
+    /// @throws std::runtime_error if a malformed non-empty blob cannot be decoded.
     std::optional<Value> getField(std::string_view field_name) const;
 
     /// Convenience helpers returning defaults
@@ -130,7 +154,11 @@ public:
     /// Get field as bool
     std::optional<bool> getFieldAsBool(std::string_view field_name) const;
     
-    /// Get field as float vector (for embeddings)
+    /// @brief Returns a copy of a float vector field (for embeddings).
+    /// @param field_name Field to retrieve.
+    /// @return Vector copy, or nullopt for a missing or non-vector field.
+    /// @throws std::bad_alloc if allocating the returned vector fails.
+    /// @throws std::runtime_error if a malformed non-empty blob cannot be decoded.
     std::optional<std::vector<float>> getFieldAsVector(std::string_view field_name) const;
 
     /**
@@ -150,7 +178,10 @@ public:
      */
     void setField(std::string_view field_name, const Value& value);
     
-    /// Get all fields (full parse)
+    /// @brief Return a copy of every decoded field.
+    /// @return Field map, empty for a valid empty entity.
+    /// @throws std::bad_alloc if allocating the returned map fails.
+    /// @throws std::runtime_error if a malformed non-empty blob cannot be decoded.
     FieldMap getAllFields() const;
     
     // ===== Serialization =====
@@ -161,13 +192,30 @@ public:
     /// Serialize to JSON string
     std::string toJson() const;
     
-    /// Create from JSON string (using simdjson for speed)
+    /**
+     * @brief Create an entity that lazily decodes a JSON object.
+     * @param pk Primary key used to identify the entity in storage.
+     * @param json_str JSON object text; nested values outside the supported
+     *        field types are not materialized as fields.
+     * @return Entity retaining the JSON bytes for lazy field access.
+     * @throws std::runtime_error on a cache-backed read if the JSON is malformed
+     *         or its root is not an object.
+     */
     static BaseEntity fromJson(std::string_view pk, std::string_view json_str);
     
     /// Create from field map
     static BaseEntity fromFields(std::string_view pk, const FieldMap& fields);
     
-    /// Deserialize from binary blob
+    /**
+     * @brief Create an entity from a serialized JSON or binary object.
+     * @param pk Primary key used to identify the entity in storage.
+     * @param blob Serialized entity bytes; an empty blob is a valid empty entity.
+     * @return Entity retaining the bytes for lazy field access.
+     * @throws std::runtime_error on a cache-backed read if non-empty bytes are
+     *         malformed.
+     * @note A leading `{` or `[` selects JSON parsing; other non-empty blobs
+     *       use the binary object format.
+     */
     static BaseEntity deserialize(std::string_view pk, const Blob& blob);
     
     // ===== Index Support (fast field extraction) =====

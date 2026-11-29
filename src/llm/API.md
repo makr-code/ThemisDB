@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-13"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,7 +50,7 @@ Core responsibilities:
 - generate embeddings and batched embeddings
 - expose streaming and SSE generation hooks
 - manage a custom generate callback and custom embedding callback
-- store a deterministic low-confidence fallback embedding when a real model is not available
+- return an explicit failure when a real embedding backend is unavailable
 
 Key config fields in `EmbeddedLLM::Config`:
 
@@ -67,9 +67,9 @@ Key config fields in `EmbeddedLLM::Config`:
 
 Important semantics:
 
-- the class does not silently hide model load and backend errors;
-- it keeps generation and embed callbacks explicit;
-- the runtime is designed to stay operational under a degraded configuration instead of crashing immediately.
+- model-load and backend errors are surfaced;
+- generation and embedding callbacks are explicit;
+- embedding requests never substitute synthetic vectors for model output.
 
 ## `PromptPolicy`
 
@@ -128,7 +128,7 @@ The module expects the following invariants to hold:
 - policy rules must compile successfully before they are installed
 - a missing/invalid model path is not treated as success
 - plugin registration should not accept a null plugin instance
-- the embedding path must return a vector shape even when fallback is used
+- non-empty embedding requests must return a validated model result or an error
 
 ## Failure semantics
 

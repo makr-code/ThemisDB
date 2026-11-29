@@ -470,6 +470,12 @@ jobs:
               entry["validation_command"] = "set -euo pipefail\n" + payload_gate + entry["validation_command"]
               entry["validation_command"] = entry["validation_command"].replace("${PACKAGE_GENERATORS}", generators_for(lane_os))
               entry["validation_command"] += '\npython3 scripts/release/validate_runtime_payload.py "${PACKAGES_DIR}" --packages'
+              if entry["id"] == "windows-amd64":
+                  entry["validation_command"] = entry["validation_command"].replace(
+                      "set -euo pipefail\n",
+                      "set -euo pipefail\ncmake -DTHEMIS_REQUIRE_NATIVE_RUNTIME_TEST=ON -P tests/cmake/test_windows_runtime_packaging.cmake\n",
+                      1,
+                  )
               entry["validation_command"] = add_release_stage_metrics(
                   entry["validation_command"]
               )

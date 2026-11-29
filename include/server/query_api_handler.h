@@ -56,6 +56,13 @@ namespace http = beast::http;
 
 class QueryApiHandler {
 public:
+    /**
+     * @brief Construct a query handler with an immutable server-side scan cap.
+     * @param full_scan_entry_limit Maximum entries per standard non-full-text
+     *        single-FOR fallback scan, or 0 for unlimited. Request contexts can
+     *        only tighten this limit. Other query paths are not bounded.
+     * @note The limit is fixed for the handler lifetime and safe for concurrent reads.
+     */
     QueryApiHandler(
         std::shared_ptr<RocksDBWrapper> storage,
         std::shared_ptr<SecondaryIndexManager> secondary_index,
@@ -67,7 +74,10 @@ public:
         std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager,
         std::shared_ptr<::themis::AuthMiddleware> auth,
         bool feature_llm_query_enhancement,
-        bool feature_llm_store
+        bool feature_llm_store,
+        size_t full_scan_entry_limit = 0,
+        size_t max_rows = 0,
+        size_t max_memory_bytes = 0
     );
 
     /**
@@ -89,6 +99,8 @@ public:
      * @param req HTTP request; any body timeout remains an additional, stricter limit.
      * @param request Server-owned deadline/cancellation context; caller input cannot
      *        extend it, and borrowed cancellation state must remain valid until return.
+     *        Its optional full-scan entry limit applies only to the standard
+     *        non-full-text single-FOR fallback scan, not the whole request.
      * @return HTTP response; observed request stops return 504 with partial results
      *         discarded, while the existing body timeout continues to return 408.
      * @note Execution is cooperative. In-flight synchronous stages and client
@@ -138,6 +150,9 @@ private:
     std::shared_ptr<::themis::AuthMiddleware> auth_;
     bool feature_llm_query_enhancement_{false};
     bool feature_llm_store_{false};
+    const size_t full_scan_entry_limit_;
+    const size_t max_rows_;
+    const size_t max_memory_bytes_;
     std::atomic<metadata::IndexRecommender*> index_recommender_{nullptr};    ///< Optional; non-owning
     std::atomic<StatisticsCollector*> stats_collector_{nullptr};   ///< Optional; non-owning
     std::shared_ptr<security::QueryMaskingPolicy> masking_policy_;  ///< Optional PII masking

@@ -60,11 +60,51 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ostream>
+#include <streambuf>
 
 namespace themis {
 namespace server {
 
 using json = nlohmann::json;
+
+namespace {
+
+struct ResponseSizeLimitExceeded {};
+
+class BoundedResponseBuffer final : public std::streambuf {
+public:
+    explicit BoundedResponseBuffer(size_t limit) : limit_(limit) {}
+
+    std::string take() { return std::move(buffer_); }
+
+protected:
+    int_type overflow(int_type ch) override {
+        if (traits_type::eq_int_type(ch, traits_type::eof())) {
+            return traits_type::not_eof(ch);
+        }
+        if (buffer_.size() == limit_) {
+            throw ResponseSizeLimitExceeded{};
+        }
+        buffer_.push_back(traits_type::to_char_type(ch));
+        return ch;
+    }
+
+    std::streamsize xsputn(const char* data, std::streamsize count) override {
+        const auto size = static_cast<size_t>(count);
+        if (size > limit_ - buffer_.size()) {
+            throw ResponseSizeLimitExceeded{};
+        }
+        buffer_.append(data, size);
+        return count;
+    }
+
+private:
+    size_t limit_;
+    std::string buffer_;
+};
+
+} // namespace
 
 struct QueryExecStatus {
     bool ok = 0;
@@ -130,7 +170,10 @@ QueryApiHandler::QueryApiHandler(
     std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager,
     std::shared_ptr<::themis::AuthMiddleware> auth,
     bool feature_llm_query_enhancement,
-    bool feature_llm_store
+    bool feature_llm_store,
+    size_t full_scan_entry_limit,
+    size_t max_rows,
+    size_t max_memory_bytes
 )
     : storage_(std::move(storage))
     , secondary_index_(std::move(secondary_index))
@@ -143,6 +186,9 @@ QueryApiHandler::QueryApiHandler(
     , auth_(std::move(auth))
     , feature_llm_query_enhancement_(feature_llm_query_enhancement)
     , feature_llm_store_(feature_llm_store)
+    , full_scan_entry_limit_(full_scan_entry_limit)
+    , max_rows_(max_rows)
+    , max_memory_bytes_(max_memory_bytes)
 {
 }
 
@@ -201,7 +247,28 @@ nlohmann::json QueryApiHandler::applyMasking(
         return entities;
     }
     auto auth_ctx = extractAuthContext(req);
-    return masking_policy->maskResultSet(entities, auth_ctx.groups);
+    if (!entities.is_array()) {
+        return masking_policy->maskResultSet(entities, auth_ctx.groups);
+    }
+
+    auto structured = entities;
+    std::vector<std::size_t> serialized_indices;
+    for (std::size_t i = 0; i < structured.size(); ++i) {
+        if (!structured[i].is_string()) {
+            continue;
+        }
+        auto value = nlohmann::json::parse(
+            structured[i].get_ref<const std::string&>(), nullptr, false);
+        if (value.is_object() || value.is_array()) {
+            structured[i] = std::move(value);
+            serialized_indices.push_back(i);
+        }
+    }
+    auto masked = masking_policy->maskResultSet(structured, auth_ctx.groups);
+    for (const auto i : serialized_indices) {
+        masked[i] = masked[i] == structured[i] ? entities[i] : nlohmann::json(masked[i].dump());
+    }
+    return masked;
 }
 
 /**
@@ -736,8 +803,9 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
 http::response<http::string_body> QueryApiHandler::handleQueryAql(
     const http::request<http::string_body>& req,
-    const query::RequestContext& request_context
+    const query::RequestContext& incoming_context
 ) {
+    const auto request_context = incoming_context.withFullScanEntryLimit(full_scan_entry_limit_);
     auto span = Tracer::startSpan("POST /query/aql");
     if (!storage_ || !secondary_index_) {
         span.setStatus(false, "query_dependencies_unavailable");
@@ -806,13 +874,17 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
         // Per-query resource limits (max rows, max memory, timeout)
         query::QueryResourceLimits resource_limits;
-        // GAP-022 fixed: when the user sends 0 OR omits max_memory_bytes, apply a
-        // server-side default of 256 MiB so the check in aql_runner.cpp is never skipped.
         static constexpr size_t kDefaultMaxMemoryBytes = 256 * 1024 * 1024; // 256 MiB
-        resource_limits.max_rows         = body.contains("max_rows")         ? body["max_rows"].get<size_t>()         : 0;
+        size_t requested_rows = body.contains("max_rows") ? body["max_rows"].get<size_t>() : 0;
+        resource_limits.max_rows = (max_rows_ == 0)
+            ? requested_rows
+            : ((requested_rows == 0) ? max_rows_ : std::min(requested_rows, max_rows_));
         {
             size_t user_mem = body.contains("max_memory_bytes") ? body["max_memory_bytes"].get<size_t>() : 0;
-            resource_limits.max_memory_bytes = (user_mem > 0) ? user_mem : kDefaultMaxMemoryBytes;
+            size_t effective_user_mem = (user_mem > 0) ? user_mem : kDefaultMaxMemoryBytes;
+            resource_limits.max_memory_bytes = (max_memory_bytes_ == 0)
+                ? effective_user_mem
+                : std::min(effective_user_mem, max_memory_bytes_);
         }
         resource_limits.timeout_ms       = body.contains("timeout_ms")       ? body["timeout_ms"].get<uint32_t>()     : 0;
         auto resource_limit_start = std::chrono::steady_clock::now();
@@ -954,21 +1026,35 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
               engine.setStatisticsCollector(stats_collector);
             }
             
-            auto result1 = allow_full_scan ? engine.executeAndEntitiesWithFallback(q1, optimize) : engine.executeAndEntities(q1);
+            StopReason join_stop1 = StopReason::None;
+            auto result1 = allow_full_scan
+                ? engine.executeAndEntitiesWithFallback(q1, optimize, request_context, &join_stop1)
+                : engine.executeAndEntities(q1);
             std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res1;
             if (!result1) {
                 res1 = {QueryExecStatus{false, result1.error().message()}, std::vector<themis::BaseEntity>{}};
             } else {
                 res1 = {QueryExecStatus::OK(), std::move(*result1)};
             }
+            if (join_stop1 != StopReason::None) {
+                joinSpan.setStatus(false, "join stopped");
+                return timeoutResponse();
+            }
             if (!res1.first.ok) { joinSpan.setStatus(false, res1.first.message); span.setStatus(false, "Left side execution failed"); return makeErrorResponse(http::status::bad_request, res1.first.message, req); }
             
-            auto result2 = allow_full_scan ? engine.executeAndEntitiesWithFallback(q2, optimize) : engine.executeAndEntities(q2);
+            StopReason join_stop2 = StopReason::None;
+            auto result2 = allow_full_scan
+                ? engine.executeAndEntitiesWithFallback(q2, optimize, request_context, &join_stop2)
+                : engine.executeAndEntities(q2);
             std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res2;
             if (!result2) {
                 res2 = {QueryExecStatus{false, result2.error().message()}, std::vector<themis::BaseEntity>{}};
             } else {
                 res2 = {QueryExecStatus::OK(), std::move(*result2)};
+            }
+            if (join_stop2 != StopReason::None) {
+                joinSpan.setStatus(false, "join stopped");
+                return timeoutResponse();
             }
             if (!res2.first.ok) { joinSpan.setStatus(false, res2.first.message); span.setStatus(false, "Right side execution failed"); return makeErrorResponse(http::status::bad_request, res2.first.message, req); }
             const auto& leftVec = res1.second; const auto& rightVec = res2.second; bool buildLeft = leftVec.size() <= rightVec.size();
@@ -982,8 +1068,41 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
             // Reserve based on expected join cardinality (smaller input set)
             out.reserve(std::min(leftVec.size(), rightVec.size()));
-            if (buildLeft) { for (const auto& e : rightVec) { auto k = getFieldStr(e, colRight); if (!k.has_value()) continue; auto range = hash.equal_range(*k); for (auto it = range.first; it != range.second; ++it) { const themis::BaseEntity& l = it->second; if (retVar == var1) out.push_back(l); else out.push_back(e); } } }
-            else { for (const auto& e : leftVec) { auto k = getFieldStr(e, colLeft); if (!k.has_value()) continue; auto range = hash.equal_range(*k); for (auto it = range.first; it != range.second; ++it) { const themis::BaseEntity& r = it->second; if (retVar == var1) out.push_back(e); else out.push_back(r); } } }
+            if (buildLeft) {
+                for (const auto& e : rightVec) {
+                    if (request_context.shouldStop()) {
+                        joinSpan.setStatus(false, "join stopped");
+                        return timeoutResponse();
+                    }
+                    auto k = getFieldStr(e, colRight); if (!k.has_value()) continue;
+                    auto range = hash.equal_range(*k);
+                    for (auto it = range.first; it != range.second; ++it) {
+                        if (request_context.shouldStop()) {
+                            joinSpan.setStatus(false, "join stopped");
+                            return timeoutResponse();
+                        }
+                        const themis::BaseEntity& l = it->second;
+                        if (retVar == var1) out.push_back(l); else out.push_back(e);
+                    }
+                }
+            } else {
+                for (const auto& e : leftVec) {
+                    if (request_context.shouldStop()) {
+                        joinSpan.setStatus(false, "join stopped");
+                        return timeoutResponse();
+                    }
+                    auto k = getFieldStr(e, colLeft); if (!k.has_value()) continue;
+                    auto range = hash.equal_range(*k);
+                    for (auto it = range.first; it != range.second; ++it) {
+                        if (request_context.shouldStop()) {
+                            joinSpan.setStatus(false, "join stopped");
+                            return timeoutResponse();
+                        }
+                        const themis::BaseEntity& r = it->second;
+                        if (retVar == var1) out.push_back(e); else out.push_back(r);
+                    }
+                }
+            }
             if ((*parse_result) && (*parse_result)->limit) { auto off = static_cast<size_t>(std::max<int64_t>(0, (*parse_result)->limit->offset)); auto cnt = static_cast<size_t>(std::max<int64_t>(0, (*parse_result)->limit->count)); if (out.size() > off) { size_t last = std::min(out.size(), off + cnt); auto first_it = out.begin() + static_cast<std::ptrdiff_t>(off); auto last_it = out.begin() + static_cast<std::ptrdiff_t>(last); std::vector<themis::BaseEntity> tmp; tmp.reserve(last - off); std::move(first_it, last_it, std::back_inserter(tmp)); out.swap(tmp); } else { out.clear(); } }
             nlohmann::json entities = nlohmann::json::array(); for (const auto& e : out) entities.push_back(e.toJson()); nlohmann::json response_body = {{"table_left", table1}, {"table_right", table2}, {"count",out.size()}, {"entities", applyMasking(entities, req)}};
             if (explain) { response_body["query"] = aql_query; response_body["ast"] = (*parse_result)->toJSON(); nlohmann::json jp; jp["on_left"] = (*joinCols).first; jp["on_right"] = (*joinCols).second; response_body["join"] = jp; }
@@ -2977,7 +3096,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                             q.orderBy->cursor_pk = pk;
                         } else {
                             // Fallback: Entität laden, um Sortierspaltenwert zu extrahieren
-                            auto blob = storage_->get(table + ":" + pk);
+                            auto blob = storage_->get(themis::KeySchema::makeRelationalKey(table, pk));
                             if (!blob.has_value()) {
                                 early_empty_due_to_cursor = true;
                             } else {
@@ -3032,6 +3151,13 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return timeoutResponse();
             }
             if (!result) {
+                if (result.error().code() == errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED) {
+                    THEMIS_ERROR("AQL full-scan storage failure: {}", result.error().context());
+                    forSpan.setStatus(false, "Full-scan storage failure");
+                    span.setStatus(false, "Full-scan storage failure");
+                    return makeErrorResponse(http::status::internal_server_error,
+                                             "AQL full-scan storage failure", req);
+                }
                 res = std::make_pair(QueryExecStatus{false, result.error().message()}, std::vector<themis::BaseEntity>{});
             } else {
                 res = std::make_pair(QueryExecStatus::OK(), std::move(*result));
@@ -3547,6 +3673,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             scoreSpan.setStatus(true);
         }
 
+        std::optional<nlohmann::json> rawJsonDocument;
         // Evaluate expressions to JSON (Literal, Variable, FieldAccess, Binary/Unary, Object, Array, selected FunctionCall)
         std::function<nlohmann::json(const std::shared_ptr<Expression>&,
                                      const themis::BaseEntity&,
@@ -3572,7 +3699,24 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     if (colOpt.has_value() && rooted) {
                         // Extract from entity
                         auto asDouble = ent.getFieldAsDouble(*colOpt); if (asDouble.has_value()) return *asDouble;
-                        auto asStr = ent.getFieldAsString(*colOpt); if (asStr.has_value()) return *asStr; return nullptr;
+                        auto asStr = ent.getFieldAsString(*colOpt); if (asStr.has_value()) return *asStr;
+                        // BaseEntity's cache does not represent JSON string or empty arrays.
+                        // Inspect only the original JSON representation, never parse a string field as an array.
+                        if (ent.getFormat() == themis::BaseEntity::Format::JSON) {
+                            if (!rawJsonDocument) {
+                                const auto& blob = ent.getBlob();
+                                rawJsonDocument = nlohmann::json::parse(blob.begin(), blob.end());
+                            }
+                            if (rawJsonDocument->is_object()) {
+                                const auto it = rawJsonDocument->find(*colOpt);
+                                if (it != rawJsonDocument->end() && it->is_array()
+                                    && std::all_of(it->begin(), it->end(),
+                                                   [](const auto& value) { return value.is_string(); })) {
+                                    return *it;
+                                }
+                            }
+                        }
+                        return nullptr;
                     } else {
                         // Evaluate object part and index JSON
                         auto* fa = static_cast<FieldAccessExpr*>(expr.get());
@@ -3802,28 +3946,53 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             }
         }
 
-        json entities = json::array();
-        if (simpleReturnLoopVar) {
-            for (const auto& e : sliced) {
-              entities.push_back(e.toJson());
-            }
-        } else {
-            for (const auto& e : sliced) {
-                // Build LET environment per row
-                std::unordered_map<std::string, nlohmann::json> env = {};
+        size_t cursor_result_limit = page_size;
+        if (use_cursor && (*parse_result)->limit) {
+            cursor_result_limit = static_cast<size_t>(
+                std::max<int64_t>(1, (*parse_result)->limit->count));
+            cursor_result_limit =
+                themis::utils::Cursor::normalizePageSize(cursor_result_limit, pagination_config);
+        }
+        const size_t projected_row_count = use_cursor
+            ? std::min(sliced.size(), cursor_result_limit)
+            : sliced.size();
+        if (timedOut()) {
+            return timeoutResponse();
+        }
+        if (resource_limits.max_rows > 0 &&
+            projected_row_count > resource_limits.max_rows) {
+            return makeErrorResponse(http::status::bad_request,
+                "result row count " + std::to_string(projected_row_count) +
+                " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows), req);
+        }
 
-                for (const auto& ln : (*parse_result)->let_nodes) {
-                    // Only allow Literal, FieldAccess and Variable
-                    auto val = evalExpr(ln.expression, e, env);
-                    env[ln.variable] = std::move(val);
-                }
-                // Evaluate RETURN expression; if missing, default to loop var entity
-                if ((*parse_result)->return_node && (*parse_result)->return_node->expression) {
-                    auto out = evalExpr((*parse_result)->return_node->expression, e, env);
-                    entities.push_back(std::move(out));
-                } else {
-                    entities.push_back(e.toJson());
-                }
+        json entities = json::array();
+        for (size_t row_index = 0; row_index < projected_row_count; ++row_index) {
+            const auto stop_reason = request_context.stopReason();
+            if (stop_reason != query::StopReason::None ||
+                (timeout_deadline && std::chrono::steady_clock::now() >= *timeout_deadline)) {
+                return timeoutResponse(stop_reason);
+            }
+            const auto& e = sliced[row_index];
+            if (simpleReturnLoopVar) {
+                entities.push_back(e.toJson());
+                continue;
+            }
+            rawJsonDocument.reset();
+            // Build LET environment per row
+            std::unordered_map<std::string, nlohmann::json> env = {};
+
+            for (const auto& ln : (*parse_result)->let_nodes) {
+                // Only allow Literal, FieldAccess and Variable
+                auto val = evalExpr(ln.expression, e, env);
+                env[ln.variable] = std::move(val);
+            }
+            // Evaluate RETURN expression; if missing, default to loop var entity
+            if ((*parse_result)->return_node && (*parse_result)->return_node->expression) {
+                auto out = evalExpr((*parse_result)->return_node->expression, e, env);
+                entities.push_back(std::move(out));
+            } else {
+                entities.push_back(e.toJson());
             }
         }
         
@@ -3834,30 +4003,19 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         if (use_cursor) {
             // Cursor-basierte Antwort wurde nach Engine-Paginierung erstellt
             themis::utils::PaginatedResponse paged;
-            // Use configured page size (already normalized)
-            size_t requested_count = page_size;
-            
-            // Override with query LIMIT if present
-            if ((*parse_result) && (*parse_result)->limit) {
-                requested_count = static_cast<size_t>(std::max<int64_t>(1, (*parse_result)->limit->count));
-                // Re-normalize with configuration
-                requested_count = themis::utils::Cursor::normalizePageSize(requested_count, pagination_config);
-            }
+            const size_t requested_count = cursor_result_limit;
 
             bool has_more = false;
             if (sliced.size() > requested_count) {
                 has_more = true;
                 // Trenne das +1 Element ab (nur für has_more Erkennung)
                 sliced.resize(requested_count);
+                entities.erase(entities.begin() + static_cast<std::ptrdiff_t>(requested_count),
+                               entities.end());
             }
 
-            // Serialize final page
-            json page_items = json::array();
-            for (const auto& e : sliced) {
-              page_items.push_back(e.toJson());
-            }
-
-            paged.items = applyMasking(page_items, req);
+            // Use the evaluated RETURN values, not the underlying entities.
+            paged.items = applyMasking(entities, req);
             paged.batch_size = sliced.size();
             paged.has_more = has_more;
             paged.method = themis::utils::PaginationMethod::CURSOR;
@@ -3867,30 +4025,12 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             paged.page_info.has_next_page = has_more;
             paged.page_info.has_prev_page = !cursor_token.empty(); // Has previous if cursor was provided
             
-            // Generate next cursor with ORDER BY value if available
+            // Resolve the sort anchor from the underlying row on the next request.
+            // Do not put an unprojected sort value into the unencrypted token.
             if (has_more && !sliced.empty()) {
-                std::optional<std::string> order_value;
-                
-                // If query has ORDER BY, encode the sort value in cursor for keyset pagination
-                if ((*parse_result) && (*parse_result)->sort && !(*parse_result)->sort->specifications.empty()) {
-                    try {
-                        const auto& last_entity = sliced.back();
-                        // Use a generic sort column name for pagination cursor
-                        const std::string sort_column = "__sort_value__";
-                        auto maybe_value = last_entity.extractField(sort_column);
-                        if (maybe_value.has_value()) {
-                            order_value = *maybe_value;
-                        }
-                    } catch (...) {
-                        THEMIS_WARN("query_api_handler: unhandled exception caught");
-                        // If extraction fails, continue without order_value
-                    }
-                }
-                
                 paged.next_cursor = themis::utils::Cursor::encode(
                     sliced.back().getPrimaryKey(), 
-                    table,
-                    order_value
+                    table
                 );
             }
             response_body = paged.toJSON();
@@ -3924,22 +4064,22 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         if (timedOut()) {
             return timeoutResponse();
         }
-        if (resource_limits.max_rows > 0 && sliced.size() > resource_limits.max_rows) {
+        BoundedResponseBuffer output(resource_limits.max_memory_bytes);
+        std::ostream output_stream(&output);
+        output_stream.exceptions(std::ios::badbit | std::ios::failbit);
+        try {
+            output_stream << response_body;
+        } catch (const ResponseSizeLimitExceeded&) {
+            if (timedOut()) {
+                return timeoutResponse();
+            }
             return makeErrorResponse(http::status::bad_request,
-                "result row count " + std::to_string(sliced.size()) +
-                " exceeds max_rows limit of " + std::to_string(resource_limits.max_rows), req);
+                "result exceeds max_memory_bytes limit of " +
+                std::to_string(resource_limits.max_memory_bytes), req);
         }
-        // Serialise once; reuse for both memory check and final response.
-        std::string response_body_str = response_body.dump();
+        std::string response_body_str = output.take();
         if (timedOut()) {
             return timeoutResponse();
-        }
-        if (resource_limits.max_memory_bytes > 0 &&
-            response_body_str.size() > resource_limits.max_memory_bytes) {
-            return makeErrorResponse(http::status::bad_request,
-                "result memory estimate " + std::to_string(response_body_str.size()) +
-                " bytes exceeds max_memory_bytes limit of " +
-                std::to_string(resource_limits.max_memory_bytes), req);
         }
 
     auto final_res = makeResponse(http::status::ok, response_body_str, req);

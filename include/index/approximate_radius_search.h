@@ -108,6 +108,11 @@ public:
         const SearchConfig& config
     );
 
+    /// @brief Estimates the number of vectors within a radius by sampling.
+    /// @param query_vector Nonempty query vector compatible with the index.
+    /// @param radius Positive radius.
+    /// @param metric Metric matching the index configuration.
+    /// @return Estimated count, or an error if validation, counting or sampling fails.
     Result<size_t> estimateResultCount(
         const std::vector<float>& query_vector,
         float radius,

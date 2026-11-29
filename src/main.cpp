@@ -461,10 +461,9 @@ int main(int argc, char* argv[]) {
             if (!vs.ok) {
                 THEMIS_ERROR("Vector init failed: {}", vs.message);
             } else {
-                vxim.rebuildFromStorage();
-                // Query: nutze den Vektor von doc_1
-                auto blob = db.get(KeySchema::makeVectorKey("documents", "doc_1"));
-                if (blob) {
+                if (auto rebuild = vxim.rebuildFromStorage(); !rebuild.ok) {
+                    THEMIS_ERROR("Vector rebuild failed: {}", rebuild.message);
+                } else if (auto blob = db.get(KeySchema::makeVectorKey("documents", "doc_1"))) {
                     BaseEntity e = BaseEntity::deserialize("doc_1", *blob);
                     auto q = e.extractVector("embedding");
                     if (q) {

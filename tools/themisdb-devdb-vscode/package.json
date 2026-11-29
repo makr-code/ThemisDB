@@ -1,0 +1,194 @@
+{
+  "name": "themisdb-devdb-vscode-preview",
+  "displayName": "ThemisDB DevDB Traceability (Preview)",
+  "description": "Explore local ThemisDB issue and pull request snapshots with read-only Copilot MCP tools.",
+  "icon": "icon.png",
+  "version": "0.1.17",
+  "publisher": "makr-code",
+  "license": "LicenseRef-ThemisDB-Government-Clause",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/makr-code/ThemisDB"
+  },
+  "engines": {
+    "vscode": "^1.148.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "themisdb",
+    "devdb",
+    "preview",
+    "read-only"
+  ],
+  "activationEvents": [
+    "onCommand:themisdbDevdb.pullOllamaModel",
+    "onCommand:themisdbDevdb.downloadModel",
+    "onCommand:themisdbDevdb.openSecurityDashboard",
+    "onCommand:themisdbDevdb.enableAgentPlugin",
+    "onCommand:themisdbDevdb.disableAgentPlugin",
+    "onCommand:themisdbDevdb.checkHealth",
+    "onCommand:themisdbDevdb.tracePullRequest",
+    "onCommand:themisdbDevdb.scanIssuePullRequests",
+    "onCommand:themisdbDevdb.setBearerToken",
+    "onCommand:themisdbDevdb.clearBearerToken",
+    "onCommand:themisdbDevdb.enableMcp",
+    "onCommand:themisdbDevdb.disableMcp",
+    "onCommand:themisdbDevdb.enableCodeqlMcp",
+    "onCommand:themisdbDevdb.disableCodeqlMcp",
+    "onMcpServerDefinitionProvider:themisdbDevdbReadOnly",
+    "onMcpServerDefinitionProvider:themisdbDevdbCodeql"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "chatPlugins": [
+      {
+        "path": "./copilot-plugin",
+        "when": "themisdbDevdb.agentPluginEnabled"
+      }
+    ],
+    "chatSkills": [
+      {
+        "path": "./skills/themisdb-traceability/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-codeql-snapshot/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-vsix-skill-authoring/SKILL.md"
+      }
+    ],
+    "chatInstructions": [
+      {
+        "path": "./instructions/themisdb-evidence.instructions.md"
+      }
+    ],
+    "chatPromptFiles": [
+      {
+        "path": "./prompts/themisdb-review-pr.prompt.md"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "themisdbDevdbReadOnly",
+        "label": "ThemisDB DevDB Read-Only MCP",
+        "when": "themisdbDevdb.mcpEnabled"
+      },
+      {
+        "id": "themisdbDevdbCodeql",
+        "label": "ThemisDB CodeQL Snapshot Read-Only MCP",
+        "when": "themisdbDevdb.codeqlMcpEnabled"
+      }
+    ],
+    "commands": [
+      {
+        "command": "themisdbDevdb.pullOllamaModel",
+        "title": "Pull a Model into the Local Ollama Store",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.downloadModel",
+        "title": "Download a Hugging Face GGUF File",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.openSecurityDashboard",
+        "title": "Open Security and Capabilities",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.enableAgentPlugin",
+        "title": "Make Optional Copilot Plugin Available",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.disableAgentPlugin",
+        "title": "Withdraw Optional Copilot Plugin",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.enableMcp",
+        "title": "Enable Unauthenticated Read-Only MCP",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.disableMcp",
+        "title": "Disable Read-Only MCP",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.enableCodeqlMcp",
+        "title": "Enable CodeQL Snapshot Read-Only MCP",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.disableCodeqlMcp",
+        "title": "Disable CodeQL Snapshot Read-Only MCP",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.checkHealth",
+        "title": "Check Local DevDB Health",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.tracePullRequest",
+        "title": "Trace a PR (Read Only)",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.scanIssuePullRequests",
+        "title": "Scan PRs for an Issue (Partial Snapshot)",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.setBearerToken",
+        "title": "Store DevDB Bearer Token",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.clearBearerToken",
+        "title": "Clear Stored DevDB Bearer Token",
+        "category": "ThemisDB DevDB Preview"
+      }
+    ],
+    "configuration": {
+      "title": "ThemisDB DevDB Preview",
+      "properties": {
+        "themisdbDevdb.baseUrl": {
+          "type": "string",
+          "scope": "application",
+          "default": "http://127.0.0.1:28091",
+          "description": "User-level loopback DevDB REST base URL; workspace overrides are ignored. Only localhost, 127.0.0.0/8, or [::1] is accepted."
+        },
+        "themisdbDevdb.requestTimeoutMs": {
+          "type": "number",
+          "scope": "application",
+          "default": 15000,
+          "minimum": 1000,
+          "maximum": 60000,
+          "description": "Timeout per read-only DevDB HTTP request, in milliseconds."
+        }
+      }
+    },
+    "capabilities": {
+      "untrustedWorkspaces": {
+        "supported": true,
+        "description": "This preview reads a configured loopback DevDB or an explicitly selected CodeQL snapshot and stores an optional bearer token in VS Code SecretStorage."
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./ && node scripts/bundle-codeql.cjs",
+    "test": "npm run compile && node --test dist/test/*.test.js copilot-plugin/extensions/themisdb-evidence/board.test.mjs",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "20.17.10",
+    "@types/vscode": "1.120.0",
+    "@vscode/vsce": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}

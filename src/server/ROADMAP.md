@@ -28,6 +28,9 @@ Production-ready server stack with HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, Po
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [~] DevDB Phase-1b: add an immutable startup full-scan entry budget to the shared AQL handler (Target: Q4 2026)
+  - Default zero remains unlimited; request input must not increase the configured budget.
+  - Verify handler and real dispatch where available; document execution paths outside the single-FOR fallback and outstanding protocol evidence.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.

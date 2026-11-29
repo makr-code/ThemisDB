@@ -140,7 +140,9 @@ public:
         /// Maximum number of records to keep in memory cache before flush.
         size_t batch_flush_threshold = 1000;
 
-        /// Enable compression (default: true).
+        /// Enable compression (default: true). Uses the first codec linked into
+        /// RocksDB from Snappy, LZ4, ZSTD; falls back to no compression if none is
+        /// available, so opening never fails because of a missing codec.
         bool enable_compression = true;
 
         /// Maximum number of persisted provenance records.

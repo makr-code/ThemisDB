@@ -78,6 +78,7 @@
 #endif
 
 #include "utils/cli_parser_utils.h"
+#include <limits>
 #include "utils/logger.h"
 #include "utils/tracing.h"
 #include "storage/rocksdb_wrapper.h"
@@ -1118,6 +1119,53 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        size_t aql_full_scan_entry_limit = 0;
+        size_t aql_max_rows = 0;
+        size_t aql_max_memory_bytes = 0;
+        if (cfg && cfg->contains("server") &&
+            (*cfg)["server"].is_object() &&
+            (*cfg)["server"].contains("aql_full_scan_entry_limit")) {
+            const auto& value = (*cfg)["server"]["aql_full_scan_entry_limit"];
+            if (!value.is_number_integer() && !value.is_number_unsigned()) {
+                THEMIS_ERROR("server.aql_full_scan_entry_limit must be a non-negative integer");
+                return 1;
+            }
+            if (value.is_number_integer() && value.get<int64_t>() < 0) {
+                THEMIS_ERROR("server.aql_full_scan_entry_limit must be a non-negative integer");
+                return 1;
+            }
+            uint64_t limit = value.is_number_unsigned()
+                ? value.get<uint64_t>()
+                : static_cast<uint64_t>(value.get<int64_t>());
+            if (limit > std::numeric_limits<size_t>::max()) {
+                THEMIS_ERROR("server.aql_full_scan_entry_limit exceeds platform size_t");
+                return 1;
+            }
+            aql_full_scan_entry_limit = static_cast<size_t>(limit);
+        }
+        for (const auto& setting : {
+                 std::pair<const char*, size_t*>{"aql_max_rows", &aql_max_rows},
+                 std::pair<const char*, size_t*>{"aql_max_memory_bytes", &aql_max_memory_bytes}}) {
+            if (!cfg || !cfg->contains("server") || !(*cfg)["server"].is_object() ||
+                !(*cfg)["server"].contains(setting.first)) {
+                continue;
+            }
+            const auto& value = (*cfg)["server"][setting.first];
+            if ((!value.is_number_integer() && !value.is_number_unsigned()) ||
+                (value.is_number_integer() && value.get<int64_t>() < 0)) {
+                THEMIS_ERROR("server.{} must be a non-negative integer", setting.first);
+                return 1;
+            }
+            uint64_t limit = value.is_number_unsigned()
+                ? value.get<uint64_t>()
+                : static_cast<uint64_t>(value.get<int64_t>());
+            if (limit > std::numeric_limits<size_t>::max()) {
+                THEMIS_ERROR("server.{} exceeds platform size_t", setting.first);
+                return 1;
+            }
+            *setting.second = static_cast<size_t>(limit);
+        }
+
         const bool allow_degraded_build = has_allow_degraded_build_flag(argc, argv);
         const bool production_mode = themis::security::HSMSecurityChecker::isProductionMode();
         const auto build_capabilities = collect_server_build_capabilities();
@@ -1694,6 +1742,15 @@ int main(int argc, char* argv[]) {
     // Create and start HTTP server
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         server::HttpServer::Config server_config(host, port, num_threads);
+        server_config.aql_full_scan_entry_limit = aql_full_scan_entry_limit;
+        server_config.aql_max_rows = aql_max_rows;
+        server_config.aql_max_memory_bytes = aql_max_memory_bytes;
+        THEMIS_INFO("AQL fallback full-scan entry limit: {} (0 = unlimited)",
+                    server_config.aql_full_scan_entry_limit);
+        THEMIS_INFO("AQL max rows: {} (0 = unlimited)",
+                    server_config.aql_max_rows);
+        THEMIS_INFO("AQL max serialized memory bytes: {} (0 = unlimited)",
+                    server_config.aql_max_memory_bytes);
         server_config.raid_local_shard_id = local_shard_id;
         if (const char* cert = std::getenv("THEMIS_WAL_GRPC_CERT_PATH")) {
             server_config.shard_rpc_tls_cert_path = cert;

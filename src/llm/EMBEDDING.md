@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
@@ -29,30 +29,35 @@ This document covers the embedding path and the runtime assumptions around seman
 - `embedBatch(const std::vector<std::string>& texts)`
 - `setEmbedFn()` for externally injected embedding implementations
 
-The interface is intentionally small and direct. It requires either a real model-backed embedding path or a deterministic fallback, and it does not permit silent null or stale vector outputs.
+The interface requires a real model-backed or explicitly injected embedding
+implementation. It never substitutes a deterministic or hash-based vector for
+missing or failed model output.
 
 ## Runtime behavior
 
-The implementation in `src/llm/embedded_llm.cpp` follows a simple flow:
+For non-empty text, the runtime calls the configured embedding callback or
+loaded model. Returned vectors must be non-empty, finite, and non-zero; valid
+vectors are L2-normalized before return. Empty text returns an empty vector
+without backend work. Backend exceptions and invalid outputs propagate to the
+caller, and failed results are not cached.
 
-1. validate the input text and determine whether a custom embed function is configured
-2. if no custom function is present, fall back to the default runtime behavior
-3. if a model load is not available, return a normalized deterministic vector produced by `buildFallbackEmbedding()`
-4. cache the embedding under a mutex-protected map if caching is enabled
+The model-backed cache is protected by `cache_mutex_`. A cache hit is valid
+only for the lifetime of the configured model instance; changing model identity
+requires a new instance or an explicit cache clear.
 
-This is a particularly important detail: the embed API is designed to remain callable even when the model is unavailable. The fallback output is not semantic quality; it is a safety-preserving output shape used to keep the runtime stable.
-
-## Fallback embedding semantics
-
-The fallback path creates a 64-dimensional float vector. The algorithm:
-
-- iterates over the input bytes
-- maps bytes to a bucket using `(byte + index) % 64`
-- adds weighted contributions per character to the bucket
-- computes the Euclidean norm
-- normalizes the vector to unit length
-
-This is documented directly in `buildFallbackEmbedding()`. It gives a predictable, reproducible embedding for degraded environments without pretending to represent a trained embedding model.
+`LlamaWrapper` extracts the final output token's hidden state for decoder
+models. The earlier first-output extraction could return a text-independent
+BOS representation. Rebuild indexes containing such vectors; do not mix them
+with vectors produced by the corrected extraction. This representation alone
+does not establish that a generative model is suitable for semantic retrieval.
+The llama.cpp plugin also rejects missing backends and empty, zero, or
+non-finite output, and propagates backend exceptions instead of returning a
+zero-vector placeholder. Injected plugin callbacks retain their own scaling.
+The identified llama.cpp API binds the output to the SHA-256 captured for the
+loaded model and the `llama-final-token-l2-v1` extraction algorithm while
+holding the model lock. Keep model files immutable while loaded. Store the
+returned identity and dimension with the index and rebuild it when either
+changes; the raw vector index does not enforce this invariant.
 
 ## Relationship to routing and adapters
 
@@ -60,8 +65,8 @@ This is documented directly in `buildFallbackEmbedding()`. It gives a predictabl
 
 The expected behavior is:
 
-- use embeddings to produce meaningful similarity scores
-- reject or fall back when the embedding path is unavailable or below threshold
+- use model embeddings to produce similarity scores
+- reject the request when the embedding path is unavailable or returns invalid data
 - avoid silently picking an arbitrary adapter without a reasoned decision
 
 ## Operational constraints
@@ -70,7 +75,6 @@ The embedding subsystem has several practical constraints encoded by the code:
 
 - a model may be missing, partially loaded, or degraded
 - embedding generation is concurrency-sensitive and uses `cache_mutex_`
-- fallback behavior is deterministic but low-confidence
 - adapter routing depends on score quality and thresholding, so poor-quality embeddings can drive incorrect route selection
 
 These constraints are exactly why the module keeps the embedding contract narrow and explicit.
@@ -79,11 +83,14 @@ These constraints are exactly why the module keeps the embedding contract narrow
 
 The runtime should treat the following as operationally relevant outcomes:
 
-- no model loaded: fallback vector is returned, but with explicit degraded semantics
-- custom embed function failure: surfaced via the runtime callback path and not silently ignored
+- no model loaded: embedding fails with an explicit backend error
+- custom embed function failure: propagated without a synthetic fallback
+- empty, zero, or non-finite backend output: rejected and not cached
 - cache contention: serialized under mutex to avoid undefined behavior
 - routing ambiguity: no silent default; the decision should be traceable to a route or fallback policy
 
 ## Conclusion
 
-The LLM module treats embedding as a structured runtime capability with a bounded degraded mode. Its primary goal is not to guarantee semantic quality in the absence of a proper model, but to make degraded behavior predictable, measurable, and safe enough for downstream operators and application code.
+The LLM module treats embedding as a model capability. If no valid model-backed
+result is available, callers receive an error rather than a success-shaped
+placeholder that could contaminate vector indexes.

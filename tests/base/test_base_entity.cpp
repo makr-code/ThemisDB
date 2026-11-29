@@ -266,17 +266,63 @@ TEST_F(BaseEntityTest, BlobOperations) {
 
 // ===== Error Handling Tests =====
 
-TEST_F(BaseEntityTest, ParseInvalidJsonDoesNotCrash) {
+TEST_F(BaseEntityTest, ParseInvalidJsonThrowsOnEveryRead) {
     BaseEntity entity("test");
-    
-    // Invalid JSON should be handled gracefully
     std::vector<uint8_t> invalid_json = {'i', 'n', 'v', 'a', 'l', 'i', 'd'};
     entity.setBlob(invalid_json, BaseEntity::Format::JSON);
-    
-    // Should not crash, should return no fields
-    EXPECT_FALSE(entity.hasField("any_field"));
-    auto fields = entity.getAllFields();
-    EXPECT_TRUE(fields.empty());
+
+    EXPECT_THROW(entity.hasField("any_field"), std::runtime_error);
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+    EXPECT_THROW(entity.getField("any_field"), std::runtime_error);
+}
+
+TEST_F(BaseEntityTest, EmptyBlobIsValidEmptyEntity) {
+    BaseEntity entity = BaseEntity::deserialize("test", {});
+    EXPECT_TRUE(entity.isEmpty());
+    EXPECT_FALSE(entity.hasField("missing"));
+    EXPECT_EQ(entity.getAllFields().size(), 0);
+}
+
+TEST_F(BaseEntityTest, EmptyJsonObjectIsValid) {
+    BaseEntity entity = BaseEntity::fromJson("test", "{}");
+    EXPECT_FALSE(entity.isEmpty());
+    EXPECT_FALSE(entity.hasField("missing"));
+    EXPECT_EQ(entity.getAllFields().size(), 0);
+}
+
+TEST_F(BaseEntityTest, SetBlobResetsMalformedState) {
+    BaseEntity entity("test");
+    entity.setBlob({'{', 'b', 'a', 'd'}, BaseEntity::Format::JSON);
+    EXPECT_THROW(entity.hasField("missing"), std::runtime_error);
+
+    entity.setBlob({}, BaseEntity::Format::JSON);
+    EXPECT_TRUE(entity.isEmpty());
+    EXPECT_FALSE(entity.hasField("missing"));
+}
+
+TEST_F(BaseEntityTest, TruncatedBinaryBlobThrowsOnRepeatedRead) {
+    utils::Serialization::Encoder encoder;
+    encoder.beginObject(1);
+    encoder.encodeString("name");
+    encoder.encodeString("Alice");
+    encoder.endObject();
+    auto complete = encoder.finish();
+    complete.pop_back();
+
+    BaseEntity entity = BaseEntity::deserialize("test", complete);
+    EXPECT_THROW(entity.hasField("name"), std::runtime_error);
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+}
+
+TEST_F(BaseEntityTest, BinaryTrailingBytesThrow) {
+    utils::Serialization::Encoder encoder;
+    encoder.beginObject(0);
+    encoder.endObject();
+    auto blob = encoder.finish();
+    blob.push_back(static_cast<uint8_t>(0xff));
+
+    BaseEntity entity = BaseEntity::deserialize("test", blob);
+    EXPECT_THROW(entity.hasField("missing"), std::runtime_error);
 }
 
 TEST_F(BaseEntityTest, CacheInvalidationOnSetBlob) {

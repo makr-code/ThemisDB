@@ -234,14 +234,14 @@ struct LoRASlot {
     std::string path;
     std::string base_model_id;
     
-    /// llama.cpp b7974 adapter handle.  Owned by @ref bound_model (freed together with
-    /// that model; never call the deprecated llama_adapter_lora_free()).  Valid only while
-    /// bound_model / bound_model_generation identify the currently loaded model instance.
+    /// @brief Adapter handle owned by @ref bound_model and released with that model.
+    /// @note Do not free this handle independently. It is valid only while bound_model and
+    ///       bound_model_generation identify the currently loaded model instance.
     llama_adapter_lora* adapter_handle = nullptr;
     llama_model* bound_model = nullptr;          ///< Model the handle was initialised with
     std::uint64_t bound_model_generation = 0;    ///< Load generation of bound_model (0 = unknown)
-    /// Contexts the adapter is currently attached to (llama_set_adapter_lora succeeded and
-    /// no matching removeLoRA() yet).  Used to detach on unload.
+    /// Contexts the adapter is currently attached to (llama_set_adapters_lora succeeded and
+    /// no matching removeLoRA() yet). Used to detach on unload.
     std::vector<llama_context*> applied_contexts;
     /// Scalar GGUF KV metadata (general.*, adapter.*, themis.*) read from the adapter file.
     json gguf_metadata = json::object();
@@ -444,9 +444,9 @@ public:
     /**
      * @brief Attach a bound adapter to a context for the next decode calls.
      *
-     * Calls llama_set_adapter_lora(context, handle, slot.scale).  The adapter must have
-     * been bound with initializeLoRAWithModel() to the model owning @p context.  When
-     * @p context is null the registered ApplyAdapterFn bridge is used instead.
+     * Adds the adapter to the active list for @p context without removing other attached
+     * adapters. It must have been bound with initializeLoRAWithModel() to the model owning
+     * @p context. When @p context is null the registered ApplyAdapterFn bridge is used.
      * Stable public entry point used by the regular, speculative and continuous-batching
      * inference paths.
      *
@@ -461,11 +461,12 @@ public:
     bool applyLoRA(const std::string& lora_id, llama_context* context);
     
     /**
-     * @brief Detach an adapter from a context (llama_rm_adapter_lora).
+     * @brief Detach one adapter from a context while retaining other attached adapters.
      * @param[in] lora_id Registered adapter id.
      * @param[in,out] context Context the adapter was applied to (nullptr = bridge mode).
      * @return true when the adapter is no longer attached (including "was not attached");
-     *         false when the id is unknown or the bridge rejected the removal.
+     *         false when the id is unknown, the context update fails, or the bridge rejects
+     *         the removal.
      * @note Thread-safe.  The adapter handle stays bound to its model for reuse.
      */
     bool removeLoRA(const std::string& lora_id, llama_context* context);
@@ -761,8 +762,8 @@ private:
     };
     std::vector<BoundAdapterHandle> bound_adapter_handles_;  ///< protected by mutex_
 
-    /// Detach @p slot from all contexts it is applied to (llama_rm_adapter_lora) and drop
-    /// the handle reference.  Caller holds mutex_.
+    /// Rebuild each affected context's adapter list without @p slot, then drop its handle
+    /// reference. Caller holds mutex_.
     void releaseAdapterBinding(LoRASlot& slot);
 
     Config config_;

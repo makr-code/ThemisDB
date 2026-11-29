@@ -640,6 +640,12 @@ enable_testing()
 # Main build logic
 add_subdirectory(cmake)
 
+# Build the offline graph assessment CLI even when focused tests are disabled.
+# Test-enabled builds already add this target from tests/index/CMakeLists.txt.
+if(NOT TARGET themis_graph_legacy_assessment_lib)
+    add_subdirectory(tools/graph_legacy_assessment)
+endif()
+
 # Include CPack configuration if present (provides CPack packaging config and generators)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPackConfig.cmake")
     include(cmake/CPackConfig.cmake)
@@ -1218,6 +1224,10 @@ set(CPACK_SOURCE_IGNORE_FILES
 
 if(WIN32)
     # ---- Windows: ZIP + WiX/MSI (+ NSIS as optional fallback installer) ----
+    list(APPEND CPACK_PRE_BUILD_SCRIPTS
+        "${CMAKE_SOURCE_DIR}/cmake/packaging/ValidateWindowsPackage.cmake")
+    list(APPEND CPACK_POST_BUILD_SCRIPTS
+        "${CMAKE_SOURCE_DIR}/cmake/packaging/ValidateWindowsCpackArtifacts.cmake")
     # WIX requires WiX Toolset v3 (candle.exe/light.exe) on PATH.
     # NSIS requires NSIS installed (makensis on PATH) — add it only when available.
     find_program(_NSIS_MAKE makensis)

@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
@@ -66,13 +66,13 @@ This makes backend choice and model load behavior composable while keeping the d
 
 - The module assumes that model files, backends, and runtime resources can fail at any time; it therefore prefers explicit errors and bounded fallback rather than magical recovery.
 - The implementation treats prompt redaction and policy rejection as a first-class boundary. It does not assume the application layer can sanitize everything before it reaches the LLM runtime.
-- Embeddings are treated as a distinct runtime capability rather than an optional afterthought. `EmbeddedLLM::embed()` and `buildFallbackEmbedding()` show the intended fallback/no-model path deliberately returns a deterministic vector rather than a null or stale value.
+- Embeddings are a distinct runtime capability. `EmbeddedLLM::embed()` requires a valid callback or model result and fails closed when neither is available.
 - The module expects concurrency, route configuration, and adapter decisions to be stable enough for operator review. This is why the router and plugin manager guard the state with mutexes and log the activity.
 
 ## Trade-offs and failure modes
 
 - Safety and flexibility are intentionally balanced around explicit policy decisions. A hidden relaxation of safety checks would be a regression, not a convenience feature.
-- Embedded fallback paths are deterministic but not equivalent to a real model. The fallback embedding is designed to preserve API shape and limited semantics without pretending to provide model quality.
+- Missing or invalid model output is an explicit failure; deterministic placeholders are not valid semantic embeddings and are not returned.
 - Model loading and runtime selection are more conservative than a permissive auto-loader. When the system cannot establish a trustworthy model state, it fails rather than continuing with partial confidence.
 
 ## Evaluation and validation path

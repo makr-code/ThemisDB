@@ -497,23 +497,33 @@ class WindowsRuntimeDependencyFilterTests(unittest.TestCase):
             cmake, re.DOTALL,
         )
         self.assertIsNotNone(install)
-        filters = re.search(r"POST_EXCLUDE_REGEXES\s+(\"[^\"]+\")", install.group(1))
-        self.assertIsNotNone(filters)
-        body = f"""set(filter {filters.group(1)})
+        self.assertIn("${THEMIS_WINDOWS_SYSTEM_PATH_REGEXES}", install.group(1))
+        policy = REPO_ROOT / "cmake" / "packaging" / "WindowsRuntimePolicy.cmake"
+        self.assertIn('include("${THEMIS_ROOT_DIR}/cmake/packaging/WindowsRuntimePolicy.cmake")', cmake)
+        body = f"""set(ENV{{SystemRoot}} "C:/Windows")
+include("{policy.as_posix()}")
 foreach(path IN ITEMS
     [[C:\\Windows\\system32/kernel32.dll]]
     [[C:/Windows/System32/KERNEL32.DLL]]
     [[C:\\Windows\\system32\\kernel32.dll]])
-    if(NOT path MATCHES "${{filter}}")
+    set(matched FALSE)
+    foreach(filter IN LISTS THEMIS_WINDOWS_SYSTEM_PATH_REGEXES)
+        if(path MATCHES "${{filter}}")
+            set(matched TRUE)
+        endif()
+    endforeach()
+    if(NOT matched)
         message(FATAL_ERROR "System path was not excluded: ${{path}}")
     endif()
 endforeach()
 foreach(path IN ITEMS
     [[D:/project/bin/thirdparty.dll]]
     [[C:/Windows/system32extra/kernel32.dll]])
-    if(path MATCHES "${{filter}}")
-        message(FATAL_ERROR "Non-system path was excluded: ${{path}}")
-    endif()
+    foreach(filter IN LISTS THEMIS_WINDOWS_SYSTEM_PATH_REGEXES)
+        if(path MATCHES "${{filter}}")
+            message(FATAL_ERROR "Non-system path was excluded: ${{path}}")
+        endif()
+    endforeach()
 endforeach()
 """
         with tempfile.TemporaryDirectory(prefix="runtime-filter-") as tmp:

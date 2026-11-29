@@ -114,25 +114,39 @@ public:
     ///   - _from: Quell-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     ///   - _to: Ziel-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     /// 
-    /// @return Status::OK() bei erfolgreicher Einfügung, Status::Error() bei Validierungsfehlern
-    ///         (fehlende Felder, leere Node-IDs).
+    /// @return Status::OK() after persistence, or Status::Error() for invalid
+    ///         input, unreadable/malformed existing data, or ambiguous legacy
+    ///         identity/endpoints.
     /// 
     /// @note **QW-45 Fail-Closed Guard:** Empty or missing _from/_to node IDs are rejected
     ///       before persistence to prevent graph topology corruption. The guards ensure that
     ///       every edge has valid, non-empty source and target node references. Any validation
     ///       failure returns Status::Error() immediately (fail-closed behavior).
+    /// @note The manager-owned path holds the wrapper's graph-writer capability
+    ///       from committed-record preflight through batch commit. Caller-owned
+    ///       batch and transaction overloads fail closed because their commit
+    ///       lifetime cannot be fenced by the manager.
+    /// @warning The legacy writer rejects ':' in id, _from, and _to. Generic
+    /// wrapper writes to graph key prefixes are rejected. Mutable raw RocksDB
+    /// handles remain outside this capability boundary.
     Status addEdge(const BaseEntity& edge);
     Status deleteEdge(std::string_view edgeId);
 
     // Varianten für Transaktionen: nutzen bestehende WriteBatch
-    /// WriteBatch variant for atomic multi-edge operations.
-    /// Applies same QW-45 fail-closed guards as the main addEdge method.
+    /// @brief Caller-owned graph batches fail closed.
+    /// @param edge Edge with non-empty, unambiguous id, _from, and _to fields.
+    /// @param batch Active batch that remains owned by the caller.
+    /// @return Status::Error(); graph mutations require a manager-owned,
+    ///         fenced batch. Other caller-staged operations are unaffected.
     Status addEdge(const BaseEntity& edge, RocksDBWrapper::WriteBatchWrapper& batch);
     Status deleteEdge(std::string_view edgeId, RocksDBWrapper::WriteBatchWrapper& batch);
 
     // MVCC Transaction Varianten
-    /// Transaction variant for MVCC isolation.
-    /// Applies same QW-45 fail-closed guards as the main addEdge method.
+    /// @brief Caller-owned graph transactions fail closed.
+    /// @param edge Edge with non-empty, unambiguous id, _from, and _to fields.
+    /// @param txn Active transaction that remains owned by the caller.
+    /// @return Status::Error(); graph mutations require an internally managed
+    ///         fence spanning the complete transaction lifetime.
     Status addEdge(const BaseEntity& edge, RocksDBWrapper::TransactionWrapper& txn);
     Status deleteEdge(std::string_view edgeId, RocksDBWrapper::TransactionWrapper& txn);
 
@@ -271,7 +285,8 @@ public:
      * @param graphId Graph scope used by the persisted property-graph keys; same key limits apply.
      * @param maxDepth Maximum number of edges from the start vertex, from 0 through 8.
      * @param maxVertices Maximum returned vertices, including the start, from 1 through 4096.
-     * @param maxEdges Maximum adjacency entries examined, from 1 through 65536.
+     * @param maxEdges Maximum incoming preflight and outgoing traversal entries
+     *        examined combined, from 1 through 65536.
      * @param timeout Maximum cooperative traversal duration, from 1 ms through 30 s.
      * @param edgeType Optional exact `_type` filter; an empty value accepts every edge type.
      * @param workMeter Optional synchronous callback charged before processing each
@@ -279,11 +294,20 @@ public:
      *        The callback is not retained and should be fast and non-blocking.
      * @return Breadth-first ordered vertices with their minimum depth and examined-edge count,
      *         or an error when validation, storage reads, iterator status, a work limit,
-     *         or the work meter denies further processing.
+     *         or the work meter denies further processing. The count includes
+     *         incoming preflight and outgoing traversal entries, not unique edges.
      * @note Limit and timeout failures return no partial result. The timeout is checked between
      *       storage operations and cannot interrupt an individual synchronous RocksDB read.
-     *       Results are not a database snapshot; callers must keep the database open for the
-     *       duration of the call. This traversal does not enforce caller authorization.
+     *       At nonzero depth, incoming entries across the selected graph are first
+     *       checked against outgoing entries, even outside the reachable subgraph.
+     *       Malformed or inconsistent incoming entries fail, as does budget exhaustion.
+     *       The preflight and each examined outgoing adjacency, its edge document and matching incoming
+     *       adjacency are checked in one RocksDB snapshot, acquired after input validation;
+     *       concurrent commits after that point are not visible. Missing or mismatched
+     *       incoming entries fail the traversal, even for edges excluded by edgeType.
+     *       Callers must keep the database open for the duration of the call.
+     *       This traversal does not enforce caller authorization, prove adjacency
+     *       completeness or ownership, or resolve key collisions.
      *       The meter accounts serialized edge-document bytes after retrieval but before decode.
      *       Standard callback exceptions become traversal errors; non-standard exceptions
      *       propagate to the caller.

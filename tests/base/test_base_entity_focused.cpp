@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "storage/base_entity.h"
+#include "utils/serialization.h"
 #include <memory>
+#include <stdexcept>
 
 namespace themis { namespace storage { 
 
@@ -104,5 +106,50 @@ TEST(BaseEntitySetFieldTest, FieldMapCorruptionPrevented) {
     EXPECT_EQ(fields.size(), 1);
     EXPECT_TRUE(fields.contains("valid_field"));
     EXPECT_FALSE(fields.contains(""));
+}
+
+TEST(BaseEntityDecodeTest, MalformedBinaryIsNotCachedAsAnEmptyEntity) {
+    utils::Serialization::Encoder encoder;
+    encoder.beginObject(1);
+    encoder.encodeString("field");
+    encoder.encodeString("value");
+    encoder.endObject();
+    auto truncated_blob = encoder.finish();
+    ASSERT_FALSE(truncated_blob.empty());
+    truncated_blob.pop_back();
+
+    BaseEntity entity("malformed-binary");
+    entity.setBlob(std::move(truncated_blob));
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+    EXPECT_THROW(entity.getField("field"), std::runtime_error);
+}
+
+TEST(BaseEntityDecodeTest, RejectsTrailingBinaryData) {
+    utils::Serialization::Encoder encoder;
+    encoder.beginObject(0);
+    encoder.endObject();
+    auto blob_with_trailing_data = encoder.finish();
+    blob_with_trailing_data.push_back(0xFF);
+
+    BaseEntity entity("trailing-binary");
+    entity.setBlob(std::move(blob_with_trailing_data));
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+}
+
+TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty) {
+    BaseEntity empty_blob("empty-blob");
+    EXPECT_TRUE(empty_blob.getAllFields().empty());
+    EXPECT_FALSE(empty_blob.hasField("missing"));
+
+    auto empty_json = BaseEntity::fromJson("empty-json", "{}");
+    EXPECT_TRUE(empty_json.getAllFields().empty());
+    EXPECT_FALSE(empty_json.hasField("missing"));
+
+    utils::Serialization::Encoder encoder;
+    encoder.beginObject(0);
+    encoder.endObject();
+    auto empty_binary = BaseEntity::deserialize("empty-binary", encoder.finish());
+    EXPECT_TRUE(empty_binary.getAllFields().empty());
+    EXPECT_FALSE(empty_binary.hasField("missing"));
 }
 } } // namespace themis::storage

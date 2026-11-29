@@ -115,7 +115,15 @@ public:
     /// Creates label index entries for each label
     Status addNode(const BaseEntity& node, std::string_view graph_id = "default");
 
-    /// Remove node and all label indices
+    /// @brief Remove a node, its connected edges and label indices.
+    /// @param pk Non-empty node identifier without the `:` key separator.
+    /// @param graph_id Graph identifier without `:`.
+    /// @return Error without committing if `pk` is empty, a key component
+    ///         contains `:`, the snapshot scan fails, or node, adjacency, edge
+    ///         or reciprocal records disagree; OK if absent.
+    /// @note The wrapper graph-writer capability is held across snapshot
+    ///       validation and commit. Direct mutable RocksDB handles remain
+    ///       outside this boundary.
     Status deleteNode(std::string_view pk, std::string_view graph_id = "default");
 
     /// Add label to existing node (updates label index)
@@ -136,21 +144,36 @@ public:
 
     // ===== Relationship Type Operations =====
 
-    /// Add edge with type (entity must have _type string field)
-    /// Creates type index entry
+    /// @brief Add an edge and its adjacency and optional type-index entries.
+    /// @param edge Requires non-empty `id`, `_from`, and `_to`; these values and
+    ///        an optional `_type` must not contain the `:` key separator.
+    /// @param graph_id Graph namespace; must not contain `:`.
+    /// @return Error without committing when required fields are missing or
+    ///         empty, or a key component is ambiguous.
     Status addEdge(const BaseEntity& edge, std::string_view graph_id = "default");
 
-    /// Remove edge and type index
+    /// @brief Remove an edge and its adjacency and type-index entries.
+    /// @param edgeId Non-empty edge identifier without the `:` key separator.
+    /// @param graph_id Graph namespace without `:`.
+    /// @return Error without writing if stored identity/endpoints or key
+    ///         components are missing, mismatched, or ambiguous; OK if absent.
     Status deleteEdge(std::string_view edgeId, std::string_view graph_id = "default");
 
-    /// Get all edges with specific type
-    /// Returns EdgeInfo with full metadata
+    /// Get type-index entries whose edge document has the requested type and
+    /// ID. Missing endpoints on such a document and iterator failures return
+    /// an error with no partial results. A single snapshot is used; candidates
+    /// that cannot be attributed to the requested prefix may be skipped.
+    /// This does not prove completeness or key ownership.
     std::pair<Status, std::vector<EdgeInfo>> getEdgesByType(std::string_view type, std::string_view graph_id = "default") const;
 
     /// Get type of specific edge
     std::pair<Status, std::string> getEdgeType(std::string_view edgeId, std::string_view graph_id = "default") const;
 
-    /// Get typed edges from specific node
+    /// Get typed outgoing entries matching the edge document's ID, source,
+    /// target and type in one snapshot. A matching ID/source with missing or
+    /// inconsistent target, or an iterator failure, returns an error without
+    /// partial results. Unattributable prefix aliases may be skipped; this
+    /// does not prove completeness or key ownership.
     std::pair<Status, std::vector<EdgeInfo>> getTypedOutEdges(
         std::string_view fromPk,
         std::string_view type,
@@ -182,10 +205,18 @@ public:
 
     // ===== Batch Operations =====
 
-    /// Add multiple nodes with labels (atomic)
+    /// Add multiple nodes with labels (atomic).
+    /// Rejects duplicate node keys and label-key collisions within this batch.
+    /// Uses the wrapper graph-writer boundary through commit.
     Status addNodesBatch(const std::vector<BaseEntity>& nodes, std::string_view graph_id = "default");
 
-    /// Add multiple edges with types (atomic)
+    /// @brief Add multiple edges with types atomically.
+    /// @param edges Edges with non-empty `id`, `_from`, and `_to`; graph-key
+    ///        components and optional `_type` must not contain `:`.
+    /// @param graph_id Graph namespace without `:`.
+    /// @return Error without committing if required fields are missing/empty,
+    ///         components are ambiguous, or generated keys collide in-batch.
+    /// @note Uses the wrapper graph-writer boundary through commit.
     Status addEdgesBatch(const std::vector<BaseEntity>& edges, std::string_view graph_id = "default");
 
     // ===== Graph Traversal Algorithms =====

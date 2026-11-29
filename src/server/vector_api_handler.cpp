@@ -10,11 +10,15 @@
 
 
 #include "server/vector_api_handler.h"
+#include <algorithm>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "index/vector_index.h"
+#include "index/detail/vector_write_validation.h"
 #include "server/auth_middleware.h"
 #include "security/encryption.h"
 #include "security/key_provider.h"
@@ -147,6 +151,14 @@ http::response<http::string_body> VectorApiHandler::handleSearch(
         }
 
         auto body_json = json::parse(req.body());
+
+        // A caller-supplied identity cannot be verified against the index yet.
+        // Reject it rather than implying that a search was model-checked.
+        if (body_json.contains("model_id")) {
+            span.setStatus(false, "model_identity_not_supported");
+            return makeErrorResponse(http::status::bad_request,
+                "Field 'model_id' cannot be verified by the vector index", req);
+        }
 
         // No metadata filter schema is defined for this endpoint. Fail closed
         // rather than returning unfiltered neighbors for a supplied predicate.
@@ -344,9 +356,26 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
 
         auto body = json::parse(req.body());
 
+        if (body.contains("model_id")) {
+            span.setStatus(false, "model_identity_not_supported");
+            return makeErrorResponse(http::status::bad_request,
+                "Field 'model_id' cannot be verified by the vector index", req);
+        }
+
         if (!body.contains("items") || !body["items"].is_array()) {
             span.setStatus(false, "missing_items");
             return makeErrorResponse(http::status::bad_request, "Missing required field: items (array)", req);
+        }
+
+        // Preflight the entire batch before auto-init or cache/storage mutation.
+        // A model_id in fields would otherwise be stored as ordinary metadata.
+        for (const auto& item : body["items"]) {
+            if (item.contains("model_id") ||
+                (item.contains("fields") && item["fields"].contains("model_id"))) {
+                span.setStatus(false, "model_identity_not_supported");
+                return makeErrorResponse(http::status::bad_request,
+                    "Field 'model_id' cannot be verified by the vector index", req);
+            }
         }
 
         std::string vector_field = body.value("vector_field", std::string("embedding"));
@@ -385,45 +414,82 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
             }
         }
 
-        // Use a single WriteBatch for higher throughput
         // Load optional encryption schema once (for vector metadata encryption)
-        json vector_enc_cfg;
         bool vector_enc_enabled = false;
         std::vector<std::string> vector_enc_fields;
         try {
-            if (auto schema_bytes = storage_->get("config:encryption_schema")) {
-                std::string s(schema_bytes->begin(), schema_bytes->end());
+            auto schema_read = storage_->getWithStatus("config:encryption_schema");
+            if (!schema_read) throw std::runtime_error("encryption schema read failed");
+            if (schema_read.value()) {
+                const auto& schema_bytes = *schema_read.value();
+                std::string s(schema_bytes.begin(), schema_bytes.end());
                 auto schema_json = json::parse(s);
-                if (schema_json.contains("collections") && schema_json["collections"].is_object()) {
+                if (!schema_json.is_object() ||
+                    (schema_json.contains("collections") && !schema_json["collections"].is_object())) {
+                    throw std::runtime_error("invalid encryption schema");
+                }
+                if (schema_json.contains("collections")) {
                     // Collection name: use object_name resolved after possible auto-init (e.g. "vectors" or custom)
                     if (schema_json["collections"].contains(object_name)) {
                         auto coll = schema_json["collections"][object_name];
-                        if (coll.contains("encryption") && coll["encryption"].is_object()) {
+                        if (!coll.is_object()) throw std::runtime_error("invalid collection encryption schema");
+                        if (coll.contains("encryption")) {
                             auto ecfg = coll["encryption"];
+                            if (!ecfg.is_object() ||
+                                (ecfg.contains("enabled") && !ecfg["enabled"].is_boolean()) ||
+                                (ecfg.contains("fields") && !ecfg["fields"].is_array())) {
+                                throw std::runtime_error("invalid metadata encryption configuration");
+                            }
                             vector_enc_enabled = ecfg.value("enabled", false);
-                            if (ecfg.contains("fields") && ecfg["fields"].is_array()) {
+                            if (ecfg.contains("fields")) {
                                 for (const auto& f : ecfg["fields"]) {
-                                  if (f.is_string()) vector_enc_fields.push_back(f.get<std::string>());
+                                    if (!f.is_string() || f.get_ref<const std::string&>().empty()) {
+                                        throw std::runtime_error("invalid encrypted metadata field");
+                                    }
+                                    if (vector_enc_enabled) vector_enc_fields.push_back(f.get<std::string>());
                                 }
+                            }
+                            if (vector_enc_enabled && vector_enc_fields.empty()) {
+                                throw std::runtime_error("enabled metadata encryption requires fields");
                             }
                         }
                         // Backward-compatible schema: { collections: { name: { fields: { fld: { encrypt: true } } } } }
-                        if (!vector_enc_enabled && coll.contains("fields") && coll["fields"].is_object()) {
+                        if (coll.contains("fields")) {
+                            if (!coll["fields"].is_object()) throw std::runtime_error("invalid metadata field schema");
                             for (auto itf = coll["fields"].begin(); itf != coll["fields"].end(); ++itf) {
-                                try {
-                                    if (itf.value().is_object() && itf.value().value("encrypt", false)) {
+                                if (!itf.value().is_object() ||
+                                    (itf.value().contains("encrypt") && !itf.value()["encrypt"].is_boolean())) {
+                                    throw std::runtime_error("invalid metadata field encryption policy");
+                                }
+                                if (itf.value().value("encrypt", false)) {
+                                    if (itf.key().empty()) throw std::runtime_error("invalid encrypted metadata field");
+                                    if (std::find(vector_enc_fields.begin(), vector_enc_fields.end(), itf.key()) == vector_enc_fields.end()) {
                                         vector_enc_fields.push_back(itf.key());
                                     }
-                                } catch (...) { /* ignore */ }
+                                }
                             }
-                            vector_enc_enabled = !vector_enc_fields.empty();
+                            vector_enc_enabled = vector_enc_enabled || !vector_enc_fields.empty();
                         }
                     }
                 }
             }
-        } catch (...) {
-            THEMIS_WARN("vector_api_handler: unhandled exception caught");
-            vector_enc_enabled = false; // fail-safe
+        } catch (const std::exception& ex) {
+            THEMIS_ERROR("Vector metadata encryption configuration failed: {}", ex.what());
+            span.setStatus(false, "metadata_encryption_config_invalid");
+            return makeErrorResponse(http::status::internal_server_error,
+                                     "Vector metadata encryption configuration is unreadable or invalid", req);
+        }
+        if (vector_enc_enabled) {
+            if (std::find(vector_enc_fields.begin(), vector_enc_fields.end(), vector_field) != vector_enc_fields.end()) {
+                span.setStatus(false, "vector_field_metadata_encryption_unsupported");
+                return makeErrorResponse(http::status::internal_server_error,
+                                         "Vector field cannot use metadata encryption", req);
+            }
+            if (!vector_enc_fields.empty() && (!field_encryption_ || !key_provider_)) {
+                span.setStatus(false, "metadata_encryption_unavailable");
+                return makeErrorResponse(http::status::internal_server_error,
+                                         "Vector metadata encryption is unavailable", req);
+            }
         }
 
         // Extract auth context for user-based HKDF (salt = user_id) if encryption active
@@ -433,7 +499,8 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
             enc_user_ctx = auth_ctx.user_id.empty() ? "anonymous" : auth_ctx.user_id;
         }
 
-        auto batch = storage_->createWriteBatch();
+        std::vector<BaseEntity> entities;
+        entities.reserve(body["items"].size());
         for (const auto& it : body["items"]) {
             try {
                 if (!it.contains("pk") || !it["pk"].is_string()) { ++errors; continue; }
@@ -468,7 +535,7 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
                 }
 
                 // Vector metadata encryption (schema-driven) - do NOT encrypt actual embedding
-                if (vector_enc_enabled && !vector_enc_fields.empty() && field_encryption_ && key_provider_) {
+                if (vector_enc_enabled && !vector_enc_fields.empty()) {
                     for (const auto& mf : vector_enc_fields) {
                         if (mf == vector_field) continue; // never encrypt embedding itself
                         if (!e.hasField(mf)) {
@@ -508,23 +575,28 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
                             // remove plaintext
                             e.setField(mf, std::monostate{});
                         } catch (const std::exception& ex) {
-                            THEMIS_WARN("Vector metadata encryption failed for {}: {}", mf, ex.what());
+                            THEMIS_ERROR("Vector metadata encryption failed for {}: {}", mf, ex.what());
+                            throw std::runtime_error("Vector metadata encryption failed");
                         }
                     }
                 }
 
-                auto st = vector_index_->addEntity(e, *batch, vector_field);
-                if (st.ok) ++inserted; else { ++errors; }
-            } catch (...) {
-                THEMIS_WARN("vector_api_handler: unhandled exception caught");
+                if (auto validation = detail::validateVectorWrite(e, vector_field, configured_dim); !validation.ok) {
+                    ++errors;
+                    continue;
+                }
+                entities.push_back(std::move(e));
+            } catch (const json::exception& ex) {
+                THEMIS_WARN("Invalid vector batch item: {}", ex.what());
                 ++errors;
             }
         }
-        // Commit once for the whole batch
-        if (!batch->commit()) {
-            span.setStatus(false, "batch_commit_failed");
-            return makeErrorResponse(http::status::internal_server_error, "Vector batch commit failed", req);
+        auto status = vector_index_->addBatch(entities, vector_field);
+        if (!status.ok) {
+            span.setStatus(false, status.message);
+            return makeErrorResponse(http::status::internal_server_error, status.message, req);
         }
+        inserted = entities.size();
 
         json response = {
             {"inserted", inserted},
@@ -739,7 +811,12 @@ http::response<http::string_body> VectorApiHandler::handleIndexConfigGet(
             {"efSearch", vector_index_->getEfSearch()},
             {"M", vector_index_->getM()},
             {"efConstruction", vector_index_->getEfConstruction()},
-            {"hnswEnabled", vector_index_->isHnswEnabled()}
+            {"hnswEnabled", vector_index_->isHnswEnabled()},
+#if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
+            {"fallbackPersistenceSupported", !vector_index_->isAdvancedIndexEnabled()}
+#else
+            {"fallbackPersistenceSupported", false}
+#endif
         };
         return makeResponse(http::status::ok, response.dump(), req);
 

@@ -2,15 +2,50 @@
 #include "index/property_graph.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <optional>
+#include <system_error>
 
 namespace fs = std::filesystem;
+
+namespace {
+
+std::optional<fs::path> createPropertyGraphTestDirectory(
+    const fs::path& parent, uint64_t seed, std::error_code& error) {
+    for (unsigned attempt = 0; attempt < 128; ++attempt) {
+        const auto candidate = parent / ("themis_property_graph_test_" +
+            std::to_string(seed) + "_" + std::to_string(attempt));
+        error.clear();
+        if (fs::create_directory(candidate, error)) {
+            return candidate;
+        }
+        if (error && error != std::errc::file_exists) {
+            return std::nullopt;
+        }
+    }
+    error = std::make_error_code(std::errc::file_exists);
+    return std::nullopt;
+}
+
+} // namespace
 
 class PropertyGraphTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        test_db_path_ = "./data/themis_property_graph_test";
-        fs::remove_all(test_db_path_);
+        static std::atomic_uint64_t sequence{0};
+        std::error_code error;
+        const auto parent = fs::temp_directory_path(error);
+        ASSERT_FALSE(error) << error.message();
+        const auto seed = static_cast<uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count()) +
+            sequence.fetch_add(1, std::memory_order_relaxed);
+        const auto created = createPropertyGraphTestDirectory(parent, seed, error);
+        ASSERT_TRUE(created.has_value()) << error.message();
+        test_db_path_ = created->string();
+        owns_test_dir_ = true;
         
         themis::RocksDBWrapper::Config config;
         config.db_path = test_db_path_;
@@ -28,15 +63,41 @@ protected:
     void TearDown() override {
         pgm_.reset();
         db_.reset();
-        fs::remove_all(test_db_path_);
+        if (owns_test_dir_) {
+            std::error_code error;
+            fs::remove_all(test_db_path_, error);
+            EXPECT_FALSE(error) << error.message();
+        }
     }
 
     std::string test_db_path_;
+    bool owns_test_dir_ = false;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::PropertyGraphManager> pgm_;
 };
 
 using namespace themis;
+
+TEST_F(PropertyGraphTest, ExclusiveDirectoryCreationPreservesExistingCandidate) {
+    constexpr uint64_t seed = 42;
+    const fs::path parent(test_db_path_);
+    const auto existing = parent / "themis_property_graph_test_42_0";
+    ASSERT_TRUE(fs::create_directory(existing));
+    const auto sentinel = existing / "sentinel";
+    {
+        std::ofstream file(sentinel);
+        ASSERT_TRUE(file);
+        file << "preserve";
+    }
+    std::error_code error;
+    const auto created = createPropertyGraphTestDirectory(parent, seed, error);
+    ASSERT_TRUE(created.has_value()) << error.message();
+    EXPECT_EQ(created->filename(), "themis_property_graph_test_42_1");
+    std::ifstream file(sentinel);
+    std::string contents;
+    file >> contents;
+    EXPECT_EQ(contents, "preserve");
+}
 
 TEST_F(PropertyGraphTest, AddNode_WithLabels) {
     BaseEntity alice("alice");

@@ -133,13 +133,13 @@ TEST_F(GraphEdgeEmptyFieldsTest, EmptyFieldValidation_LongNodeIDAccepted) {
     EXPECT_TRUE(status.ok) << "Long node IDs should be valid: " << status.message;
 }
 
-TEST_F(GraphEdgeEmptyFieldsTest, EmptyFieldValidation_SpecialCharsInNodeIDAccepted) {
-    // Special characters in node IDs (URIs, fully qualified names)
+TEST_F(GraphEdgeEmptyFieldsTest, LegacyGraphKeysRejectColonInNodeID) {
+    // Delimiters in URIs and qualified names make legacy adjacency keys ambiguous.
     BaseEntity edge = createEdgeEntity("edge_1", "http://example.com/node-a", "schema:Entity:123");
     
     auto status = graph_mgr_->addEdge(edge);
     
-    EXPECT_TRUE(status.ok) << "Node IDs with special characters should be valid: " << status.message;
+    EXPECT_FALSE(status.ok);
 }
 
 TEST_F(GraphEdgeEmptyFieldsTest, EmptyFieldValidation_NumericNodeIDAccepted) {
@@ -189,15 +189,17 @@ TEST_F(GraphEdgeEmptyFieldsTest, EmptyFieldValidation_WriteBatchEmptyToRejected)
     EXPECT_FALSE(status.ok) << "WriteBatch: empty _to should be rejected";
 }
 
-TEST_F(GraphEdgeEmptyFieldsTest, EmptyFieldValidation_WriteBatchValidEdgeAccepted) {
-    // WriteBatch variant accepts valid edges
+TEST_F(GraphEdgeEmptyFieldsTest, CallerOwnedWriteBatchFailsClosedForValidEdge) {
     BaseEntity edge = createEdgeEntity("edge_1", "node_a", "node_b");
     auto batch = db_->createWriteBatch();
     ASSERT_TRUE(batch);
     
     auto status = graph_mgr_->addEdge(edge, *batch);
     
-    EXPECT_TRUE(status.ok) << "WriteBatch: valid edge should be accepted: " << status.message;
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("caller-owned graph batches"), std::string::npos);
+    EXPECT_TRUE(batch->commit());
+    EXPECT_FALSE(db_->get("edge:edge_1"));
 }
 
 // ============================================================================

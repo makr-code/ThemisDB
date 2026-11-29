@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "themisdb-traceability-evidence",
+      "displayName": "ThemisDB Evidence Board",
+      "description": "Organizes explicitly supplied issue and PR traceability observations without verifying them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "actions": [
+        {
+          "name": "replace_board",
+          "description": "Replace this instance's in-memory board with explicitly supplied, unverified observations.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "selection": {
+                "type": "object",
+                "properties": {
+                  "issue": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+                  "pullRequest": { "type": "integer", "minimum": 1, "maximum": 2147483647 }
+                },
+                "minProperties": 1,
+                "additionalProperties": false
+              },
+              "evidence": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "type": "string", "enum": ["issue", "pull_request", "link", "files", "commits", "codeql"] },
+                    "source": { "type": "string", "enum": ["github", "devdb_snapshot", "codeql_snapshot", "manual_review"] },
+                    "status": { "type": "string", "enum": ["present", "missing", "unknown", "truncated"] }
+                  },
+                  "required": ["kind", "source", "status"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["selection", "evidence"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "get_board",
+          "description": "Return this instance's current in-memory board, or its empty state."
+        }
+      ]
+    }
+  ]
+}

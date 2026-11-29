@@ -5,11 +5,12 @@
 
 ARG THEMIS_EDITION=COMMUNITY
 ARG ENABLE_LLM=ON
+ARG ENABLE_MCP=ON
 ARG ENABLE_GPU=ON
 ARG FORCE_CPU_ONLY=OFF
 ARG BUILD_TESTS=OFF
 ARG BUILD_BENCHMARKS=OFF
-ARG LLAMA_CPP_REF=1e8924fd65ad349d1d838412a2172292618f3bbf
+ARG LLAMA_CPP_REF=e62fa13c2497b2cd1958cb496e9489e86bbd5182
 # Must match the builtin-baseline in all docker/vcpkg-*.json manifests.
 # Fetching at this exact commit ensures `git show <baseline>:versions/baseline.json` succeeds
 # even with a shallow clone (the baseline commit IS HEAD of the fetched history).
@@ -45,7 +46,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         build-essential cmake ninja-build git curl ca-certificates pkg-config \
         zip unzip tar wget flex bison python3 perl nasm autoconf automake autoconf-archive libtool \
         aria2 sccache libssl-dev zlib1g-dev libkrb5-dev libvulkan-dev glslc linux-libc-dev \
-        libfmt-dev libspdlog-dev nlohmann-json3-dev \
+        libfmt-dev libspdlog-dev nlohmann-json3-dev libyaml-cpp-dev \
         ${EXTRA_COMPILERS} && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
@@ -127,6 +128,7 @@ FROM deps AS build
 
 ARG THEMIS_EDITION
 ARG ENABLE_LLM
+ARG ENABLE_MCP
 ARG ENABLE_GPU
 ARG FORCE_CPU_ONLY
 ARG BUILD_TESTS
@@ -134,22 +136,30 @@ ARG BUILD_BENCHMARKS
 ARG TARGETARCH
 WORKDIR /src
 
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        libcurl4-openssl-dev liblz4-dev libzstd-dev libsnappy-dev \
+        libtbb-dev libmimalloc-dev libpugixml-dev libgrpc++-dev \
+        libprotobuf-dev protobuf-compiler-grpc libzip-dev libsodium-dev && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY CMakeLists.txt VERSION LICENSE ./
 COPY cmake ./cmake
 COPY include ./include
 COPY src ./src
 COPY proto ./proto
-COPY internal ./internal
 COPY plugins ./plugins
 COPY tests ./tests
 COPY docker ./docker
 COPY --from=deps /build/vcpkg.json ./vcpkg.json
 COPY --from=deps /tmp/triplet.txt /tmp/triplet.txt
-COPY --from=llama /opt/llama.cpp /opt/llama.cpp
+COPY --from=llama /opt/llama.cpp /src/llama.cpp
 
 RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg/downloads,sharing=locked \
     --mount=type=cache,id=themis-vcpkg-buildtrees-${TARGETARCH},target=/opt/vcpkg/buildtrees,sharing=locked \
     --mount=type=cache,id=themis-vcpkg-packages-${TARGETARCH},target=/opt/vcpkg/packages,sharing=locked \
+    --mount=type=cache,id=themis-sccache-${TARGETARCH},target=/root/.cache/themisdb/sccache,sharing=locked \
     set -eux; \
     TRIPLET=$(cat /tmp/triplet.txt); \
     EDITION_UPPER=$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]'); \
@@ -165,10 +175,12 @@ RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg
         -DTHEMIS_COMPILER_CACHE_PROGRAM=/usr/bin/sccache \
         -DTHEMIS_EDITION=${EDITION_UPPER} \
         -DTHEMIS_ENABLE_LLM=${ENABLE_LLM} \
+        -DTHEMIS_ENABLE_MCP=${ENABLE_MCP} \
         -DTHEMIS_ENABLE_GPU=${ENABLE_GPU} \
         -DTHEMIS_ENABLE_VULKAN=$([ "${FORCE_CPU_ONLY}" = "ON" ] && echo "OFF" || echo "${ENABLE_GPU}") \
         -DTHEMIS_ENABLE_CUDA=OFF \
         -DTHEMIS_BUILD_TESTS=${BUILD_TESTS} \
+        -DTHEMIS_BUILD_CHIMERA=OFF \
         -DTHEMIS_MODELS_MODE=SKIP \
         -DTHEMIS_BUILD_BENCHMARKS=${BUILD_BENCHMARKS} \
         -DTHEMIS_ENABLE_TRACING=OFF \
@@ -178,9 +190,16 @@ RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg
     test -f /src/build/bin/themis_server && \
     mkdir -p /src/build/data
 
+RUN set -eux; \
+    mkdir -p /src/runtime-llm-libs; \
+    if [ "${ENABLE_LLM}" = "ON" ]; then \
+        cp -a /src/build/bin/libllama.so* /src/build/bin/libggml*.so* /src/runtime-llm-libs/; \
+    fi
+
 FROM ubuntu:24.04 AS runtime
 
 ARG THEMIS_EDITION
+ARG ENABLE_MCP
 LABEL org.opencontainers.image.title="ThemisDB" \
     org.opencontainers.image.description="ThemisDB ${THEMIS_EDITION} runtime image" \
     org.opencontainers.image.source="https://github.com/makr-code/ThemisDB" \
@@ -199,25 +218,39 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /opt/themis
 
+COPY scripts/release/runtime-dependencies-ubuntu-24.04.txt /tmp/runtime-dependencies.txt
+
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates libssl3t64 zlib1g libstdc++6 libgomp1 libsodium23 libvulkan1 && \
+    apt-get update && \
+    tr -d '\r' < /tmp/runtime-dependencies.txt | xargs -r apt-get install -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates libssl3t64 zlib1g libstdc++6 libgomp1 libsodium23 libvulkan1 \
+        libyaml-cpp0.8 libcurl4t64 liblz4-1 libzstd1 && \
+    if [ "${ENABLE_MCP}" = "ON" ] && [ "$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]')" != "MINIMAL" ]; then \
+        apt-get install -y --no-install-recommends python3; \
+    fi && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     mkdir -p /opt/themis/lib /etc/themis/config /var/log/themis /var/lib/themis/data /opt/themis/models
 
 COPY --from=build /src/build/bin/themis_server /opt/themis/themis_server
 COPY --from=build /src/build/lib/ /opt/themis/lib/
+COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/
 COPY --from=build /src/build/data/ /opt/themis/data/
 COPY docker/config /etc/themis/config
+COPY tools/themisdb-devdb-mcp/themisdb_devdb_mcp.py /opt/themis/bin/themisdb-devdb-mcp.py
 
 RUN set -eux; \
+    if [ "${ENABLE_MCP}" != "ON" ] || [ "$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]')" = "MINIMAL" ]; then \
+        rm /opt/themis/bin/themisdb-devdb-mcp.py; \
+    fi; \
     chmod 755 /opt/themis /opt/themis/lib /var/log/themis /var/lib/themis /var/lib/themis/data; \
     if ! getent group themis >/dev/null; then groupadd -r themis; fi; \
     if ! getent passwd themis >/dev/null; then useradd -r -d /opt/themis -s /bin/false -g themis themis; fi; \
     chown -R themis:themis /opt/themis /etc/themis /var/lib/themis /var/log/themis; \
-    mkdir -p /data; chown -R root:root /opt/themis /data; \
+    mkdir -p /data/runtime /data/logs /data/db /data/provenance; \
+    chown -R root:root /opt/themis; chown -R themis:themis /data; \
     ldconfig
 
 USER themis

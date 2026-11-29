@@ -42,16 +42,33 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         "${_src}"
         ${_extra_sources}
     )
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection")
+        # Use one GTest registry even with Windows packages exporting separate DLLs.
+        target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        set(_read_only_test_libs ${TEST_LIBS})
+        list(REMOVE_ITEM _read_only_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+    else()
+        set(_read_only_test_libs ${TEST_LIBS})
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
-    target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
-        themis_core
-        spdlog::spdlog
-        Threads::Threads
-    )
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection" AND TARGET themis_security)
+        target_link_libraries(${_target} PRIVATE
+            ${_read_only_test_libs}
+            themis_storage
+            spdlog::spdlog
+            Threads::Threads
+        )
+    else()
+        target_link_libraries(${_target} PRIVATE
+            ${_read_only_test_libs}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
     if(_stem STREQUAL "test_wal_process_crash" AND UNIX)
@@ -68,6 +85,10 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         list(APPEND _labels storage mvcc pruning wave_a release_critical wave_a_flow_server_query_storage_transaction)
     endif()
 
+    set(_test_args)
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection")
+        list(APPEND _test_args --gtest_fail_if_no_test_linked)
+    endif()
     themis_register_module_focused_test(
         MODULE storage
         NAME ${_ctest}
@@ -75,7 +96,12 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         TIER unit
         TIMEOUT 120
         LABELS ${_labels}
+        ARGS ${_test_args}
     )
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection")
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "registered no test cases")
+    endif()
 endforeach()
 
 # AUTOGEN PREFIX BLOCK: storage

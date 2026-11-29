@@ -45,7 +45,7 @@ endif()
 
 # MCP (Model Context Protocol)
 if(NOT DEFINED THEMIS_ENABLE_MCP)
-    option(THEMIS_ENABLE_MCP "Enable MCP" ON)
+    option(THEMIS_ENABLE_MCP "Enable MCP" OFF)
 endif()
 
 # Server-Sent Events

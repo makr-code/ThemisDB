@@ -51,6 +51,10 @@ static std::string computeFileHash(const std::string& file_path, const EVP_MD* m
             return "";
         }
     }
+    if (file.bad() || !file.eof()) {
+        EVP_MD_CTX_free(ctx);
+        return "";
+    }
 
     unsigned char hash[EVP_MAX_MD_SIZE];
     unsigned int hash_len = 0;

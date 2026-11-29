@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-26"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -81,13 +81,12 @@ control-plane procedures for actions that mutate persistent state.
 - Check each returned `VectorIndexManager::Status` and
   `IncrementalReindexStats`; distinguish a failed operation from successful
   reconciliation or a full rebuild trigger.
-- Confirm RocksDB/source records are available and preserve them before
-  attempting `rebuildFromStorage()`.
-- Avoid repeated rebuild attempts while storage errors, resource exhaustion,
-  or a concurrent lifecycle operation remain unresolved.
-- After recovery, compare index count/statistics and representative query
-  results against the expected data. Use the module's focused tests in a
-  controlled build to separate code regression from environment failure.
+- Preserve RocksDB records and authoritative source data. `rebuildFromStorage()`
+  and `incrementalReindex()` currently reject all backends because namespace
+  ownership and generation cannot be verified; retrying will not recover them.
+- Escalate to the index owners for a verified migration and recovery procedure.
+  Do not reinterpret ambiguous stored keys or declare the index recovered from
+  point reads or a nonzero count alone.
 
 ### Distributed query is partial or unavailable
 

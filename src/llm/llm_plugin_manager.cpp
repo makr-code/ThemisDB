@@ -520,8 +520,25 @@ std::vector<float> LLMPluginManager::embed(const std::string& text) {
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
-    
     return plugin->embed(text);
+}
+
+IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
+    if (text.empty() || text.size() > 1024 * 1024) {
+        throw std::invalid_argument("Embedding text must be between 1 byte and 1 MiB");
+    }
+    InferenceAdmissionSlot slot;
+    auto plugin = getPluginHandleForModel("default");
+    if (!plugin) {
+        throw std::runtime_error("No default LLM plugin available");
+    }
+    if (auto* wrapper = dynamic_cast<LlamaWrapper*>(plugin.get())) {
+        return wrapper->embedIdentified(text);
+    }
+    if (auto* llama = dynamic_cast<themis::llamacpp::LlamaCppPlugin*>(plugin.get())) {
+        return llama->embedIdentified(text);
+    }
+    throw std::runtime_error("Default plugin does not support identifiable embeddings");
 }
 
 /**

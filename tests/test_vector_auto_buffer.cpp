@@ -8,8 +8,12 @@
 #include "index/vector_index.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "security/encryption.h"
+#include "security/mock_key_provider.h"
 #include <chrono>
 #include <filesystem>
+#include <future>
+#include <limits>
 #include <memory>
 
 namespace themis {
@@ -35,6 +39,7 @@ struct VectorAutoBufferFixture : ::testing::Test {
         db = std::make_unique<RocksDBWrapper>(cfg);
         ASSERT_TRUE(db->open()) << "Failed to open RocksDB at " << db_path;
         vim = std::make_unique<VectorIndexManager>(*db);
+        ASSERT_TRUE(vim->init("docs", 4, VectorIndexManager::Metric::L2).ok);
     }
 
     void TearDown() override {
@@ -114,6 +119,155 @@ TEST_F(VectorAutoBufferFixture, SizeTriggeredAutoFlush) {
     EXPECT_GE(buf.getStats().vectors_buffered.load(), 3u);
 }
 
+TEST_F(VectorAutoBufferFixture, FlushPreservesEnqueueOrderForSameKey) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 100;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    ASSERT_TRUE(buf.add(makeEntity("same", 1.0f)).ok);
+    ASSERT_TRUE(buf.remove("same").ok);
+    ASSERT_TRUE(buf.add(makeEntity("same", 2.0f)).ok);
+    EXPECT_EQ(buf.flush(), 3u);
+    const auto vector = vim->getVectorByPk("same");
+    ASSERT_TRUE(vector);
+    EXPECT_FLOAT_EQ(vector->front(), 2.0f);
+}
+
+TEST_F(VectorAutoBufferFixture, FlushRetiresSuccessfulPrefixBeforeFailure) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 100;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    ASSERT_TRUE(buf.add(makeEntity("first", 1.0f)).ok);
+    BaseEntity invalid("invalid");
+    invalid.setField("embedding", std::vector<float>{1.0f, 2.0f});
+    ASSERT_TRUE(buf.update(invalid).ok);
+    const auto memory_before = buf.getStats().current_buffer_memory;
+    EXPECT_EQ(buf.flush(), 1u);
+    const auto after_failure = buf.getStats();
+    EXPECT_EQ(after_failure.current_buffer_size, 1u);
+    EXPECT_GT(after_failure.current_buffer_memory, 0u);
+    EXPECT_LT(after_failure.current_buffer_memory, memory_before);
+    ASSERT_TRUE(vim->updateEntity(makeEntity("first", 3.0f)).ok);
+    EXPECT_EQ(buf.flush(), 0u);
+    const auto vector = vim->getVectorByPk("first");
+    ASSERT_TRUE(vector);
+    EXPECT_FLOAT_EQ(vector->front(), 3.0f);
+}
+
+TEST_F(VectorAutoBufferFixture, FlushWithStatusReportsPartialFailureAndEmptyBuffer) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 100;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    size_t count = 99;
+    EXPECT_TRUE(buf.flushWithStatus(count).ok);
+    EXPECT_EQ(count, 0u);
+
+    ASSERT_TRUE(buf.add(makeEntity("first")).ok);
+    BaseEntity invalid("invalid");
+    invalid.setField("embedding", std::vector<float>{1.0f, 2.0f});
+    ASSERT_TRUE(buf.update(invalid).ok);
+    const auto status = buf.flushWithStatus(count);
+    EXPECT_FALSE(status.ok);
+    EXPECT_FALSE(status.message.empty());
+    EXPECT_EQ(count, 1u);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+    ASSERT_TRUE(vim->getVectorByPk("first"));
+}
+
+TEST_F(VectorAutoBufferFixture, SizeTriggeredFailureReportsEnqueuedOperation) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 2;
+    BaseEntity invalid("invalid");
+    invalid.setField("embedding", std::vector<float>{1.0f, 2.0f});
+    for (int operation = 0; operation != 3; ++operation) {
+        VectorAutoBuffer buf(vim.get(), cfg);
+        ASSERT_TRUE(buf.add(invalid).ok);
+        auto status = operation == 0 ? buf.add(makeEntity("next"))
+                    : operation == 1 ? buf.update(makeEntity("next"))
+                                     : buf.remove("next");
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("enqueued"), std::string::npos);
+        EXPECT_EQ(buf.getStats().current_buffer_size, 2u);
+        EXPECT_EQ(buf.flush(), 0u);
+        EXPECT_EQ(buf.getStats().current_buffer_size, 2u);
+    }
+}
+
+TEST_F(VectorAutoBufferFixture, MemoryLimitRejectsNewOperationAfterFailedFlush) {
+    for (int operation = 0; operation != 3; ++operation) {
+        SCOPED_TRACE(operation);
+        VectorAutoBufferConfig cfg;
+        cfg.async_flush = false;
+        cfg.max_vectors_per_buffer = 100;
+        VectorAutoBuffer buf(vim.get(), cfg);
+        BaseEntity invalid("invalid");
+        invalid.setField("embedding", std::vector<float>{1.0f, 2.0f});
+        ASSERT_TRUE(buf.add(invalid).ok);
+        const auto before = buf.getStats();
+        cfg.max_memory_bytes = before.current_buffer_memory;
+        buf.setConfig(cfg);
+
+        const auto status = operation == 0 ? buf.add(makeEntity("next"))
+                          : operation == 1 ? buf.update(makeEntity("next"))
+                                           : buf.remove("next");
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("not enqueued"), std::string::npos);
+        const auto after = buf.getStats();
+        EXPECT_EQ(after.current_buffer_size, before.current_buffer_size);
+        EXPECT_EQ(after.current_buffer_memory, before.current_buffer_memory);
+        EXPECT_EQ(after.vectors_buffered.load(), before.vectors_buffered.load());
+    }
+}
+
+TEST_F(VectorAutoBufferFixture, MemoryLimitFlushesOrRejectsBeforeEnqueue) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 100;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    ASSERT_TRUE(buf.add(makeEntity("first")).ok);
+    cfg.max_memory_bytes = buf.getStats().current_buffer_memory;
+    buf.setConfig(cfg);
+    ASSERT_TRUE(buf.add(makeEntity("other")).ok);
+    EXPECT_TRUE(vim->getVectorByPk("first"));
+    EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+
+    cfg.max_memory_bytes = 1;
+    buf.setConfig(cfg);
+    for (int operation = 0; operation != 3; ++operation) {
+        const auto status = operation == 0 ? buf.add(makeEntity("large"))
+                          : operation == 1 ? buf.update(makeEntity("large"))
+                                           : buf.remove("large");
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("not enqueued"), std::string::npos);
+        EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+    }
+}
+
+TEST_F(VectorAutoBufferFixture, MemoryEstimateUsesSelectedFieldAndDoesNotOverflow) {
+    VectorAutoBufferConfig cfg;
+    cfg.async_flush = false;
+    cfg.max_vectors_per_buffer = 100;
+    cfg.vector_field = "custom";
+    cfg.fallback_dim = 1;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    BaseEntity entity("custom");
+    entity.setField("custom", std::vector<float>(16, 1.0f));
+    ASSERT_TRUE(buf.add(entity).ok);
+    EXPECT_EQ(buf.getStats().current_buffer_memory,
+              sizeof(BaseEntity) + entity.getPrimaryKey().size() + 16 * sizeof(float));
+
+    cfg.fallback_dim = std::numeric_limits<size_t>::max();
+    cfg.max_memory_bytes = 1024;
+    buf.setConfig(cfg);
+    const auto status = buf.add(BaseEntity("missing"));
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("not enqueued"), std::string::npos);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 1u);
+}
+
 TEST_F(VectorAutoBufferFixture, IsRunningReflectsStartStop) {
     VectorAutoBufferConfig cfg;
     cfg.async_flush    = true;
@@ -147,6 +301,111 @@ TEST_F(VectorAutoBufferFixture, ConfigCanBeUpdated) {
     new_cfg.max_vectors_per_buffer = 50;
     EXPECT_NO_THROW(buf.setConfig(new_cfg));
     EXPECT_EQ(buf.getConfig().max_vectors_per_buffer, 50u);
+}
+
+TEST_F(VectorAutoBufferFixture, ConfigurationSnapshotSurvivesConcurrentUpdates) {
+    VectorAutoBufferConfig cfg;
+    cfg.flush_interval = std::chrono::milliseconds(20);
+    cfg.max_vectors_per_buffer = 100;
+    cfg.max_total_vectors = 100;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    buf.start();
+    auto writer = std::async(std::launch::async, [&] {
+        for (size_t i = 1; i <= 500; ++i) {
+            auto next = cfg;
+            next.max_vectors_per_buffer = i;
+            next.max_total_vectors = i;
+            buf.setConfig(next);
+        }
+    });
+    for (size_t i = 0; i < 500; ++i) {
+        const auto snapshot = buf.getConfig();
+        EXPECT_EQ(snapshot.max_vectors_per_buffer, snapshot.max_total_vectors);
+    }
+    writer.get();
+    buf.stop();
+}
+
+TEST_F(VectorAutoBufferFixture, ConcurrentStartsAndStopsAreSerialized) {
+    VectorAutoBufferConfig cfg;
+    cfg.flush_interval = std::chrono::seconds(30);
+    VectorAutoBuffer buf(vim.get(), cfg);
+    std::vector<std::future<void>> workers;
+    for (int i = 0; i < 4; ++i) {
+        workers.push_back(std::async(std::launch::async, [&] {
+            for (int j = 0; j < 20; ++j) {
+                buf.start();
+                buf.stop();
+            }
+        }));
+    }
+    for (auto& worker : workers) worker.get();
+    buf.stop();
+    EXPECT_FALSE(buf.isRunning());
+}
+
+TEST_F(VectorAutoBufferFixture, ShorterIntervalWakesRunningWorker) {
+    VectorAutoBufferConfig cfg;
+    cfg.flush_interval = std::chrono::seconds(30);
+    VectorAutoBuffer buf(vim.get(), cfg);
+    buf.start();
+    ASSERT_TRUE(buf.add(makeEntity("timed")).ok);
+    cfg.flush_interval = std::chrono::milliseconds(10);
+    buf.setConfig(cfg);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (buf.getStats().current_buffer_size != 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
+    buf.stop();
+    EXPECT_TRUE(vim->getVectorByPk("timed"));
+}
+
+class BlockingBufferKeyProvider : public MockKeyProvider {
+public:
+    BlockingBufferKeyProvider() : resume(resume_promise.get_future().share()) {}
+    std::vector<uint8_t> getKey(const std::string& id) override {
+        auto key = MockKeyProvider::getKey(id);
+        entered.set_value();
+        resume.wait();
+        return key;
+    }
+    std::promise<void> entered;
+    std::promise<void> resume_promise;
+private:
+    std::shared_future<void> resume;
+};
+
+TEST_F(VectorAutoBufferFixture, StopWaitsForBlockedWorkerBeyondOldTimeouts) {
+    struct ResetEncryption {
+        ~ResetEncryption() {
+            EncryptedField<std::vector<float>>::setFieldEncryption(nullptr);
+        }
+    } reset_encryption;
+    auto keys = std::make_shared<BlockingBufferKeyProvider>();
+    keys->createKey("vector_embeddings", 1);
+    auto entered = keys->entered.get_future();
+    EncryptedField<std::vector<float>>::setFieldEncryption(
+        std::make_shared<FieldEncryption>(keys));
+    vim->setVectorEncryptionEnabled(true);
+    VectorAutoBufferConfig cfg;
+    cfg.flush_interval = std::chrono::milliseconds(10);
+    cfg.max_total_vectors = 1;
+    VectorAutoBuffer buf(vim.get(), cfg);
+    ASSERT_TRUE(buf.add(makeEntity("blocked")).ok);
+    buf.start();
+    if (entered.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        keys->resume_promise.set_value();
+        buf.stop();
+        FAIL() << "background flush did not enter encryption";
+    }
+    auto stopped = std::async(std::launch::async, [&] { buf.stop(); });
+    const auto result = stopped.wait_for(std::chrono::seconds(36));
+    keys->resume_promise.set_value();
+    stopped.get();
+    EXPECT_EQ(result, std::future_status::timeout);
+    EXPECT_EQ(buf.getStats().current_buffer_size, 0u);
 }
 
 // ============================================================================

@@ -1,0 +1,46 @@
+name: themisdb-devdb-gemma4-text
+
+services:
+  themisdb-devdb-gemma4-text:
+    image: ${THEMIS_DEVDB_GEMMA4_IMAGE:-themisdb-devdb:traceability-verified-20261124}
+    container_name: themisdb-devdb-gemma4-text
+    restart: unless-stopped
+    working_dir: /data/runtime
+    command:
+      - --config
+      - /data/runtime/config/devdb-llm.json
+      - --data-dir
+      - /data/db
+      - --port
+      - "8080"
+      - --server-profile
+      - standard
+      - --allow-degraded-build
+    environment:
+      THEMIS_DATA_DIR: /data/db
+      THEMIS_HTTP_PORT: "8080"
+      THEMIS_WIRE_PORT: "18765"
+      THEMIS_METRICS_PORT: "4318"
+      THEMIS_EDITION: community
+      THEMIS_LLM_DEFAULT_MODEL_PATH: /models/gemma4-text.gguf
+      THEMIS_PROVENANCE_DB_PATH: /data/provenance
+    ports:
+      - "127.0.0.1:${THEMIS_DEVDB_GEMMA4_TEXT_HTTP_PORT:-28084}:8080"
+      - "127.0.0.1:${THEMIS_DEVDB_GEMMA4_TEXT_WIRE_PORT:-28768}:18765"
+      - "127.0.0.1:${THEMIS_DEVDB_GEMMA4_TEXT_METRICS_PORT:-24321}:4318"
+    volumes:
+      - devdb-gemma4-text-data:/data
+      - devdb-gemma4-text-models:/models:ro
+      - ../tools/themisdb-devdb-mcp/themisdb_devdb_mcp.py:/opt/themis/bin/themisdb-devdb-mcp.py:ro
+      - ./config/devdb-llm.json:/data/runtime/config/devdb-llm.json:ro
+      - ../config/security/pii_patterns.yaml:/data/runtime/config/security/pii_patterns.yaml:ro
+      - ../config/ai_ml/lora_training_config.yaml:/data/runtime/config/ai_ml/lora_training_config.yaml:ro
+      - ../config/data_management:/data/runtime/config/data_management:ro
+      - ../config/schemas:/data/runtime/config/schemas:ro
+
+volumes:
+  devdb-gemma4-text-data:
+    name: themisdb-devdb-gemma4-text-data
+  devdb-gemma4-text-models:
+    external: true
+    name: ${THEMIS_DEVDB_GEMMA4_TEXT_MODEL_VOLUME:-themisdb-devdb-gemma4-text-probe}

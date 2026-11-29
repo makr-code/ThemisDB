@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-27"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -15,6 +15,8 @@ Canonical_Sources:
   - "src/index/index_manager.cpp"
   - "include/index/vector_index.h"
   - "src/index/vector_index.cpp"
+  - "include/index/ann_index.h"
+  - "src/index/ann_index.cpp"
   - "include/index/index_manifest_v1.h"
   - "src/index/index_manifest_v1.cpp"
   - "tests/index/test_index_manager_di.cpp"
@@ -61,14 +63,34 @@ prescription to add behavior to an unrelated storage or embedding subsystem.
 3. Add/update/remove entity vectors through direct operations or their
    `WriteBatchWrapper`/`TransactionWrapper` overloads when the caller owns a
    transaction boundary. Check every returned `Status`.
-4. Use `incrementalReindex()` to reconcile stored entities with in-memory
-   HNSW state; its reported counts distinguish added, removed, updated, and
-   unchanged vectors. It may trigger a full rebuild when its configured
-   deleted-label threshold is exceeded.
-5. Use `saveIndex()`/`loadIndex()` for the explicit HNSW directory
-   serialization API. Auto-save applies only when enabled and the relevant
-   HNSW state/path are configured; it is not a substitute for validating the
-   storage data.
+4. `incrementalReindex()` and `rebuildFromStorage()` return an error for all
+   backends without changing the index: existing storage keys cannot establish
+   namespace ownership or a coordinated generation.
+5. HNSW `saveIndex()` and `loadIndex()` return an error without writing or
+   replacing the index until generation- and contract-bound persistence exists.
+   HNSW initialization also rejects existing vectors and unbound snapshot
+   artifacts. In non-HNSW RocksDB builds the plaintext
+   fallback supports uncompressed `embedding` fields, with no active advanced
+   backend or enabled/invalid vector or HNSW encryption configuration.
+   The snapshot includes vectors and storage digests. Loading verifies all
+   entries against the current RocksDB contents before replacing state and can
+   initialize an empty manager. Mismatches and old fallback metadata without
+   vector data are rejected. Exclude concurrent direct writes by other managers
+   during save/load. Snapshot replacement is not a power-loss durability or
+   backup guarantee. Auto-save is not a substitute for validating storage.
+
+For KNN and radius search, a supplied empty allowlist matches nothing;
+`nullptr` means unrestricted. HNSW candidate growth replaces earlier partial
+results when a later search supplies enough candidates, avoiding duplicates.
+The non-HNSW radius path keeps the nearest `max_results` among available
+candidates, with bounded result memory when the limit is nonzero. HNSW radius
+search remains approximate, and cache/restore completeness limitations still
+apply to all paths.
+Non-HNSW allowlist KNN and radius searches decode encrypted, SQ8, lossless
+and plaintext stored vectors on cache miss without filling the cache. A missing
+key is skipped; a storage or decoding failure returns an error without partial
+results. These point reads are not a multi-key snapshot; raw storage writers
+and other managers remain outside this manager's cache-coordination contract.
 
 The API details and defaults are in
 [`vector_index.h`](../../include/index/vector_index.h); the implementation is
@@ -76,6 +98,89 @@ in [`vector_index.cpp`](vector_index.cpp). Vector operations can fail for
 uninitialized managers, missing/wrongly typed vector fields, dimension
 mismatch, persistence errors, or backend errors. On failure, callers must not
 publish success or assume the in-memory and persisted states are equivalent.
+When vector encryption is enabled, owned `addBatch()` encrypts each selected
+vector before committing the batch and returns an error if encryption fails.
+Owned `updateBatch()` uses the same encryption and commits storage before
+publishing cache and backend changes. Owned `removeBatch()` also commits before
+changing cache or HNSW. All three first commit any pending direct encrypted
+writes; a later owned-batch failure does not undo that earlier commit. Neither
+update nor removal provides
+transactional backend publication: reported HNSW/ANN publication errors occur
+after storage commit and retry is not guaranteed safe; the generic ANN interface
+has no generic deletion or guaranteed replacement operation. Owned `addBatch()` and
+`updateBatch()` publish to ScaNN after the storage commit for L2 only; batches
+using other ANN backends or metrics fail before their batch is committed.
+Owned adds retain the validated vectors before commit for publication, increasing
+batch peak memory but avoiding a second entity extraction after commit.
+If ANN batch publication fails after commit, that manager rejects searches,
+statistics, point reads and snapshot saves; the committed storage is not rolled
+back. This is not a recovery or cross-manager fencing mechanism. ScaNN direct
+encrypted writes commit before ANN publication. ScaNN direct and owned batch
+deletions update the backend and require a verified mapping for stored keys;
+other alternative ANN deletions and externally managed ANN writes are rejected
+before staging or committing. ScaNN's own `add()` replaces an existing label,
+including moving it to the nearest trained leaf and refreshing its PQ code;
+each insertion scans existing labels, and this does not make manager-level
+storage and ANN updates transactional. ScaNN refuses to save an untrained or
+mixed buffered/trained index instead of overwriting a snapshot without its
+buffered vectors. A failed lazy training reports an error and retains its
+buffered vectors. A rebuild replaces the previous index only after successful
+training; non-finite inputs and numerical overflow during training are rejected.
+Loading validates the native binary layout, lengths and finite
+values before replacing state; loaded vectors are searched without PQ codes.
+Neither loading nor these checks establish a matching storage generation or
+model identity. Manager configuration rejects zero leaf counts, zero PQ
+subspaces and PQ bit counts outside 1–8. Successful saves remain non-atomic
+and are not bound to a storage generation. ScaNN manager initialization rejects
+existing matching storage and unbound snapshot artifacts instead of loading or
+starting with incomplete labels. All backends reject storage rebuild and
+incremental reindex. Prefix ambiguity can reject
+other namespaces, and these checks do not fence other managers or raw writers.
+Manager shutdown reports an alternative ANN save failure;
+successful saving still does not establish a generation-consistent snapshot.
+Non-ANN external write-batch and transaction adds
+and updates encrypt the selected vector field when enabled, but mutate cache
+before commit or rollback. Writers reject malformed or unreadable vector
+encryption configuration before mutation; concurrent configuration changes
+across transactions or managers are not synchronized.
+Cosine distance is independent of whether stored vectors are encrypted:
+searches and distance statistics use `1 - cosine` on the vector values.
+SQ8 writes replace the selected vector field with the quantized payload while
+preserving unrelated fields. Binary payloads are decoded by `BaseEntity`.
+SQ8 rejects nonzero vectors whose maximum magnitude is below 127 times the
+smallest positive normal float; this prevents invalid scales when
+flush-to-zero is enabled. Zero vectors remain supported, and maximum finite
+float inputs are quantized with a scale that does not overflow during decoding.
+On a cache miss, a point lookup can decode encrypted, SQ8 or plaintext stored
+vectors; invalid payloads are logged and rejected. A point lookup does not
+populate the index cache or establish cache completeness or key ownership.
+An HNSW publication failure invalidates this manager's backend; later searches
+and statistics return errors, while point lookup logs the error and returns
+no vector. External batch/transaction staging also invalidates HNSW even
+after rollback because the caller owns the commit boundary. Other managers and
+raw writers remain outside this protection.
+
+`VectorAutoBuffer` flushes adjacent operations of the same type in enqueue
+order. It retires each batch reported successful before attempting the next;
+if a batch fails, it and the subsequent operations remain queued. Enqueue
+success does not confirm a storage commit or ANN visibility, and the index
+batch paths' existing failure-reporting and cache limitations still apply.
+`flushWithStatus()` reports failure separately from the successful-prefix count;
+the count alone cannot establish ANN consistency.
+Size-triggered flush failures return an error: the submitted operation is
+retained for retry and might already have committed. A background flush can
+retry it; callers must not submit it again.
+The estimated queued-byte limit applies to add, update and remove; other entity
+fields and allocator overhead are excluded from the estimate. An oversized
+operation or failed capacity flush is reported before the new operation is
+enqueued. Earlier operations in a failed capacity flush may have committed.
+The background worker is joined before the final flush and destruction;
+shutdown can therefore wait indefinitely on a blocked index operation. Start
+and stop are serialized. Configuration reads return copies, and changing the
+flush interval wakes the worker; changing `async_flush` takes effect on the
+next start. The `getConfig()` return-type and class-layout changes require
+dependent C++ components to be rebuilt. The index must outlive the buffer,
+and destruction must not race with public operations.
 
 ## Routing and concurrent access
 
@@ -119,6 +224,10 @@ Start with focused tests:
 
 - ANN route/result behavior:
   [`test_ann_frontdoor.cpp`](../../tests/index/test_ann_frontdoor.cpp)
+- ScaNN label replacement and leaf reassignment:
+  [`test_scann_upsert.cpp`](../../tests/index/test_scann_upsert.cpp)
+- Post-commit allocation failures for ScaNN publication (GNU/Linux static core):
+  [`test_scann_publication_fault.cpp`](../../tests/index/test_scann_publication_fault.cpp)
 - Manager dependency wiring and adapters:
   [`test_index_manager_di.cpp`](../../tests/index/test_index_manager_di.cpp)
 - Manifest serialization/history behavior:

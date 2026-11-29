@@ -5,12 +5,12 @@
  * Exercises the exception-safety and RAII improvements introduced as part of
  * P5-L01 (ai_working/PHASE5_HARDENING_DETAILED_PLAN.md):
  *
- * - EmbeddedLLM callback-exception containment (embed + generate bridges)
+ * - EmbeddedLLM callback-error propagation (embed) and exception containment (generate)
  * - KVCacheBuffer noexcept destructor contract when flush callback throws
  * - GGUFLoader noexcept destructor + double-parseFile resource safety
  * - Move/copy semantics for nothrow-movable LLM types
  * - Null/moved-from object safety (operations do not crash)
- * - Batch embed exception isolation (one-bad-item does not corrupt others)
+ * - Batch embed fails without returning a partial result
  * - EmbeddedLLMManager error-path (get() before init throws)
  * - Concurrent embed() calls do not corrupt shared state
  *
@@ -52,6 +52,14 @@ static InferenceResponse makeOkResponse(const InferenceRequest& req) {
     return r;
 }
 
+static void setTestEmbeddingBackend(EmbeddedLLM& llm) {
+    llm.setEmbedFn([](const std::string& text) {
+        return text.empty()
+            ? std::vector<float>{}
+            : std::vector<float>{1.0f, static_cast<float>(text.size())};
+    });
+}
+
 } // namespace
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -59,43 +67,36 @@ static InferenceResponse makeOkResponse(const InferenceRequest& req) {
 // ═════════════════════════════════════════════════════════════════════════════
 
 /**
- * @test EmbedCallbackStdExceptionIsCaught
- * @brief inject embed_fn that throws std::runtime_error — must NOT propagate.
- * The EmbeddedLLM must fall back to its deterministic embedding path and
- * return a non-empty result.
+ * @test EmbedCallbackStdExceptionPropagates
+ * @brief A backend callback exception must propagate instead of returning a synthetic vector.
  */
-TEST(LLMExceptionSafety, EmbedCallbackStdExceptionIsCaught) {
+TEST(LLMExceptionSafety, EmbedCallbackStdExceptionPropagates) {
     EmbeddedLLM llm;
     llm.setEmbedFn([](const std::string&) -> std::vector<float> {
         throw std::runtime_error("simulated embed failure");
     });
 
-    std::vector<float> result;
-    ASSERT_NO_THROW(result = llm.embed("hello"));
-    EXPECT_FALSE(result.empty()) << "fallback embedding must be returned after callback throw";
+    EXPECT_THROW((void)llm.embed("hello"), std::runtime_error);
 }
 
 /**
- * @test EmbedCallbackNonStdExceptionIsCaught
- * @brief inject embed_fn that throws an int — must NOT propagate.
+ * @test EmbedCallbackNonStdExceptionPropagates
+ * @brief Non-standard backend callback exceptions must propagate unchanged.
  */
-TEST(LLMExceptionSafety, EmbedCallbackNonStdExceptionIsCaught) {
+TEST(LLMExceptionSafety, EmbedCallbackNonStdExceptionPropagates) {
     EmbeddedLLM llm;
     llm.setEmbedFn([](const std::string&) -> std::vector<float> {
         throw 42;  // non-std exception type
     });
 
-    std::vector<float> result;
-    ASSERT_NO_THROW(result = llm.embed("world"));
-    EXPECT_FALSE(result.empty()) << "fallback embedding must be returned after non-std throw";
+    EXPECT_ANY_THROW((void)llm.embed("world"));
 }
 
 /**
- * @test EmbedCallbackExceptionFallsBackToCache
- * @brief After a throwing callback the fallback result is cached. A second
- * call with the same input must return the identical cached value.
+ * @test EmbedCallbackExceptionDoesNotCacheSyntheticResult
+ * @brief Failed backend calls are not cached and every attempt reports failure.
  */
-TEST(LLMExceptionSafety, EmbedCallbackExceptionFallsBackToCache) {
+TEST(LLMExceptionSafety, EmbedCallbackExceptionDoesNotCacheSyntheticResult) {
     EmbeddedLLM llm;
     std::atomic<int> call_count{0};
     llm.setEmbedFn([&](const std::string&) -> std::vector<float> {
@@ -103,12 +104,9 @@ TEST(LLMExceptionSafety, EmbedCallbackExceptionFallsBackToCache) {
         throw std::runtime_error("always fails");
     });
 
-    auto first  = llm.embed("query");
-    auto second = llm.embed("query");
-
-    EXPECT_EQ(first, second) << "cached result must be identical on repeat";
-    // The callback should have been invoked at least once (on first miss).
-    EXPECT_GE(call_count.load(), 1);
+    EXPECT_THROW((void)llm.embed("query"), std::runtime_error);
+    EXPECT_THROW((void)llm.embed("query"), std::runtime_error);
+    EXPECT_EQ(call_count.load(), 2);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -188,7 +186,7 @@ TEST(LLMExceptionSafety, EmbeddedLLMDestructorCalledAfterCallbackException) {
         llm.setEmbedFn([](const std::string&) -> std::vector<float> {
             throw std::logic_error("embed fail in dtor test");
         });
-        (void)llm.embed("data");
+        EXPECT_THROW((void)llm.embed("data"), std::logic_error);
         // ~EmbeddedLLM() called here — must not throw
     });
 }
@@ -340,19 +338,11 @@ TEST(LLMExceptionSafety, GGUFLoaderDefaultConstructDestructCycle) {
 
 /**
  * @test EmptyLLMEmbedReturnsValue
- * @brief embed() on a default-constructed EmbeddedLLM must return a
- * non-empty, unit-normalised vector (deterministic fallback).
+ * @brief embed() without a model backend must fail rather than synthesize a vector.
  */
-TEST(LLMExceptionSafety, EmptyLLMEmbedReturnsValue) {
+TEST(LLMExceptionSafety, EmptyLLMEmbedFailsClosed) {
     EmbeddedLLM llm;
-    auto result = llm.embed("test sentence");
-    EXPECT_FALSE(result.empty());
-    // Check rough normalisation (norm ≈ 1.0)
-    float norm = 0.0f;
-    for (float v : result) {
-      norm += v * v;
-    }
-    EXPECT_NEAR(std::sqrt(norm), 1.0f, 0.01f);
+    EXPECT_THROW((void)llm.embed("test sentence"), std::runtime_error);
 }
 
 /**
@@ -399,6 +389,7 @@ TEST(LLMExceptionSafety, EmptyLLMClearCacheIsIdempotent) {
  */
 TEST(LLMExceptionSafety, BatchEmbedDelegatesToSingleEmbed) {
     EmbeddedLLM llm;
+    setTestEmbeddingBackend(llm);
     const std::vector<std::string> texts = {"alpha", "beta", "gamma"};
 
     auto batch = llm.embedBatch(texts);
@@ -411,8 +402,7 @@ TEST(LLMExceptionSafety, BatchEmbedDelegatesToSingleEmbed) {
 
 /**
  * @test BatchEmbedCallbackExceptionDoesNotCorruptOtherResults
- * @brief If the injected callback throws for every call, embedBatch() must
- * still return a result for every input (deterministic fallback per item).
+ * @brief If the injected callback throws, embedBatch() must fail without returning partial results.
  */
 TEST(LLMExceptionSafety, BatchEmbedCallbackExceptionDoesNotCorruptOtherResults) {
     EmbeddedLLM llm;
@@ -421,12 +411,7 @@ TEST(LLMExceptionSafety, BatchEmbedCallbackExceptionDoesNotCorruptOtherResults) 
     });
 
     const std::vector<std::string> texts = {"a", "b", "c", "d"};
-    std::vector<std::vector<float>> results;
-    ASSERT_NO_THROW(results = llm.embedBatch(texts));
-    ASSERT_EQ(results.size(), texts.size());
-    for (const auto& r : results) {
-        EXPECT_FALSE(r.empty()) << "each batch item must have a fallback embedding";
-    }
+    EXPECT_THROW((void)llm.embedBatch(texts), std::runtime_error);
 }
 
 /**
@@ -478,6 +463,7 @@ TEST(LLMExceptionSafety, ConcurrentEmbedCallsDoNotCorruptState) {
     constexpr int kCallsPerThread = 20;
 
     EmbeddedLLM llm;
+    setTestEmbeddingBackend(llm);
     std::atomic<int> errors{0};
     std::vector<std::thread> workers;
     workers.reserve(kThreads);
@@ -513,6 +499,7 @@ TEST(LLMExceptionSafety, ConcurrentEmbedCallsDoNotCorruptState) {
  */
 TEST(LLMExceptionSafety, ConcurrentClearCacheDoesNotCrash) {
     EmbeddedLLM llm;
+    setTestEmbeddingBackend(llm);
 
     std::atomic<bool> stop{false};
     std::thread embed_thread([&] {

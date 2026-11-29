@@ -89,8 +89,11 @@ The flow is visible in [`aql_runner.cpp`](aql_runner.cpp), [`query_engine.cpp`](
 
 The watchdogs in `query_engine.cpp::tbbWaitWithTimeout()` and
 `parallel_executor.cpp::waitWithTimeout()` request task-group cancellation, but
-still call `tg.wait()`: active work must return. The subsequent 1 s watchdog-join
-budget does not bound that task wait or interrupt a blocking filter/backend call.
+still call `tg.wait()`: active work must return. The query-engine watchdog is
+always joined, including when waiting throws, before the borrowed task group
+can leave scope; joining can also wait for an in-flight cancellation call.
+The separate parallel-executor watchdog retains its 1 s join budget.
+Neither mechanism interrupts a blocking filter/backend call, and
 `parallelScan()` can return partial results after timeout-driven cancellation.
 
 For continuous queries, `stopLoop()` waits up to 5 s for loop completion before

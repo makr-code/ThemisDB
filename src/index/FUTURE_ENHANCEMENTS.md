@@ -65,6 +65,10 @@
 
 ## Security / Reliability
 
+- Graph key-schema cutover requires namespace ownership and old-binary fencing,
+  synchronized mutations across instances, all-reader/writer/delete conversion,
+  and deterministic offline assessment and migration. Ambiguous inventories
+  must fail closed; overwritten data requires an authoritative recovery source.
 - maintain strict validation before index mutation/rebuild operations.
 - preserve explicit fallback signaling for backend capability failures.
 - enforce bounded lifecycle behavior under degraded runtime conditions.
@@ -82,3 +86,6 @@
   - Umsetzungsschritte: (1) `embedding_model_id`, `embedding_dim`, `chunking_profile`, `index_schema_version` verpflichtend persistieren, (2) Reindex-Trigger-Regeln implementieren, (3) dual-read migration path fuer Releases.
   - Abhaengigkeiten: `src/llm/wiki_index_store.cpp`, `src/ingestion`, `src/storage`.
   - Messbares DoD: 100% neu geschriebener Vektor-Entitaeten tragen vollständige Version-Metadaten; Reindex-Entscheid deterministisch nachvollziehbar.
+  - Current manager input validation is not a persisted model/dimension
+    contract: no generation, cross-manager coordination or authoritative
+    migration exists. Do not silently adopt or relabel unknown vectors.

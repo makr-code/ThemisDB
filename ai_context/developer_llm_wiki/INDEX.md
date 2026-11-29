@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-29"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-11-19
+Datum: 2026-11-27
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -23,8 +23,15 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
 - Laufmodus: INCREMENTAL
-- Quellen gesamt: 8110
-- Quellen-Hash: `1172ea3ff93f55ea752d9a5625dc643ec1695f8ccd91849af93d8b7f24f3bc05`
+- Quellen gesamt: 8108
+- Quellen-Hash: `957923b8b52c411fd487cac87db01a7ae4d86800fd9d5673ce59b453041bc2a3`
+
+Diese Zahlen beschreiben den Generator-Snapshot vom 2026-11-27, nicht den
+aktuellen Arbeitsbaum. Ein begrenzter schreibfreier Abgleich vom 2026-11-29
+fand Quelldrift; Details und Grenzen stehen im [Delta Report](WIKI_DELTA_REPORT.md).
+Die Wiki-Seiten wurden dabei nicht vollstaendig synchronisiert.
+Abgleich: AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot;
+Human_Review: false.
 
 ## Status And Source-of-Truth Governance
 
@@ -37,6 +44,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
+- [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
@@ -47,21 +55,22 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context
 - [PROCESS.md](PROCESS.md) — curated Process module context
 - [TEMPORAL.md](TEMPORAL.md) — temporal runtime/API boundaries, test and benchmark evidence limits
-- [Evaluation module contract and evidence](../../src/evaluation/README.md) — metric/scoring semantics, planner confidence gates, and unverified release evidence
+- [Evaluation module context](../../src/evaluation/README.md) — module contracts and evidence boundaries
 - [STORAGE.md](STORAGE.md) — curated storage API boundaries, test evidence, and contract gaps
 - [USER_STORAGE_ENCRYPTED.md](USER_STORAGE_ENCRYPTED.md) — encrypted user-storage architecture, configuration, and evidence boundaries
 - [MAINTENANCE.md](MAINTENANCE.md) — maintenance runtime API, CRUD churn enforcement, persistence, and unverified benchmark gates
-- [DOCUMENT.md](DOCUMENT.md) — document API/schema semantics, failure boundaries, focused test evidence, benchmark limitations, and rollout context
+- [DOCUMENT.md](DOCUMENT.md) — document API/schema semantics and evidence limits
 - [AI_WORKING.md](AI_WORKING.md) — working-artifact authority boundaries, compaction/archive semantics, tests, and current workflow evidence
+- [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [SOURCE_MANIFEST.json](SOURCE_MANIFEST.json)
 - [WIKI_STATUS.json](WIKI_STATUS.json)
 - [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md)
 
 ## Source Distribution
 
-- modules_and_api: 2395
+- modules_and_api: 2400
 - build_test_ci: 208
-- governance_and_docs: 5507
+- governance_and_docs: 5500
 - misc: 0
 
 ## Source-Priority / Konfliktregel

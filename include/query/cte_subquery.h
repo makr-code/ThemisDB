@@ -124,7 +124,9 @@ public:
     Result<nlohmann::json> evaluateSubquery(
         const query::SubqueryExpr& subquery,
         QueryEngine& queryEngine,
-        const nlohmann::json& outerRow = nlohmann::json()
+        const nlohmann::json& outerRow = nlohmann::json(),
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     );
     
     /**
@@ -137,7 +139,9 @@ public:
     Result<nlohmann::json> evaluateScalarSubquery(
         const std::shared_ptr<query::Query>& query,
         QueryEngine& queryEngine,
-        const nlohmann::json& outerRow
+        const nlohmann::json& outerRow,
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     );
     
     /**
@@ -152,7 +156,9 @@ public:
         const nlohmann::json& value,
         const std::shared_ptr<query::Query>& query,
         QueryEngine& queryEngine,
-        const nlohmann::json& outerRow
+        const nlohmann::json& outerRow,
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     );
     
     /**
@@ -165,7 +171,9 @@ public:
     Result<bool> evaluateExistsSubquery(
         const std::shared_ptr<query::Query>& query,
         QueryEngine& queryEngine,
-        const nlohmann::json& outerRow
+        const nlohmann::json& outerRow,
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     );
     
 private:
@@ -179,7 +187,9 @@ private:
     Result<nlohmann::json> evaluateArraySubquery(
         const std::shared_ptr<query::Query>& query,
         QueryEngine& queryEngine,
-        const nlohmann::json& outerRow
+        const nlohmann::json& outerRow,
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
     );
 
     /**

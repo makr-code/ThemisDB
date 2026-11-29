@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <chrono>
+#include <limits>
 #include <thread>
 #include <string>
 
@@ -59,6 +60,17 @@ TEST(QueryResourceGuardTest, MemoryLimitTriggered) {
 
     EXPECT_EQ(guard.checkRow(50), QueryResourceGuard::Violation::None);  // 50 bytes – ok
     EXPECT_EQ(guard.checkRow(51), QueryResourceGuard::Violation::MemoryLimit); // 101 bytes – over
+}
+
+TEST(QueryResourceGuardTest, MemoryAccountingSaturatesInsteadOfWrapping) {
+    QueryResourceLimits limits;
+    limits.max_memory_bytes = (std::numeric_limits<size_t>::max)();
+    QueryResourceGuard guard(limits);
+
+    EXPECT_EQ(guard.checkRow(limits.max_memory_bytes - 1),
+              QueryResourceGuard::Violation::None);
+    EXPECT_EQ(guard.checkRow(2), QueryResourceGuard::Violation::MemoryLimit);
+    EXPECT_EQ(guard.memoryBytes(), limits.max_memory_bytes);
 }
 
 TEST(QueryResourceGuardTest, TimeoutTriggered) {

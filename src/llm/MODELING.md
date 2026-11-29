@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
@@ -33,10 +33,10 @@ The LLM module operates around four primary concepts:
    - `RoutingRule` expresses a route by pattern, tag, priority, and match mode.
    - `ModelRouter::route()` resolves a target model based on the prompt and metadata.
 
-4. Runtime safety and fallback
+4. Runtime safety
    - Policy enforcement may reject or redact a prompt.
    - The model loader may reject or fail a checksum check before inference starts.
-   - The embedding path has a deterministic fallback vector when no model context is available.
+   - Embedding requests require a valid model result; unavailable backends fail explicitly.
 
 ## Runtime invariants
 
@@ -80,16 +80,11 @@ This is the foundational safety policy model in the LLM runtime.
 
 ## Embedding model
 
-The embedding path is defined in `EmbeddedLLM::embed()` and the internal helper `buildFallbackEmbedding()` in `src/llm/embedded_llm.cpp`.
-
-The fallback path is intentionally deterministic:
-
-- it normalizes the input text into a 64-dim vector,
-- weights positions and character values into the vector,
-- normalizes the vector to unit length,
-- returns a vector even when no model is loaded.
-
-This is not a substitute for semantic quality; it is a stable shape-preserving fallback that prevents crashes and keeps callers operating under a known API contract.
+The embedding path is defined by `EmbeddedLLM::embed()` in
+`src/llm/embedded_llm.cpp`. It calls an explicitly configured embedding
+callback or the loaded model, validates that the result is finite and
+non-zero, and normalizes it. Missing backends and invalid results fail rather
+than producing synthetic vectors.
 
 ## Model lifecycle model
 
@@ -112,7 +107,7 @@ The module's modeling follows a fail-closed posture:
 - invalid config or invalid regex becomes an error, not a hidden default
 - checksum verification blocks unsafe model loads
 - block rules deny request execution immediately
-- fallback embedding is deterministic and low-confidence, not a claim of semantic fidelity
+- missing embedding models never produce success-shaped placeholder vectors
 - default plugin and route selection is deterministic and logged
 
 This is a practical model for production workloads where operator trust matters more than permissive best-effort behavior.

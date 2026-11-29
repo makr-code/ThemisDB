@@ -11,7 +11,6 @@
 
 #include "index/vector_auto_buffer.h"
 #include "index/product_quantizer.h"
-#include "utils/thread_join_utils.h"
 #include "utils/logger.h"
 #include "utils/tracing.h"
 #include <algorithm>
@@ -31,6 +30,7 @@ namespace themis {
  */
 
 size_t VectorAutoBuffer::BufferedOp::estimateVectorSize(const BaseEntity& entity,
+                                                         std::string_view vector_field,
                                                          size_t fallback_dim) {
     // Estimate size of vector data in entity.
     // Attempts to read the actual embedding dimension from the entity; falls back
@@ -38,15 +38,31 @@ size_t VectorAutoBuffer::BufferedOp::estimateVectorSize(const BaseEntity& entity
     // default 768) so callers with non-standard model dimensions get accurate
     // memory accounting.
     try {
-        auto embedding = entity.extractVector("embedding");
+        auto embedding = entity.extractVector(vector_field);
         if (embedding.has_value()) {
-            return embedding->size() * sizeof(float);
+            const auto max = std::numeric_limits<size_t>::max();
+            return embedding->size() > max / sizeof(float)
+                ? max : embedding->size() * sizeof(float);
         }
     } catch (...) {
         // extractVector() threw (field absent or wrong type); use the caller-
         // supplied fallback dimension rather than a hardcoded constant.
     }
-    return fallback_dim * sizeof(float);
+    const auto max = std::numeric_limits<size_t>::max();
+    return fallback_dim > max / sizeof(float) ? max : fallback_dim * sizeof(float);
+}
+
+size_t VectorAutoBuffer::BufferedOp::estimateEntitySize(const BaseEntity& entity,
+                                                       std::string_view vector_field,
+                                                       size_t fallback_dim) {
+    const auto vector_bytes = estimateVectorSize(entity, vector_field, fallback_dim);
+    const auto max = std::numeric_limits<size_t>::max();
+    const auto key_bytes = entity.getPrimaryKey().size();
+    if (key_bytes > max - sizeof(BaseEntity) ||
+        vector_bytes > max - sizeof(BaseEntity) - key_bytes) {
+        return max;
+    }
+    return sizeof(BaseEntity) + key_bytes + vector_bytes;
 }
 
 // ===== VectorAutoBuffer Implementation =====
@@ -82,27 +98,45 @@ VectorAutoBuffer::~VectorAutoBuffer() noexcept {
  * @details Calls: exchange(), THEMIS_WARN(), THEMIS_INFO(), count(), std::thread().
  */
 void VectorAutoBuffer::start() {
-    if (running_.exchange(true)) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (running_.load()) {
         THEMIS_WARN("VectorAutoBuffer already running");
         return;
     }
-    
+    VectorAutoBufferConfig config;
+    {
+        std::lock_guard<std::timed_mutex> lock(buffers_mutex_);
+        config = config_;
+    }
+
     THEMIS_INFO("Starting VectorAutoBuffer with max_vectors={}, flush_interval={}ms",
-                config_.max_vectors_per_buffer,
-                config_.flush_interval.count());
-    
-    if (config_.async_flush) {
-        flush_thread_ = std::thread(&VectorAutoBuffer::flushThread, this);
+                config.max_vectors_per_buffer,
+                config.flush_interval.count());
+    {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
+        running_.store(true);
+    }
+    try {
+        if (config.async_flush) {
+            flush_thread_ = std::thread(&VectorAutoBuffer::flushThread, this);
+        }
+    } catch (...) {
+        running_.store(false);
+        throw;
     }
 }
 
 /**
  * @brief Stop.
- * @details Calls: exchange(), THEMIS_INFO(), notify_all(), joinable(), utils::joinThreadWithin(), THEMIS_WARN(), flush().
+ * @details Waits for the worker before accessing or destroying its state.
  */
 void VectorAutoBuffer::stop() {
-    if (!running_.exchange(false)) {
-        return;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
+        if (!running_.exchange(false)) {
+            return;
+        }
     }
     
     THEMIS_INFO("Stopping VectorAutoBuffer...");
@@ -111,14 +145,19 @@ void VectorAutoBuffer::stop() {
     flush_cv_.notify_all();
     
     // Wait for flush thread to finish
-    if (flush_thread_.joinable() &&
-        !utils::joinThreadWithin(flush_thread_)) {
-        THEMIS_WARN("VectorAutoBuffer: flush thread exceeded shutdown timeout");
+    if (flush_thread_.joinable()) {
+        flush_thread_.join();
     }
     
     // Final flush of remaining vectors
-    size_t flushed = flush();
-    THEMIS_INFO("VectorAutoBuffer stopped, final flush: {} vectors", flushed);
+    size_t flushed = 0;
+    const auto status = flushWithStatus(flushed);
+    if (!status.ok) {
+        THEMIS_ERROR("VectorAutoBuffer stopped with queued operations after {} reported writes: {}",
+                     flushed, status.message);
+    } else {
+        THEMIS_INFO("VectorAutoBuffer stopped, final flush: {} vectors", flushed);
+    }
 }
 
 std::string VectorAutoBuffer::makeBufferKey(const BaseEntity& /*entity*/) const {
@@ -143,28 +182,14 @@ VectorIndexManager::Status VectorAutoBuffer::add(const BaseEntity& entity) {
     }
     
     std::string buffer_key = makeBufferKey(entity);
+    auto result = VectorIndexManager::Status::OK();
     
     {
         std::unique_lock<std::timed_mutex> lock(buffers_mutex_);
         
-        // Check global memory limit
-        if (stats_.current_buffer_memory >= config_.max_memory_bytes) {
-            THEMIS_WARN("Buffer overflow: memory limit reached ({}MB), forcing flush",
-                       config_.max_memory_bytes / 1024 / 1024);
-            stats_.buffer_overflow_count++;
-            
-            // Flush without lock (will re-acquire with timeout)
-            lock.unlock();
-            flushInternal(false);
-            if (!lock.try_lock_for(std::chrono::seconds(30))) {
-                THEMIS_ERROR("VectorAutoBuffer::addBatch: timeout re-acquiring buffers_mutex_");
-                return VectorIndexManager::Status::Error("Buffer lock timeout");
-            }
-        }
-        
-        // Add to buffer
+        BufferedOp op(OpType::ADD, entity, config_.vector_field, config_.fallback_dim);
+        if (auto status = ensureCapacityLocked_(op.memory_bytes); !status.ok) return status;
         auto& buffer = buffers_[buffer_key];
-        BufferedOp op(OpType::ADD, entity, config_.fallback_dim);
         size_t op_size = op.memory_bytes;
         buffer.add(std::move(op));
         
@@ -179,17 +204,22 @@ VectorIndexManager::Status VectorAutoBuffer::add(const BaseEntity& entity) {
             
             size_t flushed = flushBuffer(buffer_key, buffer);
             stats_.size_triggered_flush++;
+            if (!buffer.operations.empty()) {
+                result = VectorIndexManager::Status::Error(
+                    "Vector operation was enqueued; flush failed and may have committed; do not enqueue it again");
+            }
             
             THEMIS_DEBUG("Flushed {} vectors from {}", flushed, buffer_key);
         }
     }
     
     // Wake up flush thread if async
-    if (config_.async_flush && running_.load()) {
+    if (running_.load()) {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
         flush_cv_.notify_one();
     }
     
-    return VectorIndexManager::Status::OK();
+    return result;
 }
 
 /**
@@ -207,12 +237,14 @@ VectorIndexManager::Status VectorAutoBuffer::update(const BaseEntity& entity) {
     }
     
     std::string buffer_key = makeBufferKey(entity);
+    auto result = VectorIndexManager::Status::OK();
     
     {
         std::lock_guard<std::timed_mutex> lock(buffers_mutex_);
         
+        BufferedOp op(OpType::UPDATE, entity, config_.vector_field, config_.fallback_dim);
+        if (auto status = ensureCapacityLocked_(op.memory_bytes); !status.ok) return status;
         auto& buffer = buffers_[buffer_key];
-        BufferedOp op(OpType::UPDATE, entity, config_.fallback_dim);
         size_t op_size = op.memory_bytes;
         buffer.add(std::move(op));
         
@@ -223,14 +255,19 @@ VectorIndexManager::Status VectorAutoBuffer::update(const BaseEntity& entity) {
         if (buffer.operations.size() >= config_.max_vectors_per_buffer) {
             flushBuffer(buffer_key, buffer);
             stats_.size_triggered_flush++;
+            if (!buffer.operations.empty()) {
+                result = VectorIndexManager::Status::Error(
+                    "Vector operation was enqueued; flush failed and may have committed; do not enqueue it again");
+            }
         }
     }
     
-    if (config_.async_flush && running_.load()) {
+    if (running_.load()) {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
         flush_cv_.notify_one();
     }
     
-    return VectorIndexManager::Status::OK();
+    return result;
 }
 
 /**
@@ -248,12 +285,14 @@ VectorIndexManager::Status VectorAutoBuffer::remove(const std::string& pk) {
     }
     
     std::string buffer_key = "vectors";  // Same as makeBufferKey
+    auto result = VectorIndexManager::Status::OK();
     
     {
         std::lock_guard<std::timed_mutex> lock(buffers_mutex_);
         
-        auto& buffer = buffers_[buffer_key];
         BufferedOp op(OpType::REMOVE, pk);
+        if (auto status = ensureCapacityLocked_(op.memory_bytes); !status.ok) return status;
+        auto& buffer = buffers_[buffer_key];
         size_t op_size = op.memory_bytes;
         buffer.add(std::move(op));
         
@@ -264,13 +303,40 @@ VectorIndexManager::Status VectorAutoBuffer::remove(const std::string& pk) {
         if (buffer.operations.size() >= config_.max_vectors_per_buffer) {
             flushBuffer(buffer_key, buffer);
             stats_.size_triggered_flush++;
+            if (!buffer.operations.empty()) {
+                result = VectorIndexManager::Status::Error(
+                    "Vector operation was enqueued; flush failed and may have committed; do not enqueue it again");
+            }
         }
     }
     
-    if (config_.async_flush && running_.load()) {
+    if (running_.load()) {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
         flush_cv_.notify_one();
     }
     
+    return result;
+}
+
+VectorIndexManager::Status VectorAutoBuffer::ensureCapacityLocked_(size_t operation_bytes) {
+    const auto limit = config_.max_memory_bytes;
+    if (operation_bytes <= limit && stats_.current_buffer_memory <= limit - operation_bytes) {
+        return VectorIndexManager::Status::OK();
+    }
+    ++stats_.buffer_overflow_count;
+    if (operation_bytes > limit) {
+        return VectorIndexManager::Status::Error("Vector operation not enqueued: estimated size exceeds buffer limit");
+    }
+    auto status = VectorIndexManager::Status::OK();
+    flushInternal(true, &status);
+    if (!status.ok) {
+        return VectorIndexManager::Status::Error(
+            "Vector operation not enqueued: capacity flush failed; earlier operations may have committed: " +
+            status.message);
+    }
+    if (stats_.current_buffer_memory > limit - operation_bytes) {
+        return VectorIndexManager::Status::Error("Vector operation not enqueued: buffer memory limit reached");
+    }
     return VectorIndexManager::Status::OK();
 }
 
@@ -281,6 +347,12 @@ VectorIndexManager::Status VectorAutoBuffer::remove(const std::string& pk) {
  */
 size_t VectorAutoBuffer::flush() {
     return flushInternal(false);
+}
+
+VectorIndexManager::Status VectorAutoBuffer::flushWithStatus(size_t& flushed) {
+    auto status = VectorIndexManager::Status::OK();
+    flushed = flushInternal(false, &status);
+    return status;
 }
 
 /**
@@ -306,13 +378,16 @@ size_t VectorAutoBuffer::flushFor(const std::string& namespace_key) {
  * @return Return value.
  * @details Calls: Tracer::startSpan(), lock(), try_lock_for(), std::chrono::seconds(), THEMIS_WARN(), empty(), flushBuffer(), std::chrono::steady_clock::now().
  */
-size_t VectorAutoBuffer::flushInternal(bool lock_held) {
+size_t VectorAutoBuffer::flushInternal(bool lock_held, VectorIndexManager::Status* error) {
     auto span = Tracer::startSpan("VectorAutoBuffer.flush");
     
     std::unique_lock<std::timed_mutex> lock(buffers_mutex_, std::defer_lock);
     if (!lock_held) {
         if (!lock.try_lock_for(std::chrono::seconds(30))) {
             THEMIS_WARN("VectorAutoBuffer::flushInternal: timeout acquiring buffers_mutex_");
+            if (error) {
+                *error = VectorIndexManager::Status::Error("Vector buffer lock timeout");
+            }
             return 0;
         }
     }
@@ -329,7 +404,7 @@ size_t VectorAutoBuffer::flushInternal(bool lock_held) {
             continue;
         }
         
-        size_t flushed = flushBuffer(buffer_key, buffer);
+        size_t flushed = flushBuffer(buffer_key, buffer, error);
         total_flushed += flushed;
     }
     
@@ -349,7 +424,8 @@ size_t VectorAutoBuffer::flushInternal(bool lock_held) {
  * @return Return value.
  * @details Calls: empty(), Tracer::startSpan(), setAttribute(), size(), reserve(), push_back(), VectorIndexManager::Status::Error(), applyCompression().
  */
-size_t VectorAutoBuffer::flushBuffer(const std::string& buffer_key, NamespaceBuffer& buffer) {
+size_t VectorAutoBuffer::flushBuffer(const std::string& buffer_key, NamespaceBuffer& buffer,
+                                     VectorIndexManager::Status* error) {
     if (buffer.operations.empty()) {
         return 0;
     }
@@ -358,84 +434,52 @@ size_t VectorAutoBuffer::flushBuffer(const std::string& buffer_key, NamespaceBuf
     span.setAttribute("buffer_key", buffer_key);
     span.setAttribute("operations", static_cast<int64_t>(buffer.operations.size()));
     
-    // Separate operations by type
-    std::vector<BaseEntity> adds;
-    std::vector<BaseEntity> updates;
-    std::vector<std::string> removes;
+    size_t total_flushed = 0;
+    while (!buffer.operations.empty()) {
+        const auto type = buffer.operations.front().type;
+        std::vector<BaseEntity> entities;
+        std::vector<std::string> keys;
+        size_t count = 0;
+        for (const auto& op : buffer.operations) {
+            if (op.type != type) {
+                break;
+            }
+            if (type == OpType::REMOVE) {
+                keys.push_back(op.pk);
+            } else {
+                entities.push_back(op.entity);
+            }
+            ++count;
+        }
 
-    size_t add_count = 0;
-    size_t update_count = 0;
-    size_t remove_count = 0;
-    for (const auto& op : buffer.operations) {
-        switch (op.type) {
-            case OpType::ADD:
-                ++add_count;
-                break;
-            case OpType::UPDATE:
-                ++update_count;
-                break;
-            case OpType::REMOVE:
-                ++remove_count;
-                break;
-        }
-    }
-    adds.reserve(add_count);
-    updates.reserve(update_count);
-    removes.reserve(remove_count);
-    
-    for (const auto& op : buffer.operations) {
-        switch (op.type) {
-            case OpType::ADD:
-                adds.push_back(op.entity);
-                break;
-            case OpType::UPDATE:
-                updates.push_back(op.entity);
-                break;
-            case OpType::REMOVE:
-                removes.push_back(op.pk);
-                break;
-        }
-    }
-    
-    size_t total_ops = adds.size() + updates.size() + removes.size() ;
-    
-    // Execute batched operations
-    VectorIndexManager::Status status = VectorIndexManager::Status::Error("No batched vector operation executed");
-    
-    if (!adds.empty()) {
-        const auto compressed_adds = applyCompression(adds);
-        status = vectorIndex_->addBatch(compressed_adds, config_.vector_field);
+        auto status = type == OpType::REMOVE
+            ? vectorIndex_->removeBatch(keys)
+            : type == OpType::ADD
+                ? vectorIndex_->addBatch(applyCompression(entities), config_.vector_field)
+                : vectorIndex_->updateBatch(applyCompression(entities), config_.vector_field);
         if (!status.ok) {
-            THEMIS_ERROR("Failed to flush ADD batch for {}: {}", buffer_key, status.message);
-            return 0;
+            THEMIS_ERROR("Failed to flush vector batch for {}: {}", buffer_key, status.message);
+            if (error && error->ok) {
+                *error = status;
+            }
+            break;
+        }
+
+        for (size_t i = 0; i < count; ++i) {
+            const auto bytes = buffer.operations.front().memory_bytes;
+            buffer.memory_bytes -= bytes;
+            stats_.current_buffer_memory -= bytes;
+            buffer.operations.pop_front();
+        }
+        stats_.current_buffer_size -= count;
+        stats_.vectors_flushed += count;
+        total_flushed += count;
+        if (!buffer.operations.empty()) {
+            buffer.first_op_time = buffer.operations.front().timestamp;
         }
     }
-    
-    if (!updates.empty()) {
-        const auto compressed_updates = applyCompression(updates);
-        status = vectorIndex_->updateBatch(compressed_updates, config_.vector_field);
-        if (!status.ok) {
-            THEMIS_ERROR("Failed to flush UPDATE batch for {}: {}", buffer_key, status.message);
-            return 0;
-        }
-    }
-    
-    if (!removes.empty()) {
-        status = vectorIndex_->removeBatch(removes);
-        if (!status.ok) {
-            THEMIS_ERROR("Failed to flush REMOVE batch for {}: {}", buffer_key, status.message);
-            return 0;
-        }
-    }
-    
-    stats_.vectors_flushed += total_ops;
-    stats_.current_buffer_size -= total_ops;
-    stats_.current_buffer_memory -= buffer.memory_bytes;
-    
-    // Clear buffer
-    buffer.clear();
-    
-    return total_ops;
+
+    return total_flushed;
 }
 
 bool VectorAutoBuffer::shouldFlushBuffer(const NamespaceBuffer& buffer) const {
@@ -454,6 +498,9 @@ bool VectorAutoBuffer::shouldFlushBuffer(const NamespaceBuffer& buffer) const {
 }
 
 bool VectorAutoBuffer::shouldFlushGlobal() const {
+    if (stats_.current_buffer_size == 0) {
+        return false;
+    }
     // Total vectors threshold
     if (stats_.current_buffer_size >= config_.max_total_vectors) {
         return true;
@@ -483,20 +530,25 @@ void VectorAutoBuffer::flushThread() {
     
     while (running_.load()) {
         std::unique_lock<std::mutex> lock(flush_mutex_);
-        
-        // Wait for flush interval or notification
-        flush_cv_.wait_for(lock, config_.flush_interval, [this] {
-            return !running_.load() || shouldFlushGlobal();
-        });
+        std::chrono::milliseconds interval;
+        {
+            std::lock_guard<std::timed_mutex> buffers_lock(buffers_mutex_);
+            interval = config_.flush_interval;
+        }
+        if (!running_.load()) break;
+        flush_cv_.wait_for(lock, interval);
         
         if (!running_.load()) {
             break;
         }
         
-        // Check if we need to flush
-        if (shouldFlushGlobal()) {
-            lock.unlock();  // Release before flushing
-            
+        bool should_flush;
+        {
+            std::lock_guard<std::timed_mutex> buffers_lock(buffers_mutex_);
+            should_flush = shouldFlushGlobal();
+        }
+        lock.unlock();
+        if (should_flush) {
             size_t flushed = flushInternal(false);
             if (flushed > 0) {
                 stats_.auto_flush_count++;
@@ -538,13 +590,23 @@ VectorAutoBufferStats VectorAutoBuffer::getStats() const {
  * @param[in] config Input parameter.
  * @details Calls: lock(), THEMIS_INFO(), count().
  */
-void VectorAutoBuffer::setConfig(const VectorAutoBufferConfig& config) {
+VectorAutoBufferConfig VectorAutoBuffer::getConfig() const {
     std::lock_guard<std::timed_mutex> lock(buffers_mutex_);
-    config_ = config;
-    
+    return config_;
+}
+
+void VectorAutoBuffer::setConfig(const VectorAutoBufferConfig& config) {
+    {
+        std::lock_guard<std::timed_mutex> lock(buffers_mutex_);
+        config_ = config;
+    }
     THEMIS_INFO("VectorAutoBuffer config updated: max_vectors={}, flush_interval={}ms",
-                config_.max_vectors_per_buffer,
-                config_.flush_interval.count());
+                config.max_vectors_per_buffer,
+                config.flush_interval.count());
+    {
+        std::lock_guard<std::mutex> lock(flush_mutex_);
+        flush_cv_.notify_one();
+    }
 }
 
 /**

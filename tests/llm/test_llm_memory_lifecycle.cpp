@@ -54,6 +54,14 @@ struct LivenessTracker {
     int  current() const { return live_count.load(std::memory_order_relaxed); }
 };
 
+void setTestEmbeddingBackend(EmbeddedLLM& llm) {
+    llm.setEmbedFn([](const std::string& text) {
+        return text.empty()
+            ? std::vector<float>{}
+            : std::vector<float>{1.0f, static_cast<float>(text.size())};
+    });
+}
+
 } // namespace
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -68,6 +76,7 @@ struct LivenessTracker {
 TEST(LLMMemoryLifecycle, ModelLoadUseCycleDoesNotCrash) {
     ASSERT_NO_THROW({
         EmbeddedLLM llm;
+        setTestEmbeddingBackend(llm);
         auto emb = llm.embed("lifecycle test text");
         EXPECT_FALSE(emb.empty());
     });
@@ -80,6 +89,7 @@ TEST(LLMMemoryLifecycle, ModelLoadUseCycleDoesNotCrash) {
  */
 TEST(LLMMemoryLifecycle, ModelLoadUseCycleViaUniquePtr) {
     auto llm = std::make_unique<EmbeddedLLM>();
+    setTestEmbeddingBackend(*llm);
     auto emb = llm->embed("heap-allocated llm test");
     EXPECT_FALSE(emb.empty());
 
@@ -116,6 +126,7 @@ TEST(LLMMemoryLifecycle, RepeatedConstructDestructIsStable) {
 
     for (int i = 0; i < kCycles; ++i) {
         EmbeddedLLM llm;
+        setTestEmbeddingBackend(llm);
         auto emb = llm.embed("cycle-" + std::to_string(i));
         ASSERT_FALSE(emb.empty()) << "embed must succeed on cycle " << i;
     }
@@ -129,6 +140,7 @@ TEST(LLMMemoryLifecycle, RepeatedConstructDestructIsStable) {
  */
 TEST(LLMMemoryLifecycle, RepeatedEmbedCachePopulateAndClear) {
     EmbeddedLLM llm;
+    setTestEmbeddingBackend(llm);
 
     for (int cycle = 0; cycle < 50; ++cycle) {
         for (int i = 0; i < 10; ++i) {
@@ -138,8 +150,7 @@ TEST(LLMMemoryLifecycle, RepeatedEmbedCachePopulateAndClear) {
     }
 
     // After the last clear there should be no outstanding entries.
-    // Verify by checking that re-embedding yields a valid result
-    // (cache miss → deterministic fallback → cache populated fresh).
+    // Verify by checking that re-embedding yields a valid test-backend result.
     auto post_clear = llm.embed("post-clear");
     EXPECT_FALSE(post_clear.empty());
 }
@@ -157,19 +168,21 @@ TEST(LLMMemoryLifecycle, EmbeddingCacheReleasedOnDestruction) {
     std::vector<float> first_result;
     {
         EmbeddedLLM llm1;
+        setTestEmbeddingBackend(llm1);
         first_result = llm1.embed("shared-key");
     }  // llm1 destroyed here — cache dropped
 
     std::vector<float> second_result;
     {
         EmbeddedLLM llm2;
+        setTestEmbeddingBackend(llm2);
         second_result = llm2.embed("shared-key");
     }
 
-    // Both should be equal (deterministic fallback) and non-empty.
+    // Both should be equal and non-empty for the configured test backend.
     EXPECT_FALSE(first_result.empty());
     EXPECT_EQ(first_result, second_result)
-        << "deterministic fallback must produce identical embeddings for the same input";
+        << "the test backend must produce identical embeddings for the same input";
 }
 
 /**
@@ -179,6 +192,7 @@ TEST(LLMMemoryLifecycle, EmbeddingCacheReleasedOnDestruction) {
  */
 TEST(LLMMemoryLifecycle, ClearCacheReducesMemory) {
     EmbeddedLLM llm;
+    setTestEmbeddingBackend(llm);
 
     // Warm up the cache
     for (int i = 0; i < 200; ++i) {

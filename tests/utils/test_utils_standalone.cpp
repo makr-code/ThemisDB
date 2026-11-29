@@ -64,6 +64,22 @@ TEST(ChecksumUtilsTest, SHA256_EmptyFile) {
     EXPECT_EQ(sha, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 }
 
+TEST(ChecksumUtilsTest, SHA256_MultipleReadBuffers) {
+    auto exact = writeTempFile(std::string(65536, 'a'));
+    auto partial = writeTempFile(std::string(65537, 'a'));
+    EXPECT_EQ(themis::utils::calculateSHA256(exact),
+              "bf718b6f653bebc184e1479f1935b8da974d701b893afcf49e701f3e2f9f9c5a");
+    EXPECT_EQ(themis::utils::calculateSHA256(partial),
+              "008ffc88d3c96a9f307524eb361e47c5222a887fc45fa0c1fb8d429c5c23b430");
+    std::filesystem::remove(exact);
+    std::filesystem::remove(partial);
+}
+
+TEST(ChecksumUtilsTest, SHA256_DirectoryDoesNotProducePartialHash) {
+    EXPECT_TRUE(themis::utils::calculateSHA256(
+                    std::filesystem::temp_directory_path().string()).empty());
+}
+
 TEST(ChecksumUtilsTest, SHA256_NonExistentFile_ReturnsEmpty) {
     auto sha = themis::utils::calculateSHA256("/tmp/nonexistent_themis_xyz.bin");
     EXPECT_TRUE(sha.empty());

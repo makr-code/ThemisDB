@@ -662,9 +662,12 @@ public:
      * @param optimize Whether to choose the existing optimized indexed path.
      * @param request Absolute deadline and cancellation source.
      * @param stop_reason Receives the observed stop cause, or None if not stopped.
-     * @return Matching keys, or an error without partial results when stopped.
+     * @return Matching keys, or an error without partial results when stopped
+     *         or when the fallback prefix iterator fails.
      * @note Full-scan collection/filtering and equality/range index iteration poll
      *       cooperatively. Sorting and other index families remain checkpoint-only.
+     *       A nonzero request fullScanEntryLimit bounds entries processed per
+     *       fallback full scan, not indexed execution or total query work.
      */
     Result<std::vector<std::string>> executeAndKeysWithFallback(
         const ConjunctiveQuery& q,
@@ -679,10 +682,12 @@ public:
      * @param optimize Whether to choose the existing optimized indexed path.
      * @param request Absolute deadline and cancellation source.
      * @param stop_reason Receives the observed stop cause, or None if not stopped.
-     * @return Matching entities, or an error without partial results when stopped.
+     * @return Matching entities, or an error without partial results when stopped
+     *         or when the fallback prefix iterator fails.
      * @note Fallback scanning, equality/range index iteration, and entity hydration
      *       poll cooperatively; individual synchronous storage reads cannot be
-     *       interrupted.
+     *       interrupted. The request's optional full-scan entry limit does not
+     *       bound entity hydration or indexed execution.
      */
     Result<std::vector<BaseEntity>> executeAndEntitiesWithFallback(
         const ConjunctiveQuery& q,
@@ -701,7 +706,27 @@ public:
         const std::shared_ptr<query::ReturnNode>& return_node,
         const std::shared_ptr<query::SortNode>& sort,
         const std::shared_ptr<query::LimitNode>& limit,
-        const EvaluationContext* parent_context = nullptr  // Phase 4.1: For CTE results
+        const EvaluationContext* parent_context = nullptr,  // Phase 4.1: For CTE results
+        const RequestContext* request = nullptr,
+        StopReason* stop_reason = nullptr
+    ) const;
+
+    /**
+     * @brief Execute a join under one request cancellation/deadline context.
+     * @param request Request context used for cooperative cancellation and deadline checks.
+     * @param stop_reason Optional output for the observed stop reason.
+     * @return Join rows, or an error with no partial rows on stop or storage failure.
+     */
+    Result<std::vector<nlohmann::json>> executeJoin(
+        const std::vector<query::ForNode>& for_nodes,
+        const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+        const std::vector<query::LetNode>& let_nodes,
+        const std::shared_ptr<query::ReturnNode>& return_node,
+        const std::shared_ptr<query::SortNode>& sort,
+        const std::shared_ptr<query::LimitNode>& limit,
+        const RequestContext& request,
+        StopReason* stop_reason = nullptr,
+        const EvaluationContext* parent_context = nullptr
     ) const;
     
     /**
@@ -966,7 +991,7 @@ private:
      * @param[in] q Input parameter.
      * @return Return value.
      */
-    std::vector<std::string> fullScanAndFilter_(
+    Result<std::vector<std::string>> fullScanAndFilter_(
         const ConjunctiveQuery& q,
         const RequestContext* request = nullptr,
         StopReason* stop_reason = nullptr

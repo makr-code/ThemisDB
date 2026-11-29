@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "utils/serialization.h"
@@ -89,6 +90,30 @@ TEST_F(BaseEntityTest, SetAndGetVectorField) {
     EXPECT_EQ(value->size(), 4);
     EXPECT_FLOAT_EQ((*value)[0], 0.1f);
     EXPECT_FLOAT_EQ((*value)[3], 0.4f);
+}
+
+TEST_F(BaseEntityTest, GetFieldPreservesAlternativeAndReturnsIndependentCopy) {
+    BaseEntity entity("test");
+    const std::vector<std::pair<std::string, Value>> fields = {
+        {"null", std::monostate{}},
+        {"bool", true},
+        {"integer", int64_t{42}},
+        {"double", 2.5},
+        {"string", std::string("value")},
+        {"vector", std::vector<float>{1, 2}},
+        {"binary", std::vector<uint8_t>{3, 4}}
+    };
+    for (const auto& [name, expected] : fields) {
+        entity.setField(name, expected);
+        auto value = entity.getField(name);
+        ASSERT_TRUE(value.has_value()) << name;
+        EXPECT_EQ(*value, expected) << name;
+    }
+    auto vector = entity.getField("vector");
+    ASSERT_TRUE(vector.has_value());
+    std::get<std::vector<float>>(*vector)[0] = 9;
+    EXPECT_EQ(entity.getFieldAsVector("vector"), (std::vector<float>{1, 2}));
+    EXPECT_FALSE(entity.getField("missing"));
 }
 
 TEST_F(BaseEntityTest, HasField) {
@@ -266,17 +291,19 @@ TEST_F(BaseEntityTest, BlobOperations) {
 
 // ===== Error Handling Tests =====
 
-TEST_F(BaseEntityTest, ParseInvalidJsonDoesNotCrash) {
+TEST_F(BaseEntityTest, ParseInvalidJsonRemainsObservableOnRepeatedRead) {
     BaseEntity entity("test");
-    
-    // Invalid JSON should be handled gracefully
-    std::vector<uint8_t> invalid_json = {'i', 'n', 'v', 'a', 'l', 'i', 'd'};
-    entity.setBlob(invalid_json, BaseEntity::Format::JSON);
-    
-    // Should not crash, should return no fields
-    EXPECT_FALSE(entity.hasField("any_field"));
-    auto fields = entity.getAllFields();
-    EXPECT_TRUE(fields.empty());
+    const std::string invalid_json = "invalid";
+    entity.setBlob(std::vector<uint8_t>(invalid_json.begin(), invalid_json.end()),
+                   BaseEntity::Format::JSON);
+
+    EXPECT_THROW(entity.hasField("any_field"), std::runtime_error);
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+
+    const std::string valid_json = R"({"field":"ok"})";
+    entity.setBlob(std::vector<uint8_t>(valid_json.begin(), valid_json.end()),
+                   BaseEntity::Format::JSON);
+    EXPECT_EQ(entity.getFieldAsString("field"), std::optional<std::string>("ok"));
 }
 
 TEST_F(BaseEntityTest, CacheInvalidationOnSetBlob) {

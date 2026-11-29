@@ -93,7 +93,9 @@ inline constexpr std::chrono::seconds kMaxInferenceTimeout{600};
 //
 // embed() / embedBatch():
 //   - Output vectors are L2-normalised before return. ‖v‖₂ = 1.0 ± 1e-5.
-//   - An empty input string returns a zero vector (no error).
+//   - An empty input string returns an empty vector without invoking a backend.
+//   - A non-empty input without a valid model result fails; synthetic vectors
+//     must never be substituted for model embeddings.
 //   - embedBatch() order is preserved: output[i] corresponds to input[i].
 //   - The returned float vector has dimension equal to the model's embedding
 //     dimension; this is fixed per loaded model.

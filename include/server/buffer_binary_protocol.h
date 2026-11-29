@@ -35,6 +35,7 @@ public:
     // Opcodes
     static constexpr uint8_t TS_PUT_BUFFERED = 0x70;
     static constexpr uint8_t TS_PUT_BUFFERED_BATCH = 0x71;
+    // Both operations currently return STATUS_PROCESSING_ERROR without enqueueing.
     static constexpr uint8_t VECTOR_ADD_BUFFERED = 0x72;
     static constexpr uint8_t VECTOR_UPDATE_BUFFERED = 0x73;
     static constexpr uint8_t VECTOR_REMOVE_BUFFERED = 0x74;

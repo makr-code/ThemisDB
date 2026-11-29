@@ -14,6 +14,7 @@
 #include "utils/logger.h"
 #include "utils/expected.h"
 #include "performance/prefetch_hints.h"
+#include <spdlog/spdlog.h>
 
 #ifndef THEMIS_ROCKSDB_AVAILABLE
 #error "rocksdb_wrapper.cpp requires THEMIS_ROCKSDB_AVAILABLE with real RocksDB support."
@@ -646,6 +647,11 @@ void RocksDBWrapper::configureOptions() {
  * @details Calls: close(), dbp(), parent_path(), empty(), std::filesystem::create_directories(), std::string(), string(), message().
  */
 bool RocksDBWrapper::open() {
+    if (config_.read_only) {
+        THEMIS_ERROR("RocksDBWrapper::open: read-only mode is unsupported for TransactionDB; refusing to open");
+        return false;
+    }
+
     // If already open, close cleanly to avoid stale handles before reopen
     if (db_) {
         close();
@@ -930,6 +936,23 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::get(std::string_view key) {
     return std::nullopt;
 }
 
+Result<std::optional<std::vector<uint8_t>>> RocksDBWrapper::getWithStatus(std::string_view key) {
+    using Value = std::optional<std::vector<uint8_t>>;
+    OperationGuard guard(this);
+    if (!guard) {
+        return Err<Value>(errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED, "RocksDB is not open");
+    }
+    std::string value;
+    const auto status = guard.get()->Get(*read_options_, rocksdb::Slice(key.data(), key.size()), &value);
+    if (status.IsNotFound()) {
+        return Value{};
+    }
+    if (!status.ok()) {
+        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED, status.ToString());
+    }
+    return Value{std::vector<uint8_t>(value.begin(), value.end())};
+}
+
 /**
  * @brief Get.
  * @param[in] key Input parameter.
@@ -958,6 +981,10 @@ bool RocksDBWrapper::get(std::string_view key, std::string& out) {
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    if (isGraphStorageKey(key)) {
+        THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
+        return false;
+    }
     if (!db_) {
         themis::utils::Logger::error("RocksDBWrapper::put: db_ is null");
         return false;
@@ -993,6 +1020,10 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), val_vec(), begin(), end(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
+    if (isGraphStorageKey(key)) {
+        THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
+        return false;
+    }
     if (!db_) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view): db_ is null");
         return false;
@@ -1028,6 +1059,10 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::del(std::string_view key) {
+    if (isGraphStorageKey(key)) {
+        THEMIS_WARN("RocksDBWrapper::del: graph key writes require a graph-manager capability");
+        return false;
+    }
     if (!db_) {
         themis::utils::Logger::error("RocksDBWrapper::del: db_ is null");
         return false;
@@ -1335,17 +1370,35 @@ bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& d
  * @details Calls: blobManifestKey(), Get(), rocksdb::Slice(), ok(), size(), data(), readLE32(), readLE64().
  */
 std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key) {
-    if (!db_) {
-      return std::nullopt;
+    OperationGuard guard(this);
+    if (!guard) {
+        THEMIS_ERROR("getBlob: database not open");
+        return std::nullopt;
     }
+
+    const auto releaseSnapshot = [database = guard.get()](const rocksdb::Snapshot* snapshot) {
+        database->ReleaseSnapshot(snapshot);
+    };
+    std::unique_ptr<const rocksdb::Snapshot, decltype(releaseSnapshot)> snapshot(
+        guard.get()->GetSnapshot(), releaseSnapshot);
+    if (!snapshot) {
+        THEMIS_ERROR("getBlob: failed to capture snapshot");
+        return std::nullopt;
+    }
+    rocksdb::ReadOptions options = *read_options_;
+    options.snapshot = snapshot.get();
 
     // ── Fast path: check for manifest (chunked blob) ─────────────────────────
     const std::string mk = blobManifestKey(key);
     std::string manifest_raw = {};
-    rocksdb::Status ms = db_->Get(
-        *read_options_, rocksdb::Slice(mk), &manifest_raw);
+    rocksdb::Status ms = guard.get()->Get(
+        options, rocksdb::Slice(mk), &manifest_raw);
 
-    if (ms.ok() && manifest_raw.size() == 20) {
+    if (ms.ok()) {
+        if (manifest_raw.size() != 20) {
+            THEMIS_ERROR("getBlob: corrupt manifest for key '{}'", std::string(key));
+            return std::nullopt;
+        }
         // Decode manifest using explicit little-endian helpers (R-6).
         const auto* raw = reinterpret_cast<const uint8_t*>(manifest_raw.data());
         uint32_t num_chunks = readLE32(raw);
@@ -1366,12 +1419,6 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
         }
 
         // MultiGet all chunks in one round-trip.
-        auto* base_db = db_->GetBaseDB();
-        if (!base_db) {
-            THEMIS_ERROR("getBlob: base DB null");
-            return std::nullopt;
-        }
-
         std::vector<rocksdb::Slice> rock_keys = {};
 
         rock_keys.reserve(chunk_keys.size());
@@ -1383,7 +1430,7 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
 
         chunk_values.reserve(chunk_keys.size());
         std::vector<rocksdb::Status> statuses =
-            base_db->MultiGet(*read_options_, rock_keys, &chunk_values);
+            guard.get()->MultiGet(options, rock_keys, &chunk_values);
 
         // Reassemble into a contiguous buffer.
         std::vector<uint8_t> result;
@@ -1400,8 +1447,20 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
         return result;
     }
 
+    if (!ms.IsNotFound()) {
+        THEMIS_ERROR("getBlob: manifest read failed for key '{}': {}", std::string(key), ms.ToString());
+        return std::nullopt;
+    }
+
     // ── Slow path: regular key (stored via put()) ─────────────────────────────
-    return get(key);
+    std::string value;
+    const auto status = guard.get()->Get(options, rocksdb::Slice(key.data(), key.size()), &value);
+    if (status.IsNotFound()) return std::nullopt;
+    if (!status.ok()) {
+        THEMIS_ERROR("getBlob: read failed for key '{}': {}", std::string(key), status.ToString());
+        return std::nullopt;
+    }
+    return std::vector<uint8_t>(value.begin(), value.end());
 }
 
 /**
@@ -1443,20 +1502,15 @@ bool RocksDBWrapper::delBlob(std::string_view key) {
  * @brief Multi Get.
  * @param[in] keys Input parameter.
  * @return Return value.
- * @details Calls: THEMIS_ERROR(), GetBaseDB(), reserve(), size(), emplace_back(), MultiGet(), ok(), empty().
+ * @details Reads through TransactionDB for transaction-aware visibility.
  */
 std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGet(
     const std::vector<std::string>& keys
 ) {
     std::vector<std::optional<std::vector<uint8_t>>> results;
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
         THEMIS_ERROR("multiGet: database not open");
-        return results;
-    }
-
-    auto* base_db = db_->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("multiGet: base DB is null");
         return results;
     }
 
@@ -1471,7 +1525,7 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGet(
     std::vector<std::string> values = {};
 
     values.reserve(keys.size());
-    std::vector<rocksdb::Status> statuses = base_db->MultiGet(*read_options_, rock_keys, &values);
+    std::vector<rocksdb::Status> statuses = guard.get()->MultiGet(*read_options_, rock_keys, &values);
 
     results.reserve(keys.size());
     
@@ -1521,6 +1575,9 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGet(
 RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(RocksDBWrapper* db)
     : db_(db), batch_(std::make_unique<rocksdb::WriteBatch>()) {}
 
+RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(RocksDBWrapper* db, bool graph_writer)
+    : db_(db), batch_(std::make_unique<rocksdb::WriteBatch>()), graph_writer_(graph_writer) {}
+
 RocksDBWrapper::WriteBatchWrapper::~WriteBatchWrapper() = default;
 
 /**
@@ -1530,6 +1587,10 @@ RocksDBWrapper::WriteBatchWrapper::~WriteBatchWrapper() = default;
  * @details Calls: Put(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
     batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
@@ -1542,7 +1603,30 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
  * @details Calls: Delete(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
     batch_->Delete(rocksdb::Slice(key.data(),key.size()));
+}
+
+void RocksDBWrapper::WriteBatchWrapper::putGraph(
+    std::string_view key, const std::vector<uint8_t>& value) {
+    if (!graph_writer_ || !RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
+    batch_->Put(
+        rocksdb::Slice(key.data(), key.size()),
+        rocksdb::Slice(reinterpret_cast<const char*>(value.data()), value.size()));
+}
+
+void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
+    if (!graph_writer_ || !RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
+    batch_->Delete(rocksdb::Slice(key.data(), key.size()));
 }
 
 /**
@@ -1553,6 +1637,13 @@ void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
 bool RocksDBWrapper::WriteBatchWrapper::commit() {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
+    if (!db_ || rejected_graph_write_) {
+        return false;
+    }
+    if (graph_writer_) {
+        return db_->commitBatch(batch_.get());
+    }
+    std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
     return db_->commitBatch(batch_.get());
 }
 
@@ -1573,6 +1664,24 @@ std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createWriteBa
     return std::make_unique<WriteBatchWrapper>(this);
 }
 
+RocksDBWrapper::GraphWriteGuard RocksDBWrapper::acquireGraphWriteGuard() {
+    return GraphWriteGuard(*this);
+}
+
+std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createGraphWriteBatch(
+    const GraphWriteGuard& guard) {
+    if (guard.db_ != this || !guard.lock_.owns_lock()) {
+        return nullptr;
+    }
+    return std::unique_ptr<WriteBatchWrapper>(new WriteBatchWrapper(this, true));
+}
+
+bool RocksDBWrapper::isGraphStorageKey(std::string_view key) noexcept {
+    return key.starts_with("node:") || key.starts_with("edge:") ||
+           key.starts_with("label:") || key.starts_with("type:") ||
+           key.starts_with("graph:");
+}
+
 // WriteBatchWithIndexWrapper implementation
 
 RocksDBWrapper::WriteBatchWithIndexWrapper::WriteBatchWithIndexWrapper(RocksDBWrapper* db, bool overwrite_key)
@@ -1589,6 +1698,10 @@ RocksDBWrapper::WriteBatchWithIndexWrapper::~WriteBatchWithIndexWrapper() = defa
  * @details Calls: Put(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWithIndexWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
     batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
@@ -1601,6 +1714,10 @@ void RocksDBWrapper::WriteBatchWithIndexWrapper::put(std::string_view key, const
  * @details Calls: Delete(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWithIndexWrapper::del(std::string_view key) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        return;
+    }
     batch_->Delete(rocksdb::Slice(key.data(),key.size()));
 }
 
@@ -1650,7 +1767,7 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
     // observability scanner alert (line 1364): WriteBatchWithIndex commit path is
     // intentionally lightweight; transactional tracing is provided by TransactionWrapper
     // when full MVCC isolation is required — false positive.
-    if (!db_ || !batch_) {
+    if (!db_ || !batch_ || rejected_graph_write_) {
       return false;
     }
     
@@ -1663,6 +1780,7 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
     if (!wb) {
       return false;
     }
+    std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
     rocksdb::Status status = db_->db_->Write(*db_->write_options_, wb);
     return status.ok();
 }
@@ -1831,6 +1949,11 @@ bool RocksDBWrapper::TransactionWrapper::getForUpdate(std::string_view key) {
  * @details Calls: THEMIS_ERROR(), Put(), rocksdb::Slice(), data(), size(), ok(), ToString(), what().
  */
 bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        THEMIS_WARN("TransactionWrapper::put: graph key writes require a graph-manager capability");
+        return false;
+    }
     if (!txn_) {
         THEMIS_ERROR("TransactionWrapper::put: txn_ is nullptr");
         return false;
@@ -1868,6 +1991,11 @@ bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::ve
  * @details Calls: THEMIS_ERROR(), Delete(), rocksdb::Slice(), data(), size(), ok(), ToString(), what().
  */
 bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
+    if (RocksDBWrapper::isGraphStorageKey(key)) {
+        rejected_graph_write_ = true;
+        THEMIS_WARN("TransactionWrapper::del: graph key writes require a graph-manager capability");
+        return false;
+    }
     if (!txn_) {
         THEMIS_ERROR("TransactionWrapper::del: txn_ is nullptr");
         return false;
@@ -2101,19 +2229,25 @@ bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
  * @brief Scan Prefix.
  * @param[in] prefix Input parameter.
  * @param[in] callback Input parameter.
- * @details Calls: guard(), get(), GetBaseDB(), THEMIS_ERROR(), it(), NewIterator(), prefix_slice(), data().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 void RocksDBWrapper::scanPrefix(std::string_view prefix, ScanCallback callback) {
+    auto result = scanPrefixChecked(prefix, std::move(callback));
+    if (!result) {
+        if (auto logger = spdlog::default_logger()) {
+            logger->error("scanPrefix failed: {}", result.error().context());
+        } else {
+            std::cerr << "scanPrefix failed: " << result.error().context() << '\n';
+        }
+    }
+}
+
+Result<void> RocksDBWrapper::scanPrefixChecked(std::string_view prefix, ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
     OperationGuard guard(this);
     if (!guard) {
-      return;
-    }
-
-    auto* base_db = guard.get()->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("scanPrefix: base DB is null");
-        return;
+      return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                     "Prefix scan: database unavailable");
     }
 
     // SECURITY FIX #15 (Phase 3): Prevent infinite loop in prefix scanning
@@ -2127,11 +2261,11 @@ void RocksDBWrapper::scanPrefix(std::string_view prefix, ScanCallback callback) 
     // (invalid iterators carry an error status accessible via status()); validity
     // is confirmed by the explicit `if (!it)` null guard below and the `it->Valid()`
     // loop condition — false positives.
-    std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(scan_options));
+    std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(scan_options));
     
     if (!it) {
-        THEMIS_ERROR("scanPrefix: failed to create iterator");
-        return;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "Prefix scan: failed to create iterator");
     }
     
     rocksdb::Slice prefix_slice(prefix.data(),prefix.size());
@@ -2159,6 +2293,12 @@ void RocksDBWrapper::scanPrefix(std::string_view prefix, ScanCallback callback) 
             break; // Stop iteration if callback returns false
         }
     }
+    const auto status = it->status();
+    if (!status.ok()) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "Prefix scan iterator: " + status.ToString());
+    }
+    return OkVoid();
     // OperationGuard destructor ensures db_ stays valid until here
 }
 
@@ -2191,7 +2331,7 @@ Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::prefixIterator(std::string_
  * @param[in] start_key Input parameter.
  * @param[in] end_key Input parameter.
  * @param[in] callback Input parameter.
- * @details Calls: guard(), get(), GetBaseDB(), THEMIS_ERROR(), it(), NewIterator(), start_slice(), data().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_key, ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
@@ -2200,13 +2340,7 @@ void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_
       return;
     }
 
-    auto* base_db = guard.get()->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("scanRange: base DB is null");
-        return;
-    }
-
-    std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(*read_options_));
+    std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
     
     if (!it) {
         THEMIS_ERROR("scanRange: failed to create iterator");
@@ -2243,7 +2377,7 @@ void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_
  * @param[in] start_key Input parameter.
  * @param[in] end_key Input parameter.
  * @param[in] callback Input parameter.
- * @details Calls: guard(), get(), GetBaseDB(), THEMIS_ERROR(), it(), NewIterator(), start_slice(), data().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 void RocksDBWrapper::iterateRange(std::string_view start_key, std::string_view end_key, ScanCallback callback) {
     // Protect iterator lifetime with OperationGuard
@@ -2252,13 +2386,7 @@ void RocksDBWrapper::iterateRange(std::string_view start_key, std::string_view e
       return;
     }
 
-    auto* base_db = guard.get()->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("iterateRange: base DB is null");
-        return;
-    }
-
-    std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(*read_options_));
+    std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
     if (!it) {
         THEMIS_ERROR("iterateRange: failed to create iterator");
         return;
@@ -2279,7 +2407,7 @@ void RocksDBWrapper::iterateRange(std::string_view start_key, std::string_view e
 /**
  * @brief Scan All.
  * @param[in] callback Input parameter.
- * @details Calls: guard(), get(), GetBaseDB(), THEMIS_ERROR(), it(), NewIterator(), SeekToFirst(), Valid().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 void RocksDBWrapper::scanAll(ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
@@ -2288,13 +2416,7 @@ void RocksDBWrapper::scanAll(ScanCallback callback) {
       return;
     }
 
-    auto* base_db = guard.get()->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("scanAll: base DB is null");
-        return;
-    }
-
-    std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(*read_options_));
+    std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
     
     if (!it) {
         THEMIS_ERROR("scanAll: failed to create iterator");
@@ -3131,7 +3253,7 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::revers
  * @brief Multi Get With Async IO.
  * @param[in] keys Input parameter.
  * @return Return value.
- * @details Calls: reserve(), size(), THEMIS_ERROR(), GetBaseDB(), emplace_back(), MultiGet(), ok(), begin().
+ * @details Reads through TransactionDB for transaction-aware visibility.
  */
 std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsyncIO(
     const std::vector<std::string>& keys) {
@@ -3139,17 +3261,12 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsy
     std::vector<std::optional<std::vector<uint8_t>>> results;
     results.reserve(keys.size());
     
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
         THEMIS_ERROR("multiGetWithAsyncIO: database not open");
         return results;
     }
 
-    auto* base_db = db_->GetBaseDB();
-    if (!base_db) {
-        THEMIS_ERROR("multiGetWithAsyncIO: base DB is null");
-        return results;
-    }
-    
     // Configure read options with async I/O if enabled
     rocksdb::ReadOptions read_opts;
     if (config_.enable_async_io) {
@@ -3171,7 +3288,7 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsy
     std::vector<std::string> values = {};
 
     values.reserve(keys.size());
-    std::vector<rocksdb::Status> statuses = base_db->MultiGet(read_opts, rock_keys, &values);
+    std::vector<rocksdb::Status> statuses = guard.get()->MultiGet(read_opts, rock_keys, &values);
     
     // Process results
     for (size_t i = 0; i < keys.size(); ++i) {
@@ -3192,7 +3309,7 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsy
 /**
  * @brief New Async Iterator.
  * @return Return value.
- * @details Calls: GetBaseDB(), NewIterator(), Ok(), std::move().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
     if (!db_) {
@@ -3202,14 +3319,6 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
         );
     }
 
-    auto* base_db = db_->GetBaseDB();
-    if (!base_db) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB base DB is null"
-        );
-    }
-    
     // Configure read options with async I/O if enabled
     rocksdb::ReadOptions read_opts;
     if (config_.enable_async_io) {
@@ -3219,7 +3328,7 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
         read_opts.readahead_size = config_.async_io_readahead_size_mb * 1024 * 1024;
     }
     
-    auto it = std::unique_ptr<rocksdb::Iterator>(base_db->NewIterator(read_opts));
+    auto it = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(read_opts));
     if (!it) {
         return Err<std::unique_ptr<rocksdb::Iterator>>(
             errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
@@ -3233,7 +3342,7 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
 /**
  * @brief New Iterator.
  * @return Return value.
- * @details Calls: GetBaseDB(), NewIterator(), Ok(), std::move().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newIterator() {
     if (!db_) {
@@ -3243,16 +3352,8 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newIterator() {
         );
     }
 
-    auto* base_db = db_->GetBaseDB();
-    if (!base_db) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB base DB is null"
-        );
-    }
-
     rocksdb::ReadOptions read_opts;
-    auto it = std::unique_ptr<rocksdb::Iterator>(base_db->NewIterator(read_opts));
+    auto it = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(read_opts));
     if (!it) {
         return Err<std::unique_ptr<rocksdb::Iterator>>(
             errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
@@ -3267,7 +3368,7 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newIterator() {
  * @brief SafeIterator implementation - SOLUTION 1B for iterator lifecycle safety
  * @param[in] read_options Input parameter.
  * @return Return value.
- * @details Calls: get(), GetBaseDB(), NewIterator(), Ok(), SafeIterator(), std::move().
+ * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
 Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newSafeIterator(const rocksdb::ReadOptions* read_options) {
     // Create operation guard first to extend database lifetime
@@ -3285,15 +3386,7 @@ Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newSafeIterator(const rocks
     const rocksdb::ReadOptions* opts = read_options ? read_options : read_options_.get();
     
     // Create iterator while holding guard
-    auto* base_db = db_->GetBaseDB();
-    if (!base_db) {
-        return Err<SafeIterator>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB base DB is null"
-        );
-    }
-    
-    auto iter = std::unique_ptr<rocksdb::Iterator>(base_db->NewIterator(*opts));
+    auto iter = std::unique_ptr<rocksdb::Iterator>(guard->get()->NewIterator(*opts));
     if (!iter) {
         return Err<SafeIterator>(
             errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,

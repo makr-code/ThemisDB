@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-20"
+Last Updated: "2026-11-27"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-11-20
+Datum: 2026-11-27
 Status: Active
 
 ## Config and package version integrity gate
@@ -31,12 +31,21 @@ Status: Active
 - The verified model is passed to the inference, embedding, LoRA adapter, RAG, AdaLoRA, and Wiki Phase B suites. Each test invocation enforces an `llm` skip budget of zero, and the final report fails if any required suite is skipped or unsuccessful.
 - Focused binaries and the RAG golden dataset are transferred under `build/bin/tests_by_module/llm/Release`; the generated LLM CTest file is restored under `build/cmake/tests/llm`. Suite jobs run CTest from that directory and emit GoogleTest output so the zero-skip checker can verify actual test execution.
 - A passing run is evidence only for those executed suites; it does not establish Vision/Whisper coverage, the repository-wide `GTEST_SKIP` target, or a successful run until workflow evidence exists.
+
 ## Gate workflow failure-tolerance guard
 
 - [`tools/ci/check_workflow_fail_open.py`](../../tools/ci/check_workflow_fail_open.py) scans gate workflows and their transitively invoked local reusable workflows for `continue-on-error` and `|| true`.
 - Each remaining exception is matched exactly in [`tools/ci/workflow_fail_open_allowlist.json`](../../tools/ci/workflow_fail_open_allowlist.json) and requires a rationale, owner, expiry, and occurrence count. Gate callers that enable reusable `*_continue_on_error` inputs are also inventoried.
 - Focused regressions: [`tools/tests/test_workflow_fail_open.py`](../../tools/tests/test_workflow_fail_open.py). This policy check does not itself provide platform gate-run evidence or maintainer sign-off.
 
+## Isolated local Gemma 4 DevDB
+
+- The local Gemma 4 GGUF is copied once into an isolated Docker model volume by [`scripts/start-devdb-gemma4.ps1`](../../scripts/start-devdb-gemma4.ps1), which resolves the already-installed Ollama model, validates its GGUF header and SHA-256, and never downloads it. [`docker/docker-compose.devdb-gemma4.yml`](../../docker/docker-compose.devdb-gemma4.yml) mounts that volume read-only.
+- Gemma 4 inference requires llama.cpp with Gemma 4 architecture support; keep `Dockerfile`'s `LLAMA_CPP_REF` aligned with `LLAMA_CPP_GIT_TAG` in [`cmake/Dependencies.cmake`](../../cmake/Dependencies.cmake), and stage the pinned source at `/src/llama.cpp` so CMake uses it instead of cloning again.
+- The pinned llama.cpp adapter API replaces a context's full LoRA list; `MultiLoRAManager` rebuilds that list on apply/remove to preserve other adapters attached to the same context.
+- The Gemma 4 service uses its own container, loopback ports, and persistent data volume. It does not replace or share data with the standard DevDB, the existing LLM DevDB, or the traceability pilot.
+- Copilot connects through the dedicated `themisdb-devdb-gemma4` entry in [`.vscode/mcp.json`](../../.vscode/mcp.json). Verify a real inference call; health/readiness alone does not establish that the model loaded.
+- TinyLlama remains the pinned model for distribution and fast CI/smoke tests; it is not the local Gemma 4 DevDB model.
 ## .github/workflows/benchmark-gate.yml
 - Kategorie: build_test_ci
 - Hash: `59518d7978eca388`
@@ -69,12 +78,12 @@ Status: Active
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `c356fe67d0f05f45`
+- Hash: `f5cc675a0dda3302`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `bcdc0f849b4f448a`
+- Hash: `b080ee84d2ad128b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -129,7 +138,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `30baed213b68c90b`
+- Hash: `7fbf3390118b7219`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -154,7 +163,7 @@ Status: Active
 
 ## .github/workflows/gate-distributed-knowledge.yml
 - Kategorie: build_test_ci
-- Hash: `1aa145681c44e0bf`
+- Hash: `d8e3bd02b10b2aed`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-artifact-size.yml
@@ -164,7 +173,7 @@ Status: Active
 
 ## .github/workflows/gate-pr-benchmark-ctest.yml
 - Kategorie: build_test_ci
-- Hash: `45f653c23c060bff`
+- Hash: `cae2121c15ac636a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-community-failclosed.yml
@@ -264,7 +273,7 @@ Status: Active
 
 ## .github/workflows/gate-pr-version-targeting.yml
 - Kategorie: build_test_ci
-- Hash: `98ab5a2139e4fb1b`
+- Hash: `75b4fe420b06a5a3`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-release-benchmark-validation.yml
@@ -279,7 +288,7 @@ Status: Active
 
 ## .github/workflows/gate-workflow-guidelines.yml
 - Kategorie: build_test_ci
-- Hash: `f4407fe1cd234dbe`
+- Hash: `ab48765994565c25`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ai-working.yml
@@ -359,7 +368,7 @@ Status: Active
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `16fc9e94adba012f`
+- Hash: `b31afb3a241b8096`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml

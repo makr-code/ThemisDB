@@ -424,7 +424,9 @@ namespace {
 Result<nlohmann::json> SubqueryEvaluator::evaluateSubquery(
     const query::SubqueryExpr& subquery,
     ::themis::QueryEngine& queryEngine,
-    const nlohmann::json& outerRow
+    const nlohmann::json& outerRow,
+    const query::RequestContext* request,
+    query::StopReason* stop_reason
 ) {
     if (!subquery.subquery) {
         return Err<nlohmann::json>(
@@ -445,18 +447,20 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateSubquery(
         if (isCorrelatedSubquery(subquery.subquery, outerVarNames)) {
             THEMIS_DEBUG("Correlated subquery detected: evaluating with {} outer variable(s)",
                          outerVarNames.size());
-            return evaluateArraySubquery(subquery.subquery, queryEngine, outerRow);
+            return evaluateArraySubquery(subquery.subquery, queryEngine, outerRow, request, stop_reason);
         }
     }
 
     // Non-correlated: treat as scalar subquery (original behaviour).
-    return evaluateScalarSubquery(subquery.subquery, queryEngine, outerRow);
+    return evaluateScalarSubquery(subquery.subquery, queryEngine, outerRow, request, stop_reason);
 }
 
 Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
     const std::shared_ptr<query::Query>& query,
     ::themis::QueryEngine& queryEngine,
-    const nlohmann::json& outerRow
+    const nlohmann::json& outerRow,
+    const query::RequestContext* request,
+    query::StopReason* stop_reason
 ) {
     if (!query) {
         return Err<nlohmann::json>(
@@ -497,7 +501,9 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
                 join.return_node,
                 join.sort,
                 join.limit,
-                &context  // Pass context for parent bindings
+                &context,
+                request,
+                stop_reason
             );
             
             if (!result.has_value()) {
@@ -510,8 +516,22 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
             
         } else if (translation.success) {
             // Conjunctive query
-            auto result = queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
+            query::StopReason subquery_stop = query::StopReason::None;
+            auto result = request
+                ? queryEngine.executeAndEntitiesWithFallback(
+                    translation.conjunctive_query, true, *request, stop_reason ? stop_reason : &subquery_stop)
+                : queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
             if (!result) {
+                if (request && request->shouldStop()) {
+                    if (stop_reason) {
+                        *stop_reason = request->stopReason();
+                    }
+                    return Err<nlohmann::json>(
+                        errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? "Scalar subquery cancelled"
+                            : "Scalar subquery deadline exceeded");
+                }
                 return Err<nlohmann::json>(
                     result.error().code(),
                     fmt::format("Scalar subquery execution failed: {}", result.error().message())
@@ -552,7 +572,9 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
 Result<nlohmann::json> SubqueryEvaluator::evaluateArraySubquery(
     const std::shared_ptr<query::Query>& query,
     ::themis::QueryEngine& queryEngine,
-    const nlohmann::json& outerRow
+    const nlohmann::json& outerRow,
+    const query::RequestContext* request,
+    query::StopReason* stop_reason
 ) {
     if (!query) {
         return Err<nlohmann::json>(
@@ -592,7 +614,9 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateArraySubquery(
                 join.return_node,
                 join.sort,
                 join.limit,
-                &context
+                &context,
+                request,
+                stop_reason
             );
             if (!result.has_value()) {
                 return Err<nlohmann::json>(
@@ -603,8 +627,23 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateArraySubquery(
             results = std::move(*result);
 
         } else if (translation.success) {
-            auto result = queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
+            query::StopReason subquery_stop = query::StopReason::None;
+            auto result = request
+                ? queryEngine.executeAndEntitiesWithFallback(
+                    translation.conjunctive_query, true, *request,
+                    stop_reason ? stop_reason : &subquery_stop)
+                : queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
             if (!result) {
+                if (request && request->shouldStop()) {
+                    if (stop_reason) {
+                        *stop_reason = request->stopReason();
+                    }
+                    return Err<nlohmann::json>(
+                        errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? "Correlated subquery cancelled"
+                            : "Correlated subquery deadline exceeded");
+                }
                 return Err<nlohmann::json>(
                     result.error().code(),
                     fmt::format("Correlated subquery execution failed: {}", result.error().message())
@@ -635,7 +674,9 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
     const nlohmann::json& value,
     const std::shared_ptr<query::Query>& query,
     ::themis::QueryEngine& queryEngine,
-    const nlohmann::json& outerRow
+    const nlohmann::json& outerRow,
+    const query::RequestContext* request,
+    query::StopReason* stop_reason
 ) {
     if (!query) {
         THEMIS_ERROR("IN subquery is null");
@@ -678,7 +719,9 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
                 join.return_node,
                 join.sort,
                 join.limit,
-                &context
+                &context,
+                request,
+                stop_reason
             );
             
             if (!result) {
@@ -691,8 +734,23 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
             results = std::move(*result);
             
         } else if (translation.success) {
-            auto result = queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
+            query::StopReason subquery_stop = query::StopReason::None;
+            auto result = request
+                ? queryEngine.executeAndEntitiesWithFallback(
+                    translation.conjunctive_query, true, *request,
+                    stop_reason ? stop_reason : &subquery_stop)
+                : queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
             if (!result) {
+                if (request && request->shouldStop()) {
+                    if (stop_reason) {
+                        *stop_reason = request->stopReason();
+                    }
+                    return Err<bool>(
+                        ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? "IN subquery cancelled"
+                            : "IN subquery deadline exceeded");
+                }
                 THEMIS_ERROR("IN subquery execution failed: {}", result.error().message());
                 return Err<bool>(
                     result.error().code(),
@@ -727,7 +785,9 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
 Result<bool> SubqueryEvaluator::evaluateExistsSubquery(
     const std::shared_ptr<query::Query>& query,
     ::themis::QueryEngine& queryEngine,
-    const nlohmann::json& outerRow
+    const nlohmann::json& outerRow,
+    const query::RequestContext* request,
+    query::StopReason* stop_reason
 ) {
     if (!query) {
         THEMIS_ERROR("EXISTS subquery is null");
@@ -783,7 +843,9 @@ Result<bool> SubqueryEvaluator::evaluateExistsSubquery(
                 join.return_node,
                 join.sort,
                 join.limit,
-                &context
+                &context,
+                request,
+                stop_reason
             );
             
             if (!result) {
@@ -797,8 +859,23 @@ Result<bool> SubqueryEvaluator::evaluateExistsSubquery(
             return Ok(!result.value().empty());
             
         } else if (translation.success) {
-            auto result = queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
+            query::StopReason subquery_stop = query::StopReason::None;
+            auto result = request
+                ? queryEngine.executeAndEntitiesWithFallback(
+                    translation.conjunctive_query, true, *request,
+                    stop_reason ? stop_reason : &subquery_stop)
+                : queryEngine.executeAndEntitiesWithFallback(translation.conjunctive_query);
             if (!result) {
+                if (request && request->shouldStop()) {
+                    if (stop_reason) {
+                        *stop_reason = request->stopReason();
+                    }
+                    return Err<bool>(
+                        ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? "EXISTS subquery cancelled"
+                            : "EXISTS subquery deadline exceeded");
+                }
                 THEMIS_ERROR("EXISTS subquery execution failed: {}", result.error().message());
                 return Err<bool>(
                     result.error().code(),

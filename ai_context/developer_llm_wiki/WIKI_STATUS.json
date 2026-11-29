@@ -1,21 +1,30 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-11-19T08:31:39+00:00",
+  "generated_at": "2026-11-27T07:12:51+00:00",
   "mode": "incremental",
-  "source_count": 8110,
-  "source_hash": "1172ea3ff93f55ea752d9a5625dc643ec1695f8ccd91849af93d8b7f24f3bc05",
+  "source_count": 8108,
+  "source_hash": "957923b8b52c411fd487cac87db01a7ae4d86800fd9d5673ce59b453041bc2a3",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 2,
+    "changed_count": 11,
     "added_preview": [],
     "removed_preview": [],
     "changed_preview": [
-      "ai_context/developer_llm_wiki/LLM_SKILLS.md",
-      "include/index/graph_index.h"
+      "ai_context/developer_llm_wiki/GRAPH.md",
+      "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
+      "include/content/content_manager.h",
+      "include/index/approximate_radius_search.h",
+      "include/index/graph_index.h",
+      "include/index/property_graph.h",
+      "include/index/vector_index.h",
+      "include/ingestion/ingestion_sinks.h",
+      "include/server/vector_api_handler.h",
+      "scripts/ai-dev-llm-wiki-sync.py",
+      "src/index/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "445d957b7d4bc3ce391ee090776410946399c4efe8bdaba79c2fcba93656032d"
+  "manifest_sha256": "c1c0cf8ca36f79c8826d328b0e9177b212608c602b855f46d7faa56f596ea128"
 }

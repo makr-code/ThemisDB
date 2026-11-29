@@ -24,6 +24,12 @@ endif()
 if(NOT DEFINED THEMIS_PACKAGE_INCLUDE_BENCHMARKS)
     set(THEMIS_PACKAGE_INCLUDE_BENCHMARKS OFF)
 endif()
+if(NOT DEFINED THEMIS_PACKAGE_WINDOWS)
+    set(THEMIS_PACKAGE_WINDOWS "${CMAKE_HOST_WIN32}")
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/WindowsRuntimePolicy.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ValidateWindowsZip.cmake")
 
 set(_runtime_layout_file "${THEMIS_SOURCE_DIR}/cmake/packaging/RuntimeLayout.cmake")
 if(EXISTS "${_runtime_layout_file}")
@@ -74,25 +80,40 @@ endforeach()
 set(_build_bin_dir "${THEMIS_BINARY_DIR}/bin")
 if(EXISTS "${_build_bin_dir}")
     file(MAKE_DIRECTORY "${_package_root}/bin")
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_build_bin_dir}" "${_package_root}/bin"
-        RESULT_VARIABLE _copy_bin_result
-        OUTPUT_VARIABLE _copy_bin_output
-        ERROR_VARIABLE _copy_bin_error
-    )
-    if(NOT _copy_bin_result EQUAL 0)
-        message(FATAL_ERROR
-            "Failed to copy build bin directory into ZIP staging.\n"
-            "stdout:\n${_copy_bin_output}\n"
-            "stderr:\n${_copy_bin_error}")
-    endif()
+    file(GLOB_RECURSE _build_entries LIST_DIRECTORIES TRUE "${_build_bin_dir}/*")
+    foreach(_entry IN LISTS _build_entries)
+        file(RELATIVE_PATH _relative "${_build_bin_dir}" "${_entry}")
+        if(IS_SYMLINK "${_entry}")
+            set(_is_system FALSE)
+            if(THEMIS_PACKAGE_WINDOWS)
+                themis_windows_is_os_dll("${_entry}" _is_system)
+            endif()
+            if(NOT _is_system)
+                get_filename_component(_parent "${_relative}" DIRECTORY)
+                file(COPY "${_entry}" DESTINATION "${_package_root}/bin/${_parent}")
+            endif()
+        elseif(IS_DIRECTORY "${_entry}")
+            file(MAKE_DIRECTORY "${_package_root}/bin/${_relative}")
+        else()
+            set(_is_system FALSE)
+            if(THEMIS_PACKAGE_WINDOWS)
+                themis_windows_is_os_dll("${_entry}" _is_system)
+            endif()
+            if(NOT _is_system)
+                get_filename_component(_parent "${_relative}" DIRECTORY)
+                file(COPY "${_entry}" DESTINATION "${_package_root}/bin/${_parent}")
+            endif()
+        endif()
+    endforeach()
 endif()
 
 set(_runtime_sync_script "${THEMIS_SOURCE_DIR}/cmake/CopyRuntimeDlls.cmake")
 if(EXISTS "${_runtime_sync_script}")
     set(_runtime_sync_args
-        -DBIN_DIR=${_build_bin_dir}
+        -DBIN_DIR=
         -DDST_DIR=${_package_root}/bin
+        -DTHEMIS_FILTER_WINDOWS_RUNTIME=${THEMIS_PACKAGE_WINDOWS}
+        -DTHEMIS_PRESERVE_DESTINATION_SYMLINKS=ON
     )
     if(DEFINED THEMIS_VCPKG_ROOT AND DEFINED VCPKG_TARGET_TRIPLET AND NOT "${THEMIS_VCPKG_ROOT}" STREQUAL "" AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
         list(APPEND _runtime_sync_args
@@ -175,6 +196,10 @@ if(EXISTS "${THEMIS_SOURCE_DIR}/scripts/setup-runtime-env.ps1")
     file(COPY "${THEMIS_SOURCE_DIR}/scripts/setup-runtime-env.ps1" DESTINATION "${_package_root}/bin")
 endif()
 
+if(THEMIS_PACKAGE_WINDOWS)
+    themis_validate_windows_runtime_tree("${_package_root}")
+endif()
+
 if(EXISTS "${_zip_file}")
     file(REMOVE "${_zip_file}")
 endif()
@@ -194,4 +219,7 @@ if(NOT _zip_result EQUAL 0)
         "stderr:\n${_zip_error}")
 endif()
 
+if(THEMIS_PACKAGE_WINDOWS)
+    themis_validate_windows_zip("${_zip_file}")
+endif()
 message(STATUS "Created deployable package: ${_zip_file}")
