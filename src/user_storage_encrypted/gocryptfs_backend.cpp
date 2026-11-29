@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <regex>
 #include <random>
+#include <set>
 #include <chrono>
 #include <spdlog/spdlog.h>
 
@@ -57,7 +58,7 @@ inline Result<std::string> validatePath(const std::string& path) {
     }
 
     // Must be absolute (/) or relative with ./ prefix
-    if ((path[0] != '/' && ( path.size() < 2 || path.substr(0, 2) != "./")) {
+    if (path[0] != '/' && (path.size() < 2 || path.substr(0, 2) != "./")) {
         return Result<std::string>::error(
             "Path must be absolute (start with /) or relative (start with ./) to prevent shell injection"
         );

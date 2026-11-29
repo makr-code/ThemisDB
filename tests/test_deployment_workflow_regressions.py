@@ -71,6 +71,20 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("libpugixml-dev", packages)
         self.assertIn("libyaml-cpp-dev", packages)
 
+    def test_mainline_llm_vulkan_lanes_install_spirv_headers(self):
+        for filename, job in (
+            ("build-mainline.yml", "build"),
+            ("reusable-mainline-validation-gates.yml", "linux-ctest"),
+        ):
+            with self.subTest(workflow=filename, job=job):
+                setup = workflow(filename)["jobs"][job]["with"]["setup_command"]
+                install = re.search(
+                    r"sudo apt-get install -y --no-install-recommends\s+([^;\n]+)",
+                    setup.replace("\\\n", " "),
+                )
+                self.assertIsNotNone(install)
+                self.assertIn("spirv-headers", shlex.split(install.group(1)))
+
     def test_fast_compile_uses_system_packages_without_vcpkg_checkout(self):
         lane = workflow("build-mainline.yml")["jobs"]["fast-compile-check"]["with"]
         self.assertIs(lane["submodules"], False)
