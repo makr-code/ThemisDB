@@ -120,6 +120,22 @@ nur sieben der acht Workloadfamilien. Datasetgroessen, Warmup und fuenf
 Wiederholungen pro Familie bleiben unveraendert; das Prozessbudget ist kein
 Latenz-/Durchsatz-Gate und belegt keine Release-Abnahme.
 
+### Windows-Gesamtlauf und gezielte Nachpruefung — 2026-11-28
+
+Der gemeinsame Gesamtlauf bestand mit 415/420 CTests in 8849.67 Sekunden.
+Die vier anschliessend reparierten Suites (LDM, LoRA Training, LoRA Data Paths,
+W7A) bestanden gemeinsam mit 7/7 CTests in 317.77 Sekunden, einschliesslich
+Referenztest und Nachauswertung. Ihre vier Ergebnisdateien enthalten 159 Faelle
+ohne Case-Fehler oder nichtfinite JSON-Zahlen. Attention-Forward sank von
+187.997 auf 40.537 Mikrosekunden bei unveraendertem 150-Mikrosekunden-Gate.
+
+Die getrennte Erwartungsauswertung des Gesamtlaufs bleibt ungeachtet dieser
+gezielten Reparaturen: 10 PASS, 4 FAIL, 1 WARN, 8 NOT_RUN, 2 NO_MAPPING und
+138 UNCHECKED. Offen sind TX-4 (2PC-Latenz), TX-9 (Distributed-2PC-Durchsatz),
+TX-10 (2PC-p99) und TX-11 (Abort-p99); TX-3 liegt knapp unter dem Durchsatzziel.
+Diese Befunde werden nicht durch einen erfolgreichen Teil-Lauf aufgehoben.
+Optionale Hardware-/Modell-Skips sind ebenfalls kein Performance-Nachweis.
+
 ### Projektstruktur
 
 ```

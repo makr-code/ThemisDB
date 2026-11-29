@@ -181,6 +181,114 @@ TEST(SecondaryIndexTest, EstimateCountAndNoIndex) {
     db.close();
 }
 
+TEST(SecondaryIndexTest, TransactionalEmptyMetadataCacheThenIndexCreation) {
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = makeTempDbPath("vccdb_secidx_empty_cache_");
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager idx(db);
+
+    for (const auto* key : {"u1", "u2"}) {
+        auto txn = db.beginTransaction();
+        ASSERT_TRUE(txn && txn->isActive());
+        BaseEntity entity(key);
+        entity.setField("email", std::string(key) + "@example.test");
+        ASSERT_TRUE(idx.put("users", entity, *txn).ok);
+        ASSERT_TRUE(txn->commit());
+    }
+    const auto cached = db.secondaryIndexMetadataCache().get("users");
+    ASSERT_TRUE(cached.has_value());
+    EXPECT_TRUE(cached->regular_indexes_set.empty());
+    EXPECT_TRUE(db.get(KeySchema::makeRelationalKey("users", "u2")).has_value());
+
+    ASSERT_TRUE(idx.createIndex("users", "email", true).ok);
+    EXPECT_FALSE(db.secondaryIndexMetadataCache().get("users").has_value());
+    auto txn = db.beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    BaseEntity indexed("u3");
+    indexed.setField("email", std::string("shared@example.test"));
+    ASSERT_TRUE(idx.put("users", indexed, *txn).ok);
+    ASSERT_TRUE(txn->commit());
+    txn.reset();
+    auto [status, keys] = idx.scanKeysEqual("users", "email", "shared@example.test");
+    ASSERT_TRUE(status.ok);
+    ASSERT_EQ(keys.size(), 1u);
+    EXPECT_EQ(keys.front(), "u3");
+
+    txn = db.beginTransaction();
+    ASSERT_TRUE(txn && txn->isActive());
+    BaseEntity duplicate("u4");
+    duplicate.setField("email", std::string("shared@example.test"));
+    EXPECT_FALSE(idx.put("users", duplicate, *txn).ok);
+    txn->rollback();
+    txn.reset();
+    EXPECT_FALSE(db.get(KeySchema::makeRelationalKey("users", "u4")).has_value());
+    db.close();
+}
+
+TEST(SecondaryIndexTest, TransactionalCachedSingleIndexTypesRemainActive) {
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = makeTempDbPath("vccdb_secidx_cached_types_");
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager idx(db);
+
+    const auto write = [&](const std::string& table, const std::string& key) {
+        auto txn = db.beginTransaction();
+        if (!txn || !txn->isActive()) return false;
+        BaseEntity entity(key);
+        entity.setField("value", std::string("hello"));
+        entity.setField("active", std::string("yes"));
+        entity.setField("location_lat", 51.5);
+        entity.setField("location_lon", 7.4);
+        const auto status = idx.put(table, entity, *txn);
+        if (!status.ok) {
+            txn->rollback();
+            return false;
+        }
+        return txn->commit();
+    };
+
+    for (const std::string kind : {"range", "sparse", "geo", "ttl", "fulltext", "partial"}) {
+        SCOPED_TRACE(kind);
+        ASSERT_TRUE(write(kind, "warm"));
+        ASSERT_TRUE(write(kind, "warm2"));
+        SecondaryIndexManager::Status status;
+        std::string prefix;
+        if (kind == "range") {
+            status = idx.createRangeIndex(kind, "value");
+            prefix = "ridx:v1:" + kind + ":value:";
+        } else if (kind == "sparse") {
+            status = idx.createSparseIndex(kind, "value");
+            prefix = "sidx:" + kind + ":value:";
+        } else if (kind == "geo") {
+            status = idx.createGeoIndex(kind, "location");
+            prefix = "gidx:" + kind + ":location:";
+        } else if (kind == "ttl") {
+            status = idx.createTTLIndex(kind, "value", 3600);
+            prefix = "ttlidx:" + kind + ":value:";
+        } else if (kind == "fulltext") {
+            status = idx.createFulltextIndex(kind, "value");
+            prefix = "ftidx:" + kind + ":value:hello:";
+        } else {
+            status = idx.createPartialIndex(kind, "value", "active = 'yes'");
+            prefix = "pidx:" + kind + ":value:";
+        }
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(write(kind, "first"));
+        ASSERT_TRUE(write(kind, "second"));
+        size_t count = 0;
+        db.scanPrefix(prefix, [&count](std::string_view key, std::string_view) {
+            if (key.ends_with(":first") || key.ends_with(":second")) {
+                ++count;
+            }
+            return true;
+        });
+        EXPECT_EQ(count, 2u);
+    }
+    db.close();
+}
+
 TEST(SecondaryIndexTest, PutBatch_DefaultAndConfigurableBatchSize) {
     RocksDBWrapper::Config cfg;
     cfg.db_path = makeTempDbPath("vccdb_secidx_put_batch_cfg_");

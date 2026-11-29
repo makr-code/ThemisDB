@@ -164,6 +164,25 @@ check does not establish durable shard ownership or a database-generation mappin
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.
+The Linux `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
+test combines mTLS, separate process-local DBs and journals, a quorum-committed
+PUT, quorum loss and startup replay. A bounded test-only IPC reports each live
+follower's DB watermark; the leader's normal replication reaches both without
+a test-issued commit RPC. A closed DB is restored to genesis to exercise replay.
+The automatic convergence variant passed five direct-source diagnostic runs
+on 2026-11-29. An earlier manually driven variant passed an isolated CMake
+adapter using the repository's registration and test-runner scripts. The adapter did
+not validate the repository's normal target build. One restart-test failure was
+reproduced when the isolated follower started a new election before a
+same-term manual RPC. The test now delays that election, checks response terms
+and verifies the persisted vote before and after restart; the restart filter
+passed 10/10 and the transport filter 7/7 in the adapter before the later
+convergence change. The two-process restart test exhibited the same race:
+the follower persisted a higher term after its own election, while the
+committed entry remained intact. The same test-only election delay and explicit
+term/hard-state checks passed 15/15 direct-source runs. This is not evidence of a
+crash between journal commit and DB apply, crash-atomic restore or production
+startup and ownership.
 The integrated Linux multi-process runtime gate remains open in
 [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
 Multi-node commands above the transport's 1 MiB per-command limit are rejected

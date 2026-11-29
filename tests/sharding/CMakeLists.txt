@@ -31,7 +31,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         target_link_libraries(test_shard_transfer_grpc PRIVATE themis_sharding)
     endif()
     themis_register_module_focused_test(MODULE sharding NAME ShardTransferGrpcTests
-        TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90 LABELS DIS-03 transport mtls)
+        TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+        ARGS --gtest_filter=-RaftDbPeerGrpc.*
+        LABELS DIS-03 transport mtls)
+    themis_register_module_focused_test(MODULE sharding NAME RaftDbPeerGrpcTests
+        TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+        ARGS --gtest_filter=RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay
+        ENVIRONMENT THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
+        LABELS raft db-apply transport mtls process recovery)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC

@@ -305,6 +305,23 @@ transactions. Focused in-process tests cover two DBs with different schemas,
 including direct and transactional writes; the three-replica test uses
 identical pre-provisioned indexes and does not prove authenticated,
 multi-process recovery.
+The Linux `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
+test uses separate process-local DBs and journals with mTLS, quorum commit and
+loss, and startup replay. Test-only IPC checks both live DB watermarks after
+normal leader replication, without a test-issued commit RPC. Replay starts from
+a deliberately restored closed genesis DB, not a proven crash-atomic restore.
+Five repetitions passed in a fresh direct-source Linux diagnostic build on
+2026-11-29. An earlier manually driven variant passed an isolated adapter using
+the repository's CTest registration and runner scripts; the normal repository
+target build remains unverified. An isolated follower
+election caused a reproduced same-term restart-test failure; the test now
+delays that election and checks response terms and persisted votes. The
+restart filter passed 10/10 and the transport filter 7/7 in the adapter before
+the later convergence change. A two-process restart test exhibited the same
+term race without losing its committed entry; its test-only fix and explicit
+hard-state checks passed 15/15 direct-source runs.
+Production startup, ownership and
+coordinated recovery remain open.
 `ManagerRejectsStateMachineForDifferentGroupBeforeReplay` asserts that rejection
 installs no Raft instance, mutates no entity, and leaves the watermark
 unchanged. The Windows Debug build passed with

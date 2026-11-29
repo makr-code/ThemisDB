@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,9 @@ Status: Active
 - Secondary-index metadata is scoped to each `RocksDBWrapper`; schema changes
   still require external serialization with writes and transactions. See
   `src/index/API.md` for lifecycle and API migration details.
+- A transactional secondary write skips index-entry maintenance only for a valid
+  cached snapshot with no index definitions; misses and indexed tables use the
+  regular path. Relational staging and cache invalidation remain unchanged.
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.

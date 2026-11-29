@@ -1,0 +1,6 @@
+FROM /model/model.gguf
+PARAMETER num_ctx 4096
+PARAMETER num_predict 256
+PARAMETER num_thread 2
+PARAMETER temperature 0
+PARAMETER seed 42

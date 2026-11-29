@@ -1,0 +1,1 @@
+{"num_ctx":4096,"num_predict":256,"num_thread":2,"seed":42,"stop":["\u003cturn|\u003e"],"temperature":0}

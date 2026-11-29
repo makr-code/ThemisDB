@@ -5438,6 +5438,17 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
 	const bool hasCachedMetadata = cachedMetadata.has_value();
 
+	if (cachedMetadata &&
+	    cachedMetadata->regular_indexes_set.empty() &&
+	    cachedMetadata->range_indexes_set.empty() &&
+	    cachedMetadata->sparse_indexes.empty() &&
+	    cachedMetadata->geo_indexes.empty() &&
+	    cachedMetadata->ttl_indexes.empty() &&
+	    cachedMetadata->fulltext_indexes.empty() &&
+	    cachedMetadata->partial_indexes.empty()) {
+		return Status::OK();
+	}
+
 	std::unordered_map<std::string, bool> regularUniqueCache;
 	std::unordered_map<std::string, bool> sparseUniqueCache;
 	std::unordered_map<std::string, bool> compositeUniqueCache;

@@ -1,0 +1,10 @@
+id: c5ee6474-42bb-4e58-beea-81eacdd5f34b
+cwd: /scratch/sdk
+client_name: sdk
+last_client_name: sdk
+name: Call the available codeql-synthetic-themis_codeql_findings tool once with offset 0 and limit 1, then summarize the synthetic result.
+user_named: false
+summary_count: 0
+fork_count: 0
+created_at: 2026-11-28T19:36:15.906Z
+updated_at: 2026-11-28T19:36:18.883Z

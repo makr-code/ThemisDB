@@ -205,8 +205,16 @@ prompt = 512 tokens, generation = 256 tokens, context window = 4096.
   reduction order. It neither reuses zero outputs nor changes the four-adapter
   workload. The correctness fixture adds exact ordered scalar comparisons for
   empty dimensions, multiple rows, narrow reductions and vector/scalar tails.
-- Subsequent focused validation and a representative release baseline remain
-  required before claiming compliance.
+- CMake Tools rebuilt the four affected benchmark targets successfully.
+  `RunCtest_CMakeTools(tests=["bench_ethics_ai_ldm", "bench_lora_data_paths",
+  "bench_lora_training", "bench_w7a_release_critical_signoff"])` then passed
+  **7/7 CTests** in **317.77 seconds**, including correctness, result setup and
+  postprocessing. The four canonical result files contain **159 cases** with
+  zero case errors and no nonfinite JSON numbers.
+- Attention construction measured **27.657 us**, forward **40.537 us** and
+  backward **113.451 us** in that focused rerun; all three gates passed.
+  W7A completed all eight families in **287.92 seconds**. This is focused local
+  evidence, not a new all-suite or representative release-baseline result.
 
 ## Sourcecode Verification (Module: llm/performance)
 

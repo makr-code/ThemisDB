@@ -11,8 +11,14 @@
 #include "sharding/shard_transfer_executor.h"
 #include "sharding/shard_transfer_store.h"
 #include "sharding/raft_consensus.h"
+#include "sharding/raft_db_state_machine.h"
+#include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "index/secondary_index.h"
+#include "storage/base_entity.h"
+#include "storage/key_schema.h"
+#include "storage/rocksdb_wrapper.h"
 #include "utils/zstd_codec.h"
 #include "shard_rpc.grpc.pb.h"
 
@@ -48,12 +54,14 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -83,6 +91,8 @@ using namespace std::chrono_literals;
 
 constexpr char kReceiverMode[] = "--shard-transfer-receiver";
 constexpr char kRaftReceiverMode[] = "--raft-peer-receiver";
+constexpr char kRaftManualRestartReceiverMode[] = "--raft-manual-restart-peer-receiver";
+constexpr char kRaftDbReceiverMode[] = "--raft-db-peer-receiver";
 constexpr char kRaftLeaderMode[] = "--raft-leader-process";
 constexpr char kSource[] = "source-shard";
 constexpr char kTarget[] = "target-shard";
@@ -181,10 +191,10 @@ constexpr std::string_view kSecondPayload("\0\0\0\1\0\0\0\3" "zb\0c", 12);
 
 class FixtureDirectory {
 public:
-    FixtureDirectory() {
+    explicit FixtureDirectory(const fs::path& directory = ".") {
         for (int attempt = 0; attempt < 100; ++attempt) {
-            path = ".shard-transfer-grpc-" + std::to_string(::getpid()) + "-" +
-                   std::to_string(attempt);
+            path = directory / (".shard-transfer-grpc-" + std::to_string(::getpid()) +
+                                "-" + std::to_string(attempt));
             if (::mkdir(path.c_str(), 0700) == 0) {
                 return;
             }
@@ -320,6 +330,8 @@ private:
 
 class RaftPeerProcess {
 public:
+    enum class ElectionMode { Normal, ManualRestart };
+
     RaftPeerProcess() = default;
     RaftPeerProcess(const RaftPeerProcess&) = delete;
     RaftPeerProcess& operator=(const RaftPeerProcess&) = delete;
@@ -333,7 +345,13 @@ public:
         const fs::path& root, const std::string& node_id,
         const std::vector<std::string>& members,
         const std::map<std::string, std::string>& peer_addresses = {},
-        std::optional<std::string> forced_port = std::nullopt) {
+        std::optional<std::string> forced_port = std::nullopt,
+        bool db_apply = false,
+        ElectionMode election_mode = ElectionMode::Normal) {
+        if (election_mode == ElectionMode::ManualRestart &&
+            (db_apply || !peer_addresses.empty())) {
+            throw std::invalid_argument("manual restart mode requires a standalone Raft peer");
+        }
         const auto port = forced_port.has_value()
                               ? *forced_port
                               : std::to_string(loopbackPort());
@@ -359,7 +377,9 @@ public:
         // Exec instead of forking a live gRPC runtime on restart.
         char* const argv[] = {
             const_cast<char*>("/proc/self/exe"),
-            const_cast<char*>(kRaftReceiverMode),
+            const_cast<char*>(db_apply ? kRaftDbReceiverMode
+                : election_mode == ElectionMode::ManualRestart
+                    ? kRaftManualRestartReceiverMode : kRaftReceiverMode),
             const_cast<char*>(path.c_str()),
             const_cast<char*>(port.c_str()),
             const_cast<char*>(node_id.c_str()),
@@ -389,6 +409,33 @@ public:
         pid_ = -1;
         return killed == 0 && finished > 0 && WIFSIGNALED(status) &&
                WTERMSIG(status) == SIGKILL;
+    }
+
+    // Reap unexpected exits so that a dead child cannot masquerade as an
+    // idle follower until the watermark deadline.
+    [[nodiscard]] std::optional<std::string> unexpectedExit() {
+        if (pid_ <= 0) {
+            return "process is not running";
+        }
+        int status = 0;
+        pid_t finished;
+        do {
+            finished = ::waitpid(pid_, &status, WNOHANG);
+        } while (finished < 0 && errno == EINTR);
+        if (finished == 0) {
+            return std::nullopt;
+        }
+        if (finished < 0) {
+            return "waitpid failed: " + std::string(std::strerror(errno));
+        }
+        pid_ = -1;
+        if (WIFEXITED(status)) {
+            return "exited with status " + std::to_string(WEXITSTATUS(status));
+        }
+        if (WIFSIGNALED(status)) {
+            return "terminated by signal " + std::to_string(WTERMSIG(status));
+        }
+        return "unexpected process state";
     }
 
 private:
@@ -472,7 +519,7 @@ private:
 [[nodiscard]] int runRaftReceiver(
     const fs::path& root, const std::string& port, const std::string& node_id,
     const std::vector<std::string>& members, const std::string& address_list,
-    pid_t parent) {
+    pid_t parent, bool manual_restart) {
     // Do not leave a peer behind if the test runner kills the parent.
     if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent) {
         return EXIT_FAILURE;
@@ -503,8 +550,10 @@ private:
         raft_config.raft_config.cluster_members = members;
         raft_config.raft_config.persistence_path =
             (root / (node_id + ".journal")).string();
-        raft_config.raft_config.election_timeout_min_ms = 1000;
-        raft_config.raft_config.election_timeout_max_ms = 1200;
+        // The manual restart test sends same-term RPCs after stopping peers.
+        // Keep follower elections beyond its 90-second CTest timeout.
+        raft_config.raft_config.election_timeout_min_ms = manual_restart ? 180000 : 1000;
+        raft_config.raft_config.election_timeout_max_ms = manual_restart ? 190000 : 1200;
         auto raft =
             std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
 
@@ -597,6 +646,113 @@ private:
                    << raft->getRaftState().getLog().getCommitIndex() << '\n';
             marker.close();
         }
+        std::this_thread::sleep_for(20ms);
+    }
+}
+
+constexpr char kDbGeneration[] = "grpc-db-test-generation";
+
+class LocalRaftDb {
+public:
+    LocalRaftDb(const fs::path& path, bool genesis) {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = path.string();
+        config.memtable_size_mb = 16;
+        config.block_cache_size_mb = 16;
+        storage = std::make_shared<themis::RocksDBWrapper>(config);
+        if (!storage->open()) {
+            throw std::runtime_error("could not open test replica DB: " + path.string());
+        }
+        index = std::make_shared<themis::SecondaryIndexManager>(*storage);
+        machine = std::make_shared<themisdb::sharding::RaftDbStateMachine>(
+            storage, index,
+            themisdb::sharding::RaftDbStateMachine::Config{kRaftGroup, kDbGeneration});
+        if (genesis) {
+            const auto result = machine->initializeEmptyDatabase();
+            if (!result.successful()) {
+                throw std::runtime_error("could not initialize replica DB: " + result.error);
+            }
+        }
+    }
+
+    LocalRaftDb(const LocalRaftDb&) = delete;
+    LocalRaftDb& operator=(const LocalRaftDb&) = delete;
+    ~LocalRaftDb() {
+        machine.reset();
+        index.reset();
+        if (storage) {
+            storage->close();
+        }
+    }
+
+    std::shared_ptr<themis::RocksDBWrapper> storage;
+    std::shared_ptr<themis::SecondaryIndexManager> index;
+    std::shared_ptr<themisdb::sharding::RaftDbStateMachine> machine;
+};
+
+[[nodiscard]] int runRaftDbReceiver(
+    const fs::path& root, const std::string& port, const std::string& node_id,
+    const std::vector<std::string>& members, pid_t parent) {
+    if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent) {
+        return EXIT_FAILURE;
+    }
+    LocalRaftDb db(root / (node_id + ".db"), false);
+    auto config = raftManagerConfig(root, members, {}, node_id);
+    // The test drives AppendEntries over mTLS from node1. Followers must not
+    // independently elect while their peers are deliberately stopped.
+    config.raft_peer_config_resolver = {};
+    config.raft_config.raft_config.election_timeout_min_ms = 180000;
+    config.raft_config.raft_config.election_timeout_max_ms = 190000;
+    config.raft_db_state_machine_resolver =
+        [machine = db.machine](const std::string& group) {
+            return group == kRaftGroup ? machine : nullptr;
+        };
+    themisdb::sharding::RaftShardManager manager(config);
+    // Startup replay completes here, before the mTLS server can become ready.
+    if (!manager.initializeShard(kRaftGroup, members)) {
+        return EXIT_FAILURE;
+    }
+    const auto raft = manager.getRaftInstance(kRaftGroup);
+    if (!raft) {
+        return EXIT_FAILURE;
+    }
+    ShardRPCServer::Config server_config;
+    server_config.listen_address = "127.0.0.1:" + port;
+    server_config.tls_cert_path = (root / (node_id + "-cert.pem")).string();
+    server_config.tls_key_path = (root / (node_id + "-key.pem")).string();
+    server_config.tls_ca_cert_path = (root / "trusted-clients.pem").string();
+    for (const auto& member : members) {
+        server_config.raft_identity_bindings.push_back(
+            {"x509_subject_alternative_name", member + ".test", member});
+    }
+    server_config.raft_group_resolver =
+        [raft](const std::string& group)
+            -> std::shared_ptr<themisdb::sharding::RaftConsensus> {
+            return group == kRaftGroup ? raft : nullptr;
+        };
+    ShardRPCServer server(server_config);
+    if (!server.start() || !manager.startShard(kRaftGroup)) {
+        return EXIT_FAILURE;
+    }
+    // Test-only IPC: publish a snapshot read from the live DB, not the Raft
+    // commit index. Atomic rename prevents the parent from seeing partial data.
+    const auto marker = root / (node_id + ".db-watermark");
+    const auto temporary = root / (node_id + ".db-watermark.tmp");
+    while (true) {
+        const auto result = db.machine->getAppliedWatermark();
+        if (!result.successful() || !result.watermark) {
+            std::cerr << node_id << " cannot read DB watermark: " << result.error << '\n';
+            return EXIT_FAILURE;
+        }
+        std::ofstream out(temporary);
+        out << result.watermark->database_generation << '\n'
+            << result.watermark->index << '\n' << result.watermark->term << '\n';
+        out.close();
+        if (!out) {
+            std::cerr << node_id << " cannot publish DB watermark\n";
+            return EXIT_FAILURE;
+        }
+        fs::rename(temporary, marker);
         std::this_thread::sleep_for(20ms);
     }
 }
@@ -1693,9 +1849,10 @@ TEST(RaftPeerGrpc, TwoProcessRestartRetainsCommittedLogAndRejectsConflicts) {
     const FixtureDirectory root;
     const std::vector<std::string> members{"node1", "node2"};
     const auto certificates = writeRaftCertificates(root.path, members);
+    constexpr auto election_mode = RaftPeerProcess::ElectionMode::ManualRestart;
 
     RaftPeerProcess follower;
-    auto follower_address = follower.start(root.path, "node2", members);
+    auto follower_address = follower.start(root.path, "node2", members, {}, {}, false, election_mode);
     ASSERT_TRUE(waitForRaftPeer(follower_address, certificates, "node1", "node2"))
         << "initial follower mTLS handshake failed";
 
@@ -1717,6 +1874,8 @@ TEST(RaftPeerGrpc, TwoProcessRestartRetainsCommittedLogAndRejectsConflicts) {
     ASSERT_TRUE(entry.has_value());
     themisdb::sharding::AppendEntriesRequest append_request;
     append_request.term = leader->getCurrentTerm();
+    ASSERT_GT(append_request.term, 0u);
+    ASSERT_EQ(entry->term, append_request.term);
     append_request.leader_id = "node1";
     append_request.entries.push_back(*entry);
     append_request.leader_commit = entry->index;
@@ -1726,17 +1885,26 @@ TEST(RaftPeerGrpc, TwoProcessRestartRetainsCommittedLogAndRejectsConflicts) {
         return client.appendRaftEntries(kRaftGroup, "node2", request);
     };
     const auto durable_ack = append_to_follower(follower_address, append_request);
+    ASSERT_EQ(durable_ack.term, append_request.term);
     ASSERT_TRUE(durable_ack.success);
     ASSERT_EQ(durable_ack.match_index, entry->index);
 
     ASSERT_TRUE(follower.crash()) << "follower process did not exit after SIGKILL";
-    follower_address = follower.start(root.path, "node2", members);
+    {
+        themisdb::sharding::RaftLog journal((root.path / "node2.journal").string());
+        const auto [term, voted_for] = journal.getHardState();
+        ASSERT_EQ(term, append_request.term);
+        ASSERT_EQ(voted_for, "node1");
+        ASSERT_EQ(journal.getCommitIndex(), entry->index);
+    }
+    follower_address = follower.start(root.path, "node2", members, {}, {}, false, election_mode);
     ASSERT_TRUE(waitForRaftPeer(follower_address, certificates, "node1", "node2"))
         << "follower mTLS handshake failed after journal recovery";
 
     auto conflicting_request = append_request;
     conflicting_request.entries.front().command = "conflicting-payload";
     const auto conflict = append_to_follower(follower_address, conflicting_request);
+    ASSERT_EQ(conflict.term, append_request.term);
     EXPECT_FALSE(conflict.success)
         << "restarted follower accepted a different payload at the persisted index and term";
 
@@ -1747,6 +1915,7 @@ TEST(RaftPeerGrpc, TwoProcessRestartRetainsCommittedLogAndRejectsConflicts) {
     recovered_prefix.prev_log_term = entry->term;
     recovered_prefix.leader_commit = entry->index;
     const auto recovered = append_to_follower(follower_address, recovered_prefix);
+    ASSERT_EQ(recovered.term, append_request.term);
     EXPECT_TRUE(recovered.success)
         << "restarted follower did not recover the committed log prefix";
     EXPECT_EQ(recovered.match_index, entry->index);
@@ -1774,17 +1943,30 @@ TEST(RaftPeerGrpc, TwoProcessRestartRetainsCommittedLogAndRejectsConflicts) {
     EXPECT_THROW(
         timeout_client.appendRaftEntries(kRaftGroup, "node2", recovered_prefix),
         std::runtime_error);
+    ASSERT_TRUE(follower.crash());
+    {
+        themisdb::sharding::RaftLog journal((root.path / "node2.journal").string());
+        const auto [term, voted_for] = journal.getHardState();
+        EXPECT_EQ(term, append_request.term);
+        EXPECT_EQ(voted_for, "node1");
+        EXPECT_EQ(journal.getCommitIndex(), entry->index);
+        const auto saved = journal.getEntry(entry->index);
+        ASSERT_TRUE(saved.has_value());
+        EXPECT_EQ(saved->term, entry->term);
+        EXPECT_EQ(saved->command, entry->command);
+    }
 }
 
 TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix) {
     const FixtureDirectory root;
     const std::vector<std::string> members{"node1", "node2", "node3"};
     const auto certificates = writeRaftCertificates(root.path, members);
+    constexpr auto election_mode = RaftPeerProcess::ElectionMode::ManualRestart;
 
     RaftPeerProcess follower2;
     RaftPeerProcess follower3;
-    auto address2 = follower2.start(root.path, "node2", members);
-    auto address3 = follower3.start(root.path, "node3", members);
+    auto address2 = follower2.start(root.path, "node2", members, {}, {}, false, election_mode);
+    auto address3 = follower3.start(root.path, "node3", members, {}, {}, false, election_mode);
     ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"))
         << "node2 mTLS handshake failed";
     ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"))
@@ -1809,6 +1991,8 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
     ASSERT_TRUE(entry.has_value());
     themisdb::sharding::AppendEntriesRequest append_request;
     append_request.term = leader->getCurrentTerm();
+    ASSERT_GT(append_request.term, 0u);
+    ASSERT_EQ(entry->term, append_request.term);
     append_request.leader_id = "node1";
     append_request.entries.push_back(*entry);
     append_request.leader_commit = entry->index;
@@ -1821,17 +2005,39 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
     };
     for (const auto& [node_id, address] : addresses) {
         const auto response = append_to_follower(node_id, address, append_request);
+        ASSERT_EQ(response.term, append_request.term) << node_id;
         ASSERT_TRUE(response.success) << node_id << " rejected the durable log entry";
         ASSERT_EQ(response.match_index, entry->index);
     }
 
+    // The quorum election need not have used node2's vote. Establish it
+    // explicitly so the restart check verifies the intended durable vote.
+    {
+        ShardRPCClient leader_client(
+            raftClientConfig(root.path, address2, "node1", "node2"));
+        themisdb::sharding::VoteRequest vote_request;
+        vote_request.candidate_id = "node1";
+        vote_request.term = append_request.term;
+        vote_request.last_log_index = entry->index;
+        vote_request.last_log_term = entry->term;
+        const auto vote = leader_client.requestRaftVote(kRaftGroup, "node2", vote_request);
+        ASSERT_EQ(vote.term, append_request.term);
+        ASSERT_TRUE(vote.vote_granted);
+    }
+
     ASSERT_TRUE(follower2.crash());
     ASSERT_TRUE(follower3.crash());
+    {
+        themisdb::sharding::RaftLog journal((root.path / "node2.journal").string());
+        const auto [term, voted_for] = journal.getHardState();
+        ASSERT_EQ(term, append_request.term);
+        ASSERT_EQ(voted_for, "node1");
+    }
     EXPECT_FALSE(manager.proposeWrite(kRaftGroup, "must-not-commit-without-quorum").get())
         << "leader reported a committed write after both remote processes were killed";
     EXPECT_EQ(leader->getRaftState().getLog().getCommitIndex(), entry->index);
 
-    address2 = follower2.start(root.path, "node2", members);
+    address2 = follower2.start(root.path, "node2", members, {}, {}, false, election_mode);
     ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"))
         << "node2 mTLS handshake failed after crash/restart";
     {
@@ -1844,6 +2050,7 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
         competing_vote.last_log_term = entry->term;
         const auto vote = candidate_client.requestRaftVote(
             kRaftGroup, "node2", competing_vote);
+        ASSERT_EQ(vote.term, append_request.term);
         EXPECT_FALSE(vote.vote_granted)
             << "restarted node2 forgot its durable vote for the current term";
     }
@@ -1851,6 +2058,7 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
     auto conflicting_request = append_request;
     conflicting_request.entries.front().command = "conflicting-payload";
     const auto conflict = append_to_follower("node2", address2, conflicting_request);
+    ASSERT_EQ(conflict.term, append_request.term);
     EXPECT_FALSE(conflict.success)
         << "restarted node2 accepted a different payload at the persisted index and term";
 
@@ -1861,9 +2069,199 @@ TEST(RaftPeerGrpc, ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix
     recovered_prefix.prev_log_term = entry->term;
     recovered_prefix.leader_commit = entry->index;
     const auto recovered = append_to_follower("node2", address2, recovered_prefix);
+    ASSERT_EQ(recovered.term, append_request.term);
     EXPECT_TRUE(recovered.success)
         << "restarted node2 did not recover the committed log prefix";
     EXPECT_EQ(recovered.match_index, entry->index);
+
+    ASSERT_TRUE(follower2.crash());
+    {
+        themisdb::sharding::RaftLog journal((root.path / "node2.journal").string());
+        const auto [term, voted_for] = journal.getHardState();
+        EXPECT_EQ(term, append_request.term);
+        EXPECT_EQ(voted_for, "node1");
+    }
+}
+
+void checkRaftDb(
+    LocalRaftDb& db, std::uint64_t expected_index, std::uint64_t expected_term,
+    const std::optional<std::vector<std::uint8_t>>& expected_entity) {
+    const auto watermark = db.machine->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful()) << watermark.error;
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->database_generation, kDbGeneration);
+    EXPECT_EQ(watermark.watermark->index, expected_index);
+    EXPECT_EQ(watermark.watermark->term, expected_term);
+    const auto value = db.storage->get(
+        themis::KeySchema::makeRelationalKey("users", "alice"));
+    ASSERT_EQ(value.has_value(), expected_entity.has_value());
+    if (expected_entity) {
+        EXPECT_EQ(*value, *expected_entity);
+        const auto entity = themis::BaseEntity::deserialize("alice", *value);
+        const auto json = nlohmann::json::parse(entity.toJson());
+        ASSERT_TRUE(json.contains("name"));
+        EXPECT_EQ(json.at("name"), "Alice");
+    }
+    EXPECT_FALSE(db.storage->get(
+        themis::KeySchema::makeRelationalKey("users", "bob")).has_value());
+}
+
+[[nodiscard]] ::testing::AssertionResult waitForDbWatermarks(
+    const fs::path& root, RaftPeerProcess& follower2, RaftPeerProcess& follower3,
+    std::uint64_t expected_index, std::uint64_t expected_term,
+    std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    std::string observations;
+    do {
+        std::ostringstream details;
+        bool converged = true;
+        for (const auto& peer : {std::pair{"node2", &follower2},
+                                 std::pair{"node3", &follower3}}) {
+            if (const auto failure = peer.second->unexpectedExit()) {
+                return ::testing::AssertionFailure() << peer.first << ' ' << *failure;
+            }
+            std::ifstream in(root / (std::string(peer.first) + ".db-watermark"));
+            std::string generation;
+            std::uint64_t index = 0;
+            std::uint64_t term = 0;
+            if (!(in >> generation >> index >> term)) {
+                details << peer.first << "=unavailable ";
+                converged = false;
+            } else {
+                details << peer.first << '=' << generation << '/' << index << '/' << term << ' ';
+                converged = converged && generation == kDbGeneration &&
+                            index == expected_index && term == expected_term;
+            }
+        }
+        observations = details.str();
+        if (converged) {
+            return ::testing::AssertionSuccess();
+        }
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return ::testing::AssertionFailure()
+        << "timed out waiting for both live DB watermarks " << kDbGeneration << '/'
+        << expected_index << '/' << expected_term << "; last observed: " << observations;
+}
+
+// Test-only composition: production startup, durable DB ownership/generation,
+// membership and coordinated crash-atomic DB/Raft/2PC recovery remain open.
+TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
+    const FixtureDirectory root(fs::temp_directory_path());
+    const std::vector<std::string> members{"node1", "node2", "node3"};
+    const auto certificates = writeRaftCertificates(root.path, members);
+    for (const auto& member : members) {
+        LocalRaftDb db(root.path / (member + ".db"), true);
+        ASSERT_NO_FATAL_FAILURE(checkRaftDb(db, 0, 0, std::nullopt));
+    }
+    // Closed genesis backup deliberately produces a lagging DB for the
+    // replay subtest; it is not a crash-atomic production restore protocol.
+    fs::copy(root.path / "node2.db", root.path / "node2-genesis-backup",
+             fs::copy_options::recursive);
+
+    RaftPeerProcess follower2;
+    RaftPeerProcess follower3;
+    const auto address2 = follower2.start(root.path, "node2", members, {}, {}, true);
+    const auto address3 = follower3.start(root.path, "node3", members, {}, {}, true);
+    ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"));
+    ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"));
+    ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3, 0, 0, 5s));
+
+    std::uint64_t committed_index = 0;
+    std::uint64_t committed_term = 0;
+    std::string committed_command;
+    std::optional<std::vector<std::uint8_t>> committed_entity;
+    {
+        LocalRaftDb db(root.path / "node1.db", false);
+        const std::map<std::string, std::string> addresses{
+            {"node2", address2}, {"node3", address3}};
+        auto config = raftManagerConfig(root.path, members, addresses);
+        config.raft_db_state_machine_resolver =
+            [machine = db.machine](const std::string& group) {
+                return group == kRaftGroup ? machine : nullptr;
+            };
+        themisdb::sharding::RaftShardManager manager(config);
+        ASSERT_TRUE(manager.initializeShard(kRaftGroup, members));
+        ASSERT_TRUE(manager.startShard(kRaftGroup));
+        const auto leader = manager.getRaftInstance(kRaftGroup);
+        ASSERT_NE(leader, nullptr);
+        const auto election_deadline = std::chrono::steady_clock::now() + 5s;
+        while (!leader->isLeader() && std::chrono::steady_clock::now() < election_deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        ASSERT_TRUE(leader->isLeader());
+        const auto put = themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "alice", R"({"name":"Alice"})");
+        committed_command = put;
+        ASSERT_TRUE(manager.proposeWrite(kRaftGroup, put).get());
+        committed_index = leader->getRaftState().getLog().getCommitIndex();
+        ASSERT_EQ(committed_index, 1u);
+        const auto entry = leader->getRaftState().getLog().getEntry(committed_index);
+        ASSERT_TRUE(entry.has_value());
+        committed_term = entry->term;
+        ASSERT_GT(committed_term, 0u);
+        ASSERT_EQ(entry->command, put);
+        committed_entity = db.storage->get(
+            themis::KeySchema::makeRelationalKey("users", "alice"));
+        ASSERT_TRUE(committed_entity.has_value());
+        ASSERT_NO_FATAL_FAILURE(
+            checkRaftDb(db, committed_index, committed_term, committed_entity));
+
+        // No test-issued commit RPC: only the leader's normal heartbeat can
+        // propagate its new commit index after this single proposal.
+        ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3,
+                                        committed_index, committed_term, 8s));
+        ASSERT_TRUE(leader->isLeader()) << "leader lost leadership during convergence";
+        ASSERT_EQ(leader->getCurrentTerm(), committed_term);
+        ASSERT_TRUE(follower2.crash());
+        ASSERT_TRUE(follower3.crash());
+        ASSERT_TRUE(leader->isLeader());
+        const auto uncommitted =
+            themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
+                "users", "bob", R"({"name":"Bob"})");
+        EXPECT_FALSE(manager.proposeWrite(kRaftGroup, uncommitted).get());
+        EXPECT_EQ(leader->getRaftState().getLog().getCommitIndex(), committed_index);
+        ASSERT_NO_FATAL_FAILURE(
+            checkRaftDb(db, committed_index, committed_term, committed_entity));
+    }
+
+    // The processes are gone, so independently reopen their DBs and journals.
+    for (const auto& node : {"node2", "node3"}) {
+        LocalRaftDb db(root.path / (std::string(node) + ".db"), false);
+        ASSERT_NO_FATAL_FAILURE(
+            checkRaftDb(db, committed_index, committed_term, committed_entity));
+        themisdb::sharding::RaftLog journal(
+            (root.path / (std::string(node) + ".journal")).string());
+        EXPECT_EQ(journal.getCommitIndex(), committed_index) << node;
+        const auto entry = journal.getEntry(committed_index);
+        ASSERT_TRUE(entry.has_value()) << node;
+        EXPECT_EQ(entry->term, committed_term) << node;
+        EXPECT_EQ(entry->command, committed_command) << node;
+    }
+    {
+        LocalRaftDb db(root.path / "node1.db", false);
+        ASSERT_NO_FATAL_FAILURE(
+            checkRaftDb(db, committed_index, committed_term, committed_entity));
+    }
+
+    // Retain node2's committed journal but roll back only its closed DB to
+    // genesis. Reopen and prove it is behind before starting the process.
+    fs::remove_all(root.path / "node2.db");
+    fs::copy(root.path / "node2-genesis-backup", root.path / "node2.db",
+             fs::copy_options::recursive);
+    {
+        LocalRaftDb db(root.path / "node2.db", false);
+        ASSERT_NO_FATAL_FAILURE(checkRaftDb(db, 0, 0, std::nullopt));
+    }
+    const auto restarted = follower2.start(root.path, "node2", members, {}, {}, true);
+    // The receiver opens its server only after initializeShard has replayed.
+    ASSERT_TRUE(waitForRaftPeer(restarted, certificates, "node1", "node2"));
+    ASSERT_TRUE(follower2.crash());
+    {
+        LocalRaftDb db(root.path / "node2.db", false);
+        ASSERT_NO_FATAL_FAILURE(
+            checkRaftDb(db, committed_index, committed_term, committed_entity));
+    }
 }
 
 TEST(RaftPeerGrpc, LeaderProcessCrashAndRestartPreservesJournalCommit) {
@@ -1968,7 +2366,9 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
     }
-    if (argc == 8 && std::string_view(argv[1]) == kRaftReceiverMode) {
+    if (argc == 8 && (std::string_view(argv[1]) == kRaftReceiverMode ||
+                      std::string_view(argv[1]) == kRaftManualRestartReceiverMode ||
+                      std::string_view(argv[1]) == kRaftDbReceiverMode)) {
         try {
             std::vector<std::string> members;
             std::string member_list(argv[5]);
@@ -1988,8 +2388,13 @@ int main(int argc, char** argv) {
                 std::find(members.begin(), members.end(), std::string{}) != members.end()) {
                 throw std::invalid_argument("Raft peer membership must not be empty");
             }
-            return runRaftReceiver(argv[2], argv[3], argv[4], members,
-                                   argv[6], static_cast<pid_t>(std::stol(argv[7])));
+            const auto parent = static_cast<pid_t>(std::stol(argv[7]));
+            if (std::string_view(argv[1]) == kRaftDbReceiverMode) {
+                return runRaftDbReceiver(argv[2], argv[3], argv[4], members, parent);
+            }
+            return runRaftReceiver(
+                argv[2], argv[3], argv[4], members, argv[6], parent,
+                std::string_view(argv[1]) == kRaftManualRestartReceiverMode);
         } catch (const std::exception& e) {
             std::cerr << "Raft peer receiver: " << e.what() << '\n';
             return EXIT_FAILURE;

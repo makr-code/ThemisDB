@@ -1,0 +1,15 @@
+NETWORK Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 9630386245  227493    0    0    0     0          0         0 9630386245  227493    0    0    0     0       0          0
+DIRECT text HTTP 200 {"id":"chatcmpl-262","object":"chat.completion","created":1795894551,"model":"e2e-local","system_fingerprint":"fp_ollama","choices":[{"index":0,"message":{"role":"assistant","content":"Hello!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":23,"completion_tokens":3,"total_tokens":26}}
+
+DIRECT tool HTTP 200 {"model":"e2e-local","created_at":"2026-11-28T19:36:11.130597535Z","message":{"role":"assistant","content":"","thinking":"The user wants to call a specific tool `themis_codeql_findings` with provided arguments: `offset` set to 0 and `limit` set to 1. I need to generate the appropriate JSON structure for this function call.","tool_calls":[{"id":"call_2fwm6ok9","function":{"index":0,"name":"themis_codeql_findings","arguments":{"limit":1,"offset":0}}}]},"done":true,"done_reason":"stop","total_duration":19424599833,"load_duration":1140584270,"prompt_eval_count":95,"prompt_eval_duration":5159403000,"eval_count":75,"eval_duration":13121669000}
+DIRECT_TOOL_VALID true
+SDK_CODEQL_TOOLS ["themis_codeql_findings","themis_codeql_match_paths","themis_codeql_path_graph"]
+SDK_WIRE_REQUEST {"path":"/v1/chat/completions","model":"e2e-local","tools":["codeql-synthetic-themis_codeql_findings","codeql-synthetic-themis_codeql_match_paths","codeql-synthetic-themis_codeql_path_graph"],"roles":["system","user"],"max_tokens":256}
+SDK_WIRE_RESPONSE 200 application/json
+SDK_WIRE_REQUEST {"path":"/v1/chat/completions","model":"e2e-local","tools":["codeql-synthetic-themis_codeql_findings","codeql-synthetic-themis_codeql_match_paths","codeql-synthetic-themis_codeql_path_graph"],"roles":["system","user","assistant","tool"],"max_tokens":256}
+SDK_WIRE_RESPONSE 200 application/json
+SDK_WIRE_REQUEST {"path":"/v1/chat/completions","model":"e2e-local","tools":["codeql-synthetic-themis_codeql_findings","codeql-synthetic-themis_codeql_match_paths","codeql-synthetic-themis_codeql_path_graph"],"roles":["system","user","assistant","tool","assistant","user"],"max_tokens":256}
+SDK_WIRE_RESPONSE 200 application/json
+SDK_WIRE_REQUEST {"path":"/v1/chat/completions","model":"e2e-local","tools":["codeql-synthetic-themis_codeql_findings","codeql-synthetic-themis_codeql_match_paths","codeql-synthetic-themis_codeql_path_graph"],"roles":["system","user","assistant","tool","assistant","user","assistant","user"],"max_tokens":256}

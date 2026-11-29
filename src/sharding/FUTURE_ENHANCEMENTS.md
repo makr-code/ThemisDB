@@ -190,6 +190,22 @@ different schemas, authenticated transport, or process-crashes.
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; keep
 `enable_raft_consensus` fail-closed.
+`RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay` exercises
+three process-local DBs and journals with mTLS, quorum commit and loss, and
+startup replay after a controlled rollback of a closed DB to genesis. Test-only
+IPC reads the live DB watermarks and verifies both followers converge via the
+leader's normal replication without a test-issued commit RPC. Five repetitions
+passed in a Linux direct-source diagnostic build on 2026-11-29. An earlier
+manually driven variant passed an isolated CMake adapter using the repository's
+test registration and runner scripts, but not the normal target build. One restart-test failure
+was reproduced when the isolated follower started an election before a manual
+same-term RPC. The test now delays that election and verifies response terms
+and persisted votes; the restart filter passed 10/10 and the transport filter
+7/7 in the adapter before the later convergence change. A reproduced
+two-process restart failure had the same election/term race while its committed
+entry remained intact; test-only election delay and hard-state checks passed
+15/15 direct-source runs. This does not prove a crash-atomic restore or
+production startup, membership, ownership or coordinated snapshots.
 `RaftDbStateMachine::getShardId()` is a documented const accessor for the
 configured logical group ID; it does not prove database ownership or generation
 identity. `RaftShardManager::initializeShard()` now rejects a resolver result

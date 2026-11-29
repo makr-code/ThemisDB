@@ -29,6 +29,7 @@
 #include "transaction/transaction_manager.h"
 #include "transaction/distributed_transaction_manager.h"
 #include "transaction/isolation_level.h"
+#include "sharding/wal_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -193,6 +194,79 @@ protected:
 // DistributedPhase4Fixture
 // Sets up a DistributedTransactionManager with in-process mock participants.
 // ============================================================================
+
+class DistributedWALFixture : public benchmark::Fixture {
+public:
+    void SetUp(const ::benchmark::State& state) override {
+        const auto unique_id = static_cast<unsigned long long>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        wal_dir_ = std::filesystem::absolute(
+            std::filesystem::path("data") /
+            ("bench_phase4_wal_sync_t" + std::to_string(state.thread_index()) + "_" +
+             std::to_string(unique_id)));
+        std::error_code cleanup_error;
+        if (!themis::bench::removeBenchmarkDirectory(wal_dir_, cleanup_error)) {
+            throw std::runtime_error(
+                "Failed to clear distributed WAL benchmark directory: " + cleanup_error.message());
+        }
+        themis::sharding::WALManagerConfig cfg;
+        cfg.wal_directory = wal_dir_.string();
+        cfg.sync_on_write = true;
+        wal_ = std::make_unique<themis::sharding::WALManager>(cfg);
+    }
+
+    void TearDown(const ::benchmark::State&) override {
+        wal_.reset();
+        std::error_code cleanup_error;
+        if (!themis::bench::removeBenchmarkDirectory(wal_dir_, cleanup_error)) {
+            std::fprintf(stderr, "Distributed WAL benchmark cleanup failed: %s\n",
+                         cleanup_error.message().c_str());
+        }
+    }
+
+protected:
+    std::filesystem::path wal_dir_;
+    std::unique_ptr<themis::sharding::WALManager> wal_;
+};
+
+BENCHMARK_DEFINE_F(DistributedWALFixture, SynchronousAppendAndConfirm)(benchmark::State& state) {
+    themis::sharding::WALEntry entry{};
+    entry.type = themis::sharding::WALEntryType::BEGIN_TX;
+    entry.transaction_id = "bench-transaction-0000000000000000";
+    entry.data = {
+        {"detail", "participants=3"},
+        {"participants", nlohmann::json::array({
+            {{"node_id", "node-0"}}, {{"node_id", "node-1"}}, {{"node_id", "node-2"}}
+        })}
+    };
+    std::vector<double> latencies_us;
+    uint64_t completed = 0;
+    for (auto _ : state) {
+        const auto start = std::chrono::steady_clock::now();
+        try {
+            const auto lsn = wal_->append(entry);
+            benchmark::DoNotOptimize(lsn);
+            if (!wal_->flushDurable()) {
+                state.SkipWithError("Distributed WAL durability confirmation failed");
+                return;
+            }
+        } catch (const std::exception& error) {
+            const auto message = "Distributed WAL append failed: " + std::string(error.what());
+            state.SkipWithError(message.c_str());
+            return;
+        }
+        const auto end = std::chrono::steady_clock::now();
+        const auto elapsed_us = std::chrono::duration<double, std::micro>(end - start).count();
+        latencies_us.push_back(elapsed_us);
+        state.SetIterationTime(elapsed_us * 1e-6);
+        ++completed;
+    }
+    state.SetItemsProcessed(static_cast<int64_t>(completed));
+    publishLatencyCounters(state, latencies_us);
+}
+BENCHMARK_REGISTER_F(DistributedWALFixture, SynchronousAppendAndConfirm)
+    ->UseManualTime()
+    ->Unit(benchmark::kMillisecond);
 
 class DistributedPhase4Fixture : public benchmark::Fixture {
 public:
@@ -496,15 +570,23 @@ BENCHMARK_DEFINE_F(DistributedPhase4Fixture, DistributedThroughput_2PC_3Particip
     uint64_t attempted = 0;
     uint64_t committed = 0;
     constexpr uint64_t retried = 0;
+    double begin_ms = 0.0;
+    double prepare_ms = 0.0;
+    double commit_ms = 0.0;
+    double begin_max_ms = 0.0;
+    double prepare_max_ms = 0.0;
+    double commit_max_ms = 0.0;
     for (auto _ : state) {
         ++attempted;
         const auto start = std::chrono::steady_clock::now();
         auto tid = mgr_->beginDistributed(participants);
+        const auto begin_end = std::chrono::steady_clock::now();
         if (tid.empty()) {
             state.SkipWithError("Failed to begin distributed transaction");
             return;
         }
         auto ps = mgr_->prepareDistributed(tid);
+        const auto prepare_end = std::chrono::steady_clock::now();
         if (!ps.ok) {
             const auto message = "Prepare failed: " + ps.message;
             state.SkipWithError(message.c_str());
@@ -517,6 +599,15 @@ BENCHMARK_DEFINE_F(DistributedPhase4Fixture, DistributedThroughput_2PC_3Particip
             return;
         }
         const auto end = std::chrono::steady_clock::now();
+        const auto begin_sample = std::chrono::duration<double, std::milli>(begin_end - start).count();
+        const auto prepare_sample = std::chrono::duration<double, std::milli>(prepare_end - begin_end).count();
+        const auto commit_sample = std::chrono::duration<double, std::milli>(end - prepare_end).count();
+        begin_ms += begin_sample;
+        prepare_ms += prepare_sample;
+        commit_ms += commit_sample;
+        begin_max_ms = std::max(begin_max_ms, begin_sample);
+        prepare_max_ms = std::max(prepare_max_ms, prepare_sample);
+        commit_max_ms = std::max(commit_max_ms, commit_sample);
         ++committed;
         benchmark::DoNotOptimize(tid);
         const auto elapsed_us =
@@ -524,11 +615,21 @@ BENCHMARK_DEFINE_F(DistributedPhase4Fixture, DistributedThroughput_2PC_3Particip
         latencies_us.push_back(elapsed_us);
         state.SetIterationTime(elapsed_us * 1e-6);
     }
+    if (committed == 0) {
+        state.SkipWithError("Cannot publish distributed phase timings without committed transactions");
+        return;
+    }
     state.SetItemsProcessed(static_cast<int64_t>(committed));
     state.counters["attempted"] = static_cast<double>(attempted);
     state.counters["committed"] = static_cast<double>(committed);
     state.counters["aborted"] = 0.0;
     state.counters["retried"] = static_cast<double>(retried);
+    state.counters["begin_mean_ms"] = begin_ms / static_cast<double>(committed);
+    state.counters["prepare_mean_ms"] = prepare_ms / static_cast<double>(committed);
+    state.counters["commit_mean_ms"] = commit_ms / static_cast<double>(committed);
+    state.counters["begin_max_ms"] = begin_max_ms;
+    state.counters["prepare_max_ms"] = prepare_max_ms;
+    state.counters["commit_max_ms"] = commit_max_ms;
     const auto average_ms = publishLatencyCounters(state, latencies_us);
     publishThroughputGate(state, average_ms, kDistributedThroughputGateTxnPerSec);
 }
@@ -548,10 +649,15 @@ BENCHMARK_DEFINE_F(DistributedPhase4Fixture, DistributedThroughput_AbortPath)
     uint64_t attempted = 0;
     uint64_t aborted_count = 0;
     constexpr uint64_t retried = 0;
+    double begin_ms = 0.0;
+    double abort_ms = 0.0;
+    double begin_max_ms = 0.0;
+    double abort_max_ms = 0.0;
     for (auto _ : state) {
         ++attempted;
         const auto start = std::chrono::steady_clock::now();
         auto tid = mgr_->beginDistributed(participants);
+        const auto begin_end = std::chrono::steady_clock::now();
         if (tid.empty()) {
             state.SkipWithError("Failed to begin distributed abort-path transaction");
             return;
@@ -564,17 +670,31 @@ BENCHMARK_DEFINE_F(DistributedPhase4Fixture, DistributedThroughput_AbortPath)
             return;
         }
         ++aborted_count;
+        const auto begin_sample = std::chrono::duration<double, std::milli>(begin_end - start).count();
+        const auto abort_sample = std::chrono::duration<double, std::milli>(end - begin_end).count();
+        begin_ms += begin_sample;
+        abort_ms += abort_sample;
+        begin_max_ms = std::max(begin_max_ms, begin_sample);
+        abort_max_ms = std::max(abort_max_ms, abort_sample);
         benchmark::DoNotOptimize(tid);
         const auto elapsed_us =
             std::chrono::duration<double, std::micro>(end - start).count();
         latencies_us.push_back(elapsed_us);
         state.SetIterationTime(elapsed_us * 1e-6);
     }
+    if (aborted_count == 0) {
+        state.SkipWithError("Cannot publish distributed phase timings without aborted transactions");
+        return;
+    }
     state.SetItemsProcessed(state.iterations());
     state.counters["attempted"] = static_cast<double>(attempted);
     state.counters["committed"] = 0.0;
     state.counters["aborted"] = static_cast<double>(aborted_count);
     state.counters["retried"] = static_cast<double>(retried);
+    state.counters["begin_mean_ms"] = begin_ms / static_cast<double>(aborted_count);
+    state.counters["abort_mean_ms"] = abort_ms / static_cast<double>(aborted_count);
+    state.counters["begin_max_ms"] = begin_max_ms;
+    state.counters["abort_max_ms"] = abort_max_ms;
     publishLatencyCounters(state, latencies_us);
     publishLatencyGate(state, kLatencyTailGateMs);
 }

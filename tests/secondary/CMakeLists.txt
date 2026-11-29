@@ -19,8 +19,14 @@ foreach(_src IN LISTS SECONDARY_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
         ${THEMIS_ROOT_DIR}/tests
     )
+    set(_secondary_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_secondary_index" AND TEST_GMOCK_LIB)
+        # This test does not use Google Mock; on Windows its DLL can expose a
+        # separate Google Test registry from the one used by gtest_main.
+        list(REMOVE_ITEM _secondary_test_libs ${TEST_GMOCK_LIB})
+    endif()
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_secondary_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads

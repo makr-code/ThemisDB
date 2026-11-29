@@ -1,0 +1,1 @@
+{"model_format":"gguf","model_family":"gemma4","model_families":["gemma4"],"model_type":"8.0B","file_type":"Q4_K_M","renderer":"gemma4","parser":"gemma4","architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["sha256:4c27e0f5b5adf02ac956c7322bd2ee7636fe3f45a8512c9aba5385242cb6e09a","sha256:4eb45b0ee9a052244cefbd9bf5c8a2ab91b83b6d0aa5e7f124f9d8db22071602"]}}

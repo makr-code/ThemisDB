@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -140,6 +140,10 @@ wrapper layout. Statistics and TTL settings are now per wrapper. An invalidation
 prevents an older metadata scan from repopulating the cache, but does not stop
 an already-running write using old metadata. Callers must externally serialize
 index create/drop operations with writes and transactions using that schema.
+For transactional writes, a valid cached snapshot with no index definitions
+skips index-entry maintenance after the relational entity is staged. Cache
+misses and snapshots containing any supported index type retain the ordinary
+maintenance path; the existing schema serialization requirement is unchanged.
 
 ## Manifest and error interfaces
 

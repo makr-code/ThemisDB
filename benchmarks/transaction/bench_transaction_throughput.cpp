@@ -794,6 +794,9 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, WriteOnlyTransaction)(benchmark:
     std::uniform_real_distribution<double> balance_dist(0.0, 100000.0);
     uint64_t attempted = 0;
     uint64_t committed = 0;
+    double begin_lookup_us = 0.0;
+    double puts_us = 0.0;
+    double commit_us = 0.0;
     std::vector<BaseEntity> entities;
     entities.reserve(10);
     for (auto _ : state) {
@@ -811,12 +814,14 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, WriteOnlyTransaction)(benchmark:
         state.ResumeTiming();
 
         ++attempted;
+        const auto start = std::chrono::steady_clock::now();
         auto txn_id = tx_manager_->beginTransaction();
         auto txn = tx_manager_->getTransaction(txn_id);
         if (!txn) {
             state.SkipWithError("Failed to start write transaction");
             return;
         }
+        const auto begin_end = std::chrono::steady_clock::now();
 
         for (const auto& entity : entities) {
             auto put_status = txn->putEntity("users", entity);
@@ -826,25 +831,128 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, WriteOnlyTransaction)(benchmark:
                 return;
             }
         }
+        const auto puts_end = std::chrono::steady_clock::now();
         
         auto commit_status = tx_manager_->commitTransaction(txn_id);
         if (!commit_status.ok) {
             state.SkipWithError("Transaction commit failed");
             return;
         }
+        const auto end = std::chrono::steady_clock::now();
+        begin_lookup_us += std::chrono::duration<double, std::micro>(begin_end - start).count();
+        puts_us += std::chrono::duration<double, std::micro>(puts_end - begin_end).count();
+        commit_us += std::chrono::duration<double, std::micro>(end - puts_end).count();
         ++committed;
     }
-    
+
+    if (committed == 0) {
+        state.SkipWithError("Cannot publish write transaction timings without committed transactions");
+        return;
+    }
     state.SetItemsProcessed(state.iterations()); // One processed item represents one committed transaction.
     state.counters["tps"] = benchmark::Counter(
         state.iterations(), benchmark::Counter::kIsRate);
     publishOutcomeCounters(state, attempted, committed, 0);
+    state.counters["begin_lookup_mean_us"] = begin_lookup_us / static_cast<double>(committed);
+    state.counters["puts_mean_us"] = puts_us / static_cast<double>(committed);
+    state.counters["commit_mean_us"] = commit_us / static_cast<double>(committed);
 }
 
 BENCHMARK_REGISTER_F(TransactionBenchmarkFixture, WriteOnlyTransaction)
     ->Threads(1)
     ->UseRealTime()
     ->Unit(benchmark::kMillisecond);
+
+BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, WriteOnlyStorageComponents)(benchmark::State& state) {
+    size_t counter = 0;
+    uint64_t completed = 0;
+    double primary_us = 0.0;
+    double secondary_us = 0.0;
+    std::vector<BaseEntity> entities;
+    entities.reserve(10);
+
+    for (auto _ : state) {
+        state.PauseTiming();
+        entities.clear();
+        for (int i = 0; i < 10; ++i) {
+            BaseEntity entity("new_user_" + std::to_string(counter++));
+            entity.setField("name", std::string("NewUser_") + std::to_string(counter));
+            entity.setField("balance", 50000.0);
+            entity.setField("created_at",
+                            std::chrono::system_clock::now().time_since_epoch().count());
+            entities.push_back(std::move(entity));
+        }
+        state.ResumeTiming();
+
+        auto txn = db_->beginTransaction();
+        if (!txn || !txn->isActive()) {
+            state.SkipWithError("Failed to start storage component transaction");
+            return;
+        }
+        for (const auto& entity : entities) {
+            const auto start = std::chrono::steady_clock::now();
+            auto serialized = entity.serialize();
+            const auto key = std::string("entity:users:") + entity.getPrimaryKey();
+            if (!txn->put(key, serialized)) {
+                txn->rollback();
+                state.SkipWithError("Failed to stage primary entity write");
+                return;
+            }
+            const auto primary_end = std::chrono::steady_clock::now();
+            const auto status = secondary_index_->put("users", entity, *txn);
+            if (!status.ok) {
+                txn->rollback();
+                const auto message = "Failed to stage secondary entity write: " + status.message;
+                state.SkipWithError(message.c_str());
+                return;
+            }
+            const auto secondary_end = std::chrono::steady_clock::now();
+            primary_us += std::chrono::duration<double, std::micro>(primary_end - start).count();
+            secondary_us += std::chrono::duration<double, std::micro>(secondary_end - primary_end).count();
+        }
+        if (!txn->commit()) {
+            state.SkipWithError("Failed to commit storage component transaction");
+            return;
+        }
+        ++completed;
+    }
+
+    if (completed == 0) {
+        state.SkipWithError("Cannot publish storage component timings without commits");
+        return;
+    }
+    state.SetItemsProcessed(static_cast<int64_t>(completed));
+    publishOutcomeCounters(state, completed, completed, 0);
+    state.counters["primary_puts_mean_us"] = primary_us / static_cast<double>(completed);
+    state.counters["secondary_puts_mean_us"] = secondary_us / static_cast<double>(completed);
+}
+BENCHMARK_REGISTER_F(TransactionBenchmarkFixture, WriteOnlyStorageComponents)
+    ->Threads(1)
+    ->UseRealTime()
+    ->Unit(benchmark::kMicrosecond);
+
+static void BM_WriteOnlyEntitySerialization(benchmark::State& state) {
+    std::vector<BaseEntity> entities;
+    entities.reserve(10);
+    for (int i = 0; i < 10; ++i) {
+        BaseEntity entity("new_user_" + std::to_string(i));
+        entity.setField("name", std::string("NewUser_") + std::to_string(i + 1));
+        entity.setField("balance", 50000.0);
+        entity.setField("created_at", int64_t{1700000000000000000});
+        entities.push_back(std::move(entity));
+    }
+
+    for (auto _ : state) {
+        for (const auto& entity : entities) {
+            auto first = entity.serialize();
+            auto second = entity.serialize();
+            benchmark::DoNotOptimize(first);
+            benchmark::DoNotOptimize(second);
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * 10);
+}
+BENCHMARK(BM_WriteOnlyEntitySerialization)->UseRealTime()->Unit(benchmark::kMicrosecond);
 
 // ============================================================================
 // Benchmark: Mixed Read/Write Transactions
@@ -1706,7 +1814,8 @@ protected:
 /// @brief Benchmark: end-to-end 2PC commit latency across N in-process shards.
 ///
 /// Each iteration commits one transaction via the full two-phase protocol:
-/// PREPARE to all N shards, then COMMIT (or ABORT on failure). The operation
+/// PREPARE to all N shards, then COMMIT. An abort or failure invalidates the
+/// case instead of contributing a non-commit latency sample. The operation
 /// payload is a single JSON string per shard — enough to exercise the
 /// protocol framing without adding storage overhead.
 ///
@@ -1715,7 +1824,6 @@ protected:
 BENCHMARK_DEFINE_F(TwoPhaseCommitFixture, TwoPhaseCommitLatency)(benchmark::State& state) {
     const auto num_shards = static_cast<int>(state.range(0));
     uint64_t   txn_seq    = 0;
-    uint64_t   aborts     = 0;
     uint64_t   committed  = 0;
     uint64_t   attempted  = 0;
 
@@ -1734,21 +1842,18 @@ BENCHMARK_DEFINE_F(TwoPhaseCommitFixture, TwoPhaseCommitLatency)(benchmark::Stat
         const auto outcome = coordinator().commit(
             "bench_2pc_" + std::to_string(txn_seq++), ops_per_shard
         );
-        if (outcome.result == themis::sharding::CoordinatorTxnResult::COMMITTED) {
-            ++committed;
-        } else if (outcome.result == themis::sharding::CoordinatorTxnResult::ABORTED) {
-            ++aborts;
-        } else {
-            const auto message = "2PC coordinator returned FAILURE: " + outcome.reason;
+        if (outcome.result != themis::sharding::CoordinatorTxnResult::COMMITTED) {
+            const auto message = "2PC transaction did not commit: " + outcome.reason;
             state.SkipWithError(message.c_str());
             return;
         }
+        ++committed;
     }
 
-    publishOutcomeCounters(state, attempted, committed, aborts);
+    publishOutcomeCounters(state, attempted, committed, 0);
     state.counters["tps"]    = benchmark::Counter(
         static_cast<double>(committed), benchmark::Counter::kIsRate);
-    state.counters["aborts"] = benchmark::Counter(static_cast<double>(aborts));
+    state.counters["aborts"] = 0.0;
     state.counters["shards"] = static_cast<double>(num_shards);
 }
 

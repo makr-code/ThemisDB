@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-29"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,44 @@ Status: Active
   with unchanged per-element reduction order. The focused correctness fixture
   checks exact scalar results, empty dimensions and SIMD tails; other matrix
   shapes retain their existing implementation.
+- The 2026-11-28 full VS Code benchmark run passed 415/420 CTests in 8849.67
+  seconds. After repairs, the four failing suites passed a focused 7/7 CTest
+  rerun in 317.77 seconds with 159 valid cases and no case errors.
+  The full-run expectation report still has four distributed/2PC failures
+  (TX-4, TX-9, TX-10, TX-11) and a TX-3 throughput warning; the focused rerun
+  does not supersede those findings or establish a green full suite.
+- Transaction diagnostics on 2026-11-29 reproduced TX-3 and distributed/2PC
+  expectation failures. A separate local durable-file-flush probe supports,
+  but does not prove, an I/O bottleneck; recovery and fencing must not be
+  weakened to meet gates. The duplicate TX-3 smoke and full-target readings
+  differed substantially; the comparator selects the higher-iteration result.
+  Samples, commands' measurement scope and open evidence are documented in
+  `src/transaction/PERFORMANCE_EXPECTATIONS.md`.
+- The focused DTM benchmark now reports whole-call begin, prepare,
+  commit and abort means and maxima. Three short repeated local runs still
+  failed TX-9/10/11; spikes appeared in multiple phases. These counters do not
+  isolate WAL I/O or prove a cause, and add clock reads to the timed window.
+- A separate synchronous WAL append-and-confirm benchmark uses the real
+  `WALManager` and a representative DTM BEGIN payload. Three local runs
+  measured 14.0–35.0 ms mean per append, with strong shared-machine
+  variability; this is not an end-to-end transaction or an isolated fsync.
+  The subsequent phase-4 benchmark CTest passed, but TX-9/10/11 still failed
+  expectation postprocessing.
+- TX-3 additionally reports begin/lookup, ten puts and commit mean timings.
+  The local diagnostic put phase dominated the mean; a separate two-pass
+  entity serialization microbenchmark was small by comparison. These
+  measurements add timing overhead and do not by themselves identify the
+  put-path hotspot.
+- The empty cached secondary-index metadata path avoids unused index-maintenance
+  allocations for transactional writes. Three local TX-3 repetitions and one
+  VS Code smoke passed >6 k/s; TX-4 still failed, and these short measurements
+  are not a released baseline or a full-suite result.
+- TX-4 invalidates the benchmark case on abort as well as coordinator failure;
+  its commit-latency result must not include unsuccessful transactions.
+- A separate TX-4 diagnostic build enabled existing sharding phase metrics:
+  five sequential participant calls dominated prepare and phase two in three
+  short local runs. Telemetry adds overhead; it does not isolate WAL I/O or
+  demonstrate that parallel fan-out would meet the gate.
 - Canonical operational detail:
   [benchmark runbook](../../docs/performance/BENCHMARK_RUNBOOK.md).
   Registration and workloads remain defined in `benchmarks/CMakeLists.txt` and
