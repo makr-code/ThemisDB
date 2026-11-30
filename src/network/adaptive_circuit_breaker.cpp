@@ -255,7 +255,8 @@ AdaptiveCircuitBreaker::Stats AdaptiveCircuitBreaker::getStats() const {
     s.rejected_calls            = rejected_calls_.load(std::memory_order_relaxed);
     s.current_failure_threshold = effective_failure_threshold_;
     s.last_state_change         = last_state_change_;
-    s.error_class_failures      = error_class_consecutive_failures_;
+    s.error_class_failures.insert(error_class_consecutive_failures_.begin(),
+                                  error_class_consecutive_failures_.end());
     return s;
 }
 
