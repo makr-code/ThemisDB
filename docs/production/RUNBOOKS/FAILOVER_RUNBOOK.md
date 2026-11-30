@@ -30,6 +30,14 @@ Human_Author: "ThemisDB Team"
 > drill prerequisites, timestamps, RPO/RTO calculations, and evidence retention,
 > follow the [DRP drill protocol](../DISASTER_RECOVERY_PLAN.md#testing-validation)
 > and complete the [drill record template](DRILL_RECORD_TEMPLATE.md).
+>
+> **Not an executable ThemisDB failover procedure:** the in-tree
+> [`themisctl`](../../../tools/themisctl.cpp) dispatch does not provide
+> failover or fencing subcommands. The command examples below are not verified
+> ThemisDB interfaces; in particular, do not use force-promotion, fencing, or
+> traffic-cutover examples without a version-specific, provider-validated
+> procedure and explicit human authorization. No RTO/RPO in this document is a
+> measured result or approved service objective.
 
 ---
 
@@ -37,9 +45,12 @@ Human_Author: "ThemisDB Team"
 
 This runbook provides procedures for handling failover scenarios in ThemisDB.
 
-### Failover Scenarios
+### Failover Scenarios — unapproved planning proposals
 
-| Scenario | Detection Time | Failover Time | Automation |
+The timings below have not been approved for a deployed topology and are not
+measured results or acceptance gates.
+
+| Scenario | Proposed Detection Time | Proposed Failover Time | Proposed Automation |
 |----------|---------------|---------------|------------|
 | Single node failure | < 1 min | < 5 min | Automatic |
 | Availability zone failure | < 2 min | < 15 min | Semi-automatic |
@@ -97,8 +108,8 @@ themisdb-cli cluster rebalance --force
 
 ## Availability Zone Failover
 
-**RTO**: 15 minutes  
-**RPO**: 5 seconds
+**Proposed RTO**: 15 minutes (unapproved, unmeasured)  
+**Proposed RPO**: 5 seconds (unapproved, unmeasured)
 
 ### Step 1: Detect AZ Failure
 
@@ -189,8 +200,8 @@ themisdb-cli cluster rebalance
 
 ## Regional Failover
 
-**RTO**: 30 minutes  
-**RPO**: 1 minute
+**Proposed RTO**: 30 minutes (unapproved, unmeasured)  
+**Proposed RPO**: 1 minute (unapproved, unmeasured)
 
 ### Step 1: Declare Regional Disaster
 

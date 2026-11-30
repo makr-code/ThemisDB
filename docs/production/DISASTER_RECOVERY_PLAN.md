@@ -24,6 +24,15 @@ Human_Author: "ThemisDB Team"
 > restore/failover drill record or authorized RPO/RTO approval. The review of
 > this document does not constitute operational approval or drill evidence;
 > RUN-01 remains open until both are recorded.
+>
+> **Operational limitation:** the recovery procedures and `themisdb-cli`
+> examples in this document are not validated executable instructions. The
+> in-tree [`themisctl`](../../tools/themisctl.cpp) dispatch has no backup,
+> restore, or failover subcommands. The
+> [storage roadmap](../../src/storage/ROADMAP.md#in-progress) also records
+> unresolved destructive restore behavior. Do not execute these examples or
+> restore over production data; use only a separately validated,
+> deployment-specific procedure after explicit authorization.
 
 ---
 
@@ -85,6 +94,8 @@ proposals only; they are not approved objectives or measured results.
 
 ### Service Level Targets
 
+The values below are unapproved planning proposals, not measured service levels.
+
 | Metric | Target | Measurement |
 |--------|--------|-------------|
 | Annual Availability | 99.95% | ~4.4 hours downtime/year |
@@ -97,6 +108,10 @@ proposals only; they are not approved objectives or measured results.
 ## Backup Strategy
 
 ### Backup Types
+
+The frequencies, methods, retention, and RPO values below are proposed policy,
+not evidence that these backup paths are implemented, configured, or exercised
+in a deployment.
 
 #### 1. Continuous Replication
 - **Frequency**: Real-time
@@ -145,7 +160,11 @@ Cold Storage Archive:
 
 ### Backup Verification
 
-All backups are automatically verified:
+This is a required operational control, not a verified capability or result for
+all deployed backups.
+
+The following command is an unverified example, not a supported in-tree CLI
+interface:
 
 ```bash
 # Automated backup verification (runs after each backup)
@@ -170,7 +189,8 @@ themisdb-cli backup verify \
 ### Procedure 1: Single Node Failure Recovery
 
 **Scenario**: One database node fails in a multi-node cluster  
-**RTO**: 5 minutes | **RPO**: 0 seconds
+**Proposed RTO**: 5 minutes | **Proposed RPO**: 0 seconds  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -228,7 +248,8 @@ ALERT NodeDown
 ### Procedure 2: Data Center Outage Recovery
 
 **Scenario**: Complete data center loss  
-**RTO**: 30 minutes | **RPO**: 5 seconds
+**Proposed RTO**: 30 minutes | **Proposed RPO**: 5 seconds  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -309,7 +330,8 @@ ALERT DataCenterDown
 ### Procedure 3: Point-in-Time Recovery (PITR)
 
 **Scenario**: Data corruption or logical error detected  
-**RTO**: 2 hours | **RPO**: 15 minutes
+**Proposed RTO**: 2 hours | **Proposed RPO**: 15 minutes  
+Both values are unapproved and unmeasured.
 
 #### Use Cases
 - Accidental data deletion
@@ -398,7 +420,8 @@ ALERT DataCenterDown
 ### Procedure 4: Ransomware Recovery
 
 **Scenario**: Ransomware attack detected  
-**RTO**: 6 hours | **RPO**: 1 hour
+**Proposed RTO**: 6 hours | **Proposed RPO**: 1 hour  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -498,7 +521,10 @@ ALERT RansomwareSuspected
 
 ### Scenario Matrix
 
-| Scenario | Likelihood | Impact | RTO | RPO | Primary Response |
+All timing and recovery-point values in this matrix are unapproved planning
+proposals, not measured results or acceptance gates.
+
+| Scenario | Likelihood | Impact | Proposed RTO | Proposed RPO | Primary Response |
 |----------|-----------|--------|-----|-----|------------------|
 | Single node failure | High | Low | 5 min | 0 sec | Auto-failover |
 | AZ failure | Medium | Medium | 30 min | 5 sec | Region failover |

@@ -30,6 +30,17 @@ Human_Author: "ThemisDB Team"
 > timestamps, RPO/RTO calculations, and evidence retention, follow the
 > [DRP drill protocol](../DISASTER_RECOVERY_PLAN.md#testing-validation) and
 > complete the [drill record template](DRILL_RECORD_TEMPLATE.md).
+>
+> **Not an executable ThemisDB restore procedure:** the in-tree
+> [`themisctl`](../../../tools/themisctl.cpp) dispatch does not provide backup
+> or restore subcommands. The C++ `BackupManager` API is not evidence of an
+> operator CLI or a validated deployment workflow. The
+> [storage roadmap](../../../src/storage/ROADMAP.md#in-progress) records
+> unresolved destructive restore behavior: restore may close the database and
+> remove its configured directory before copy/reopen succeeds. Do not execute
+> the command examples below or restore over production data. An authorized,
+> version-specific procedure must first validate an isolated destination,
+> checksums, consistency, rollback, and restart behavior.
 
 ---
 
@@ -37,9 +48,12 @@ Human_Author: "ThemisDB Team"
 
 This runbook provides procedures for restoring ThemisDB from backups in various scenarios.
 
-### Restore Scenarios
+### Restore Scenarios — unapproved planning proposals
 
-| Scenario | RTO | RPO | Procedure |
+The following values have not been approved for a deployed topology and are
+not measured results or acceptance gates.
+
+| Scenario | Proposed RTO | Proposed RPO | Procedure |
 |----------|-----|-----|-----------|
 | Single table corruption | 30 min | 15 min | Point-in-time restore |
 | Complete data loss | 4 hours | 1 hour | Full restore |
@@ -280,10 +294,12 @@ themisdb-cli restore --backup-id <backup-id> --parallel-streams 8
 
 # Use faster storage for temp files
 themisdb-cli restore --backup-id <backup-id> --temp-dir /mnt/nvme
-
-# Disable verification for faster restore (risky)
-themisdb-cli restore --backup-id <backup-id> --skip-verify
 ```
+
+Never bypass integrity verification to improve restore speed. The commands in
+this section are unverified examples; tune concurrency or staging storage only
+through controls supported by the deployed backup provider and preserve
+post-restore integrity checks.
 
 ---
 
