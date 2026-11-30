@@ -9,6 +9,12 @@ endif()
 
 message(STATUS "Configuring ThemisDB test suite")
 
+if(THEMIS_BUILD_CHIMERA)
+    add_test(NAME ChimeraSourcePaths
+        COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_LIST_DIR}/cmake/test_chimera_source_paths.cmake")
+    set_tests_properties(ChimeraSourcePaths PROPERTIES LABELS "chimera;cmake")
+endif()
+
 # Windows/Ninja test executables share per-module output directories and runtime
 # DLLs. Serialize their link and post-build dependency-copy edges to avoid
 # concurrent reads/writes of those shared files.
@@ -297,6 +303,9 @@ foreach(_module_cmake IN LISTS _TEST_MODULE_CMAKES)
        _module_dir STREQUAL "epic3_distributed_tensor")
         continue()
     endif()
+    if(_module_dir STREQUAL "chimera" AND NOT THEMIS_BUILD_CHIMERA)
+        continue()
+    endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_module_dir}/CMakeLists.txt")
         add_subdirectory("${_module_dir}")
     endif()
@@ -369,6 +378,9 @@ endif()
 # CMakeLists; exclude all subdirectory tests from the monolithic aggregate.
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*[/\\]tests[/\\][^/\\]+[/\\]test_.*\\.cpp$")
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*[/\\]tests[/\\]legacy[/\\].*[/\\]test_.*\\.cpp$")
+if(NOT THEMIS_BUILD_CHIMERA)
+    list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*[/\\]chimera[/\\].*\\.cpp$")
+endif()
 
 # The module-local versions are re-included below and contain the same test
 # symbols as these root-level copies.
@@ -1156,7 +1168,6 @@ target_sources(themis_tests PRIVATE
     ${THEMIS_ROOT_DIR}/src/llm/lora_metadata_cache.cpp
     ${THEMIS_ROOT_DIR}/src/llm/production_validator.cpp
     ${THEMIS_ROOT_DIR}/src/llm/security/signature_verifier.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/qdrant_adapter.cpp
     # RAG phase 11/12/13 integration tests in themis_tests depend on these
     # implementations and otherwise fail with unresolved externals on Windows.
     ${THEMIS_ROOT_DIR}/src/rag/model_registry.cpp
@@ -1172,6 +1183,9 @@ target_sources(themis_tests PRIVATE
     ${THEMIS_ROOT_DIR}/src/rag/quality_alert_manager.cpp
     ${THEMIS_ROOT_DIR}/src/rag/metrics_reporter.cpp
 )
+if(THEMIS_BUILD_CHIMERA)
+    target_sources(themis_tests PRIVATE ${THEMIS_ROOT_DIR}/src/chimera/qdrant_adapter.cpp)
+endif()
 
 # Enforce feature-gated exclusions on the resolved target source list as a
 # defensive step (handles late target_sources() additions in this file).
@@ -2336,13 +2350,18 @@ foreach(_force_src
         "${THEMIS_ROOT_DIR}/src/aql/aql_agent.cpp"
         "${THEMIS_ROOT_DIR}/src/aql/aql_autocomplete.cpp"
         "${THEMIS_ROOT_DIR}/src/aql/llm_aql_handler.cpp"
-        "${THEMIS_ROOT_DIR}/src/llm/llm_client_default.cpp"
-        "${THEMIS_ROOT_DIR}/external/chimera/src/chimera/adapter_factory.cpp")
+        "${THEMIS_ROOT_DIR}/src/llm/llm_client_default.cpp")
     if(NOT "${_force_src}" IN_LIST _themis_tests_src_check)
         target_sources(themis_tests PRIVATE "${_force_src}")
-        message(STATUS "themis_tests: force-added ${_force_src} (required by AQL/LLM/Chimera bridge and THEMIS_BASE_EXPORTS)")
+        message(STATUS "themis_tests: force-added ${_force_src} (required by AQL/LLM bridge and THEMIS_BASE_EXPORTS)")
     endif()
 endforeach()
+if(THEMIS_BUILD_CHIMERA)
+    set(_chimera_factory "${THEMIS_ROOT_DIR}/external/chimera/src/chimera/adapter_factory.cpp")
+    if(NOT "${_chimera_factory}" IN_LIST _themis_tests_src_check)
+        target_sources(themis_tests PRIVATE "${_chimera_factory}")
+    endif()
+endif()
 
 # Keep selected tensor/rag/search bridge implementations in the aggregate test
 # binary. These sources are required by test_tensor_phase3/test_tensor_recompress/
@@ -15415,6 +15434,30 @@ if(THEMIS_ENABLE_LLM)
         "Decision record E2E: federation round YAML on disk, required fields, multiple rounds"
     )
 
+    add_llm_focused_test(
+        test_embedded_llm_batch_contract
+        llm/test_embedded_llm_batch_contract.cpp
+        EmbeddedLLMBatchContractTests
+        "llm;embedding;contract;unit"
+        "EmbeddedLLM: model-backed embedding validation and batch ordering"
+    )
+
+    add_llm_focused_test(
+        test_llm_exception_safety
+        llm/test_llm_exception_safety.cpp
+        LlmExceptionSafetyTests
+        "llm;embedding;exception-safety;unit"
+        "LLM exception safety: embedding failures propagate and no partial batch is returned"
+    )
+
+    add_llm_focused_test(
+        test_llm_memory_lifecycle
+        llm/test_llm_memory_lifecycle.cpp
+        LlmMemoryLifecycleTests
+        "llm;embedding;memory-lifecycle;unit"
+        "LLM memory lifecycle: model-backed embedding cache and object teardown"
+    )
+
     # NOTE: tests/llm/bench_model_loading_from_themisdb.cpp uses Google Benchmark
     # (benchmark::benchmark_main / BENCHMARK() macro), NOT GTest.
     # It is registered as a proper benchmark target in benchmarks/CMakeLists.txt.
@@ -16460,6 +16503,16 @@ add_index_focused_alias(
 
 add_custom_target(test_ann_index)
 add_dependencies(test_ann_index module_index_test_ann_index_focused)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/index/test_vector_batch_encryption.cpp")
+    add_index_focused_alias(
+        test_vector_batch_encryption_focused
+        module_index_test_vector_batch_encryption_focused
+        VectorBatchEncryptionFocusedTests
+        "index;vector;encryption;focused;integration"
+        120
+    )
+endif()
 
 add_index_focused_alias(
     test_distributed_vector_index_focused

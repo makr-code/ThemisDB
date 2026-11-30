@@ -1,5 +1,38 @@
 # Query module test registration (pilot extraction from root tests/CMakeLists.txt)
 
+if(TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries)
+    add_executable(test_full_scan_storage_failure_focused
+        test_full_scan_storage_failure.cpp
+        ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+    target_include_directories(test_full_scan_storage_failure_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include ${THEMIS_ROOT_DIR}/src
+        ${CMAKE_BINARY_DIR}/proto_generated ${THEMIS_GENERATED_INCLUDE_DIR})
+    target_compile_definitions(test_full_scan_storage_failure_focused PRIVATE
+        ${THEMIS_GLOBAL_COMPILE_DEFINITIONS} THEMIS_TEST_BUILD=1)
+    target_link_libraries(test_full_scan_storage_failure_focused PRIVATE
+        GTest::gtest themis_query themis_graph themis_timeseries spdlog::spdlog Threads::Threads)
+    themis_register_module_focused_test(
+        MODULE query NAME FullScanStorageFailureFocusedTests
+        TARGET test_full_scan_storage_failure_focused TIER unit TIMEOUT 120
+        LABELS query storage)
+elseif(TARGET themis_core)
+    add_executable(test_full_scan_storage_failure_focused
+        test_full_scan_storage_failure.cpp)
+    target_include_directories(test_full_scan_storage_failure_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include ${THEMIS_ROOT_DIR}/src)
+    target_compile_definitions(test_full_scan_storage_failure_focused PRIVATE THEMIS_TEST_BUILD=1)
+    target_link_libraries(test_full_scan_storage_failure_focused PRIVATE
+        ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads)
+    themis_register_module_focused_test(
+        MODULE query NAME FullScanStorageFailureFocusedTests
+        TARGET test_full_scan_storage_failure_focused TIER unit TIMEOUT 120
+        LABELS query storage)
+endif()
+
+if(TARGET test_full_scan_storage_failure_focused AND TARGET TBB::tbb)
+    target_link_libraries(test_full_scan_storage_failure_focused PRIVATE TBB::tbb)
+endif()
+
 # Query gap-fix focused tests migrated from root tests/CMakeLists.txt.
 foreach(_src_name test_pagerank test_query_cancellation test_request_context)
     if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${_src_name}.cpp")

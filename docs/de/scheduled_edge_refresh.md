@@ -1,8 +1,22 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-03-11"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Geplante Semantische Graph-Kanten-Aktualisierung
 
 **Modul:** `graph/scheduled_edge_refresh`  
 **Version:** 1.0.0  
-**Status:** ✅ Production Ready  
+**Status:** Eingeschränkt: Kantenmutationen derzeit nicht unterstützt
 **Issue:** #FEATURE/ScheduledGraphEdgeRefresh  
 **Compendium:** §6.11
 
@@ -16,7 +30,7 @@ Das Modul **Scheduled Graph Edge Refresh** ermöglicht die automatische, richtli
 - **Zeitlichem Verfall** (exponentielles Halbwertszeit-Modell auf das Kantenalter angewendet)
 - **Zentralitätsgewichtung** (gradbasierte Dämpfung zur Vermeidung von Hub-Überrepräsentation)
 
-Kanten mit niedriger Relevanz werden entfernt und neue Kanten mit hoher Ähnlichkeit entdeckt, sodass der Graph semantisch aktuell bleibt — ohne manuelle Eingriffe.
+Kanten mit niedriger Relevanz und neue Kanten mit hoher Ähnlichkeit werden als Kandidaten ermittelt. **Aktuell werden die gewünschten Mutationen nicht angewendet:** Der Refresh verwendet einen caller-owned Batch, den die Graph-Writer-Fence ablehnt. Ein nichtleerer Mutationsversuch meldet `batch_failed`; der Graph bleibt unverändert. Kein ungefenceter Ersatzpfad wird verwendet.
 
 ### Anwendungsfälle
 
@@ -72,7 +86,7 @@ Kanten mit niedriger Relevanz werden entfernt und neue Kanten mit hoher Ähnlich
 | `max_removal_fraction` | `float` [0,1] | 0.10 | **Sicherheitssperre**: maximaler Anteil löschbarer Kanten pro Zyklus. |
 | `max_edges_to_add` | `uint32_t` | 1000 | Maximale Anzahl hinzuzufügender Kanten pro Zyklus (0 = unbegrenzt). |
 | `max_edges_to_remove` | `uint32_t` | 500 | Maximale Anzahl zu löschender Kanten pro Zyklus (0 = unbegrenzt). |
-| `graph_id` | `std::string` | `""` | Refresh auf einen bestimmten Graphen einschränken. Leer = alle Graphen. |
+| `graph_id` | `std::string` | `""` | Derzeit nicht zur Filterung verwendet; nicht für Graph-Isolation einsetzen. |
 | `anomaly_threshold_removal_rate` | `float` [0,1] | 0.0 | **Anomalieerkennung**: Entfernungsrate, ab der `anomaly_high_removal_rate` gesetzt wird. 0 = deaktiviert. |
 | `ann_min_vertices` | `uint32_t` | 10000 | Knotenanzahl, ab der bei der Kandidatenentdeckung der ANN-Index verwendet wird (statt Brute-Force). |
 
@@ -126,13 +140,13 @@ Dies dämpft Bewertungen für Hub-Knoten und verhindert, dass stark vernetzte Kn
 
 Jeder Zyklus folgt diesen Schritten:
 
-1. **Kanten sammeln** — Alle Kanten aufzählen (ggf. nach `graph_id` gefiltert).
+1. **Kanten sammeln** — Kanten aufzählen; `graph_id` wird derzeit nicht angewendet. Lesefehler können im bestehenden Fallback zu unvollständiger Erfassung führen.
 2. **Kanten bewerten** — `relevance` für jede Kante berechnen.
 3. **Löschkandidaten bestimmen** — Kanten mit `relevance < relevance_threshold`.
 4. **Sicherheitssperre prüfen** — Falls `|Kandidaten| / |Gesamtkanten| > max_removal_fraction`, Abbruch mit `aborted_safety_gate = true`.
 5. **Neue Kandidaten entdecken** — Für jeden Knoten die top-k ähnlichsten Nachbarn finden. Bereits vorhandene Kanten und solche unterhalb von `add_threshold` herausfiltern.
-6. **ACID-Batch anwenden** — Alle Löschungen und Einfügungen werden atomar über einen `WriteBatchWrapper` übermittelt. Bei Commit-Fehler wird kein teilweise Zustand übernommen.
-7. **Prüfspur und Changefeed aktualisieren** — Ein `RefreshAuditEntry` pro Mutation; zusätzlich wird ein `Changefeed::ChangeEvent` ausgelöst, wenn ein Changefeed konfiguriert ist.
+6. **Batch anwenden** — Ein nichtleerer caller-owned Graph-Batch wird derzeit abgelehnt und zurückgerollt; `batch_failed = true`, Mutationszähler bleiben null. Ein Zyklus ohne Kandidaten braucht keinen Batch.
+7. **Prüfspur, Changefeed und CEP** — Nur nach erfolgreichem Commit; bei Ablehnung oder Sicherheitssperre keine Mutationsmeldungen.
 8. **Anomalieerkennung** — `removal_rate` berechnen; `anomaly_high_removal_rate` setzen und Warnung protokollieren, falls der Wert `anomaly_threshold_removal_rate` überschreitet.
 9. **Statistiken aktualisieren** — `RefreshStats` wird atomar aktualisiert.
 
@@ -140,7 +154,9 @@ Jeder Zyklus folgt diesen Schritten:
 
 ## ACID-Garantien
 
-Alle Kantenmutationen eines Refresh-Zyklus werden als einzelne `RocksDBWrapper::WriteBatchWrapper` übermittelt. Bei einem Commit-Fehler werden keine partiellen Mutationen angewendet. Wenn eine Sicherheitssperre greift, wird der Batch nie übermittelt — der Graph bleibt unverändert.
+Der Engine versucht einen einzelnen `RocksDBWrapper::WriteBatchWrapper`. Staging-Fehler führen zum Rollback, ein Commit-Fehler zu `batch_failed`. Aktuell lehnt die Writer-Fence bereits das Staging jeder Graph-Mutation ab. Die Prüfung garantiert keine vollständige Erfassung bei Lesefehlern und keine atomare Zustellung von Prüfspur oder Ereignissen.
+
+`RefreshStats::batch_failed` ergänzt die öffentliche C++-Struktur und ändert deren ABI; alle binären Konsumenten müssen neu gebaut werden. `total_cycles_completed` zählt auch abgebrochene bzw. fehlgeschlagene Zyklen. `candidate_pairs_evaluated` zählt die nach dem Limit verbleibenden Additionskandidaten, nicht alle verglichenen Paare.
 
 ---
 
@@ -169,7 +185,7 @@ if (stats.anomaly_high_removal_rate) {
 
 ## Changefeed-Integration
 
-Der Engine integriert sich mit dem ThemisDB `Changefeed`-Modul für dauerhafte, nachgelagert konsumierbare Ereignisprotokollierung. Wenn ein `Changefeed` über `setChangefeed()` registriert wird, wird jede Kantenmutation als `Changefeed::ChangeEvent` emittiert:
+Wenn ein `Changefeed` über `setChangefeed()` registriert wird, versucht der Engine nach erfolgreichem Commit, jede Kantenmutation als `Changefeed::ChangeEvent` zu emittieren:
 
 - **REMOVE** → `EVENT_DELETE` mit Schlüssel `"graph_edge_refresh:<edge_id>"`
 - **ADD** → `EVENT_PUT` mit Schlüssel `"graph_edge_refresh:<edge_id>"`
@@ -190,7 +206,7 @@ for (const auto& ev : events) {
 }
 ```
 
-Die In-Memory-Prüfspur (`getAuditTrail()`) arbeitet unabhängig und wird immer befüllt, unabhängig davon, ob ein `Changefeed` konfiguriert ist.
+Die In-Memory-Prüfspur (`getAuditTrail()`) ist nicht dauerhaft. Changefeed und CEP sind nicht Teil des Graph-Commits; ihre Zustellung ist nicht garantiert. Bei abgelehntem Batch gibt es keine Einträge oder Ereignisse.
 
 ---
 
@@ -302,8 +318,9 @@ engine.start();
 
 // 4. Manueller Trigger (optional, für Tests oder erzwungene Aktualisierung)
 auto stats = engine.triggerRefresh();
-spdlog::info("Entfernt: {} Kanten, Hinzugefügt: {} Kanten in {:.2f}ms",
-             stats.edges_removed, stats.edges_added, stats.cycle_duration_ms);
+if (stats.batch_failed) {
+    spdlog::error("Refresh-Mutationen konnten nicht angewendet werden");
+}
 
 // 5. Prüfspur auslesen
 for (const auto& entry : engine.getAuditTrail()) {
@@ -363,7 +380,7 @@ Nach einem erfolgreichen Batch-Commit emittiert der Engine für jede Kantenmutat
 ```cpp
 engine.setCEPEventCallback([](themisdb::analytics::Event ev) {
     // ev.type  = "EDGE_CREATE" oder "EDGE_DELETE"
-    // ev.payload enthält: edge_id, from, to, relevance_score, cycle_number
+    // Felder hängen vom Ereignistyp ab; Verarbeitung ist nicht transaktional.
     cep_engine.ingest(ev);
 });
 ```

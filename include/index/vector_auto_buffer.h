@@ -40,6 +40,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace themis {
 
@@ -55,7 +56,8 @@ struct VectorAutoBufferConfig {
     std::chrono::milliseconds flush_interval{5000};  // Auto-flush every 5 seconds
     
     // Memory management
-    size_t max_memory_bytes = 500 * 1024 * 1024;  // 500 MB max buffer memory
+    // Estimated queued bytes; excludes other entity fields and allocator overhead.
+    size_t max_memory_bytes = 500 * 1024 * 1024;
     
     // Performance tuning
     bool async_flush = true;                  // Flush in background thread
@@ -64,8 +66,8 @@ struct VectorAutoBufferConfig {
     // Compression options
     enum class Compression {
         None,                  // No compression
-        Quantization_Int8,     // Float32 → Int8 (4x reduction, ~1% accuracy loss)
-        Quantization_Int16,    // Float32 → Int16 (2x reduction, ~0.01% accuracy loss)
+        Quantization_Int8,     // Lossy scalar quantization, reconstructed as float32
+        Quantization_Int16,    // Lossy scalar quantization, reconstructed as float32
         ProductQuantization    // PQ for HNSW (10-32x reduction, configurable accuracy)
     };
     Compression compression = Compression::None;
@@ -74,10 +76,11 @@ struct VectorAutoBufferConfig {
     int pq_num_subvectors = 8;    // Number of PQ sub-spaces (M); must divide vector dim
     int pq_num_centroids  = 256;  // Number of centroids per sub-space (k); ≤ 256 for uint8 codes
 
-    // Vector field name (default: "embedding")
+    // Adds and updates require "embedding" in every compression mode.
+    // If changed while writes are queued, a flush retains them until restored.
     std::string vector_field = "embedding";
 
-    // Fallback embedding dimension used when extractVector() throws or returns
+    // Fallback vector dimension used when extractVector() throws or returns
     // nullopt (instead of the old hardcoded constant 768).
     // Set this to the model's actual output dimension for accurate memory
     // accounting in VectorAutoBuffer.
@@ -178,46 +181,87 @@ public:
     VectorAutoBuffer& operator=(VectorAutoBuffer&&) = delete;
     
     /**
-     * @brief Start background flush thread
+     * @brief Start the buffer and, if configured, its background flush thread.
+     * @throws std::system_error if the worker cannot be started; the buffer
+     * remains stopped.
+     * @note Concurrent start/stop calls are serialized. The index must outlive
+     * the buffer and destruction must not race with any public operation.
      */
     void start();
     
     /**
-     * @brief Stop background flush thread and flush remaining vectors
+     * @brief Stop the worker, wait for it to exit, then flush remaining vectors.
+     * @note This may block indefinitely if an in-flight index operation blocks.
+     * Final flush failures are logged and the failed operations remain queued;
+     * use flushWithStatus() to explicitly inspect and retry them.
      */
     void stop();
     
     /**
      * @brief Add a vector entity (will be buffered)
      * @param entity Entity containing vector data
-     * @return Status
+     * @return Error for an empty primary key, memory limit or failed
+     * capacity flush before enqueue; the new operation is not enqueued.
+     * If a size-triggered flush fails, the operation is retained for retry,
+     * but may already have committed and may be retried asynchronously.
+     * Do not enqueue it again. Success means enqueued, not necessarily
+     * committed or searchable.
+     * A failed capacity flush may already have committed earlier operations.
      */
     VectorIndexManager::Status add(const BaseEntity& entity);
     
     /**
      * @brief Update a vector entity (will be buffered)
      * @param entity Entity with updated vector data
-     * @return Status
+     * @return Error for an empty primary key, memory limit or failed capacity
+     * flush before enqueue; the new operation is not enqueued. If a
+     * size-triggered flush fails, the operation is retained for retry but may
+     * already have committed and may be retried asynchronously; do not enqueue
+     * it again. Success means enqueued, not necessarily committed or searchable.
+     * A failed capacity flush may already have committed earlier operations.
      */
     VectorIndexManager::Status update(const BaseEntity& entity);
     
     /**
      * @brief Remove a vector entity by PK (will be buffered)
      * @param pk Primary key of entity to remove
-     * @return Status
+     * @return Error for an empty primary key, memory limit or failed capacity
+     * flush before enqueue; the new operation is not enqueued. If a
+     * size-triggered flush fails, the operation is retained for retry but may
+     * already have committed and may be retried asynchronously; do not enqueue
+     * it again. Success means enqueued, not necessarily committed or searchable.
+     * A failed capacity flush may already have committed earlier operations.
      */
     VectorIndexManager::Status remove(const std::string& pk);
     
     /**
      * @brief Force immediate flush of all buffered vectors
-     * @return Number of vectors flushed
+     * @return Number of operations in batches reported successful, including
+     * a successful prefix before a failed batch. Failed and subsequent batches
+     * remain queued and the failure is logged. Zero also means empty or lock
+     * timeout; use flushWithStatus when failures must be distinguished. This
+     * count is not an ANN consistency guarantee.
      */
     size_t flush();
+
+    /**
+     * @brief Flush buffered vectors and report failures and partial progress.
+     * @param[out] flushed Number of operations in batches reported successful;
+     * overwritten even when a later batch fails or the lock times out.
+     * @return Error on lock timeout or batch failure, otherwise OK, including
+     * when the buffer is empty.
+     * @note Failed and later operations remain queued and may already have
+     * committed. A background flush may retry them; do not re-enqueue them.
+     * Success does not establish ANN consistency.
+     */
+    [[nodiscard]] VectorIndexManager::Status flushWithStatus(size_t& flushed);
     
     /**
      * @brief Flush buffered vectors for specific namespace
      * @param namespace_key Namespace identifier
-     * @return Number of vectors flushed
+     * @return Number of operations in batches reported successful. On failure,
+     * the failed batch and subsequent operations remain queued and are logged.
+     * Zero also means an empty or unknown namespace.
      */
     size_t flushFor(const std::string& namespace_key);
     
@@ -227,12 +271,15 @@ public:
     VectorAutoBufferStats getStats() const;
     
     /**
-     * @brief Get current configuration
+     * @brief Return a synchronized snapshot of the current configuration.
+     * @return An independent copy, safe to retain across configuration changes.
      */
-    const VectorAutoBufferConfig& getConfig() const { return config_; }
+    VectorAutoBufferConfig getConfig() const;
     
     /**
-     * @brief Update configuration (takes effect on next flush)
+     * @brief Update configuration and wake the background worker.
+     * @param config New configuration. Changing async_flush affects the next
+     * start; other settings are used by subsequent operations and flushes.
      */
     void setConfig(const VectorAutoBufferConfig& config);
     
@@ -252,17 +299,10 @@ private:
         std::chrono::steady_clock::time_point timestamp;
         size_t memory_bytes = 0;
         
-        BufferedOp(OpType t, const BaseEntity& e) 
+        BufferedOp(OpType t, const BaseEntity& e, std::string_view vector_field,
+                   size_t fallback_dim)
             : type(t), entity(e), timestamp(std::chrono::steady_clock::now()) {
-            // Rough memory estimate
-            memory_bytes = sizeof(BaseEntity) + entity.getPrimaryKey().size() + 
-                          estimateVectorSize(entity);
-        }
-
-        BufferedOp(OpType t, const BaseEntity& e, size_t fallback_dim)
-            : type(t), entity(e), timestamp(std::chrono::steady_clock::now()) {
-            memory_bytes = sizeof(BaseEntity) + entity.getPrimaryKey().size() +
-                          estimateVectorSize(entity, fallback_dim);
+            memory_bytes = estimateEntitySize(entity, vector_field, fallback_dim);
         }
         
         BufferedOp(OpType t, const std::string& p)
@@ -270,8 +310,10 @@ private:
             memory_bytes = sizeof(std::string) + pk.size();
         }
         
-        static size_t estimateVectorSize(const BaseEntity& entity,
-                                         size_t fallback_dim = 768);
+        static size_t estimateVectorSize(const BaseEntity& entity, std::string_view vector_field,
+                                         size_t fallback_dim);
+        static size_t estimateEntitySize(const BaseEntity& entity, std::string_view vector_field,
+                                         size_t fallback_dim);
     };
     
     // Per-namespace buffer
@@ -303,6 +345,7 @@ private:
     
     // Background flush thread
     std::atomic<bool> running_{false};
+    std::mutex lifecycle_mutex_;
     std::thread flush_thread_;
     std::condition_variable flush_cv_;
     std::mutex flush_mutex_;
@@ -313,12 +356,14 @@ private:
     // Helper functions
     std::string makeBufferKey(const BaseEntity& entity) const;
     void flushThread();
-    size_t flushInternal(bool lock_held = false);
-    size_t flushBuffer(const std::string& buffer_key, NamespaceBuffer& buffer);
+    size_t flushInternal(bool lock_held = false, VectorIndexManager::Status* error = nullptr);
+    size_t flushBuffer(const std::string& buffer_key, NamespaceBuffer& buffer,
+                       VectorIndexManager::Status* error = nullptr);
+    VectorIndexManager::Status ensureCapacityLocked_(size_t operation_bytes);
     bool shouldFlushBuffer(const NamespaceBuffer& buffer) const;
     bool shouldFlushGlobal() const;
     
-    // Compression helpers (for future implementation)
+    // Lossy preprocessing for buffered vectors.
     std::vector<BaseEntity> applyCompression(const std::vector<BaseEntity>& entities);
 };
 

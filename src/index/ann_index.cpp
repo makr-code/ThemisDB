@@ -41,6 +41,17 @@ namespace index {
 
 namespace {
 
+template <typename T>
+void reserveForAppend(std::vector<T>& values) {
+    if (values.size() < values.capacity()) return;
+    if (values.size() == values.max_size()) {
+        throw std::length_error("ScaNN: vector capacity exhausted");
+    }
+    const size_t growth = std::min(std::max(values.size(), size_t{1}),
+                                   values.max_size() - values.size());
+    values.reserve(values.size() + growth);
+}
+
 /**
  * @brief Checked Multiply.
  * @param[in] lhs Input parameter.
@@ -141,6 +152,10 @@ void ScaNN::kmeans(const float* data, size_t n, size_t d,
       return;
     }
     k = std::min(k, n);
+    auto fail = [&] {
+        centroids.clear();
+        assignments.clear();
+    };
 
     // k-means++ initialisation
     std::mt19937_64 rng(0xDEADBEEF);
@@ -166,8 +181,10 @@ void ScaNN::kmeans(const float* data, size_t n, size_t d,
                 return;
             }
             float dist = l2sq(row, centroids.back().data(), d);
+            if (!std::isfinite(dist)) { fail(); return; }
             dists[i] = std::min(dists[i], dist);
             total += dists[i];
+            if (!std::isfinite(total)) { fail(); return; }
         }
         std::uniform_real_distribution<float> real_dis(0.f, total);
         float threshold = real_dis(rng);
@@ -197,6 +214,7 @@ void ScaNN::kmeans(const float* data, size_t n, size_t d,
             }
             for (size_t c = 0; c < k; ++c) {
                 float dist = l2sq(row, centroids[c].data(), d);
+                if (!std::isfinite(dist)) { fail(); return; }
                 if (dist < best) { best = dist; best_c = c; }
             }
             assignments[i] = best_c;
@@ -212,8 +230,10 @@ void ScaNN::kmeans(const float* data, size_t n, size_t d,
                 return;
             }
             ++counts[c];
-            for (size_t j = 0; j < d; ++j)
+            for (size_t j = 0; j < d; ++j) {
                 new_cents[c][j] += row[j];
+                if (!std::isfinite(new_cents[c][j])) { fail(); return; }
+            }
         }
         for (size_t c = 0; c < k; ++c) {
             if (counts[c] > 0) {
@@ -242,6 +262,7 @@ void ScaNN::kmeans(const float* data, size_t n, size_t d,
         }
         for (size_t c = 0; c < k; ++c) {
             float dist = l2sq(row, centroids[c].data(), d);
+            if (!std::isfinite(dist)) { fail(); return; }
             if (dist < best) { best = dist; best_c = c; }
         }
         assignments[i] = best_c;
@@ -309,6 +330,12 @@ void ScaNN::PQCodebook::train(const float* data, size_t n, size_t d,
         std::vector<std::vector<float>> cents;
         std::vector<size_t> asgn;
         kmeans(sub_data.data(), n, sub_dim, num_centroids, iters, cents, asgn);
+        if (cents.empty() || asgn.size() != n) {
+            num_subspaces = 0;
+            sub_dim = 0;
+            centroids.clear();
+            return;
+        }
 
         // Pad to exactly num_centroids (k-means may produce fewer)
         while (cents.size() < num_centroids) {
@@ -391,13 +418,22 @@ bool ScaNN::build(const float* vectors, const int64_t* ids,
     if (cfg_.enable_ah && cfg_.pq_num_subspaces == 0) {
       return false;
     }
-    if (cfg_.pq_num_subspaces != 0 && dim % cfg_.pq_num_subspaces != 0) {
-        // Adjust pq_num_subspaces to be a divisor of dim
-        for (size_t s = cfg_.pq_num_subspaces; s >=1; --s) {
-            if (dim % s == 0) { cfg_.pq_num_subspaces = s; break; }
+    size_t total_values = 0;
+    if (!checkedMultiply(count, dim, total_values) ||
+        total_values > static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) ||
+        (!ids && count - 1 > static_cast<size_t>(std::numeric_limits<int64_t>::max())) ||
+        (cfg_.enable_ah && cfg_.pq_bits_per_subspace > 8)) {
+        return false;
+    }
+    if (!std::all_of(vectors, vectors + total_values, [](float value) {
+            return std::isfinite(value);
+        })) return false;
+    size_t subspaces = cfg_.pq_num_subspaces;
+    if (subspaces != 0 && dim % subspaces != 0) {
+        for (size_t s = std::min(subspaces, dim); s >= 1; --s) {
+            if (dim % s == 0) { subspaces = s; break; }
         }
     }
-    dim_ = dim;
 
     // ---- Phase 1: K-means partitioning ----
     size_t k = std::min(cfg_.num_leaves, count);
@@ -408,87 +444,160 @@ bool ScaNN::build(const float* vectors, const int64_t* ids,
         return false;
     }
 
-    leaves_.resize(k);
+    std::vector<Leaf> new_leaves(k);
     for (size_t c = 0; c < k; ++c)
-        leaves_[c].centroid = std::move(centroids[c]);
+        new_leaves[c].centroid = std::move(centroids[c]);
 
     for (size_t i = 0; i < count; ++i) {
         size_t c = assignments[i];
         const float* row = checkedRow(vectors, count, dim, i);
-        if (c >=leaves_.size() || row == nullptr) {
+        if (c >= new_leaves.size() || row == nullptr) {
             return false;
         }
         int64_t label = ids ? ids[i] : static_cast<int64_t>(i);
-        leaves_[c].ids.push_back(label);
-        leaves_[c].vectors.emplace_back(row, row + dim);
+        new_leaves[c].ids.push_back(label);
+        new_leaves[c].vectors.emplace_back(row, row + dim);
     }
 
     // ---- Phase 2: Train PQ codebook & encode leaf vectors ----
-    if (cfg_.enable_ah && count >=cfg_.pq_num_subspaces) {
-        codebook_.train(vectors, count, dim,
-                        cfg_.pq_num_subspaces,
-                        cfg_.pq_bits_per_subspace,
-                        cfg_.kmeans_iters);
-
-        for (auto& leaf : leaves_) {
+    PQCodebook new_codebook;
+    if (cfg_.enable_ah && count >= subspaces) {
+        new_codebook.train(vectors, count, dim, subspaces,
+                           cfg_.pq_bits_per_subspace, cfg_.kmeans_iters);
+        if (new_codebook.num_subspaces != subspaces) return false;
+        for (auto& leaf : new_leaves) {
             leaf.codes.resize(leaf.vectors.size());
-            for (size_t i = 0; i < leaf.vectors.size(); ++i)
-                leaf.codes[i] = codebook_.encode(leaf.vectors[i].data(), dim);
+            for (size_t i = 0; i < leaf.vectors.size(); ++i) {
+                leaf.codes[i] = new_codebook.encode(leaf.vectors[i].data(), dim);
+                if (leaf.codes[i].size() != subspaces) return false;
+            }
         }
     }
 
+    leaves_ = std::move(new_leaves);
+    codebook_ = std::move(new_codebook);
+    dim_ = dim;
+    cfg_.pq_num_subspaces = subspaces;
+    flat_ids_.clear();
+    flat_vectors_.clear();
     trained_ = true;
     return true;
 }
 
 /**
- * @brief Add.
- * @param[in] id Input parameter.
- * @param[in] vector Input parameter.
- * @param[in] dim Input parameter.
- * @return True when the operation succeeds.
- * @details Calls: push_back(), emplace_back(), empty(), max(), size(), THEMIS_WARN(), l2sq(), data().
+ * @brief Insert or replace a label in the flat buffer or its nearest trained leaf.
  */
 bool ScaNN::add(int64_t id, const float* vector, size_t dim) {
-    if (vector == nullptr || dim == 0) {
+    if (vector == nullptr || dim == 0 ||
+        dim > static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max())) {
         return false;
     }
+    if (!std::all_of(vector, vector + dim, [](float value) {
+            return std::isfinite(value);
+        })) return false;
 
     if (!trained_) {
-        // Accumulate in flat buffer; actual build happens lazily when search() is first called
-        if (dim_ != 0 && dim != dim_) {
+        if ((dim_ != 0 && dim != dim_) || flat_ids_.size() != flat_vectors_.size()) {
             return false;
         }
-        flat_ids_.push_back(id);
-        flat_vectors_.emplace_back(vector, vector + dim);
+        std::vector<float> value(vector, vector + dim);
+        auto existing = std::find(flat_ids_.begin(), flat_ids_.end(), id);
+        if (existing == flat_ids_.end()) {
+            reserveForAppend(flat_ids_);
+            reserveForAppend(flat_vectors_);
+            flat_ids_.push_back(id);
+            flat_vectors_.push_back(std::move(value));
+        } else {
+            const auto first = static_cast<size_t>(existing - flat_ids_.begin());
+            flat_vectors_[first] = std::move(value);
+            for (size_t i = flat_ids_.size(); i-- > first + 1;) {
+                if (flat_ids_[i] == id) {
+                    flat_ids_.erase(flat_ids_.begin() + static_cast<std::ptrdiff_t>(i));
+                    flat_vectors_.erase(flat_vectors_.begin() + static_cast<std::ptrdiff_t>(i));
+                }
+            }
+        }
         if (dim_ == 0) {
           dim_ = dim;
         }
         return true;
     }
 
-    if (dim != dim_ || leaves_.empty()) {
+    if (dim != dim_ || leaves_.empty() || !flat_ids_.empty() || !flat_vectors_.empty()) {
         return false;
     }
 
-    // Assign to nearest leaf centroid
+    const bool use_codes = cfg_.enable_ah && codebook_.num_subspaces > 0;
     float best_dist = std::numeric_limits<float>::max();
     size_t best_leaf = 0;
     for (size_t i = 0; i < leaves_.size(); ++i) {
-        if (leaves_[i].centroid.size() != dim_) {
-            THEMIS_WARN("ScaNN::addToLeaf: leaf {} centroid size {} != dim_ {}", i, leaves_[i].centroid.size(), dim_);
+        const auto& leaf = leaves_[i];
+        if (leaf.centroid.size() != dim_ || leaf.ids.size() != leaf.vectors.size() ||
+            (use_codes && leaf.codes.size() != leaf.ids.size()) ||
+            (!use_codes && !leaf.codes.empty())) {
+            THEMIS_WARN("ScaNN::add: inconsistent leaf {}", i);
             return false;
         }
-        float d = l2sq(vector, leaves_[i].centroid.data(), dim_);
+        float d = l2sq(vector, leaf.centroid.data(), dim_);
         if (d < best_dist) { best_dist = d; best_leaf = i; }
     }
 
-    leaves_[best_leaf].ids.push_back(id);
-    leaves_[best_leaf].vectors.emplace_back(vector, vector + dim);
-    if (cfg_.enable_ah && codebook_.num_subspaces > 0)
-        leaves_[best_leaf].codes.push_back(
-            codebook_.encode(vector, dim));
+    std::vector<float> value(vector, vector + dim);
+    auto code = use_codes ? codebook_.encode(value.data(), dim) : std::vector<uint8_t>{};
+    if (use_codes && code.size() != codebook_.num_subspaces) {
+        return false;
+    }
 
+    auto& target = leaves_[best_leaf];
+    const size_t new_index = target.ids.size();
+    reserveForAppend(target.ids);
+    reserveForAppend(target.vectors);
+    if (use_codes) reserveForAppend(target.codes);
+    target.ids.push_back(id);
+    target.vectors.push_back(std::move(value));
+    if (use_codes) target.codes.push_back(std::move(code));
+
+    for (auto& leaf : leaves_) {
+        for (size_t i = leaf.ids.size(); i-- > 0;) {
+            if ((&leaf == &target && i == new_index) || leaf.ids[i] != id) continue;
+            leaf.ids.erase(leaf.ids.begin() + static_cast<std::ptrdiff_t>(i));
+            leaf.vectors.erase(leaf.vectors.begin() + static_cast<std::ptrdiff_t>(i));
+            if (!leaf.codes.empty()) {
+                leaf.codes.erase(leaf.codes.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+    }
+
+    return true;
+}
+
+bool ScaNN::remove(int64_t id) {
+    if (flat_ids_.size() != flat_vectors_.size() ||
+        (trained_ && (!flat_ids_.empty() || !flat_vectors_.empty()))) {
+        return false;
+    }
+    const bool use_codes = cfg_.enable_ah && codebook_.num_subspaces > 0;
+    for (const auto& leaf : leaves_) {
+        if (leaf.ids.size() != leaf.vectors.size() ||
+            (use_codes && leaf.codes.size() != leaf.ids.size()) ||
+            (!use_codes && !leaf.codes.empty())) {
+            return false;
+        }
+    }
+    for (size_t i = flat_ids_.size(); i-- > 0;) {
+        if (flat_ids_[i] == id) {
+            flat_ids_.erase(flat_ids_.begin() + static_cast<std::ptrdiff_t>(i));
+            flat_vectors_.erase(flat_vectors_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+    for (auto& leaf : leaves_) {
+        for (size_t i = leaf.ids.size(); i-- > 0;) {
+            if (leaf.ids[i] != id) continue;
+            leaf.ids.erase(leaf.ids.begin() + static_cast<std::ptrdiff_t>(i));
+            leaf.vectors.erase(leaf.vectors.begin() + static_cast<std::ptrdiff_t>(i));
+            if (use_codes) leaf.codes.erase(leaf.codes.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
     return true;
 }
 
@@ -504,6 +613,10 @@ std::vector<AnnSearchResult> ScaNN::search(const float* query, size_t dim,
     if (!trained_) {
         if (flat_ids_.empty()) { THEMIS_DEBUG("ScaNN::search: flat_ids_ empty while not trained"); return {}; }
         if (flat_vectors_.empty() || flat_vectors_[0].empty()) { THEMIS_DEBUG("ScaNN::search: flat_vectors_ empty while not trained"); return {}; }
+        if (dim != dim_) {
+            THEMIS_WARN("ScaNN::search: query dim {} != index dim {}", dim, dim_);
+            return {};
+        }
         // Const-cast safe because build() writes internal state in a delayed fashion
         ScaNN* self = const_cast<ScaNN*>(this);
         std::vector<float> flat_data = {};
@@ -511,8 +624,10 @@ std::vector<AnnSearchResult> ScaNN::search(const float* query, size_t dim,
         flat_data.reserve(flat_ids_.size() * flat_vectors_[0].size());
         for (auto& v : self->flat_vectors_)
             flat_data.insert(flat_data.end(), v.begin(), v.end());
-        self->build(flat_data.data(), flat_ids_.data(), flat_ids_.size(),
-                    flat_vectors_[0].size());
+        if (!self->build(flat_data.data(), flat_ids_.data(), flat_ids_.size(),
+                         flat_vectors_[0].size())) {
+            throw std::runtime_error("ScaNN::search: lazy training failed");
+        }
         self->flat_ids_.clear();
         self->flat_vectors_.clear();
     }
@@ -593,6 +708,18 @@ size_t ScaNN::size() const {
 }
 
 bool ScaNN::save(const std::string& path) const {
+    if (!trained_ || dim_ == 0 || leaves_.empty() ||
+        !flat_ids_.empty() || !flat_vectors_.empty()) {
+        return false;
+    }
+    for (const auto& leaf : leaves_) {
+        if (leaf.centroid.size() != dim_ || leaf.ids.size() != leaf.vectors.size()) {
+            return false;
+        }
+        for (const auto& vector : leaf.vectors) {
+            if (vector.size() != dim_) return false;
+        }
+    }
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
       return false;
@@ -627,34 +754,65 @@ bool ScaNN::save(const std::string& path) const {
  * @details Calls: ifs(), read(), resize(), data(), good().
  */
 bool ScaNN::load(const std::string& path) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) {
-      return false;
-    }
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs) return false;
+    const auto end = ifs.tellg();
+    if (end < 0) return false;
+    auto remaining = static_cast<uintmax_t>(end);
+    ifs.seekg(0);
+    if (!ifs) return false;
+    const auto read = [&](void* data, size_t bytes) {
+        if (bytes > remaining ||
+            bytes > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
+            return false;
+        }
+        ifs.read(static_cast<char*>(data), static_cast<std::streamsize>(bytes));
+        if (!ifs) return false;
+        remaining -= bytes;
+        return true;
+    };
 
-    ifs.read(reinterpret_cast<char*>(&dim_), sizeof(dim_));
+    size_t new_dim = 0;
     size_t num_leaves = 0;
-    ifs.read(reinterpret_cast<char*>(&num_leaves), sizeof(num_leaves));
+    if (!read(&new_dim, sizeof(new_dim)) || !read(&num_leaves, sizeof(num_leaves)) ||
+        new_dim == 0 || num_leaves == 0) return false;
+    size_t vector_bytes = 0;
+    if (!checkedMultiply(new_dim, sizeof(float), vector_bytes) ||
+        vector_bytes > std::numeric_limits<size_t>::max() - sizeof(size_t) ||
+        num_leaves > remaining / (vector_bytes + sizeof(size_t))) return false;
 
-    leaves_.resize(num_leaves);
-    for (auto& leaf : leaves_) {
-        leaf.centroid.resize(dim_);
-        ifs.read(reinterpret_cast<char*>(leaf.centroid.data()),
-                 sizeof(float) * dim_);
+    std::vector<Leaf> new_leaves(num_leaves);
+    for (auto& leaf : new_leaves) {
+        leaf.centroid.resize(new_dim);
+        if (!read(leaf.centroid.data(), vector_bytes)) return false;
+        if (!std::all_of(leaf.centroid.begin(), leaf.centroid.end(), [](float value) {
+                return std::isfinite(value);
+            })) return false;
         size_t n = 0;
-        ifs.read(reinterpret_cast<char*>(&n), sizeof(n));
+        if (!read(&n, sizeof(n)) ||
+            vector_bytes > std::numeric_limits<size_t>::max() - sizeof(int64_t) ||
+            n > remaining / (vector_bytes + sizeof(int64_t))) return false;
+        size_t id_bytes = 0;
+        if (!checkedMultiply(n, sizeof(int64_t), id_bytes)) return false;
         leaf.ids.resize(n);
-        ifs.read(reinterpret_cast<char*>(leaf.ids.data()),
-                 elementSize<std::vector<int64_t>::value_type>() * n);
+        if (id_bytes && !read(leaf.ids.data(), id_bytes)) return false;
         leaf.vectors.resize(n);
         for (auto& v : leaf.vectors) {
-            v.resize(dim_);
-            ifs.read(reinterpret_cast<char*>(v.data()), sizeof(float) * dim_);
+            v.resize(new_dim);
+            if (!read(v.data(), vector_bytes)) return false;
+            if (!std::all_of(v.begin(), v.end(), [](float value) {
+                    return std::isfinite(value);
+                })) return false;
         }
     }
-
-    trained_ = ifs.good();
-    return trained_;
+    if (remaining != 0) return false;
+    dim_ = new_dim;
+    leaves_ = std::move(new_leaves);
+    codebook_ = PQCodebook{};
+    flat_ids_.clear();
+    flat_vectors_.clear();
+    trained_ = true;
+    return true;
 }
 
 } // namespace index

@@ -378,8 +378,9 @@ public:
         int64_t total_storage_bytes = 0; ///< CON-018
     };
     /**
-     * @brief Get Stats.
-     * @return Return value.
+     * @brief Collect content, chunk, storage and vector counts.
+     * @return Current statistics.
+     * @throws std::runtime_error if the vector manager's cache is inconsistent.
      */
     Stats getStats();
 

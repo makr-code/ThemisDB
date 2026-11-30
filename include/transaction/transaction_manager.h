@@ -195,12 +195,21 @@ public:
         Status deleteEdge(std::string_view edgeId);
         
         // Vector
+        /// @brief Rejects a transactional vector add before staging.
+        /// @param entity Entity to add.
+        /// @param vectorField Vector field name.
+        /// @return Error; prior transaction writes remain staged. Commit-aware
+        ///         vector cache publication is not implemented.
         Status addVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
+        /// @brief Rejects a transactional vector update before staging.
+        /// @param entity Entity to update.
+        /// @param vectorField Vector field name.
+        /// @return Error; prior transaction writes remain staged.
         Status updateVector(const BaseEntity& entity, std::string_view vectorField = "embedding");
         /**
-         * @brief Remove Vector.
-         * @param[in] pk Input parameter.
-         * @return Return value.
+         * @brief Rejects a transactional vector removal before staging.
+         * @param[in] pk Primary key to remove.
+         * @return Error; prior transaction writes remain staged.
          */
         Status removeVector(std::string_view pk);
 

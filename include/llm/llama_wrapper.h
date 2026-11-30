@@ -435,14 +435,26 @@ public:
 #endif
     
     /**
-     * @brief Computes a normalized embedding from the loaded model's final hidden state.
+     * @brief Computes a normalized embedding from the final output token's hidden state.
      * @param[in] text Text to evaluate; empty text may tokenize to the model's BOS token.
      * @return L2-normalized embedding; throws if the model, context, or output is unavailable.
      * @throws std::invalid_argument if tokenized input exceeds the loaded context or batch limit.
-     * @throws std::runtime_error if model loading, decoding, or embedding retrieval fails.
+     * @throws std::runtime_error if model loading, decoding, or embedding retrieval fails,
+     *         or if the resulting embedding is zero or non-finite.
      * @note Temporarily enables embedding extraction and clears context memory before and after evaluation.
+     *       Outputs from previous first-token extraction must not be mixed with these vectors.
      */
     [[nodiscard]] std::vector<float> embed(const std::string& text) override;
+
+    /**
+     * @brief Computes a vector and the identity of the exact model used.
+     * @param text Non-empty input within the model's context and batch limits.
+     * @return L2-normalized vector and content/algorithm identity.
+     * @throws std::runtime_error if model identity or embedding is unavailable.
+     * @throws std::invalid_argument if input exceeds the context or batch limit.
+     * @note Model files must remain immutable while loaded. Calls serialize with model changes.
+     */
+    [[nodiscard]] IdentifiedEmbedding embedIdentified(const std::string& text);
     
     // ═══════════════════════════════════════════════════════════
     // Capabilities
@@ -552,6 +564,7 @@ public:
     );
     
 private:
+    std::vector<float> embedLocked(const std::string& text, std::string* model_id);
     Config config_;
     
     // Ollama-style lazy model loader

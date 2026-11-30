@@ -9,6 +9,28 @@
     },
     "bindVars": { "type": "object" },
     "allow_full_scan": { "type": "boolean" },
+    "max_rows": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_memory_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "use_cursor": { "type": "boolean" },
+    "cursor": { "type": "string" },
+    "page_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "full_scan_entry_limit": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "aql_full_scan_entry_limit": {
+      "type": "integer",
+      "minimum": 0
+    },
     "explain": { "type": "boolean" },
     "optimize": { "type": "boolean" },
     "decrypt": { "type": "boolean" },

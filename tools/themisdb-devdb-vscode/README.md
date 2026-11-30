@@ -1,0 +1,544 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-11-27"
+Last Updated: "2026-11-29"
+Status: "preview"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
+# ThemisDB DevDB Traceability (Preview)
+
+Explore stored issue and pull request relationships from a local ThemisDB
+developer database in VS Code. Use the read-only commands directly, or
+explicitly enable the MCP tools for a compatible Copilot session.
+
+**Preview requirements:** VS Code 1.148 or later and a separately installed,
+running, compatible ThemisDB instance with imported DevDB snapshots. The
+extension does not install or start the server or import GitHub history. Its
+default `127.0.0.1:28091` points to a local pilot, not a server supplied with
+the extension; configure your own compatible instance at user level.
+
+Trace results cover stored snapshots and explicit parsed references only.
+They are not an exhaustive audit, and their freshness against GitHub is not
+checked. MCP is opt-in and unauthenticated; tool results may be shared with
+the selected Copilot model. Do not query sensitive records without considering
+the model's data handling.
+
+The Marketplace icon was generated with AI for this preview; exact model
+backend is not verifiable from final document text alone.
+
+DevDB health and traceability operations are **read-only**. Separately
+confirmed model commands write to a selected directory or the Ollama store.
+This preview is not
+production-ready, a production-readiness assessment, a complete E2E plan, or a
+source of truth. The local DevDB and GitHub remain authoritative only within
+their documented scopes.
+
+## Current capabilities
+
+- **Download a Hugging Face GGUF File** is an explicit Command Palette action;
+  no download happens automatically. Enter a public `https://huggingface.co/`
+  repository `resolve` URL ending in `.gguf`, a local directory, a new simple
+  filename, an independently trusted SHA-256 and a maximum size (up to
+  32768 MiB, i.e. 32 GiB). Review and confirm the source, destination, digest and risks
+  before any request. Private repositories, tokens and URL queries are not
+  supported. Redirects require HTTPS and a fixed Hugging Face CDN host
+  allowlist; other hosts fail closed. The exact CDN hosts include the current
+  US/EU LFS and US AWS/GCP CDN names documented in [Hugging Face's download
+  documentation](https://huggingface.co/docs/hub/models-downloading#downloading-behind-a-proxy-or-firewall),
+  plus the previously used `cdn-lfs.huggingface.co` and
+  `cas-bridge.xethub.hf.co`. This direct-file client does not implement the
+  Xet reconstruction protocol, and future or unlisted hosts may fail.
+  Downloads stream into an exclusive temporary file in the selected directory;
+  only GGUF magic bytes (`GGUF`) and a matching SHA-256 allow a file to be
+  published, without overwriting existing files. Cancel or failure removes
+  the partial file where possible. The destination filesystem must support
+  hard links; select a directory not writable by untrusted processes.
+  Cancellation racing with final publication may leave the verified final file.
+  Check free disk space, provenance, license and model safety;
+  the checksum only proves equality to the digest you supplied, and the magic
+  bytes do not validate the rest of the format or compatibility.
+- **Pull a Model into the Local Ollama Store** asks for a strictly validated
+  lowercase model name and a port, then shows the numeric loopback endpoint,
+  model, existing Ollama-managed store (its path is unknown), and risks in a
+  confirmation dialog. Only after approval does it send `POST /api/pull` to
+  `127.0.0.1`; it does not send credentials or follow redirects. Trust the
+  local listener: Ollama itself may use external networks and change existing
+  model tags or store contents. This extension cannot enforce a download size
+  limit or independently verify the model's SHA-256. A server `success` status
+  is reported as Ollama's report, not independent integrity verification.
+  Cancellation closes the request but server-side work or partial store
+  changes may continue; errors do not imply rollback.
+- Neither command installs or loads a model in ThemisDB or a container;
+  neither establishes compatibility, full format validity or inference readiness.
+  Choose a suitable `models` directory yourself only after checking your
+  deployment's path, mounts and configuration. An Ollama `/api/pull` stores
+  data in Ollama, not a directly usable ThemisDB GGUF. A separate verified
+  export or copy, mount and ThemisDB configuration are required; these may
+  cross container or host boundaries; this extension performs none of them.
+
+- **Open Security and Capabilities** opens a VS Code webview with the current
+  preview's safety limits and buttons for existing commands. Opening the panel
+  sends no requests; each button invokes the existing command and its approval
+  prompts. This webview is not a Copilot SDK canvas or an agent-facing tool.
+- The VSIX contributes the `themisdb-traceability`,
+  `themisdb-codeql-snapshot`, and `themisdb-vsix-skill-authoring` skills, a
+  task-relevant evidence instruction, and the `/themisdb-review-pr` prompt to
+  compatible Copilot Chat sessions. The authoring skill is specifically for
+  this VSIX's Copilot Chat skills; it does not create repository or runtime
+  SkillRegistry packages.
+  Customizations guide the model; they are not access controls and do not
+  enable MCP servers, grant permissions, or guarantee that the model uses them.
+  Availability depends on the VS Code version, harness and user settings.
+  For a scan warning that must be visible independently of model output, use
+  **Scan PRs for an Issue (Partial Snapshot)** from the Command Palette.
+  The skill directs the agent to this UI path but cannot invoke or attest to it.
+  An isolated VS Code 1.148 Chat test of preview 0.1.8 found both skills and
+  the instruction in the customization catalog. Explicit slash invocations
+  passed the prompt, skill and instruction text to a local synthetic model.
+  This does not verify automatic skill selection or model compliance; the
+  test's local proxy was not an OS-level network sandbox.
+- **Make Optional Copilot Plugin Available** asks for confirmation before
+  exposing the bundled plugin in this window. Review it before confirming:
+  VS Code may enable it in Copilot immediately, without a second approval.
+  Check its status in Copilot and start a new session. It contributes an experimental
+  `themisdb-traceability-evidence` SDK canvas and a `preToolUse` hook. The
+  canvas holds only explicitly supplied issue/PR numbers and categorical
+  observations in memory. It does not access DevDB or verify evidence; its
+  browser view is separate, and displays observations only after the user
+  manually pastes an action result. No board data is persisted.
+- The optional hook runs on Copilot tool calls and requires `node` on the
+  runtime host's PATH. It denies exactly `themis_put_entity`,
+  `themis_put_entities`, `themis_create_edge`, `themis_vector_insert`, and
+  `themis_vector_persist`, either unqualified or prefixed `themisdb-devdb-`;
+  this also blocks vector save. It does not examine tool arguments. Other
+  namespaces, shell, direct HTTP and other clients are not protected; hook
+  timeouts may also fall through. It is not a security or conflict-protection
+  boundary. The extension's read-only MCP restrictions remain independent.
+- Plugin and canvas availability depend on the Copilot harness, policy and
+  VS Code support. In an isolated SDK host, the runtime bundled with VS Code
+  1.148 discovered the canvas and successfully opened it, ran its actions and
+  reopened it with its in-memory state. The same isolated runtime ran the
+  hook, denied a synthetic `themisdb-devdb-themis_put_entity` MCP call, and
+  allowed a synthetic read tool. In a separate isolated VS Code Chat UI test
+  of preview 0.1.7 using a local synthetic model, canvas actions, reopening
+  and manually displaying pasted data worked. The mutation hook was not
+  tested through the Chat UI. Copilot CLI 1.0.61 did not discover the canvas.
+- **Withdraw Optional Copilot Plugin** removes the extension's plugin
+  contribution from this window. A previously started session may retain
+  hooks; start a new Copilot session to stop them. No plugin or hook is
+  enabled automatically when the extension is installed. Once exposed after
+  confirmation, VS Code may enable the plugin automatically.
+- **Check Local DevDB Health** makes explicit `GET /health` and `GET /version`
+  requests. The output distinguishes both endpoints reachable, partial response,
+  and unavailable; reachability does not imply readiness.
+- **Trace a PR (Read Only)** makes `GET /entities/prs:<number>`,
+  `GET /entities/pr_file_sets:<number>`, and
+  `GET /entities/pr_commit_sets:<number>`, using the document contract read by
+  the adapter's `themis_trace_pr` MCP tool. It supports a caller-selected
+  offset and page size (1–100).
+- **Scan PRs for an Issue (Partial Snapshot)** asks for explicit confirmation,
+  then makes one credential-free read-only scan of a caller-selected page. It
+  prints the caveat in the extension output channel and shows it directly in
+  VS Code, independently of any Copilot/model summary. The page limit does not
+  bound server-side PR reads; GitHub freshness and global completeness are not
+  established.
+- Missing PR metadata is shown as `not_imported`, not as an empty or nonexistent
+  GitHub PR. Missing file/commit snapshots remain separately `not_imported`.
+  Invalid or incomplete stored snapshots fail closed.
+- The result labels `fixes` as parsed closing references only, compares file
+  and commit snapshot head/base SHAs when both are present, and always states
+  that freshness against GitHub is not checked. File paths are PR-level, not
+  commit-level.
+- Imported `prs.fixes`, `pr_file_sets.files`, and `pr_commit_sets.commits`
+  may be native arrays or JSON-encoded array strings. The client decodes
+  these specific fields with strict JSON validation; malformed encodings,
+  duplicate keys, and non-array values are rejected. The fixed AQL scan
+  similarly validates `fixes` and marks invalid rows unverifiable.
+- `themis_analyze_pr_path_scope` accepts only one explicitly selected PR number
+  and makes one bounded `GET /entities/pr_file_sets:<number>`. It counts unique
+  `file.path` values and `previous_path` rename endpoints in that stored
+  snapshot: exact `src/` prefix, exact `tests/` prefix, and exact `docs/` prefix
+  plus `.md` or `.markdown` suffix (all case-sensitive). It returns counts and
+  these rules, not paths. Missing, invalid, oversized, internally inconsistent
+  (including count-detectable truncation), or not-marked-complete snapshots
+  return `unverifiable` without counts.
+  Repeated current-path entries are valid only as one `added` and one
+  `removed` entry.
+  Counts are mechanical observations only—not evidence of missing tests/docs
+  or a defect—and establish neither GitHub freshness nor completeness beyond
+  the stored snapshot.
+- An optional bearer token can be entered through a password prompt and stored
+  in VS Code `SecretStorage` under the exact normalized origin and a namespace
+  generated in the VS Code profile's global state. For every operation with a
+  stored token, a modal prompt names that origin and requires an explicit
+  choice to send the token or proceed without it; cancelling sends nothing.
+  Tokens are not stored in workspace settings or printed to the output channel.
+  Verify that the intended service is listening before approving token use:
+  a different local process can reuse a port.
+- **Enable Unauthenticated Read-Only MCP** explicitly offers an extension-provided
+  stdio MCP server to compatible VS Code Copilot sessions. It exposes only
+  `themis_health`, `themis_get_entity`, `themis_trace_pr`, `themis_analyze_pr_path_scope`,
+  `themis_trace_issue`, `themis_scan_issue_prs`, `themis_suggest_issue_prs`,
+  and `themis_get_entities`,
+  implemented with the bounded read-only client. `themis_get_entity` reads one
+  exact numeric key from the allowlisted issue, PR, PR file-set, and PR commit-set
+  collections; its response is capped at 60,000 bytes, and it does not list
+  records or accept query text. It never reads the extension's SecretStorage or
+  sends a bearer token; authenticated DevDBs are not supported over MCP.
+  `themis_get_entities` reads 1–8 selected numeric keys from one allowlisted
+  collection using sequential fixed GETs under one overall request timeout.
+  Each response and the complete MCP result are capped at 60,000 bytes; any
+  failed read fails the whole call. It does not list collections or execute
+  caller-supplied query text.
+- **Enable CodeQL Snapshot Read-Only MCP** separately selects one SARIF file
+  and a trusted Python 3.10+ executable, then requires modal approval. Its
+  `themis_codeql_findings` tool exposes at most five findings per page from the
+  selected snapshot. `themis_codeql_match_paths` counts exact, case-sensitive
+  matches for 1–20 explicitly supplied repository-relative paths, such as
+  paths from a stored PR trace. It considers primary locations only, reports
+  unresolved locations separately, and does not check repository identity,
+  revision equality or snapshot completeness. A zero count is not evidence that
+  a file is safe or has no findings. `themis_codeql_path_graph` returns a
+  transient graph of selected file paths and matching primary findings, with
+  at most five edges per page and snapshot-scoped IDs. It does not create PR
+  edges or persist data to the graph database. These tools do not access DevDB
+  or GitHub and omit SARIF messages and code flows. Rule IDs, paths and other returned metadata may be sensitive,
+  untrusted, or sent to the selected Copilot model. The selected file and
+  executable must be trusted; rejecting UNC paths does not establish that a
+  mapped drive or symbolic link is local. The snapshot is read at server startup,
+  and is not checked against GitHub or verified as a defect. Do not rely on a
+  separate approval prompt for each call: Copilot runtimes may automatically
+  allow tools declaring `readOnlyHint`, subject to their own policy.
+  Use **Disable CodeQL Snapshot Read-Only MCP** to withdraw the definition;
+  after a window restart it must be enabled and approved again. Existing host
+  processes and model data handling are outside this extension's control.
+- `themis_trace_issue` checks only 1–20 distinct caller-selected PR numbers
+  for exact stored `fixes` references to the requested issue. Missing records,
+  invalid records, read errors and candidates not checked after a read error
+  are explicit; `selected_scan_complete` is false unless every candidate was
+  valid and checked. Reads are sequential, not an atomic snapshot. Coverage is
+  `caller_selected_only` and GitHub freshness is never checked.
+- `themis_suggest_issue_prs` searches the existing `prs.title` BM25 fulltext
+  index using the imported issue title and checks exact stored `fixes`
+  references on at most 20 returned PRs. It never creates an index, runs AQL,
+  falls back to the collection scan, or sends credentials. The index may omit
+  documents written before it was created; title candidates are only a
+  non-exhaustive suggestion set. Exact checks cover only returned candidates,
+  reads are not an atomic snapshot, and GitHub freshness is not checked. A
+  missing index is an error, and an empty result does not prove that no PR
+  references the issue. The result limit bounds returned candidates, not the
+  server's posting-list traversal, scoring cost, or total request work.
+- `themis_scan_issue_prs` takes a positive safe issue number, an offset from
+  0–10,000 (default 0), and a limit from 1–50 (default 20). It sends exactly
+  one fixed, generated read-only AQL `POST /query/aql` per call. Each page
+  can read **all PRs server-side** before applying the limit, so use it only
+  when that load is acceptable. No caller-supplied query or path is accepted.
+  Results cover one unordered page with no stable snapshot, global
+  completeness, issue-existence or GitHub-freshness guarantee. Empty pages and
+  pages with unverifiable rows return MCP `isError`; missing/null `fixes`
+  can indicate an old runtime or invalid stored record. Never infer that a
+  link is absent from a page, an error, or sequential pagination. Every result
+  includes `user_notice`, a concise warning to preserve in any user-facing
+  summary; the tool description explicitly asks the model to repeat it, and
+  the MCP returns it again as a separate text block. This makes the limitation
+  more visible to clients, but cannot guarantee that every model follows the
+  instruction in its final answer. MCP clients must tolerate multiple text
+  blocks; SDKs may concatenate them, so parse the JSON block rather than the
+  entire normalized text as JSON.
+
+This preview does **not** create or traverse graph edges, unlock graph writes,
+read or write vectors, run arbitrary AQL, import data, start/stop Docker, or contact
+GitHub. The direct commands issue only documented GET requests; the DevDB MCP uses
+exact-entity GETs, the fixed read-only AQL scan, and the fixed indexed fulltext title search POSTs.
+The separate CodeQL MCP reads only its selected snapshot. Redirects are rejected. Only `localhost`,
+`127.0.0.0/8`, and `[::1]` HTTP(S) base URLs are accepted.
+Responses are read incrementally and rejected above 2,000,000 bytes (60,000
+bytes per direct `themis_get_entity` or `themis_get_entities` item response;
+the complete multi-entity MCP result is also capped at 60,000 bytes; 262,144 bytes per issue-trace
+entity, PR path-scope snapshot, scan response, or indexed title-search response).
+Issue tracing, PR path-scope analysis, scanning, and
+title candidate search additionally reject invalid
+UTF-8, duplicate JSON keys, and JSON nesting deeper than 256 levels; path-scope
+analysis validates the stored file-snapshot contract, while issue tracing and
+scanning validate closing-reference metadata.
+HTTP error
+responses report the status code but never log server-supplied error text.
+
+## Run and test locally
+
+From a repository checkout, use VS Code 1.148+ and Node.js 24 to build, test
+and package. The test scripts are not included in the VSIX.
+
+```powershell
+cd tools\themisdb-devdb-vscode
+npm ci
+npm test
+```
+
+For an **optional offline plugin integration smoke test**, use Node.js 24 and
+provide absolute paths to a mutually compatible Copilot SDK entry point,
+runtime executable and extension bootstrap from an existing installation:
+
+```powershell
+node scripts\offline-plugin-smoke.cjs --sdk "<absolute path to SDK index.js>" --runtime "<absolute path to runtime executable>" --bootstrap "<absolute path to extension bootstrap.mjs>"
+```
+
+This does not run as part of `npm test` and installs nothing. It starts the
+supplied runtime with an isolated disposable profile under this extension
+directory, disables config discovery, authentication and telemetry, uses only
+synthetic data and a local stdio MCP server, and stops its sessions and runtime.
+It checks Canvas discovery, opening, actions, reopening with state, closing,
+and synthetic MCP mutation denial versus a plugin-free control and an allowed
+read. On Windows the hook is loaded from a temporary path longer than 260
+characters to exercise the short working-directory configuration. Permission
+approval is restricted to the two synthetic MCP tools.
+The test configures offline mode and loopback-only proxy endpoints; these are
+not an OS-level network sandbox. It never requests model inference or connects
+to DevDB. It tests the SDK/runtime integration, not the VS Code Chat UI or a
+packaged VSIX. SDK internals and compatible entry-point locations vary by
+installation, and abrupt forced termination can prevent cleanup.
+
+For an opt-in, read-only MCP protocol test against the existing traceability
+pilot, start the pilot separately and run:
+
+```powershell
+$env:THEMIS_DEVDB_LIVE_PILOT = "1"
+npm test
+Remove-Item Env:THEMIS_DEVDB_LIVE_PILOT
+```
+
+The test defaults to `127.0.0.1:28091`; set `THEMIS_DEVDB_LIVE_URL` to
+choose another numeric-loopback origin. The selected unauthenticated instance
+must contain the imported Issue 66 and PR 67 snapshots (17 files, 6 commits).
+The test fails when that fixture is unavailable or changed; it never creates
+data. The test starts
+the compiled MCP server and checks its live read-only protocol, not the VS Code
+extension host or an actual Copilot conversation. Without the opt-in variable,
+the live test is skipped.
+
+On the restored local checkpoint at `127.0.0.1:28092`, this opt-in MCP test
+passed for Issue 66 and PR 67, including the 17-file and 6-commit snapshots
+and matching head/base SHAs. This observation does not establish GitHub
+freshness, complete import coverage, or Copilot extension-host E2E behavior.
+
+On 2026-11-29, the opt-in suite passed against the pilot on
+`127.0.0.1:28091` (76 tests passed, none skipped). It also exercised
+`themis_get_entities` for Issue 66. PR 67 returned the stored 17-file and
+6-commit snapshots with matching head/base IDs. This is a selected live MCP
+protocol check, not a VS Code extension-host or Copilot conversation E2E test.
+
+Open this directory as a VS Code workspace and press **F5** to launch the
+Extension Development Host. The extension activates on command use; it does not
+make startup network requests.
+
+To package an internal VSIX locally without publishing it, run:
+
+```powershell
+npm run package -- --out .\themisdb-devdb-preview.vsix
+```
+
+The pinned `@vscode/vsce` tool compiles via `vscode:prepublish` and excludes
+dependencies. The `.vscodeignore` allowlist includes the manifest, README,
+repository license, compiled runtime JavaScript, and the three CodeQL Python
+runtime files; the focused tests check this file list and the license bytes.
+The bundled CodeQL server is also exercised with a synthetic SARIF snapshot
+over stdio. An isolated VS Code extension-host test invokes the CodeQL tool
+through VS Code's MCP client using synthetic data; file selection and approval
+are simulated. A separate SDK test in a Docker container with networking
+disabled invoked the packaged server against synthetic SARIF; explicit tool
+and server deny rules worked. A local synthetic model also requested the
+CodeQL tool, received its synthetic result and completed a response; a deny
+rule blocked the call. In that runtime, `readOnlyHint` skipped the per-call
+permission callback. This is not a VS Code Chat UI or consent test.
+An actual Copilot conversation is not yet verified. Isolate
+both the VS Code profile and `COPILOT_HOME` when running host tests: a separate
+VS Code profile alone does not isolate Copilot's own configuration.
+The package is a preview and is not installed or published by this command.
+
+## License
+
+The extension uses the repository's **MIT License with Government Clause**,
+not the standard MIT license. The package manifest identifies it as
+`LicenseRef-ThemisDB-Government-Clause`, and the accompanying `LICENSE` is
+an unchanged copy of the repository root license. This identifier is a local
+LicenseRef, not a standardized SPDX-listed license.
+
+## Configuration and commands
+
+| Setting / command | Purpose |
+| --- | --- |
+| `themisdbDevdb.baseUrl` | Application/user-level loopback REST URL; workspace and folder overrides are ignored, including in untrusted workspaces. Defaults to `http://127.0.0.1:28091` (the traceability pilot). |
+| `themisdbDevdb.requestTimeoutMs` | Per-request timeout, default 15 seconds, range 1–60 seconds. |
+| `ThemisDB DevDB Preview: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
+| `ThemisDB DevDB Preview: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
+| `ThemisDB DevDB Preview: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
+| `ThemisDB DevDB Preview: Disable Read-Only MCP` | Withdraw this window's server definition. Also stop/disable any independently forwarded Copilot server in the session's MCP controls. |
+| `ThemisDB DevDB Preview: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
+| `ThemisDB DevDB Preview: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; also disable any independently forwarded server in the session's MCP controls. |
+| `ThemisDB DevDB Preview: Check Local DevDB Health` | Explicit GET health and version check. |
+| `ThemisDB DevDB Preview: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
+| `ThemisDB DevDB Preview: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
+| `ThemisDB DevDB Preview: Store DevDB Bearer Token` | Store an optional token for the current origin and profile namespace in VS Code SecretStorage. |
+| `ThemisDB DevDB Preview: Clear Stored DevDB Bearer Token` | Remove the token for the current origin and the unused legacy unscoped token. |
+
+The previous unscoped token is not automatically used or migrated. Re-enter
+it for each intended origin if needed. Clearing a token removes only the
+current origin's scoped token (and the old unscoped token); select another
+user-level origin to clear its token.
+
+For the direct REST commands, use the adapter's documented `THEMIS_DEVDB_BEARER_TOKEN` policy: the token is
+sent only to the explicitly approved loopback origin and redirects are refused. Configure the
+intended database explicitly; the regular DevDB, LLM DevDB, Gemma instances,
+and traceability pilot have separate data volumes and may contain different
+records. Profile isolation uses VS Code's profile-scoped `globalState`; profiles
+that intentionally share extension state may share this namespace, but token
+transmission still requires an explicit choice on every operation.
+
+## MCP usage and limitations
+
+1. Configure `themisdbDevdb.baseUrl` at user level as a **numeric** loopback
+   origin such as `http://127.0.0.1:28091` or `http://[::1]:28091`.
+   MCP rejects `localhost` to avoid trusting hostname resolution. Workspace
+   and folder overrides are ignored for both origin and timeout.
+2. Run **Enable Unauthenticated Read-Only MCP** and confirm the exact origin.
+   The extension neither contacts DevDB nor starts the server at enable time.
+   Approval lasts only in the current window/extension-host session. Origin or
+   timeout changes withdraw the definition; approve again for the new settings.
+3. In a connected VS Code Copilot session, open the MCP server/tool controls,
+   enable or select **ThemisDB DevDB Read Only**, and ask to use
+   `themis_health`, `themis_trace_pr` with a PR number, or
+   `themis_analyze_pr_path_scope` with one PR number,
+   `themis_trace_issue` with an issue number and `pr_numbers` candidate array,
+   `themis_scan_issue_prs` with an issue number and optional page parameters,
+   or `themis_suggest_issue_prs` with an issue number and optional top-N limit.
+   Confirm tool use when the host requests it. Forwarding, tool availability and approvals depend on
+   the Copilot harness and its policy; a standalone Copilot CLI does not load
+   this extension.
+
+The extension publishes a complete stdio definition using the stable
+`vscode.lm.registerMcpServerDefinitionProvider` API and the VS Code executable
+in Node mode. The packaged dependency-free server enforces its six-tool
+allowlist, validates inputs, rejects arbitrary paths and non-loopback origins,
+and issues only fixed GETs and the fixed read-only scan/search POSTs described
+above. It does not expose general AQL, general entity access,
+mutation, graph, vector, inference or import tools. It has no dependency on a
+workspace checkout or the Python adapter. The Python adapter has additional
+tools and is **not** launched by this integration.
+
+The MCP launch explicitly clears `THEMIS_DEVDB_BEARER_TOKEN`; it does not
+read or pass stored extension credentials. Like other VS Code process launches,
+it otherwise inherits the host environment; it is not an environment sandbox.
+The MCP server does not read other credentials. Use only a local service you
+trust; loopback ports can be reused by other processes. DevDB responses and
+tool results may be shared with the selected Copilot model according to its
+session settings. Do not select sensitive records.
+
+Fatal MCP startup or transport failures write a fixed, non-data-bearing
+message to stderr and exit unsuccessfully; input and error details are not
+included in that message.
+
+Disabling or changing settings withdraws the editor definition, but Copilot
+may run a forwarded copy independently. Stop or disable it in the Copilot
+session's MCP controls as well; do not assume withdrawal revokes an already
+running forwarded process. The host may start the enabled server automatically
+for discovery; no DevDB requests occur until a tool is called. Restarting the
+window requires new approval. The returned data has the same documented
+limitations as the adapter's tracing tools: closing-keyword references are
+not exhaustive, snapshots may be partial or stale, and freshness is not checked.
+
+The adapter contract and usage conventions may be consulted in a source
+checkout that contains `tools/themisdb-devdb-mcp/README.md` and
+`.github/skills/themisdb-devdb/SKILL.md`. These documents are not included in
+the VSIX; their availability in any published repository is not assumed.
+
+## Verification record
+
+On 2026-11-28, a Copilot session invoked the extension's read-only MCP health
+and issue-trace tools against the pilot on `127.0.0.1:28091`. The stored
+reference for Issue 66 matched PR 67. This verifies that selected live read
+path, not GitHub freshness, other installations, or server lifecycle management.
+
+The requester reported a live read-only check of the compiled client against
+the pilot on port 28091: health was reachable and PR 351 file and commit
+snapshots were present with matching head/base IDs. This is not a freshness
+check against GitHub or an installed-extension test. A subsequent credential-free
+MCP scan of one pilot row returned `isError: true`, `unverifiable`, and
+`missing_or_null_fixes_may_indicate_old_runtime_or_invalid_record`; this is not
+evidence of an absent link or a complete scan.
+
+On 2026-11-27, both MCP implementations read the existing pilot's PR 351
+snapshot and reported 0 `src/`, 0 `tests/`, and 3 `docs/` Markdown paths.
+For PR 120, both reported `snapshot_not_imported` with `isError: true` and
+no counts. These observations describe only the stored snapshots, not GitHub
+freshness or whether tests or documentation are sufficient.
+
+On 2026-11-27, a disposable Docker probe rebuilt the AQL handler from the
+worktree against the older `llm-embed-test-build` image and used only synthetic
+records in temporary storage. Both Python and VS Code MCP scans distinguished
+matching, nonmatching, and empty `fixes` arrays; the VS Code MCP scan rejected
+a missing `fixes` field. The mixed-source probe is not a release image and did
+not modify or validate the running pilot's data. It does not establish stable
+pagination, global completeness, or Copilot-session integration.
+
+The internal VSIX is built locally with pinned `@vscode/vsce`; its archive is
+inspected for the expected VSIX metadata, manifest, README, repository license,
+and runtime JavaScript files. The focused tests check the package file list,
+license, MCP provider gating, and real stdio exchanges against a fake loopback
+service, including the bounded PR path-scope analysis. An isolated VS Code 1.148.0 Extension Development Host test registered
+the provider, simulated approval, discovered and invoked health, selected
+issue tracing, the fixed issue scan, and bounded PR path-scope analysis through VS Code's MCP client against a fake
+loopback service. This does not test
+real consent interaction, Copilot forwarding or a Copilot-session tool call.
+A secret scan
+is not proof that no secrets are present. The
+VSIX is not installed or published by packaging. This evidence does not
+establish compatibility with every deployed DevDB image, correctness of
+imported history, security certification, production readiness, or end-to-end
+rollout safety.
+
+On 2026-11-28, `src/test/vscodeHost.ts` was extended to assert that VS Code
+discovers and invokes `themis_suggest_issue_prs` through its MCP client. The
+fake loopback service returns a synthetic BM25 hit (`pk: "42"`, score `1.25`)
+and a stored PR whose `fixes` array is exactly `["issue:7"]`; assertions check
+the tool result and request sequence. `npm test` compiles this source and
+passes the Node test suite, but does not execute this Extension Host scenario.
+The package has no `@vscode/test-electron`/`vscode-test` dependency or host-test
+script. A `code --extensionTestsPath=...` launch with isolated user-data,
+extension, and workspace directories returned exit code 0 but did not provide
+evidence that the exported host test ran. The VS Code host also attempted to
+start ambient GitHub/Playwright MCP providers; no calls to those providers were
+made, so this launch is not counted as host-test evidence. The candidate-search
+Extension Host invocation remains unverified; this is not a Copilot-session
+end-to-end test.
+
+A second attempt on 2026-11-28 used the direct `Code.exe` with fresh
+user-data and extensions directories. It reached only the provider-registration
+`HOST PASS`; before candidate-tool discovery or invocation, logs showed ambient
+GitHub, MarkItDown, and Playwright providers entering `starting`, so the run
+was aborted. No candidate-search `HOST PASS` or Extension Host exit code was
+recorded. This does not establish Copilot-session end-to-end behavior.
+
+A later attempt on 2026-11-28 used the installed VS Code executable with
+dedicated user-data and extensions directories and an empty temporary workspace.
+The host exited with code 0 and logged all seven `HOST PASS` markers, including
+BM25 candidate discovery and invocation against the synthetic loopback service.
+The Copilot Agent host still automatically moved its ambient GitHub and
+Playwright MCP servers to `starting`; MarkItDown failed during startup. The
+captured test log contains no invocation of those ambient tools, but this run
+was not fully isolated and should not be repeated until their automatic startup
+can be suppressed. This verifies the VS Code MCP client test only—not a
+natural-language Copilot-session tool call, real DevDB access, or Docker
+end-to-end behavior.
+
+The current Extension Host test source additionally checks discovery of
+`themis_get_entities`, ordered selected reads and failure without partial
+success against its synthetic service. The customization host test expects all
+three packaged skills. Compiling these tests is not evidence that the host
+scenarios ran; they remain separate from a Copilot Chat-to-real-DevDB test.

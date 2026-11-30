@@ -1326,7 +1326,10 @@ HttpServer::HttpServer(
         storage_, secondary_index_, graph_index_, field_encryption_, key_provider_,
         semantic_cache_, llm_store_, prompt_manager_, auth_,
         config_.feature_llm_query_enhancement,
-        config_.feature_llm_store
+        config_.feature_llm_store,
+        config_.aql_full_scan_entry_limit,
+        config_.aql_max_rows,
+        config_.aql_max_memory_bytes
     );
     query_api_->setQueryMaskingPolicy(themis::security::QueryMaskingPolicy::create());
     THEMIS_INFO("Query API Handler initialized");
@@ -2398,7 +2401,18 @@ HttpServer::HttpServer(
         {"required", {"query"}},
         {"properties", {
             {"query",    {{"type", "string"}, {"minLength", 1}, {"maxLength", MAX_AQL_QUERY_CHARS}}},
-            {"bindVars", {{"type", "object"}}}
+            {"bindVars", {{"type", "object"}}},
+            {"use_cursor", {{"type", "boolean"}}},
+            {"cursor", {{"type", "string"}}},
+            {"page_size", {{"type", "integer"}, {"minimum", 1}}},
+            {"allow_full_scan", {{"type", "boolean"}}},
+            {"full_scan_entry_limit", {{"type", "integer"}, {"minimum", 0}}},
+            {"aql_full_scan_entry_limit", {{"type", "integer"}, {"minimum", 0}}},
+            {"optimize", {{"type", "boolean"}}},
+            {"explain", {{"type", "boolean"}}},
+            {"max_rows", {{"type", "integer"}, {"minimum", 1}}},
+            {"max_memory_bytes", {{"type", "integer"}, {"minimum", 0}}},
+            {"timeout_ms", {{"type", "integer"}, {"minimum", 0}}}
         }}
     };
     // POST /query/aql and POST /api/aql - further validated by validateAqlRequest
@@ -6012,6 +6026,7 @@ http::response<http::string_body> HttpServer::routeRequest(
           llm_path = llm_path.substr(0, qpos);
         }
 
+#if THEMIS_ENABLE_LLM
         if (llm_path.rfind("/api/v1/llm/", 0) == 0) {
             // HS-4: LLM routes require auth — check before any payload parsing or dispatch.
             if (auto auth_err = requireAccess(req, "llm", "llm", llm_path)) {
@@ -6038,6 +6053,61 @@ http::response<http::string_body> HttpServer::routeRequest(
                         return false;
                     }
                 };
+
+                if (path_only == "/api/v1/llm/embed" && method == http::verb::post) {
+                    if (req.body().size() > 2 * 1024 * 1024) {
+                        auto response = makeErrorResponse(
+                            http::status::payload_too_large, "Embedding request is too large", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const auto payload = json::parse(req.body(), nullptr, false);
+                    if (!payload.is_object() || !payload.contains("text") ||
+                        !payload["text"].is_string() ||
+                        (payload.contains("model") &&
+                         (!payload["model"].is_string() || payload["model"] != "default"))) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request,
+                            "text must be a string; only the default model is supported", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    const auto text = payload["text"].get<std::string>();
+                    if (text.empty() || text.size() > 1024 * 1024) {
+                        auto response = makeErrorResponse(
+                            http::status::bad_request, "text must be between 1 byte and 1 MiB", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    if (!tryBootstrapDefaultModel()) {
+                        auto response = makeErrorResponse(
+                            http::status::service_unavailable, "Embedding model is unavailable", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    try {
+                        auto result = plugin_mgr.embedIdentified(text);
+                        json body = {{"embedding", result.embedding},
+                                     {"dimensions", result.embedding.size()},
+                                     {"model_id", result.model_id}};
+                        auto response = makeResponse(http::status::ok, body.dump(), req);
+                        applyGovernanceHeaders(req, response);
+                        auto end = std::chrono::steady_clock::now();
+                        recordLatency(std::chrono::duration_cast<std::chrono::microseconds>(end - start));
+                        span.setStatus(true);
+                        return response;
+                    } catch (const themis::llm::InferenceAdmissionRejected&) {
+                        auto response = makeErrorResponse(
+                            http::status::too_many_requests, "Inference capacity reached", req);
+                        response.set("Retry-After", "1");
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    } catch (const std::invalid_argument& e) {
+                        auto response = makeErrorResponse(http::status::bad_request, e.what(), req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                }
 
                 if (path_only == "/api/v1/llm/ready" && method == http::verb::get) {
                     const auto health = plugin_mgr.getHealthStatus();
@@ -6324,6 +6394,7 @@ http::response<http::string_body> HttpServer::routeRequest(
 
 #if THEMIS_ENABLE_LLM
                 if (path_only == "/api/v1/llm/aql/rag" && method == http::verb::post) {
+#if THEMIS_ENABLE_LLM
                     auto worker_resource_lifetime =
                         rag_resource_lifetime_state_->acquire();
                     if (!worker_resource_lifetime) {
@@ -6516,6 +6587,13 @@ http::response<http::string_body> HttpServer::routeRequest(
                         applyGovernanceHeaders(req, response);
                         return response;
                     }
+#else
+                    auto response = makeErrorResponse(
+                        http::status::service_unavailable,
+                        "AQL RAG is unavailable because LLM support is disabled", req);
+                    applyGovernanceHeaders(req, response);
+                    return response;
+#endif
                 }
 #endif
 
@@ -6987,6 +7065,16 @@ http::response<http::string_body> HttpServer::routeRequest(
                 return response;
             }
         }
+#else
+        if (llm_path.rfind("/api/v1/llm/", 0) == 0) {
+            auto response = makeErrorResponse(
+                http::status::service_unavailable,
+                "LLM API routes are unavailable because LLM support is disabled",
+                req);
+            applyGovernanceHeaders(req, response);
+            return response;
+        }
+#endif
     }
     // Request body validation (JSON Schema per endpoint)
     // Validate all methods that may carry a body (POST, PUT, PATCH, DELETE).

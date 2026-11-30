@@ -33,8 +33,22 @@ public:
                    const std::string& service_id,
                    bool validate_cert = true);
     
-    // KeyProvider interface
+    /**
+     * @brief Retrieve a DEK or derive a field key using the current DEK.
+     * @param key_id Key identifier; "dek" or a "dek_v" prefix selects a DEK.
+     * @return The owned key bytes.
+     * @throws std::runtime_error if key derivation or retrieval fails.
+     * @note Key lookup is serialized with DEK rotation and cache changes.
+     */
     std::vector<uint8_t> getKey(const std::string& key_id) override;
+    /**
+     * @brief Retrieve a DEK version or derive a field key using the current DEK.
+     * @param key_id Key identifier; "dek" or a "dek_v" prefix selects a DEK.
+     * @param version DEK version, or zero for the current version; ignored for field keys.
+     * @return The owned key bytes.
+     * @throws std::runtime_error if key derivation or retrieval fails.
+     * @note Key lookup is serialized with DEK rotation and cache changes.
+     */
     std::vector<uint8_t> getKey(const std::string& key_id, uint32_t version) override;
     uint32_t rotateKey(const std::string& key_id) override;
     std::vector<KeyMetadata> listKeys() override;
@@ -95,12 +109,14 @@ private:
      * @brief Load Or Create DEK.
      * @param[in] version Input parameter.
      * @return Return value.
+     * @note Caller holds mu_, except during construction before publication.
      */
     std::vector<uint8_t> loadOrCreateDEK(uint32_t version);
     /**
      * @brief Derive Field Key.
      * @param[in] field_context Input parameter.
      * @return Return value.
+     * @note Caller holds mu_.
      */
     std::vector<uint8_t> deriveFieldKey(const std::string& field_context);
     /**

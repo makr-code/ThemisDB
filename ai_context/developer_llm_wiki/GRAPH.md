@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,9 @@ source_weight: 60
 ---
 
 > Exact model backend not verifiable from final document text alone.
+
+> 2026-11-29 archive-link review: AI_Used: true; AI_Models: unknown;
+> AI_Contributor: GitHub Copilot; Human_Review: false.
 
 # Graph — Developer LLM Wiki
 
@@ -41,8 +44,32 @@ Useful entry points:
   [`explain_plan.h`](../../include/graph/explain_plan.h).
 - [`GraphIndexManager::boundedBfs`](../../include/index/graph_index.h) supports
   an optional synchronous work meter for adjacency candidates and serialized
-  edge-document bytes. Meter denial returns an error without partial traversal;
+  edge-document bytes. Examined outgoing and matching incoming adjacency and edge
+  documents share a RocksDB snapshot. At nonzero depth, a bounded graph-wide
+  incoming preflight checks corresponding outgoing entries, even outside the
+  reachable subgraph; both scans consume the same candidate budget. Missing or
+  inconsistent incoming entries for examined outgoing edges fail even when
+  filtered. An edge missing both indices remains undetectable. This does not resolve existing key
+  collisions or prove ownership or completeness. Meter denial returns an error without partial traversal;
   it does not enforce caller authorization.
+- GraphIndex's direct, batch and transaction edge writes reject colon-bearing
+  IDs/endpoints, and deletes reject ambiguous or missing endpoints without
+  enqueuing their removal. This is a narrow interim guard, not protection from
+  other writers, old binaries, pre-existing corruption or a graph E2E cutover.
+  Adds also reject overwriting a committed same-ID document when its identity
+  or endpoints are missing, ambiguous, marked encrypted, or cannot be verified.
+  This sequential preflight does not inspect caller-staged writes or fence
+  concurrent/raw writers.
+- PropertyGraph direct and batch edge writes reject empty required IDs/endpoints
+  and colon-bearing graph, edge, endpoint, or type components. Edge deletion
+  checks stored identity/endpoints; node cascade rejects separator-bearing
+  caller IDs and ambiguous adjacency suffixes. These are narrow guards and do
+  not migrate legacy keys or fence concurrent, raw-storage, or old binaries.
+- PropertyGraph node deletion checks node and edge identities, both adjacency
+  directions, and iterator errors against one RocksDB snapshot before committing
+  the cascade. Inconsistent or orphaned scanned adjacency fails without a
+  commit. It cannot prove legacy key ownership or exclude concurrent writers;
+  callers must prevent concurrent graph mutation during deletion.
 - Constraints and execution: [`path_constraints.h`](../../include/graph/path_constraints.h),
   [`parallel_traversal.h`](../../include/graph/parallel_traversal.h),
   [`distributed_graph.h`](../../include/graph/distributed_graph.h),
@@ -109,11 +136,12 @@ registered test/benchmark targets or research sources.
 
 ## Historical evidence
 
-Two referenced `ai_working/` artifacts were retained in the archive:
-[`gap_scanner_verified_graph.json`](../../docs/ARCHIVED/ai-working-history/gap_scanner_verified_graph.json)
-and the
-[Hybrid Retrieval Rollout Plan](../../docs/ARCHIVED/ai-working-history/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md).
-Both are historical snapshots, not current readiness evidence. The raw
+The previously linked standalone `gap_scanner_verified_graph.json` was not
+found at the archived path on 2026-11-29. A section bearing that name exists
+in the [compacted archive](../../docs/ARCHIVED/ai-working-history/compact/GAP_CLOSURE.md);
+it is not a verified replacement for the missing standalone file. The
+[Hybrid Retrieval Rollout Plan](../../docs/ARCHIVED/ai-working-history/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md)
+is also historical, not current readiness evidence. The raw
 `gap_scan_results_verified_L0.5_enhanced.json` was not found in the worktree or
 archive; the related archived verifier report is a different artifact and is
 not a replacement for that JSON. Do not reconstruct missing evidence from

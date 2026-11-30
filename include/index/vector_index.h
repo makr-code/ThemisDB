@@ -23,6 +23,7 @@
 #include <memory>
 #include <cstdint>
 #include <mutex>
+#include <stdexcept>
 
 namespace themis {
 
@@ -49,6 +50,13 @@ namespace utils {
 /// - In-Memory Cache für schnellen Zugriff, optional HNSW-Index für ANN
 /// - Optional: Audit Logging für Vector-Operationen (Phase 1 Knowledge Graph Protection)
 ///
+/// If cache publication fails after a direct or owned-batch write, this manager
+/// rejects subsequent cache-dependent reads and writes. The error indicates
+/// whether storage committed or a write remains staged; it does not undo that
+/// write. External batch and transaction mutation overloads reject before
+/// staging, so they cannot trigger this publication-failure state. This guard
+/// does not coordinate other managers or raw writers.
+///
 /// Sources:
 /// - HNSW Algorithm: Malkov, Y. A., & Yashunin, D. A. (2018).
 ///   "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs"
@@ -64,24 +72,32 @@ public:
     struct Status {
         bool ok = true;
         std::string message = {};
+        /// True when this failure is known to have staged a write. False does
+        /// not establish that no write was staged in every failure path.
+        bool write_staged = false;
         /// @brief Returns a successful Status.
         static Status OK() { return {}; }
         /// @brief Returns an error Status with the given message.
         /// @param msg Human-readable error description.
         /// @return Status with ok=false and the provided message.
         static Status Error(std::string msg) { return Status{false, std::move(msg)}; }
+        /// @brief Returns a failure after staging an external write or delete.
+        /// @param msg Human-readable error description.
+        /// @return Error status with write_staged set; the caller must resolve the transaction.
+        static Status StagedError(std::string msg) { return Status{false, std::move(msg), true}; }
     };
 
     /// @brief A single KNN result entry holding the primary key and distance to the query vector.
     struct Result {
         std::string pk;
-        float distance = 0.0f; // kleiner = besser (für COSINE: 1 - cosine)
+        float distance = 0.0f; // smaller is better; HNSW: squared L2, 1 - cosine, or negative dot
     };
 
     /// @brief Constructs a VectorIndexManager bound to the given RocksDB wrapper.
     /// @param db Reference to the RocksDB wrapper used for persistence.
     explicit VectorIndexManager(RocksDBWrapper& db);
-    /// @brief Destructor; saves the index if auto-save is enabled.
+    /// @brief Destructor; attempts shutdown and logs failures. Pending writes
+    ///        cannot survive destruction; explicitly check shutdown first.
     ~VectorIndexManager() noexcept;
     
     /// @brief Sets the optional audit logger for tracking vector operations.
@@ -135,6 +151,7 @@ public:
     
     /// @brief Applies an advanced index configuration.
     /// @param config Configuration to activate; must be called before init() to take effect.
+    /// @return Error for an unsupported configuration or invalid ScaNN leaf/PQ parameters.
     Status setAdvancedIndexConfig(const AdvancedIndexConfig& config);
     
     /// @brief Returns the current advanced index configuration.
@@ -153,6 +170,9 @@ public:
     /// @param metric Distance metric (L2, COSINE, DOT).
     /// @param M HNSW M parameter (graph connections per node).
     /// @param efConstruction HNSW efConstruction parameter.
+    /// @note HNSW and ScaNN initialization reject a nonempty matching storage
+    ///       prefix or unverified snapshot artifacts. Prefix ambiguity can
+    ///       reject nested namespaces; raw writers remain uncoordinated after init.
     /// @param efSearch HNSW efSearch parameter.
     /// @param savePath Optional on-disk directory for auto-save.
     Status init(std::string_view objectName, int dim, Metric metric = Metric::COSINE,
@@ -162,16 +182,21 @@ public:
     /// @brief Sets the auto-save path and enables or disables automatic saving on shutdown.
     /// @param savePath Directory path for index persistence.
     /// @param autoSave When true, the index is saved automatically during shutdown().
+    /// @throws std::runtime_error for an unreadable path or existing HNSW
+    ///         snapshot artifacts when HNSW restore cannot be verified.
         void setAutoSavePath(const std::string& savePath, bool autoSave = true);
-    /// @brief Shuts down the index, saving it if auto-save is enabled.
+    /// @brief Flushes pending writes and shuts down, saving if auto-save is enabled.
+    /// @return Error on flush failure or alternative ANN save failure; pending
+    ///         writes remain available for retry while the manager remains alive.
     Status shutdown(); // Speichert Index wenn auto_save aktiviert
 
     /// @brief Adjusts the efSearch parameter at runtime (without rebuilding the index).
     /// @param efSearch New efSearch value; larger values improve recall at the cost of speed.
     Status setEfSearch(int efSearch);
 
-    /// @brief Rebuilds the HNSW index from storage by scanning the objectName: key prefix.
-    /// @return Status indicating success or failure of the rebuild.
+    /// @brief Rebuilds the index from storage.
+    /// @return Error without modifying the index: storage namespace ownership
+    ///         and generation cannot currently be verified for any backend.
     Status rebuildFromStorage();
 
     // ===== Incremental Re-indexing =====
@@ -186,89 +211,142 @@ public:
         bool   full_rebuild_triggered = false; ///< True when auto full-rebuild ran
     };
 
-    /// @brief Incrementally re-indexes the HNSW index by syncing with current storage state
-    /// without performing a full rebuild.
-    ///
-    /// Compares in-memory index state against storage and:
-    ///   - Adds new vectors found in storage but missing from index
-    ///   - Marks deleted vectors present in index but removed from storage
-    ///   - Updates vectors whose data has changed in storage
-    ///   - Skips unchanged vectors (preserves HNSW graph connectivity)
-    ///
-    /// If the ratio of soft-deleted HNSW labels exceeds @p rebuild_threshold,
-    /// a full rebuild is triggered automatically and
-    /// IncrementalReindexStats::full_rebuild_triggered is set to true.
-    ///
-    /// @param rebuild_threshold  Deleted-label fraction that triggers full rebuild (0.0–1.0).
-    ///                           Pass 0 to disable automatic full rebuild.
-    /// @param vectorField        Name of the vector field in entities (default "embedding").
-    /// @return {Status, IncrementalReindexStats}
+    /// @brief Requests synchronization of the index with stored vectors.
+    /// @param rebuild_threshold Reserved deleted-label rebuild threshold; currently unused.
+    /// @param vectorField Reserved vector field name; currently unused.
+    /// @return Error and zero statistics without changing the index: storage
+    ///         namespace ownership and generation cannot currently be verified.
     std::pair<Status, IncrementalReindexStats> incrementalReindex(
         float rebuild_threshold = 0.20f,
         std::string_view vectorField = "embedding");
 
-    /// @brief Persists the HNSW index, mapping, and metadata to the given directory.
+    /// @brief Persists the active index and its metadata to a directory.
     /// @param directory Target directory; created if it does not exist.
-    /// @return Status indicating success or failure of the save operation.
+    /// @return Error if the index or configuration is unsupported, storage and cache
+    ///         disagree, or files cannot be written; otherwise OK.
+    ///         Pending encrypted writes are committed first; on failure they
+    ///         remain buffered and the save returns an error.
+    /// @note HNSW save returns an error without writing snapshot files until
+    ///       crash-atomic generation- and contract-bound persistence exists.
+    ///       In non-HNSW RocksDB builds, only the plaintext fallback using the
+    ///       uncompressed "embedding" field is supported. It saves vectors and
+    ///       storage digests in plaintext; it is not an encrypted backup. Exclude
+    ///       direct database writes by other managers while saving or loading.
+    ///       Delimiter-based storage keys can alias across namespaces; matching
+    ///       bytes do not establish ownership, model identity, or generation.
+    ///       The snapshot replacement does not guarantee power-loss durability.
     Status saveIndex(const std::string& directory) const;
-    /// @brief Loads an HNSW index from the given directory.
+    /// @brief Restores index state from files written by saveIndex().
     /// @param directory Source directory containing index files written by saveIndex().
-    /// @return Status indicating success or failure of the load operation.
+    /// @return Error if the format or files cannot be read or checked.
+    /// @note The non-HNSW RocksDB fallback can restore an uninitialized manager,
+    ///       validates the complete snapshot before replacing its state, and
+    ///       rejects old fallback files that contain no recoverable vectors.
+    ///       It cannot establish namespace ownership, model identity, or
+    ///       database generation from legacy keys and stored digests.
+    ///       HNSW restore returns an error without modifying manager state: old
+    ///       files have no authoritative generation or model binding, and old
+    ///       DOT files were indistinguishable from COSINE files.
+    ///       Direct writes by other managers must not race with loading.
     Status loadIndex(const std::string& directory);
 
-    /// @brief Adds an entity to the index using a direct commit.
+    /// @brief Adds an entity to the index; encrypted writes may be buffered.
+    /// @note Write vectors must match the initialized dimension and contain
+    ///       only finite values. This does not establish a model identity.
+    ///       Across all add/update overloads and owned batches, SQ8 rejects
+    ///       nonzero vectors whose maximum magnitude is below 127 times the
+    ///       smallest positive normal float, before staging or committing.
+    ///       The encryption setting must be readable and valid; a missing
+    ///       config or missing setting retains the existing disabled default.
+    ///       At the buffer threshold earlier writes commit separately; a later
+    ///       failure of the triggering write does not undo that commit.
+    ///       An HNSW publication error reports whether the write committed or
+    ///       remains staged. Staged writes may still commit on a later flush.
+    ///       Alternative ANN direct writes require ScaNN with L2. Encrypted
+    ///       writes commit before ANN publication; a publication failure makes
+    ///       this manager reject searches and ANN snapshot saves.
     /// @param e Entity whose vector field is indexed.
-    /// @param vectorField Name of the vector field within the entity (default: "embedding").
+    /// @param vectorField Must be "embedding" (the default); other names are rejected.
     Status addEntity(const BaseEntity& e, std::string_view vectorField = "embedding");
-    /// @brief Updates an existing entity in the index using a direct commit.
+    /// @brief Replaces an entity using a single put; encrypted puts may be buffered.
+    /// @note Invalid vectors are rejected before mutation. The direct add's
+    ///       ScaNN metric, commit and publication-failure rules also apply.
     /// @param e Entity with updated vector data.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @param vectorField Must be "embedding"; other names are rejected.
     Status updateEntity(const BaseEntity& e, std::string_view vectorField = "embedding");
     /// @brief Removes an entity from the index by primary key using a direct commit.
+    /// @note ScaNN removal requires a verified label mapping for stored vectors;
+    ///       other alternative ANN backends are rejected before deletion.
     /// @param pk Primary key of the entity to remove.
     /// @return Status indicating success or failure of the removal.
     Status removeByPk(std::string_view pk);
     
-    /// @brief Adds an entity to the index within an existing WriteBatch transaction.
-    /// @param e Entity whose vector field is indexed.
-    /// @param batch WriteBatch to accumulate the write into.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @brief Rejects adds through an external WriteBatch.
+    /// @param e Entity argument retained for API compatibility; it is not read.
+    /// @param batch External WriteBatch; it is not modified.
+    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
+    /// @return Error with write_staged=false; the entity and batch are unchanged.
+    /// @note Rejected until commit-aware cache publication is available. Use
+    ///       addBatch() for a manager-owned atomic write.
     Status addEntity(const BaseEntity& e, RocksDBWrapper::WriteBatchWrapper& batch, 
                      std::string_view vectorField = "embedding");
-    /// @brief Updates an entity in the index within an existing WriteBatch transaction.
-    /// @param e Entity with updated vector data.
-    /// @param batch WriteBatch to accumulate the write into.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @brief Rejects updates through an external WriteBatch.
+    /// @note The batch and vector index remain unchanged. Use updateBatch() for
+    ///       a manager-owned write; commit-aware external publication is not
+    ///       implemented.
+    /// @param e Entity argument retained for API compatibility; it is not read.
+    /// @param batch External WriteBatch; it is not modified.
+    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
+    /// @return Error with write_staged=false; the entity and batch are unchanged.
     Status updateEntity(const BaseEntity& e, RocksDBWrapper::WriteBatchWrapper& batch,
                         std::string_view vectorField = "embedding");
-    /// @brief Removes an entity from the index within an existing WriteBatch transaction.
-    /// @param pk Primary key of the entity to remove.
-    /// @param batch WriteBatch to accumulate the delete into.
-    /// @return Status indicating success or failure of the removal.
+    /// @brief Rejects deletes through an external WriteBatch.
+    /// @note The batch and vector index remain unchanged. Use removeBatch() for
+    ///       a manager-owned write; commit-aware external publication is not
+    ///       implemented.
+    /// @param pk Primary key argument retained for API compatibility; it is not read.
+    /// @param batch External WriteBatch; it is not modified.
+    /// @return Error with write_staged=false; the delete and batch are unchanged.
     Status removeByPk(std::string_view pk, RocksDBWrapper::WriteBatchWrapper& batch);
 
-    /// @brief Adds an entity to the index within an MVCC TransactionWrapper.
-    /// @param e Entity whose vector field is indexed.
-    /// @param txn Active MVCC transaction.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @brief Rejects adds through an external MVCC transaction.
+    /// @note The transaction and vector index remain unchanged. Commit-aware
+    ///       external publication is not implemented.
+    /// @param e Entity argument retained for API compatibility; it is not read.
+    /// @param txn External transaction; it is not modified.
+    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
+    /// @return Error with write_staged=false; the entity and transaction are unchanged.
     Status addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                      std::string_view vectorField = "embedding");
-    /// @brief Updates an entity in the index within an MVCC TransactionWrapper.
-    /// @param e Entity with updated vector data.
-    /// @param txn Active MVCC transaction.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @brief Rejects updates through an external MVCC transaction.
+    /// @note The transaction and vector index remain unchanged. Commit-aware
+    ///       external publication is not implemented.
+    /// @param e Entity argument retained for API compatibility; it is not read.
+    /// @param txn External transaction; it is not modified.
+    /// @param vectorField Vector field argument retained for API compatibility; it is not read.
+    /// @return Error with write_staged=false; the entity and transaction are unchanged.
     Status updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                         std::string_view vectorField = "embedding");
-    /// @brief Removes an entity from the index within an MVCC TransactionWrapper.
-    /// @param pk Primary key of the entity to remove.
-    /// @param txn Active MVCC transaction.
-    /// @return Status indicating success or failure of the removal.
+    /// @brief Rejects deletes through an external MVCC transaction.
+    /// @note The transaction and vector index remain unchanged. Commit-aware
+    ///       external publication is not implemented.
+    /// @param pk Primary key argument retained for API compatibility; it is not read.
+    /// @param txn External transaction; it is not modified.
+    /// @return Error with write_staged=false; the delete and transaction are unchanged.
     Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
 
     /// @brief Finds the k nearest neighbours of the query vector.
     /// @param query Query vector; must match the index dimension.
     /// @param k Number of results to return.
-    /// @param whitelistPks Optional set of PKs to restrict the search to (pre-filtering).
+    /// @param whitelistPks Optional set of PKs to restrict the search to
+    ///        (pre-filtering); an empty set matches nothing, nullptr is unrestricted.
+    /// @note HNSW searches flush pending encrypted writes and return an error if
+    ///       publication may be inconsistent. This is manager-local; raw writers
+    ///       and other managers are not coordinated. With vector encryption,
+    ///       HNSW uses approximate graph search rather than the non-HNSW
+    ///       encrypted brute-force ranking.
+    /// @return Search status and results; non-HNSW allowlist point reads report
+    ///         storage and vector decoding errors without partial results.
     std::pair<Status, std::vector<Result>> searchKnn(
         const std::vector<float>& query,
         size_t k,
@@ -278,7 +356,8 @@ public:
     /// @brief Finds nearest neighbours while observing request cancellation and deadline.
     /// @param query Query vector; must match the index dimension.
     /// @param k Maximum number of results to return.
-    /// @param whitelistPks Optional set of primary keys restricting the scan.
+    /// @param whitelistPks Optional set of primary keys restricting the scan;
+    ///        an empty set matches nothing, nullptr is unrestricted.
     /// @param request Absolute deadline and cancellation state; not retained after return.
     /// @param stop_reason Receives the request stop reason, or None on completion; may be null.
     /// @return Search status and results. Results are empty when stopped; operational errors
@@ -412,8 +491,17 @@ public:
 
     // ===== Radius Search (Epsilon Neighbors) =====
     
-    /// Radius search: alle Nachbarn innerhalb Distanzschwelle epsilon
-    /// Optional mit k als Obergrenze (verhindert Riesige Result Sets)
+    /// @brief Finds neighbours within the distance threshold.
+    /// @param query Query vector, with the index dimension.
+    /// @param epsilon Maximum distance.
+    /// @param max_results Maximum results, or zero for no limit. The non-HNSW
+    ///        path selects the closest results from its available candidates.
+    /// @param whitelistPks Optional candidate keys; an empty set matches
+    ///        nothing, while nullptr is unrestricted.
+    /// @return Search status and results ordered by distance. HNSW candidate
+    ///         generation is approximate; existing cache completeness limits apply.
+    ///         Non-HNSW allowlist point-read or decoding failures return an
+    ///         error without partial results.
     std::pair<Status, std::vector<Result>> searchKnnRadius(
         const std::vector<float>& query,
         float epsilon,
@@ -447,12 +535,35 @@ public:
     // ===== Batch Operations =====
     
     /// Add multiple entities in single batch (more efficient than individual adds)
+    /// @note All inputs are validated before the owned batch is written;
+    ///       its cache is updated only after the storage commit succeeds.
+    ///       When vector encryption is enabled, encryption is attempted before
+    ///       the commit and a failure returns an error.
+    ///       Pending encrypted direct writes are committed first and retained
+    ///       if their commit fails; a later batch failure does not undo them.
+    ///       HNSW publication follows the commit; a publication failure reports
+    ///       the committed storage and makes this manager's HNSW searches fail.
+    ///       Alternative ANN publication also follows the commit. If it fails,
+    ///       this manager rejects subsequent searches and ANN snapshot saves.
+    ///       Owned alternative ANN batches currently require ScaNN and L2;
+    ///       other backends and metrics are rejected before this batch commits.
+    ///       Non-empty batches require vectorField "embedding".
     Status addBatch(const std::vector<BaseEntity>& entities, std::string_view vectorField = "embedding");
     
-    /// Update multiple entities in single batch
+    /// Update multiple entities in single batch.
+    /// @note Storage is committed before the cache and backend publication.
+    ///       Pending encrypted direct writes are committed first. Backend
+    ///       publication is not transactional and does not guarantee alternative ANN consistency.
+    ///       A backend publication error explicitly reports that storage committed;
+    ///       retry is not guaranteed to be safe.
+    ///       Non-empty batches require vectorField "embedding".
     Status updateBatch(const std::vector<BaseEntity>& entities, std::string_view vectorField = "embedding");
     
     /// @brief Removes multiple entities by primary key in a single batch.
+    /// @note Storage is committed before cache and HNSW changes. Pending
+    ///       encrypted direct writes are committed first. ScaNN uses verified
+    ///       label mappings; other alternative ANN backends are rejected.
+    ///       HNSW publication errors report that storage already committed.
     /// @param pks List of primary keys to remove.
     /// @return Status indicating success or failure of the batch removal.
     Status removeBatch(const std::vector<std::string>& pks);
@@ -470,19 +581,25 @@ public:
         std::string metric_name;
     };
     
-    /// Get index statistics (distance distribution, vector count, etc.)
+    /// @brief Get cache-based distance distribution and vector count.
+    /// @return Statistics or an error if HNSW is inconsistent.
+    /// @note May include pending encrypted writes.
     std::pair<Status, Statistics> getStatistics() const;
     
     /// @brief Computes the centroid (mean vector) of all vectors in the index.
-    /// @return Pair of Status and the centroid vector; Status is error if the index is empty.
+    /// @return Centroid, or an error if the cache is empty or HNSW is inconsistent.
+    /// @note May include pending encrypted writes.
     std::pair<Status, std::vector<float>> computeCentroid() const;
     
     /// @brief Computes per-dimension variance across all vectors in the index.
-    /// @return Pair of Status and the per-dimension variance vector.
+    /// @return Variance, or an error if the cache is empty or HNSW is inconsistent.
+    /// @note May include pending encrypted writes.
     std::pair<Status, std::vector<float>> computeVariance() const;
     
-    /// Find outlier vectors (those far from centroid)
-    /// Returns PKs of vectors with distance > threshold * std_dev from centroid
+    /// @brief Find cache entries whose distance exceeds the outlier threshold.
+    /// @param threshold Standard-deviation multiplier.
+    /// @return Primary keys, or an error if HNSW is inconsistent.
+    /// @note May include pending encrypted writes.
     std::pair<Status, std::vector<std::string>> findOutliers(float threshold = 3.0f) const;
 
     // ===== Vector Quantization (Feature #7) =====
@@ -521,8 +638,16 @@ public:
     int getM() const { return m_; }
     /// @brief Returns the HNSW efConstruction parameter.
     int getEfConstruction() const { return efConstruction_; }
-    /// @brief Returns the number of indexed vectors.
+    /// @brief Returns the number of vectors currently represented by this manager.
+    /// @note This is synchronized with manager operations, but may include
+    ///       buffered writes that have not committed, and is not reliable after
+    ///       a reported HNSW or ANN batch publication error.
+    /// @throws std::runtime_error if a cache publication failure invalidated this manager.
     size_t getVectorCount() const {
+        std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+        if (cache_inconsistent_) {
+            throw std::runtime_error("getVectorCount: vector cache is inconsistent");
+        }
         if (useHnsw_ || ann_backend_ != nullptr) {
             return pkToId_.size();
         }
@@ -533,13 +658,23 @@ public:
     /// @brief Returns the configured on-disk save path.
     const std::string& getSavePath() const { return savePath_; }
     
-    /// Get vector by primary key (for searchById support)
-    /// Returns nullopt if vector doesn't exist
+    /// @brief Read one cached or stored vector by primary key.
+    /// @param pk Primary key within the initialized index namespace.
+    /// @return Vector, or nullopt if absent, invalid, unreadable, decryption
+    ///         fails, or the cache, HNSW or ANN state is inconsistent.
+    /// @note A storage point read does not populate the index or prove cache
+    ///       completeness, transactional consistency, ownership, or a generation.
+    ///       Raw storage writes and other managers may make cached values stale.
     std::optional<std::vector<float>> getVectorByPk(std::string_view pk) const;
     
     /// @brief Returns true when per-vector encryption is enabled.
+    /// @throws std::runtime_error if config:vector is unreadable or invalid.
+    /// @note An absent configuration or encryption_enabled setting is disabled.
     bool isVectorEncryptionEnabled() const;
     /// @brief Enables or disables per-vector encryption.
+    /// @throws std::runtime_error if config:vector is unreadable, invalid, or
+    ///         cannot be written. Other managers/raw writers are not synchronized.
+    /// @note Changing this setting does not migrate existing stored vectors.
     void setVectorEncryptionEnabled(bool enabled);
     /// @brief Returns the key ID used for vector encryption.
     const std::string& getVectorKeyId() const { return vectorKeyId_; }
@@ -558,7 +693,10 @@ public:
     /// @brief Returns the HNSW layer optimizer, or nullptr if not configured.
     HnswLayerOptimizer* getHnswOptimizer() const { return hnsw_optimizer_.get(); }
     
-    /// @brief Flushes any pending encrypted writes from the internal batch buffer.
+    /// @brief Commits pending encrypted direct writes.
+    /// @throws std::runtime_error on commit failure; pending writes remain in
+    ///         this live manager for retry. Cached vectors may already include
+    ///         uncommitted writes. A destructor cannot retain pending writes.
     void flushEncryptedWrites() const;
     
     // ===== Rotary Embeddings Support =====
@@ -594,7 +732,7 @@ public:
     
     /// @brief Adds an entity with automatic positional rotation applied to its embedding.
     /// @param e Entity whose vector field is indexed.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @param vectorField Must be "embedding"; other names are rejected.
     /// @param position Position index used to compute the rotation angle.
     /// @return Status indicating success or failure.
     Status addEntityWithRotation(
@@ -605,7 +743,7 @@ public:
     
     /// @brief Adds an entity with relational rotation for Knowledge Graph edges.
     /// @param e Entity whose vector field is indexed.
-    /// @param vectorField Name of the vector field within the entity.
+    /// @param vectorField Must be "embedding"; other names are rejected.
     /// @param relation_type Relation type identifier used to compute the rotation.
     /// @return Status indicating success or failure.
     Status addEntityWithRelationalRotation(
@@ -706,22 +844,39 @@ private:
 #else
     bool useHnsw_ = false;
 #endif
+    // Protected by index_state_mutex_. Once publication may have partially
+    // changed HNSW, searches must not use either it or a possibly partial cache.
+    mutable bool hnsw_inconsistent_ = false;
+    // Failed ANN batch publication or search can leave the backend incomplete.
+    mutable bool ann_inconsistent_ = false;
+    // A failed post-write publication may leave only part of the cache updated.
+    bool cache_inconsistent_ = false;
+
+    Status checkHnswReadable_() const;
+    void publishHnswAdd_(const std::string& pk, const std::vector<float>& vector);
+    void publishHnswRemove_(const std::string& pk);
+    Status validateAnnRemoval_(std::string_view pk) const;
+    void publishAnnRemove_(const std::string& pk);
+    const std::string& hnswLabelPk_(size_t id) const;
 
     // Hilfsfunktionen
     static float l2(const std::vector<float>& a, const std::vector<float>& b);
     static float cosineOneMinus(const std::vector<float>& a, const std::vector<float>& b);
     static float dotProduct(const std::vector<float>& a, const std::vector<float>& b);
     static void normalizeL2(std::vector<float>& v);
-    float distance(const std::vector<float>& a, const std::vector<float>& b) const;
+    float distance(const std::vector<float>& a, const std::vector<float>& b, bool encryptVectors) const;
 
     // Storage Keys
     std::string makeObjectKey(std::string_view pk) const;
+    std::pair<Status, std::optional<std::vector<float>>> readVectorByPk_(std::string_view pk) const;
 
     // Interne Suche
     std::vector<Result> bruteForceSearch_(const std::vector<float>& query, size_t k,
+                                          bool encryptVectors,
                                           const std::vector<std::string>* whitelist,
                                           const ::themis::query::RequestContext* request = nullptr,
-                                          ::themis::query::StopReason* stop_reason = nullptr) const;
+                                          ::themis::query::StopReason* stop_reason = nullptr,
+                                          Status* error = nullptr) const;
     std::pair<Status, std::vector<Result>> searchKnnImpl_(
         const std::vector<float>& query,
         size_t k,
@@ -740,10 +895,11 @@ private:
     ) const;
 
     // Encryption insert batching (Phase 1): reduce per-vector DB commit overhead
-    std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> encBatch_;
-    size_t encBatchCount_ = 0;
+    mutable std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> encBatch_;
+    mutable size_t encBatchCount_ = 0;
     size_t encBatchSize_ = 256; // commit every N encrypted inserts
-    void flushEncBatch() const;
+    [[nodiscard]] Status flushEncBatch() const;
+    [[nodiscard]] Status readVectorEncryptionSetting(bool& enabled) const;
     
     // Phase 5: Safe HNSW resource cleanup (RAII safety fix)
     void releaseHnswResources_() noexcept;

@@ -48,12 +48,39 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
-    target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
-        themis_core
-        spdlog::spdlog
-        Threads::Threads
-    )
+    set(_aql_windows_focus FALSE)
+    if(WIN32 AND _stem STREQUAL "test_api_aql_fulltext_deadline" AND
+       TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries)
+        set(_aql_windows_focus TRUE)
+        # Use one GTest registry and only the modules needed by the handler.
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+            ${THEMIS_ROOT_DIR}/src/server/query_api_handler.cpp
+            ${THEMIS_ROOT_DIR}/src/server/chunked_response_writer.cpp
+            ${THEMIS_ROOT_DIR}/src/security/query_masking_policy.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/llm_interaction_store.cpp
+        )
+        target_include_directories(${_target} PRIVATE
+            ${CMAKE_BINARY_DIR}/proto_generated
+            ${THEMIS_GENERATED_INCLUDE_DIR}
+        )
+        target_compile_definitions(${_target} PRIVATE ${THEMIS_GLOBAL_COMPILE_DEFINITIONS})
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest
+            themis_query
+            themis_graph
+            themis_timeseries
+            spdlog::spdlog
+            Threads::Threads
+        )
+    else()
+        target_link_libraries(${_target} PRIVATE
+            ${TEST_LIBS}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    endif()
     if(_stem STREQUAL "test_api_key_authenticator")
         target_link_libraries(${_target} PRIVATE
             OpenSSL::SSL
@@ -77,6 +104,10 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         list(APPEND _labels wave_b wave_b_boundary_api_transport)
     endif()
 
+    set(_test_args)
+    if(_aql_windows_focus)
+        list(APPEND _test_args --gtest_fail_if_no_test_linked)
+    endif()
     themis_register_module_focused_test(
         MODULE api
         NAME ${_ctest}
@@ -84,13 +115,17 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         TIER unit
         TIMEOUT 120
         LABELS ${_labels}
+        ARGS ${_test_args}
     )
-
     if(_stem STREQUAL "test_api_grpc_server")
         add_test(NAME GrpcApiServerTests COMMAND $<TARGET_FILE:${_target}>)
         set_tests_properties(GrpcApiServerTests PROPERTIES
             LABELS "api;grpc;server;lifecycle;unit"
             TIMEOUT 60
         )
+    endif()
+    if(_aql_windows_focus)
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "registered no test cases")
     endif()
 endforeach()

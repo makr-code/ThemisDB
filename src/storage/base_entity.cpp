@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <limits>
+#include <new>
 
 #if __has_include(<simdjson.h>)
 #include <simdjson.h>
@@ -76,9 +77,9 @@ void BaseEntity::ensureCache() const {
         return;
     }
     
-    // If parse previously failed, don't retry to avoid log spam and CPU churn
+    // Keep malformed data distinct from a valid empty entity on every read.
     if (parse_failed_) {
-        return;
+        throw std::runtime_error("Entity blob parsing previously failed");
     }
     
     if (blob_.empty()) {
@@ -88,19 +89,21 @@ void BaseEntity::ensureCache() const {
     }
     
     try {
+        FieldMap parsed_fields;
         if (format_ == Format::JSON) {
-            field_cache_ = std::make_shared<FieldMap>(parseJson());
+            parsed_fields = parseJson();
         } else {
-            field_cache_ = std::make_shared<FieldMap>(parseBinary());
+            parsed_fields = parseBinary();
         }
+        field_cache_ = std::make_shared<FieldMap>(std::move(parsed_fields));
         cache_valid_ = true;
-    } catch (const std::exception& e) {
+    } catch (const std::runtime_error& e) {
         THEMIS_ERROR("Failed to parse entity blob (format={}): {}", 
                      format_ == Format::JSON ? "JSON" : "BINARY", e.what());
-        // Mark parse as failed to prevent repeated retries and log spam
         parse_failed_ = true;
-        field_cache_ = std::make_shared<FieldMap>();
-        cache_valid_ = true;  // Cache is valid (empty) to prevent retries
+        field_cache_.reset();
+        cache_valid_ = false;
+        throw;
     }
 }
 
@@ -129,7 +132,11 @@ std::optional<Value> BaseEntity::getField(std::string_view field_name) const {
     // before this read — no concurrent writer; false positive.
     auto it = field_cache_->find(std::string(field_name));
     if (it != field_cache_->end()) {
-        return it->second;
+        if (it->second.valueless_by_exception()) return it->second;
+        return std::visit([](const auto& value) -> std::optional<Value> {
+            using T = std::decay_t<decltype(value)>;
+            return std::optional<Value>(std::in_place, std::in_place_type<T>, value);
+        }, it->second);
     }
     return std::nullopt;
 }
@@ -231,18 +238,17 @@ std::optional<bool> BaseEntity::getFieldAsBool(std::string_view field_name) cons
 }
 
 std::optional<std::vector<float>> BaseEntity::getFieldAsVector(std::string_view field_name) const {
-    auto value = getField(field_name);
-    if (!value) {
-      return std::nullopt;
-    }
-    
-    return std::visit([](auto&& arg) -> std::optional<std::vector<float>> {
+    ensureCache();
+    const auto it = field_cache_->find(std::string(field_name));
+    if (it == field_cache_->end()) return std::nullopt;
+
+    return std::visit([](const auto& arg) -> std::optional<std::vector<float>> {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<float>>) {
             return arg;
         }
         return std::nullopt;
-    }, *value);
+    }, it->second);
 }
 
 std::optional<std::vector<std::string>> BaseEntity::getFieldAsStringArray(std::string_view field_name) const {
@@ -343,26 +349,34 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
         // to satisfy the ondemand API requirements that some getters expect lvalue receivers).
         auto doc = g_parser.iterate(padded);
         auto obj = doc.get_object();
+        if (obj.error()) {
+            throw std::runtime_error(
+                std::string("JSON root must be an object: ") +
+                simdjson::error_message(obj.error()));
+        }
 
-        for (auto field : obj) {
+        for (auto field : obj.value_unsafe()) {
             auto key_res = field.unescaped_key();
             if (key_res.error()) {
-                THEMIS_WARN("Failed to parse JSON field key: {}", simdjson::error_message(key_res.error()));
-                continue;
+                throw std::runtime_error(
+                    std::string("JSON field key is malformed: ") +
+                    simdjson::error_message(key_res.error()));
             }
             std::string key_str(key_res.value_unsafe());
 
             auto val_res = field.value();
             if (val_res.error()) {
-                THEMIS_WARN("Failed to parse JSON field '{}' value: {}", key_str, simdjson::error_message(val_res.error()));
-                continue;
+                throw std::runtime_error(
+                    std::string("JSON field value is malformed: ") +
+                    simdjson::error_message(val_res.error()));
             }
             
             // Determine type and convert
             auto type_res = val_res.type();
             if (type_res.error()) {
-                THEMIS_WARN("Failed to determine type for JSON field '{}': {}", key_str, simdjson::error_message(type_res.error()));
-                continue;
+                throw std::runtime_error(
+                    std::string("JSON field type is malformed: ") +
+                    simdjson::error_message(type_res.error()));
             }
             auto type = type_res.value_unsafe();
 
@@ -373,9 +387,12 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
 
                 case simdjson::ondemand::json_type::boolean: {
                     auto bres = val_res.get_bool();
-                    if (!bres.error()) {
-                      fields[key_str] = bres.value_unsafe();
+                    if (bres.error()) {
+                        throw std::runtime_error(
+                            std::string("JSON boolean is malformed: ") +
+                            simdjson::error_message(bres.error()));
                     }
+                    fields[key_str] = bres.value_unsafe();
                     break;
                 }
 
@@ -386,18 +403,24 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                         fields[key_str] = ires.value_unsafe();
                     } else {
                         auto dres = val_res.get_double();
-                        if (!dres.error()) {
-                          fields[key_str] = dres.value_unsafe();
+                        if (dres.error()) {
+                            throw std::runtime_error(
+                                std::string("JSON number is malformed: ") +
+                                simdjson::error_message(dres.error()));
                         }
+                        fields[key_str] = dres.value_unsafe();
                     }
                     break;
                 }
 
                 case simdjson::ondemand::json_type::string: {
                     auto sv_res = val_res.get_string();
-                    if (!sv_res.error()) {
-                        fields[key_str] = std::string(sv_res.value_unsafe());
+                    if (sv_res.error()) {
+                        throw std::runtime_error(
+                            std::string("JSON string is malformed: ") +
+                            simdjson::error_message(sv_res.error()));
                     }
+                    fields[key_str] = std::string(sv_res.value_unsafe());
                     break;
                 }
 
@@ -405,19 +428,31 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                     // Check if it's a float vector (for embeddings)
                     auto arr_res = val_res.get_array();
                     if (arr_res.error()) {
-                      break;
+                        throw std::runtime_error(
+                            std::string("JSON array is malformed: ") +
+                            simdjson::error_message(arr_res.error()));
                     }
                     std::vector<float> vec;
                     bool is_float_vec = true;
 
                     for (auto elem_res : arr_res.value_unsafe()) {
-                        auto dres = elem_res.get_double();
-                        if (!dres.error()) {
-                            vec.push_back(static_cast<float>(dres.value_unsafe()));
-                        } else {
+                        auto elem_type = elem_res.type();
+                        if (elem_type.error()) {
+                            throw std::runtime_error(
+                                std::string("JSON array element is malformed: ") +
+                                simdjson::error_message(elem_type.error()));
+                        }
+                        if (elem_type.value_unsafe() != simdjson::ondemand::json_type::number) {
                             is_float_vec = false;
                             break;
                         }
+                        auto dres = elem_res.get_double();
+                        if (dres.error()) {
+                            throw std::runtime_error(
+                                std::string("JSON array number is malformed: ") +
+                                simdjson::error_message(dres.error()));
+                        }
+                        vec.push_back(static_cast<float>(dres.value_unsafe()));
                     }
 
                     if (is_float_vec && !vec.empty()) {
@@ -572,6 +607,10 @@ BaseEntity::FieldMap BaseEntity::parseBinary() const {
                 case utils::Serialization::TypeTag::VECTOR_FLOAT:
                     fields[field_name] = decoder.decodeFloatVector();
                     break;
+
+                case utils::Serialization::TypeTag::BINARY:
+                    fields[field_name] = decoder.decodeBinary();
+                    break;
                     
                 default:
                     // Fail fast on unknown or unsupported type tags to avoid decoder desynchronization
@@ -590,6 +629,8 @@ BaseEntity::FieldMap BaseEntity::parseBinary() const {
             throw std::runtime_error("Binary parse failed: trailing bytes after serialized entity");
         }
         
+    } catch (const std::bad_alloc&) {
+        throw;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Binary parse error: {}", e.what());
         throw std::runtime_error("Binary parse failed");

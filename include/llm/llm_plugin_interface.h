@@ -73,6 +73,15 @@ struct LLMCapabilities {
     std::string plugin_version;            // Semantic version of this plugin
 };
 
+/**
+ * @brief An embedding and the immutable identity of its producing model and algorithm.
+ * @note Vectors with differing identities or dimensions must not share an index.
+ */
+struct IdentifiedEmbedding {
+    std::vector<float> embedding;
+    std::string model_id;
+};
+
 struct ModelInfo {
     /**
      * @brief Model Info.

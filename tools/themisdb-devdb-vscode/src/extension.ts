@@ -1,0 +1,510 @@
+import * as vscode from "vscode";
+import {
+  DevDbClient,
+  DevDbError,
+  validateBearerToken
+} from "./devdbClient";
+import { LEGACY_SECRET_KEY, profileId, secretKey, userOrigin } from "./security";
+import { isAbsolute, join } from "node:path";
+import { mcpOrigin } from "./mcpSecurity";
+import { openSecurityDashboard } from "./securityDashboard";
+import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
+import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
+
+const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
+const CODEQL_BOOTSTRAP =
+  "import sys; sys.path.insert(0,sys.argv[1]); from codeql_sarif_mcp import main; raise SystemExit(main(sys.argv[2:]))";
+
+export function activate(context: vscode.ExtensionContext): void {
+  const output = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
+  context.subscriptions.push(output);
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.openSecurityDashboard", openSecurityDashboard
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.pullOllamaModel", async () => {
+    try {
+      const model = await vscode.window.showInputBox({
+        title: "Ollama model", prompt: "Lowercase name or namespace/name, optionally followed by :tag.",
+        validateInput: (value) => { try { validateOllamaModel(value); return undefined; } catch { return "Invalid Ollama model name."; } }
+      });
+      if (model === undefined) return;
+      validateOllamaModel(model);
+      const port = await vscode.window.showInputBox({
+        title: "Local Ollama port", value: "11434", prompt: "Only HTTP on 127.0.0.1 is supported.",
+        validateInput: (value) => { try { validateOllamaPort(value); return undefined; } catch { return "Enter a port from 1 to 65535."; } }
+      });
+      if (port === undefined) return;
+      validateOllamaPort(port);
+      const confirmation = await vscode.window.showWarningMessage(
+        "Pull this model into the local Ollama store?",
+        { modal: true, detail: `Source: registry configured by the Ollama service; model ${model}\nEndpoint: http://127.0.0.1:${port}/api/pull\nDestination: the existing store managed by that Ollama service (path unknown to this extension).\n\nOnly trust the service listening at this endpoint. It may contact external registries, download arbitrarily large data, and modify existing models or tags. This extension cannot enforce a size limit or independently verify SHA-256. Cancellation may not stop server-side work. No GGUF export or ThemisDB integration is performed. Review model license and safety.` },
+        "Pull model"
+      );
+      if (confirmation !== "Pull model") return;
+      await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification, title: "Ollama model pull", cancellable: true
+      }, async (progress, token) => {
+        const controller = new AbortController();
+        const subscription = token.onCancellationRequested(() => controller.abort());
+        if (token.isCancellationRequested) controller.abort();
+        try {
+          await pullOllamaModel({ model, port, signal: controller.signal, onProgress: (message) => progress.report({ message }) });
+          void vscode.window.showInformationMessage(`Ollama reported pull success for ${model} in its store. SHA-256 was not independently verified; no GGUF export or ThemisDB load was performed.`);
+        } finally {
+          subscription.dispose();
+        }
+      });
+    } catch (error) {
+      void vscode.window.showErrorMessage(`${error instanceof Error ? error.message : "Ollama pull failed."} The Ollama store may have changed; check the service.`);
+    }
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.downloadModel", async () => {
+    try {
+      const source = await vscode.window.showInputBox({
+        title: "Public Hugging Face GGUF resolve URL",
+        prompt: "No credentials or query parameters. Only public files are supported.",
+        validateInput: (value) => { try { validateSource(value); return undefined; } catch { return "Enter a public HTTPS huggingface.co resolve URL ending in .gguf, without a query or credentials."; } }
+      });
+      if (source === undefined) return;
+      validateSource(source);
+      const selected = await vscode.window.showOpenDialog({
+        title: "Select a local destination directory", canSelectMany: false,
+        canSelectFiles: false, canSelectFolders: true
+      });
+      if (!selected?.length) return;
+      const directory = await resolveDirectory(localSelectedPath(selected[0]));
+      const filename = await vscode.window.showInputBox({
+        title: "Destination filename", prompt: "A new simple .gguf filename; existing files are never overwritten.",
+        validateInput: (value) => { try { validateFilename(value); return undefined; } catch { return "Enter a portable filename ending in .gguf."; } }
+      });
+      if (filename === undefined) return;
+      validateFilename(filename);
+      const sha256 = await vscode.window.showInputBox({
+        title: "Trusted SHA-256", prompt: "Enter the 64-digit SHA-256 from an independently trusted source.",
+        validateInput: (value) => /^[0-9a-f]{64}$/i.test(value) ? undefined : "Enter exactly 64 hexadecimal digits."
+      });
+      if (sha256 === undefined) return;
+      if (!/^[0-9a-f]{64}$/i.test(sha256)) throw new Error("A trusted SHA-256 digest is required.");
+      const size = await vscode.window.showInputBox({
+        title: "Maximum download size in MiB", value: "1024",
+        prompt: "The download is stopped above this limit (maximum 32768 MiB).",
+        validateInput: (value) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= MAX_MODEL_BYTES / 1048576 ? undefined : "Enter a whole number from 1 to 32768."
+      });
+      if (size === undefined) return;
+      if (!/^\d+$/.test(size) || Number(size) < 1 || Number(size) > MAX_MODEL_BYTES / 1048576) throw new Error("Invalid size limit.");
+      const confirmation = await vscode.window.showWarningMessage(
+        "Download this model file from Hugging Face?",
+        { modal: true, detail: `Source: ${source}\nDestination: ${join(directory, filename)}\nMaximum: ${size} MiB\nExpected SHA-256: ${sha256}\n\nNetwork traffic and disk space are used. You are responsible for the model's license, safety and digest. The file is not installed into or loaded by ThemisDB, and compatibility is not verified.` },
+        "Download"
+      );
+      if (confirmation !== "Download") return;
+      await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification, title: "Downloading model", cancellable: true
+      }, async (progress, token) => {
+        const controller = new AbortController();
+        const subscription = token.onCancellationRequested(() => controller.abort());
+        if (token.isCancellationRequested) controller.abort();
+        try {
+          const target = await downloadModel({
+            source, directory, filename, sha256, maxBytes: Number(size) * 1048576,
+            signal: controller.signal,
+            onProgress: (bytes) => progress.report({ message: `${(bytes / 1048576).toFixed(1)} MiB received` })
+          });
+          void vscode.window.showInformationMessage(`SHA-256 and GGUF magic verified file saved: ${target}. Full format and ThemisDB compatibility are not verified; it was not loaded.`);
+        } finally {
+          subscription.dispose();
+        }
+      });
+    } catch (error) {
+      void vscode.window.showErrorMessage(error instanceof Error ? error.message : "Model download failed.");
+    }
+  }));
+
+  let pluginGeneration = 0;
+  let pluginEnabled = false;
+  let pluginContextUpdates = Promise.resolve();
+  const syncPluginContext = () => {
+    pluginContextUpdates = pluginContextUpdates.then(async () => {
+      await vscode.commands.executeCommand("setContext", "themisdbDevdb.agentPluginEnabled", pluginEnabled);
+    });
+    return pluginContextUpdates;
+  };
+  const disableAgentPlugin = async () => {
+    pluginGeneration++;
+    pluginEnabled = false;
+    await syncPluginContext();
+  };
+  void disableAgentPlugin();
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableAgentPlugin", async () => {
+    await disableAgentPlugin();
+    vscode.window.showInformationMessage(
+      "ThemisDB agent plugin withdrawn. Start a new Copilot session to stop previously loaded hooks."
+    );
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.enableAgentPlugin", async () => {
+    const requestGeneration = ++pluginGeneration;
+    pluginEnabled = false;
+    await syncPluginContext();
+    if (requestGeneration !== pluginGeneration) return;
+    const choice = await vscode.window.showWarningMessage(
+      "Make the ThemisDB agent plugin available in this window?",
+      {
+        modal: true,
+        detail: "VS Code may enable the plugin in Copilot immediately after this confirmation. Its hook can run for tool calls and denies specific ThemisDB MCP mutations; it does not guard shell, HTTP, other clients, or unrecognized tool names. Review the plugin before continuing."
+      },
+      "Make plugin available"
+    );
+    if (choice !== "Make plugin available" || requestGeneration !== pluginGeneration) return;
+    pluginEnabled = true;
+    await syncPluginContext();
+    if (requestGeneration !== pluginGeneration) return;
+    vscode.window.showInformationMessage(
+      "ThemisDB agent plugin is available and may be enabled in Copilot. Check its status and start a new session."
+    );
+  }));
+
+  const changed = new vscode.EventEmitter<void>();
+  let mcpDefinition: vscode.McpStdioServerDefinition | undefined;
+  let generation = 0;
+  const disableMcp = async () => {
+    generation++;
+    mcpDefinition = undefined;
+    await vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
+    changed.fire();
+  };
+  void vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
+  context.subscriptions.push(changed, vscode.lm.registerMcpServerDefinitionProvider("themisdbDevdbReadOnly", {
+    onDidChangeMcpServerDefinitions: changed.event,
+    provideMcpServerDefinitions: () => mcpDefinition ? [mcpDefinition] : []
+  }));
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration("themisdbDevdb.baseUrl") ||
+        event.affectsConfiguration("themisdbDevdb.requestTimeoutMs")) {
+      void disableMcp();
+    }
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableMcp", async () => {
+    await disableMcp();
+    vscode.window.showInformationMessage("Read-only MCP is disabled in this window.");
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.enableMcp", async () => {
+    await disableMcp();
+    const requestGeneration = generation;
+    try {
+      const origin = mcpOrigin(configuredOrigin());
+      const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
+      const timeout = timeoutSetting?.globalValue ?? timeoutSetting?.defaultValue ?? 15_000;
+      // Validate before publishing a definition; no stored credentials are loaded.
+      new DevDbClient(origin, undefined, timeout);
+      const choice = await vscode.window.showWarningMessage(
+        `Enable unauthenticated read-only MCP for ${origin}?`,
+        { modal: true, detail: "Copilot may read health and stored PR/issue data. A fixed read-only POST can scan all PRs on each page. No bearer token is used. Only trust the service currently listening at this origin." },
+        "Enable MCP"
+      );
+      if (choice !== "Enable MCP" || generation !== requestGeneration || configuredOrigin() !== origin) {
+        return;
+      }
+      mcpDefinition = new vscode.McpStdioServerDefinition(
+        "ThemisDB DevDB Read Only", process.execPath,
+        [join(context.extensionPath, "dist", "mcpServer.js"), origin, String(timeout)],
+        { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", NODE_USE_ENV_PROXY: "",
+          THEMIS_DEVDB_BEARER_TOKEN: "", HTTP_PROXY: "", HTTPS_PROXY: "",
+          http_proxy: "", https_proxy: "", ALL_PROXY: "", all_proxy: "" },
+        "0.1.0"
+      );
+      changed.fire();
+      await Promise.resolve();
+      await vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", true);
+      if (generation !== requestGeneration) {
+        await disableMcp();
+        return;
+      }
+      vscode.window.showInformationMessage("Read-only MCP enabled; select it in the Copilot session's MCP tools.");
+    } catch (error) {
+      await disableMcp();
+      vscode.window.showErrorMessage(errorMessage(error));
+    }
+  }));
+
+  const codeqlChanged = new vscode.EventEmitter<void>();
+  let codeqlDefinition: vscode.McpStdioServerDefinition | undefined;
+  let codeqlGeneration = 0;
+  const disableCodeqlMcp = async () => {
+    codeqlGeneration++;
+    codeqlDefinition = undefined;
+    await vscode.commands.executeCommand("setContext", "themisdbDevdb.codeqlMcpEnabled", false);
+    codeqlChanged.fire();
+  };
+  void vscode.commands.executeCommand("setContext", "themisdbDevdb.codeqlMcpEnabled", false);
+  context.subscriptions.push(codeqlChanged, vscode.lm.registerMcpServerDefinitionProvider("themisdbDevdbCodeql", {
+    onDidChangeMcpServerDefinitions: codeqlChanged.event,
+    provideMcpServerDefinitions: () => codeqlDefinition ? [codeqlDefinition] : []
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableCodeqlMcp", async () => {
+    await disableCodeqlMcp();
+    vscode.window.showInformationMessage("CodeQL snapshot MCP is disabled in this window.");
+  }));
+  context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.enableCodeqlMcp", async () => {
+    const disabling = disableCodeqlMcp();
+    const requestGeneration = codeqlGeneration;
+    await disabling;
+    if (codeqlGeneration !== requestGeneration) return;
+    try {
+      const selected = await vscode.window.showOpenDialog({
+        title: "Select one local CodeQL SARIF snapshot",
+        canSelectMany: false, canSelectFiles: true, canSelectFolders: false,
+        filters: { "SARIF": ["sarif", "json"] }
+      });
+      if (!selected?.length || codeqlGeneration !== requestGeneration) return;
+      const input = localSelectedPath(selected[0]);
+      const interpreter = await vscode.window.showOpenDialog({
+        title: "Select a trusted Python 3.10+ executable",
+        canSelectMany: false, canSelectFiles: true, canSelectFolders: false,
+        ...(process.platform === "win32" ? { filters: { "Executable": ["exe"] } } : {})
+      });
+      if (!interpreter?.length || codeqlGeneration !== requestGeneration) return;
+      const python = localSelectedPath(interpreter[0]);
+      const choice = await vscode.window.showWarningMessage(
+        "Enable read-only MCP for the selected CodeQL snapshot?",
+        { modal: true, detail: `Python: ${python}\nSARIF: ${input}\nOnly trust the selected executable and file. Findings and paths may be sent to the selected Copilot model. The server does not read or write DevDB.` },
+        "Enable CodeQL MCP"
+      );
+      if (choice !== "Enable CodeQL MCP" || codeqlGeneration !== requestGeneration) return;
+      codeqlDefinition = new vscode.McpStdioServerDefinition(
+        "ThemisDB CodeQL Snapshot Read Only", python,
+        ["-I", "-B", "-c", CODEQL_BOOTSTRAP, join(context.extensionPath, "dist", "codeql"), "--input", input],
+        { THEMIS_DEVDB_BEARER_TOKEN: "", HTTP_PROXY: "", HTTPS_PROXY: "",
+          http_proxy: "", https_proxy: "", ALL_PROXY: "", all_proxy: "" },
+        "0.1.2"
+      );
+      codeqlChanged.fire();
+      await Promise.resolve();
+      await vscode.commands.executeCommand("setContext", "themisdbDevdb.codeqlMcpEnabled", true);
+      if (codeqlGeneration !== requestGeneration) {
+        await disableCodeqlMcp();
+        return;
+      }
+      vscode.window.showInformationMessage("CodeQL snapshot MCP enabled; select it in the Copilot session's MCP tools.");
+    } catch (error) {
+      await disableCodeqlMcp();
+      vscode.window.showErrorMessage(errorMessage(error));
+    }
+  }));
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("themisdbDevdb.checkHealth", async () => {
+      output.show(true);
+      output.appendLine("=== Local DevDB health check (preview) ===");
+      try {
+        const client = await createClient(context);
+        if (!client) {
+          output.appendLine("Health check cancelled; no request sent.");
+          return;
+        }
+        const result = await client.checkHealth();
+        output.appendLine(JSON.stringify(result, null, 2));
+        output.appendLine("Reachability is not a production-readiness or data-completeness assessment.");
+        if (result.status !== "reachable") {
+          vscode.window.showWarningMessage(`DevDB health check: ${result.status}. See the output channel.`);
+        } else {
+          vscode.window.showInformationMessage("DevDB endpoints are reachable. See the output channel.");
+        }
+      } catch (error) {
+        reportError(output, error);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("themisdbDevdb.tracePullRequest", async () => {
+      const number = await promptInteger("Pull request number", "42", 1);
+      if (number === undefined) {
+        return;
+      }
+      const offset = await promptInteger("Snapshot offset", "0", 0);
+      if (offset === undefined) {
+        return;
+      }
+      const limit = await promptInteger("Items per snapshot page (1–100)", "20", 1, 100);
+      if (limit === undefined) {
+        return;
+      }
+
+      output.show(true);
+      output.appendLine(`=== Read-only PR trace #${number} ===`);
+      try {
+        const client = await createClient(context);
+        if (!client) {
+          output.appendLine("PR trace cancelled; no request sent.");
+          return;
+        }
+        const result = await client.tracePullRequest(number, offset, limit);
+        output.appendLine(JSON.stringify(result, null, 2));
+        if (result.status === "not_imported") {
+          vscode.window.showWarningMessage("PR metadata is not imported; this is not evidence that the PR is missing.");
+        } else if (result.files.status === "not_imported" || result.commits.status === "not_imported") {
+          vscode.window.showWarningMessage("PR trace is incomplete: one or more snapshots are not imported.");
+        } else {
+          vscode.window.showInformationMessage("Stored PR snapshots loaded. Freshness against GitHub is not checked.");
+        }
+      } catch (error) {
+        reportError(output, error);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("themisdbDevdb.scanIssuePullRequests", async () => {
+      const number = await promptInteger("Issue number", "7", 1);
+      if (number === undefined) {
+        return;
+      }
+      const offset = await promptInteger("Scan offset", "0", 0, 10_000);
+      if (offset === undefined) {
+        return;
+      }
+      const limit = await promptInteger("PRs per page (1–50)", "20", 1, 50);
+      if (limit === undefined) {
+        return;
+      }
+      const confirmation = await vscode.window.showWarningMessage(
+        "Run one partial stored PR scan?",
+        {
+          modal: true,
+          detail: "The fixed read-only query may inspect all stored PRs on the server before applying the page limit. This scan does not check GitHub freshness or establish completeness. No bearer token is sent."
+        },
+        "Run partial scan"
+      );
+      if (confirmation !== "Run partial scan") {
+        return;
+      }
+
+      output.show(true);
+      output.appendLine(`=== Partial stored PR scan for issue #${number} ===`);
+      try {
+        const config = vscode.workspace.getConfiguration("themisdbDevdb");
+        const origin = configuredOrigin();
+        const timeout = config.get<number>("requestTimeoutMs", 15_000);
+        const client = new DevDbClient(origin, undefined, timeout);
+        const result = await client.scanIssuePrs(number, offset, limit);
+        output.appendLine(`WARNING: ${result.user_notice}`);
+        output.appendLine(JSON.stringify(result, null, 2));
+        void vscode.window.showWarningMessage(result.user_notice);
+      } catch (error) {
+        reportError(output, error);
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("themisdbDevdb.setBearerToken", async () => {
+      try {
+        const origin = configuredOrigin();
+        const token = await vscode.window.showInputBox({
+          title: `Store DevDB bearer token for ${origin}`,
+          prompt: `Store a token for exactly ${origin} in this VS Code profile's SecretStorage namespace.`,
+          password: true,
+          ignoreFocusOut: true
+        });
+        if (token === undefined) {
+          return;
+        }
+        validateBearerToken(token);
+        const id = await profileId(context.globalState, true);
+        if (!id) {
+          throw new DevDbError("Cannot create the profile secret namespace.");
+        }
+        await context.secrets.store(secretKey(id, origin), token);
+        vscode.window.showInformationMessage(`DevDB bearer token stored for ${origin}.`);
+      } catch (error) {
+        vscode.window.showErrorMessage(errorMessage(error));
+      }
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("themisdbDevdb.clearBearerToken", async () => {
+      try {
+        const origin = configuredOrigin();
+        const id = await profileId(context.globalState, false);
+        if (id) {
+          await context.secrets.delete(secretKey(id, origin));
+        }
+        await context.secrets.delete(LEGACY_SECRET_KEY);
+        vscode.window.showInformationMessage(`Stored DevDB bearer token cleared for ${origin}.`);
+      } catch (error) {
+        vscode.window.showErrorMessage(errorMessage(error));
+      }
+    })
+  );
+}
+
+export function deactivate(): void {}
+
+function localSelectedPath(uri: vscode.Uri): string {
+  const path = uri.fsPath;
+  if (uri.scheme !== "file" || !isAbsolute(path) || path.startsWith("\\\\") || path.startsWith("//")) {
+    throw new DevDbError("Select an absolute local file path.");
+  }
+  return path;
+}
+
+function configuredOrigin(): string {
+  const config = vscode.workspace.getConfiguration("themisdbDevdb");
+  return userOrigin(config.inspect<string>("baseUrl"));
+}
+
+async function createClient(context: vscode.ExtensionContext): Promise<DevDbClient | undefined> {
+  const config = vscode.workspace.getConfiguration("themisdbDevdb");
+  const origin = userOrigin(config.inspect<string>("baseUrl"));
+  const timeoutMs = config.get<number>("requestTimeoutMs", 15_000);
+  const id = await profileId(context.globalState, false);
+  const token = id ? await context.secrets.get(secretKey(id, origin)) : undefined;
+  if (!token) {
+    return new DevDbClient(origin, undefined, timeoutMs);
+  }
+  const useToken = "Send stored token";
+  const noToken = "Continue without token";
+  const choice = await vscode.window.showWarningMessage(
+    `Send the stored DevDB token to ${origin}?`,
+    { modal: true, detail: "Only approve this exact origin if you trust the service currently listening there." },
+    useToken,
+    noToken
+  );
+  if (choice !== useToken && choice !== noToken) {
+    return undefined;
+  }
+  return new DevDbClient(origin, choice === useToken ? token : undefined, timeoutMs);
+}
+
+async function promptInteger(
+  title: string,
+  defaultValue: string,
+  minimum: number,
+  maximum = Number.MAX_SAFE_INTEGER
+): Promise<number | undefined> {
+  const value = await vscode.window.showInputBox({
+    title,
+    value: defaultValue,
+    validateInput: (candidate) => {
+      if (!/^(0|[1-9][0-9]*)$/.test(candidate)) {
+        return "Enter a whole number.";
+      }
+      const parsed = Number(candidate);
+      return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum
+        ? undefined
+        : `Enter a number from ${minimum} to ${maximum}.`;
+    }
+  });
+  return value === undefined ? undefined : Number(value);
+}
+
+function reportError(output: vscode.OutputChannel, error: unknown): void {
+  const message = errorMessage(error);
+  output.appendLine(`Error: ${message}`);
+  vscode.window.showErrorMessage(`ThemisDB DevDB Preview: ${message}`);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof DevDbError || error instanceof Error ? error.message : String(error);
+}

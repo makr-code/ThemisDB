@@ -254,6 +254,18 @@ public:
         size_t max_request_size_mb = 10;
         size_t max_header_size_bytes = 8192; // 8 KB default max header size
         uint32_t request_timeout_ms = 30000; // 30 seconds default
+        /** @brief Startup-only entry cap per standard AQL fallback full scan; 0 is unlimited.
+         * @note This does not bound other query work or memory.
+         */
+        size_t aql_full_scan_entry_limit = 0;
+        /** @brief Startup-only maximum rows for AQL query responses; 0 is unlimited.
+         * @note This is a server-owned output cap; it does not measure peak heap.
+         */
+        size_t aql_max_rows = 0;
+        /** @brief Startup-only serialized AQL response byte cap; 0 is unlimited.
+         * @note This does not measure peak query or projection heap usage.
+         */
+        size_t aql_max_memory_bytes = 0;
         uint32_t graceful_shutdown_timeout_ms = 30000; // 30 second drain timeout
         size_t max_connections = 0; // 0 = unlimited; enforce max concurrent TCP connections
         // Feature flags

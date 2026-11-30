@@ -1,5 +1,6 @@
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/context_window_budget.h"
+#include "llm/embedding_finite.h"
 #include "llm/json_schema_converter.h"
 #include <stdexcept>
 #include "llm/rag_helpers.h"
@@ -543,38 +544,51 @@ llm::InferenceResponse LlamaCppPlugin::generateRAG(
  */
 
 std::vector<float> LlamaCppPlugin::embed(const std::string& text) {
-    if (!model_loaded_) return {};
+    std::lock_guard<std::mutex> lock(mutex_);
+    return embedLocked(text);
+}
+
+llm::IdentifiedEmbedding LlamaCppPlugin::embedIdentified(const std::string& text) {
+    std::lock_guard<std::mutex> lock(mutex_);
 #ifdef THEMIS_LLM_ENABLED
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (wrapper_) {
-            try {
-                return wrapper_->embed(text);
-            } catch (...) {
-                // Fallback to stub zero-vector on error.
-            }
-        }
+    if (text.empty() || !model_loaded_ || !wrapper_) {
+        throw std::runtime_error("Identifiable model embedding backend is unavailable");
     }
+    return wrapper_->embedIdentified(text);
+#else
+    (void)text;
+    throw std::runtime_error("Identifiable model embedding backend is unavailable");
 #endif
-    // Injection API (Stub #200): delegate to the injected EmbedFn when set.
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (embed_fn_) {
-            try {
-                auto result = embed_fn_(text);
-                if (!result.empty()) {
-                  return result;
-                }
-            } catch (...) {
-                // fn must not throw; fall through to zero-vector stub
-            }
-        }
+}
+
+std::vector<float> LlamaCppPlugin::embedLocked(const std::string& text) {
+    if (!model_loaded_) {
+        throw std::runtime_error("No model loaded for embedding");
     }
-    // Fallback for builds without an active embedding backend: keep a stable
-    // zero-vector return so callers can still inspect the contract without a
-    // real model. Production deployments should prefer a loaded wrapper or a
-    // real injected backend.
-    return std::vector<float>(384, 0.0f);
+
+    std::vector<float> result;
+#ifdef THEMIS_LLM_ENABLED
+    if (wrapper_) {
+        result = wrapper_->embed(text);
+    } else
+#endif
+    if (embed_fn_) {
+        result = embed_fn_(text);
+    } else {
+        throw std::runtime_error("No embedding backend available");
+    }
+
+    bool nonzero = false;
+    for (const float value : result) {
+        if (!llm::detail::embeddingFinite(value)) {
+            throw std::runtime_error("Embedding backend returned non-finite values");
+        }
+        nonzero = nonzero || value != 0.0f;
+    }
+    if (!nonzero) {
+        throw std::runtime_error("Embedding backend returned an empty or zero vector");
+    }
+    return result;
 }
 
 /**

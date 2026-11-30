@@ -8,16 +8,14 @@
  *  - computeTemporalDecay() half-life calculation
  *  - scoreEdge() combined relevance scoring
  *  - Safety gate: max_removal_fraction abort
- *  - Full refresh cycle: edges removed when below threshold
- *  - Full refresh cycle: candidate edges added when embeddings available
- *  - Audit trail entries after removal and addition
+ *  - Fail-closed refresh mutations, including audit, changefeed and CEP
  *  - getStats() after a completed cycle
  *  - start() / stop() scheduler lifecycle with zero interval (manual only)
  *  - setPolicy() runtime update
  *  - Empty graph: triggerRefresh() handles zero-edge graph gracefully
  *  - Multiple cycles: cycle counter increases
  *  - Anomaly detection: anomaly_high_removal_rate flag
- *  - ChangeFeed integration: recordEvent() called per mutation
+ *  - ChangeFeed integration: no events for rejected mutations
  *  - Integration: large graph (100 nodes) refresh cycle
  *  - Regression: repeated cycles on stable graph leave it unchanged
  */
@@ -387,6 +385,7 @@ TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_EmptyGraph) {
     EXPECT_EQ(stats.edges_removed, 0u);
     EXPECT_EQ(stats.edges_added, 0u);
     EXPECT_FALSE(stats.aborted_safety_gate);
+    EXPECT_FALSE(stats.batch_failed);
     EXPECT_EQ(stats.total_cycles_completed, 1u);
 }
 
@@ -410,15 +409,16 @@ TEST_F(ScheduledEdgeRefreshTest, SafetyGate_AbortWhenTooManyRemovals) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_TRUE(stats.aborted_safety_gate);
+    EXPECT_FALSE(stats.batch_failed);
     EXPECT_EQ(stats.edges_removed, 0u);
     EXPECT_EQ(stats.edges_added, 0u);
 }
 
 // ============================================================================
-// triggerRefresh() – removes low-relevance edges
+// triggerRefresh() – rejects low-relevance removals
 // ============================================================================
 
-TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_RemovesLowRelevanceEdges) {
+TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_RejectsLowRelevanceRemovals) {
     buildSmallGraph();
 
     RefreshPolicy p;
@@ -441,15 +441,47 @@ TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_RemovesLowRelevanceEdges) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
-    EXPECT_GT(stats.edges_removed, 0u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_removed, 0u);
     EXPECT_EQ(stats.total_cycles_completed, 1u);
+}
+
+TEST_F(ScheduledEdgeRefreshTest, RejectedGraphBatchDoesNotReportOrAuditMutations) {
+    buildSmallGraph();
+
+    RefreshPolicy p;
+    p.relevance_threshold = 0.999f;
+    p.max_removal_fraction = 1.0f;
+    p.max_edges_to_remove = 100;
+    p.decay_half_life_seconds = 0.0;
+    ScheduledGraphEdgeRefreshEngine engine(*graph_mgr_, p);
+    size_t events = 0;
+    engine.setCEPEventCallback([&](themisdb::analytics::Event) { ++events; });
+
+    const auto blob = db_->get("edge:e_ab");
+    ASSERT_TRUE(blob.has_value());
+    ASSERT_TRUE(engine.scoreEdge(BaseEntity::deserialize("e_ab", *blob)).is_removal_candidate);
+    const auto stats = engine.triggerRefresh();
+    EXPECT_GT(stats.edges_evaluated, 0u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_FALSE(stats.aborted_safety_gate);
+    EXPECT_EQ(stats.edges_removed, 0u);
+    EXPECT_EQ(stats.edges_added, 0u);
+    EXPECT_TRUE(engine.getAuditTrail().empty());
+    EXPECT_EQ(events, 0u);
+    EXPECT_TRUE(db_->get("edge:e_ab").has_value());
+    EXPECT_TRUE(db_->get("graph:out:A:e_ab").has_value());
+    EXPECT_TRUE(db_->get("graph:in:B:e_ab").has_value());
+    EXPECT_DOUBLE_EQ(stats.removal_rate, 0.0);
+    EXPECT_DOUBLE_EQ(stats.avg_relevance_improvement, 0.0);
+    EXPECT_TRUE(engine.getStats().batch_failed);
 }
 
 // ============================================================================
 // triggerRefresh() – adds new candidate edges
 // ============================================================================
 
-TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_AddsCandidateEdges) {
+TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_RejectsCandidateAdditions) {
     // Start with only A→B; B→A should be discovered as a new candidate since
     // the embeddings are identical (cosine similarity = 1.0 > add_threshold).
     addEdge("e_ab", "A", "B");
@@ -476,16 +508,22 @@ TEST_F(ScheduledEdgeRefreshTest, TriggerRefresh_AddsCandidateEdges) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
-    // B→A has identical embeddings as A→B but B→A does not yet exist; it must be added.
-    EXPECT_GE(stats.edges_added, 1u);
+    // The reverse edge is a real candidate, but the caller-owned batch is rejected.
+    EXPECT_GT(stats.candidate_pairs_evaluated, 0u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_added, 0u);
     EXPECT_EQ(stats.edges_removed, 0u);
+    const auto [status, adjacency] = graph_mgr_->outAdjacency("B");
+    ASSERT_TRUE(status.ok);
+    EXPECT_TRUE(adjacency.empty());
+    EXPECT_TRUE(db_->get("edge:e_ab").has_value());
 }
 
 // ============================================================================
 // Audit trail
 // ============================================================================
 
-TEST_F(ScheduledEdgeRefreshTest, AuditTrail_RecordsRemovals) {
+TEST_F(ScheduledEdgeRefreshTest, AuditTrail_NoEntriesForRejectedRemovals) {
     buildSmallGraph();
 
     RefreshPolicy p;
@@ -496,16 +534,9 @@ TEST_F(ScheduledEdgeRefreshTest, AuditTrail_RecordsRemovals) {
 
     ScheduledGraphEdgeRefreshEngine engine(*graph_mgr_, p);
 
-    engine.triggerRefresh();
-
-    auto trail = engine.getAuditTrail();
-    EXPECT_GT(trail.size(), 0u);
-
-    for (const auto& entry : trail) {
-        EXPECT_EQ(entry.action, RefreshAuditEntry::Action::REMOVE);
-        EXPECT_EQ(entry.cycle_number, 1u);
-        EXPECT_FALSE(entry.edge_id.empty());
-    }
+    const auto stats = engine.triggerRefresh();
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_TRUE(engine.getAuditTrail().empty());
 }
 
 TEST_F(ScheduledEdgeRefreshTest, AuditTrail_EmptyBeforeFirstCycle) {
@@ -606,7 +637,7 @@ TEST_F(ScheduledEdgeRefreshTest, MultipleCycles_CycleCounterIncreases) {
 // Anomaly detection
 // ============================================================================
 
-TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_FlaggedOnHighRemovalRate) {
+TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_NoFalseRemovalRateOnRejectedBatch) {
     buildSmallGraph(); // 4 edges
 
     RefreshPolicy p;
@@ -622,8 +653,9 @@ TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_FlaggedOnHighRemovalRate) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
-    EXPECT_GT(stats.removal_rate, 0.5);          // removal_rate should be ~1.0
-    EXPECT_TRUE(stats.anomaly_high_removal_rate); // anomaly must be flagged
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_DOUBLE_EQ(stats.removal_rate, 0.0);
+    EXPECT_FALSE(stats.anomaly_high_removal_rate);
 }
 
 TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_NotFlaggedWhenBelowThreshold) {
@@ -663,8 +695,7 @@ TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_RemovalRateStoredInStats) {
     buildSmallGraph(); // 4 edges
 
     RefreshPolicy p;
-    // Remove exactly 2 of 4 edges (50%) by using orthogonal embeddings for half.
-    // Simpler: remove all, check rate = 1.0.
+    // Request removals and verify the stored rate reflects committed mutations.
     p.relevance_threshold     = 0.999f;
     p.max_removal_fraction    = 1.0f;
     p.max_edges_to_remove     = 100;
@@ -673,6 +704,7 @@ TEST_F(ScheduledEdgeRefreshTest, AnomalyDetection_RemovalRateStoredInStats) {
     ScheduledGraphEdgeRefreshEngine engine(*graph_mgr_, p);
 
     RefreshStats stats = engine.triggerRefresh();
+    EXPECT_TRUE(stats.batch_failed);
     // removal_rate = edges_removed / edges_evaluated
     EXPECT_GT(stats.edges_evaluated, 0u);
     double expected_rate = static_cast<double>(stats.edges_removed) /
@@ -701,7 +733,7 @@ TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_SetChangefeedNullSafetyCheck) {
     EXPECT_NO_THROW(engine.setChangefeed(nullptr));
 }
 
-TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_RecordsRemoveEventsViaChangefeed) {
+TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_NoEventsForRejectedRemovals) {
     buildSmallGraph(); // 4 edges
 
     // Create a Changefeed using the underlying TransactionDB.
@@ -718,25 +750,14 @@ TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_RecordsRemoveEventsViaChangefeed) {
     ScheduledGraphEdgeRefreshEngine engine(*graph_mgr_, p);
     engine.setChangefeed(changefeed);
 
-    engine.triggerRefresh();
-
-    // Changefeed should have received DELETE events.
-    Changefeed::ListOptions opts;
-    opts.from_sequence = 0;
-    opts.limit         = 1000;
-    auto events        = changefeed->listEvents();
-    if (events.empty()) {
-        GTEST_SKIP() << "Changefeed merge operator is not configured in this test environment";
-    }
-    EXPECT_GT(events.size(), 0u);
-
-    // All events must have the "graph_edge_refresh:" prefix.
-    for (const auto& ev : events) {
-        EXPECT_EQ(ev.key.find("graph_edge_refresh:"), 0u);
-    }
+    ASSERT_TRUE(changefeed->listEvents().empty());
+    const auto stats = engine.triggerRefresh();
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_TRUE(changefeed->listEvents().empty());
+    EXPECT_TRUE(engine.getAuditTrail().empty());
 }
 
-TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_RecordsAddEventsViaChangefeed) {
+TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_NoEventsForRejectedAdditions) {
     addEdge("e_ab", "A", "B");
 
     auto raw_db = db_->getRawDB();
@@ -762,22 +783,16 @@ TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_RecordsAddEventsViaChangefeed) {
         *graph_mgr_, p, makeEmbeddingProvider(embs));
     engine.setChangefeed(changefeed);
 
-    auto stats = engine.triggerRefresh();
-
-    if (stats.edges_added > 0) {
-        auto events = changefeed->listEvents();
-        bool found_add = false;
-        for (const auto& ev : events) {
-            if (ev.type == Changefeed::ChangeEventType::EVENT_PUT) {
-                found_add = true;
-                break;
-            }
-        }
-        EXPECT_TRUE(found_add);
-    }
+    ASSERT_TRUE(changefeed->listEvents().empty());
+    const auto stats = engine.triggerRefresh();
+    EXPECT_GT(stats.candidate_pairs_evaluated, 0u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_added, 0u);
+    EXPECT_TRUE(changefeed->listEvents().empty());
+    EXPECT_TRUE(engine.getAuditTrail().empty());
 }
 
-TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_AuditTrailIndependentOfChangefeed) {
+TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_NoAuditWithoutCommittedMutations) {
     buildSmallGraph();
 
     RefreshPolicy p;
@@ -787,11 +802,9 @@ TEST_F(ScheduledEdgeRefreshTest, ChangeFeed_AuditTrailIndependentOfChangefeed) {
     p.decay_half_life_seconds = 0.0;
 
     ScheduledGraphEdgeRefreshEngine engine(*graph_mgr_, p);
-    // No changefeed set – audit trail must still work.
-    engine.triggerRefresh();
-
-    auto trail = engine.getAuditTrail();
-    EXPECT_GT(trail.size(), 0u);
+    const auto stats = engine.triggerRefresh();
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_TRUE(engine.getAuditTrail().empty());
 }
 
 // ============================================================================
@@ -830,7 +843,7 @@ TEST_F(ScheduledEdgeRefreshTest, Integration_LargeGraph_RefreshCycleCompletes) {
     EXPECT_GT(stats.cycle_duration_ms, 0.0);
 }
 
-TEST_F(ScheduledEdgeRefreshTest, Integration_LargeGraph_WithEmbeddings_RemovesSomeEdges) {
+TEST_F(ScheduledEdgeRefreshTest, Integration_LargeGraph_WithEmbeddings_RejectsRemovals) {
     // Build graph with two clusters: cluster A (nodes 0-9) and cluster B (nodes 10-19).
     // Cross-cluster edges should score low; intra-cluster edges high.
     for (int i = 0; i < 10; ++i) {
@@ -865,8 +878,9 @@ TEST_F(ScheduledEdgeRefreshTest, Integration_LargeGraph_WithEmbeddings_RemovesSo
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
     EXPECT_EQ(stats.edges_evaluated, 30u);
-    // Cross-cluster edges should be removed (10 of them)
-    EXPECT_GE(stats.edges_removed, 5u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_removed, 0u);
+    EXPECT_TRUE(db_->get("edge:ab_0").has_value());
 }
 
 // ============================================================================
@@ -891,6 +905,7 @@ TEST_F(ScheduledEdgeRefreshTest, Regression_StableGraph_MultiCycle_NoDrift) {
         EXPECT_EQ(stats.edges_evaluated, 4u) << "cycle " << (i + 1);
         EXPECT_EQ(stats.edges_removed, 0u)   << "cycle " << (i + 1);
         EXPECT_EQ(stats.edges_added, 0u)     << "cycle " << (i + 1);
+        EXPECT_FALSE(stats.batch_failed)     << "cycle " << (i + 1);
     }
 
     EXPECT_EQ(engine.getStats().total_cycles_completed, 5u);
@@ -1022,12 +1037,12 @@ TEST_F(ScheduledEdgeRefreshTest, ANN_CandidateDiscovery_FindsSameCandidatesAsBru
     EXPECT_EQ(ann_stats.edges_removed, 0u);
     EXPECT_FALSE(ann_stats.aborted_safety_gate);
 
-    // Both paths should add at least the two intra-cluster candidate edges
-    // (a0→a1 and b0→b1); allow the ANN path to find as many or more.
-    EXPECT_GE(ann_stats.edges_added, 0u); // non-negative
-    // Core property: ANN path produces at least as many candidates as the
-    // number of intra-cluster pairs (since BruteForce ANN has perfect recall).
-    EXPECT_EQ(ann_stats.edges_added, bf_stats.edges_added);
+    // Compare discovered candidates, not zero committed additions.
+    EXPECT_GT(bf_stats.candidate_pairs_evaluated, 0u);
+    EXPECT_EQ(ann_stats.candidate_pairs_evaluated, bf_stats.candidate_pairs_evaluated);
+    EXPECT_TRUE(bf_stats.batch_failed);
+    EXPECT_TRUE(ann_stats.batch_failed);
+    EXPECT_EQ(ann_stats.edges_added, 0u);
 }
 
 TEST_F(ScheduledEdgeRefreshTest, ANN_BelowThreshold_UsesBruteForce) {
@@ -1054,7 +1069,7 @@ TEST_F(ScheduledEdgeRefreshTest, ANN_BelowThreshold_UsesBruteForce) {
 // CEP event emission
 // ============================================================================
 
-TEST_F(ScheduledEdgeRefreshTest, CEP_EventsEmitted_OnSuccessfulRemoval) {
+TEST_F(ScheduledEdgeRefreshTest, CEP_NoEventsForRejectedRemoval) {
     // Build a graph where all edges are below the relevance threshold so they
     // will be removed.
     std::unordered_map<std::string, std::vector<float>> embs = {
@@ -1083,26 +1098,14 @@ TEST_F(ScheduledEdgeRefreshTest, CEP_EventsEmitted_OnSuccessfulRemoval) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
-    EXPECT_GE(stats.edges_removed, 1u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_removed, 0u);
 
     std::lock_guard<std::mutex> lock(capture_mu);
-    // At least one EDGE_REMOVED event should have been emitted.
-    bool found_removal = false;
-    for (const auto& ev : captured_events) {
-        if (ev.event_name == "EDGE_REMOVED") {
-            found_removal = true;
-            EXPECT_EQ(ev.type, themisdb::analytics::EventType::EDGE_DELETE);
-            auto eid = ev.getField<std::string>("edge_id");
-            EXPECT_TRUE(eid.has_value());
-            auto cycle = ev.getField<int64_t>("cycle_number");
-            EXPECT_TRUE(cycle.has_value());
-            EXPECT_EQ(*cycle, static_cast<int64_t>(1));
-        }
-    }
-    EXPECT_TRUE(found_removal);
+    EXPECT_TRUE(captured_events.empty());
 }
 
-TEST_F(ScheduledEdgeRefreshTest, CEP_EventsEmitted_OnSuccessfulAddition) {
+TEST_F(ScheduledEdgeRefreshTest, CEP_NoEventsForRejectedAddition) {
     // Two nodes with identical embeddings → high similarity → edge should be added.
     std::unordered_map<std::string, std::vector<float>> embs = {
         {"P", {1.0f, 0.0f}},
@@ -1132,19 +1135,12 @@ TEST_F(ScheduledEdgeRefreshTest, CEP_EventsEmitted_OnSuccessfulAddition) {
 
     RefreshStats stats = engine.triggerRefresh();
     EXPECT_FALSE(stats.aborted_safety_gate);
+    EXPECT_GT(stats.candidate_pairs_evaluated, 0u);
+    EXPECT_TRUE(stats.batch_failed);
+    EXPECT_EQ(stats.edges_added, 0u);
 
     std::lock_guard<std::mutex> lock(capture_mu);
-    // Any added edge should emit an EDGE_ADDED CEP event with all required fields.
-    for (const auto& ev : captured_events) {
-        if (ev.event_name == "EDGE_ADDED") {
-            EXPECT_EQ(ev.type, themisdb::analytics::EventType::EDGE_CREATE);
-            EXPECT_TRUE(ev.getField<std::string>("edge_id").has_value());
-            EXPECT_TRUE(ev.getField<std::string>("from_vertex").has_value());
-            EXPECT_TRUE(ev.getField<std::string>("to_vertex").has_value());
-            EXPECT_TRUE(ev.getField<double>("relevance_score").has_value());
-            EXPECT_TRUE(ev.getField<int64_t>("cycle_number").has_value());
-        }
-    }
+    EXPECT_TRUE(captured_events.empty());
 }
 
 TEST_F(ScheduledEdgeRefreshTest, CEP_NoEventsEmitted_WhenSafetyGateAborts) {

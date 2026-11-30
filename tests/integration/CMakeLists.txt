@@ -762,6 +762,9 @@ foreach(_soak_test IN ITEMS
     test_exporters_soak
     test_image_analysis_soak
 )
+    if(_soak_test STREQUAL "test_chimera_soak" AND NOT THEMIS_BUILD_CHIMERA)
+        continue()
+    endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_soak_test}.cpp")
         add_integration_test(${_soak_test} ${_soak_test}.cpp)
         set(_soak_labels "wave_d;soak;not_release_critical")

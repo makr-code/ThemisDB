@@ -242,51 +242,26 @@ std::vector<uint8_t> BufferBinaryProtocolHandler::handleTSPutBufferedBatch(
  * @brief Handle Vector Add Buffered.
  * @param[in] payload Input parameter.
  * @return Return value.
- * @details Calls: msgpack::unpack(), data(), size(), get(), convert(), setPrimaryKey(), add(), createResponse().
+ * @details Fail closed until binary vector writes can be validated and applied safely.
  */
 std::vector<uint8_t> BufferBinaryProtocolHandler::handleVectorAddBuffered(
-    const std::vector<uint8_t>& payload
+    const std::vector<uint8_t>& /*payload*/
 ) {
-    try {
-        // Deserialize MessagePack payload
-        msgpack::object_handle oh = msgpack::unpack(
-            reinterpret_cast<const char*>(payload.data()),
-            payload.size()
-        );
-        msgpack::object obj = oh.get();
-        
-        // Extract fields
-        std::map<std::string, msgpack::object> data;
-        obj.convert(data);
-        
-        // Create BaseEntity (simplified for this example)
-        themis::BaseEntity entity;
-        entity.setPrimaryKey(data["pk"].as<std::string>());
-        // Additional field extraction would go here
-        
-        // Add to buffer
-        auto status = vector_buffer_->add(entity);
-        
-        if (status.ok) {
-            return createResponse(STATUS_SUCCESS);
-        }
-        return createErrorResponse(STATUS_PROCESSING_ERROR, status.message);
-    } catch (const std::exception& e) {
-        return createErrorResponse(STATUS_MALFORMED_PAYLOAD, e.what());
-    }
+    return createErrorResponse(STATUS_PROCESSING_ERROR,
+                               "Buffered binary vector add is unavailable");
 }
 
 /**
  * @brief Handle Vector Update Buffered.
  * @param[in] param Input parameter.
  * @return Return value.
- * @details Calls: createResponse().
+ * @details Fail closed until binary vector writes can be validated and applied safely.
  */
 std::vector<uint8_t> BufferBinaryProtocolHandler::handleVectorUpdateBuffered(
     const std::vector<uint8_t>& /*payload*/
 ) {
-    // Similar to handleVectorAddBuffered, but calls vector_buffer_->update()
-    return createResponse(STATUS_SUCCESS);
+    return createErrorResponse(STATUS_PROCESSING_ERROR,
+                               "Buffered binary vector update is unavailable");
 }
 
 /**
@@ -458,7 +433,15 @@ std::vector<uint8_t> BufferBinaryProtocolHandler::handleBufferFlush(
             total_flushed += ts_buffer_->flush();
         }
         if (buffer_name == "all" || buffer_name == "vector") {
-            total_flushed += vector_buffer_->flush();
+            size_t count = 0;
+            const auto status = vector_buffer_->flushWithStatus(count);
+            total_flushed += count;
+            if (!status.ok) {
+                return createErrorResponse(STATUS_PROCESSING_ERROR,
+                    "Vector flush failed after " + std::to_string(total_flushed) +
+                    " reported operations: " + status.message +
+                    "; queued operations may already have committed; do not re-enqueue them");
+            }
         }
         if (buffer_name == "all" || buffer_name == "graph") {
             total_flushed += graph_buffer_->flush();

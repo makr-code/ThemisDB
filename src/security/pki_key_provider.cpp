@@ -226,16 +226,12 @@ std::string PKIKeyProvider::dekDbKey(uint32_t version) const {
  * @param[in] version Input parameter.
  * @return Return value.
  * @throws std::runtime_error if an error occurs.
- * @details Calls: lock(), find(), end(), dekDbKey(), get(), nlohmann::json::parse(), themis::EncryptedBlob::fromJson(), size().
+ * @details Caller holds mu_, except during construction before publication.
  */
 std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
-    // Check cache
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        auto it = dek_cache_.find(version);
-        if (it != dek_cache_.end()) {
-            return it->second;
-        }
+    auto it = dek_cache_.find(version);
+    if (it != dek_cache_.end()) {
+        return it->second;
     }
      
     // Try load from DB
@@ -295,10 +291,7 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
             
             dek.resize(len + final_len);
              
-            {
-                std::lock_guard<std::mutex> lock(mu_);
-                dek_cache_[version] = dek;
-            }
+            dek_cache_[version] = dek;
             return dek;
             
         } catch (const std::exception& e) {
@@ -356,10 +349,7 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
         std::vector<uint8_t> json_bytes(json_str.begin(), json_str.end());
         db_->put(db_key_str, json_bytes);
          
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            dek_cache_[version] = dek;
-        }
+        dek_cache_[version] = dek;
         return dek;
     }
 }
@@ -368,16 +358,12 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
  * @brief Derive Field Key.
  * @param[in] field_context Input parameter.
  * @return Return value.
- * @details Calls: lock(), find(), end(), loadOrCreateDEK(), utils::HKDFHelper::derive().
+ * @details Caller holds mu_ across lookup, derivation and cache insertion.
  */
 std::vector<uint8_t> PKIKeyProvider::deriveFieldKey(const std::string& field_context) {
-    // Check cache
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        auto it = field_key_cache_.find(field_context);
-        if (it != field_key_cache_.end()) {
-            return it->second;
-        }
+    auto it = field_key_cache_.find(field_context);
+    if (it != field_key_cache_.end()) {
+        return it->second;
     }
      
     // Derive from current DEK using HKDF
@@ -387,10 +373,7 @@ std::vector<uint8_t> PKIKeyProvider::deriveFieldKey(const std::string& field_con
     std::vector<uint8_t> salt;  // Empty salt
     auto field_key = utils::HKDFHelper::derive(dek, salt, info, 32);
      
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        field_key_cache_[field_context] = field_key;
-    }
+    field_key_cache_[field_context] = field_key;
     return field_key;
 }
 

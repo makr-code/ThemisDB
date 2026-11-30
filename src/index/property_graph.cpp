@@ -31,6 +31,10 @@ namespace {
     return nlohmann::json(labels).dump();
 }
 
+[[nodiscard]] bool hasGraphKeySeparator(std::string_view component) noexcept {
+    return component.find(':') != std::string_view::npos;
+}
+
 } // namespace
 
 PropertyGraphManager::PropertyGraphManager(RocksDBWrapper& db) : db_(db) {}
@@ -100,6 +104,9 @@ PropertyGraphManager::Status PropertyGraphManager::addNode(const BaseEntity& nod
     if (!db_.isOpen()) {
         return Status::Error("addNode: Database not open");
     }
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("addNode: Could not create fenced write batch");
 
     auto pkOpt = node.getFieldAsString("id");
     if (!pkOpt.has_value()) {
@@ -110,19 +117,14 @@ PropertyGraphManager::Status PropertyGraphManager::addNode(const BaseEntity& nod
     // Extract labels
     std::vector<std::string> labels = extractLabels_(node);
 
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("addNode: Could not create write batch");
-    }
-
     // Store node entity
     std::string nodeKey = makeNodeKey_(graph_id, pk);
-    batch->put(nodeKey, node.serialize());
+    batch->putGraph(nodeKey, node.serialize());
 
     // Create label index entries
     for (const auto& label : labels) {
         std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-        batch->put(labelKey, std::vector<uint8_t>());  // Empty value (index only needs key)
+        batch->putGraph(labelKey, std::vector<uint8_t>());  // Empty value (index only needs key)
     }
 
     if (!batch->commit()) {
@@ -137,118 +139,143 @@ PropertyGraphManager::Status PropertyGraphManager::addNode(const BaseEntity& nod
  * @param[in] pk Input parameter.
  * @param[in] graph_id Identifier of the graph.
  * @return Return value.
- * @details Calls: isOpen(), Status::Error(), makeNodeKey_(), get(), has_value(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 PropertyGraphManager::Status PropertyGraphManager::deleteNode(std::string_view pk, std::string_view graph_id) {
     if (!db_.isOpen()) {
         return Status::Error("deleteNode: Database not open");
     }
-
-    // Load node to get labels
-    std::string nodeKey = makeNodeKey_(graph_id, pk);
-    auto blob = db_.get(nodeKey);
-    if (!blob.has_value()) {
-        return Status::OK();  // Already deleted (idempotent)
+    if (pk.empty() || hasGraphKeySeparator(pk) || hasGraphKeySeparator(graph_id)) {
+        return Status::Error("deleteNode: empty or ambiguous graph key component");
     }
 
-    BaseEntity node = BaseEntity::deserialize(std::string(pk), *blob);
-    std::vector<std::string> labels = extractLabels_(node);
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("deleteNode: Could not create fenced write batch");
 
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("deleteNode: Could not create write batch");
-    }
+    bool commitStarted = false;
+    try {
+        auto snapshotResult = db_.createSnapshot();
+        if (!snapshotResult) {
+            return Status::Error("deleteNode: could not create snapshot");
+        }
+        auto snapshot = std::move(snapshotResult.value());
+        auto scanResult = db_.newSafeIterator(snapshot);
+        auto documentResult = db_.newSafeIterator(snapshot);
+        if (!scanResult || !documentResult) {
+            return Status::Error("deleteNode: could not create snapshot iterators");
+        }
+        auto scan = std::move(scanResult.value());
+        auto document = std::move(documentResult.value());
+        const std::string nodeKey = makeNodeKey_(graph_id, pk);
+        document.Seek(nodeKey);
+        if (const auto error = document.statusMessage(); !error.empty()) {
+            return Status::Error("deleteNode: node read failed: " + error);
+        }
+        if (!document.Valid() || document.key() != nodeKey) {
+            return Status::OK();
+        }
+        const auto nodeBytes = document.value();
+        BaseEntity node = BaseEntity::deserialize(
+            std::string(pk), std::vector<uint8_t>(nodeBytes.begin(), nodeBytes.end()));
+        const auto nodeId = node.getFieldAsString("id");
+        if (!nodeId || *nodeId != pk) {
+            return Status::Error("deleteNode: node identity does not match key");
+        }
+        std::vector<std::string> labels = extractLabels_(node);
 
-    // Collect all edges connected to this node (both outgoing and incoming)
-    // Use unordered_set to avoid duplicates and improve lookup performance
-    std::unordered_set<std::string> edgesToDelete;
-    
-    // Scan outgoing edges: graph:out:<graph_id>:<pk>:
-    {
-        std::ostringstream oss = {};
-        oss << "graph:out:" << graph_id << ":" << pk << ":";
-        std::string outPrefix = oss.str();
-        
-        db_.scanPrefix(outPrefix, [&edgesToDelete, &outPrefix](std::string_view key, std::string_view /*val*/) {
-            // Extract edgeId from key: graph:out:<graph_id>:<pk>:<edgeId>
-            std::string keyStr(key);
-            const std::string::size_type last_colon = keyStr.rfind(':');
-            if (last_colon != std::string::npos && last_colon >= outPrefix.size()) {
-                std::string edgeId = keyStr.substr(last_colon + 1);
-                if (!edgeId.empty()) {
-                    edgesToDelete.insert(edgeId);
+        struct Adjacency {
+            std::optional<std::string> outgoing;
+            std::optional<std::string> incoming;
+        };
+        std::unordered_map<std::string, Adjacency> edgesToDelete;
+        const auto collectEdges = [&](const std::string& prefix, bool outgoing) -> Status {
+            scan.Seek(prefix);
+            while (scan.Valid() && scan.key().starts_with(prefix)) {
+                const auto suffix = scan.key().substr(prefix.size());
+                if (suffix.empty() || suffix.find(':') != std::string_view::npos) {
+                    return Status::Error("deleteNode: ambiguous adjacency suffix");
+                }
+                auto& adjacency = edgesToDelete[std::string(suffix)];
+                (outgoing ? adjacency.outgoing : adjacency.incoming) = std::string(scan.value());
+                scan.Next();
+            }
+            if (const auto error = scan.statusMessage(); !error.empty()) {
+                return Status::Error("deleteNode: adjacency scan failed: " + error);
+            }
+            return Status::OK();
+        };
+
+        const std::string prefix = std::string(graph_id) + ":" + std::string(pk) + ":";
+        if (auto status = collectEdges("graph:out:" + prefix, true); !status.ok) {
+            return status;
+        }
+        if (auto status = collectEdges("graph:in:" + prefix, false); !status.ok) {
+            return status;
+        }
+
+        for (const auto& [edgeId, adjacency] : edgesToDelete) {
+            const std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
+            document.Seek(edgeKey);
+            if (const auto error = document.statusMessage(); !error.empty()) {
+                return Status::Error("deleteNode: edge read failed: " + error);
+            }
+            if (!document.Valid() || document.key() != edgeKey) {
+                return Status::Error("deleteNode: adjacency has no matching edge");
+            }
+            const auto bytes = document.value();
+            BaseEntity edge = BaseEntity::deserialize(
+                edgeId, std::vector<uint8_t>(bytes.begin(), bytes.end()));
+            auto idOpt = edge.getFieldAsString("id");
+            auto fromOpt = edge.getFieldAsString("_from");
+            auto toOpt = edge.getFieldAsString("_to");
+            if (!idOpt || *idOpt != edgeId || !fromOpt || !toOpt ||
+                (adjacency.outgoing && (*fromOpt != pk || *adjacency.outgoing != *toOpt)) ||
+                (adjacency.incoming && (*toOpt != pk || *adjacency.incoming != *fromOpt))) {
+                return Status::Error("deleteNode: adjacency does not match edge identity and endpoints");
+            }
+            std::optional<std::string> typeOpt = extractType_(edge);
+
+            const std::string outKey = makeGraphOutdexKey_(graph_id, *fromOpt, edgeId);
+            const std::string inKey = makeGraphIndegKey_(graph_id, *toOpt, edgeId);
+            for (const auto& [key, expected] : {std::pair{outKey, *toOpt}, std::pair{inKey, *fromOpt}}) {
+                document.Seek(key);
+                if (const auto error = document.statusMessage(); !error.empty()) {
+                    return Status::Error("deleteNode: reciprocal adjacency read failed: " + error);
+                }
+                if (!document.Valid() || document.key() != key || document.value() != expected) {
+                    return Status::Error("deleteNode: missing or mismatched reciprocal adjacency");
                 }
             }
-            return true;  // Continue scanning
-        });
-    }
-    
-    // Scan incoming edges: graph:in:<graph_id>:<pk>:
-    {
-        std::ostringstream oss = {};
-        oss << "graph:in:" << graph_id << ":" << pk << ":";
-        std::string inPrefix = oss.str();
-        
-        db_.scanPrefix(inPrefix, [&edgesToDelete, &inPrefix](std::string_view key, std::string_view /*val*/) {
-            // Extract edgeId from key: graph:in:<graph_id>:<pk>:<edgeId>
-            std::string keyStr(key);
-            const std::string::size_type last_colon = keyStr.rfind(':');
-            if (last_colon != std::string::npos && last_colon >= inPrefix.size()) {
-                std::string edgeId = keyStr.substr(last_colon + 1);
-                if (!edgeId.empty()) {
-                    edgesToDelete.insert(edgeId);
-                }
+
+            batch->delGraph(edgeKey);
+            batch->delGraph(outKey);
+            batch->delGraph(inKey);
+            if (typeOpt.has_value()) {
+                std::string typeKey = makeTypeIndexKey_(graph_id, *typeOpt, edgeId);
+                batch->delGraph(typeKey);
             }
-            return true;  // Continue scanning
-        });
-    }
-    
-    // Delete all connected edges
-    for (const auto& edgeId : edgesToDelete) {
-        // Load edge to get _from, _to, _type
-        std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-        auto edgeBlob = db_.get(edgeKey);
-        if (!edgeBlob.has_value()) {
-            continue;  // Edge already deleted
         }
-        
-        BaseEntity edge = BaseEntity::deserialize(edgeId, *edgeBlob);
-        auto fromOpt = edge.getFieldAsString("_from");
-        auto toOpt = edge.getFieldAsString("_to");
-        std::optional<std::string> typeOpt = extractType_(edge);
-        
-        // Delete edge entity
-        batch->del(edgeKey);
-        
-        // Delete graph adjacency indices
-        if (fromOpt && toOpt) {
-            std::string outdexKey = makeGraphOutdexKey_(graph_id, *fromOpt, edgeId);
-            std::string indegKey = makeGraphIndegKey_(graph_id, *toOpt, edgeId);
-            batch->del(outdexKey);
-            batch->del(indegKey);
+
+        // Delete node entity
+        batch->delGraph(nodeKey);
+
+        // Delete label index entries
+        for (const auto& label : labels) {
+            std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
+            batch->delGraph(labelKey);
         }
-        
-        // Delete type index entry if type exists
-        if (typeOpt.has_value()) {
-            std::string typeKey = makeTypeIndexKey_(graph_id, *typeOpt, edgeId);
-            batch->del(typeKey);
+
+        commitStarted = true;
+        if (!batch->commit()) {
+            return Status::Error("deleteNode: Failed to commit write batch");
         }
+
+        return Status::OK();
+    } catch (const std::exception& ex) {
+        return Status::Error(std::string(commitStarted
+            ? "deleteNode: commit outcome unknown: "
+            : "deleteNode: validation failed: ") + ex.what());
     }
-
-    // Delete node entity
-    batch->del(nodeKey);
-
-    // Delete label index entries
-    for (const auto& label : labels) {
-        std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-        batch->del(labelKey);
-    }
-
-    if (!batch->commit()) {
-        return Status::Error("deleteNode: Failed to commit write batch");
-    }
-
-    return Status::OK();
 }
 
 /**
@@ -263,6 +290,9 @@ PropertyGraphManager::Status PropertyGraphManager::addNodeLabel(std::string_view
     if (!db_.isOpen()) {
         return Status::Error("addNodeLabel: Database not open");
     }
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("addNodeLabel: Could not create fenced write batch");
 
     // Load node
     std::string nodeKey = makeNodeKey_(graph_id, pk);
@@ -283,17 +313,12 @@ PropertyGraphManager::Status PropertyGraphManager::addNodeLabel(std::string_view
     labels.push_back(std::string(label));
     node.setField("_labels", encodeLabelsField(labels));
 
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("addNodeLabel: Could not create write batch");
-    }
-
     // Update node entity
-    batch->put(nodeKey, node.serialize());
+    batch->putGraph(nodeKey, node.serialize());
 
     // Add label index entry
     std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-    batch->put(labelKey, std::vector<uint8_t>());
+    batch->putGraph(labelKey, std::vector<uint8_t>());
 
     if (!batch->commit()) {
         return Status::Error("addNodeLabel: Failed to commit write batch");
@@ -314,6 +339,9 @@ PropertyGraphManager::Status PropertyGraphManager::removeNodeLabel(std::string_v
     if (!db_.isOpen()) {
         return Status::Error("removeNodeLabel: Database not open");
     }
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("removeNodeLabel: Could not create fenced write batch");
 
     // Load node
     std::string nodeKey = makeNodeKey_(graph_id, pk);
@@ -335,17 +363,12 @@ PropertyGraphManager::Status PropertyGraphManager::removeNodeLabel(std::string_v
     // Update labels string
     node.setField("_labels", encodeLabelsField(labels));
 
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("removeNodeLabel: Could not create write batch");
-    }
-
     // Update node entity
-    batch->put(nodeKey, node.serialize());
+    batch->putGraph(nodeKey, node.serialize());
 
     // Delete label index entry
     std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-    batch->del(labelKey);
+    batch->delGraph(labelKey);
 
     if (!batch->commit()) {
         return Status::Error("removeNodeLabel: Failed to commit write batch");
@@ -428,6 +451,9 @@ PropertyGraphManager::Status PropertyGraphManager::addEdge(const BaseEntity& edg
     if (!db_.isOpen()) {
         return Status::Error("addEdge: Database not open");
     }
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("addEdge: Could not create fenced write batch");
 
     auto edgeIdOpt = edge.getFieldAsString("id");
     auto fromOpt = edge.getFieldAsString("_from");
@@ -443,26 +469,27 @@ PropertyGraphManager::Status PropertyGraphManager::addEdge(const BaseEntity& edg
 
     // Extract type (optional)
     std::optional<std::string> typeOpt = extractType_(edge);
-
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("addEdge: Could not create write batch");
+    if (edgeId.empty() || from.empty() || to.empty() ||
+        hasGraphKeySeparator(graph_id) || hasGraphKeySeparator(edgeId) ||
+        hasGraphKeySeparator(from) || hasGraphKeySeparator(to) ||
+        (typeOpt && hasGraphKeySeparator(*typeOpt))) {
+        return Status::Error("addEdge: empty or ambiguous graph key component");
     }
 
     // Store edge entity
     std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-    batch->put(edgeKey, edge.serialize());
+    batch->putGraph(edgeKey, edge.serialize());
 
     // Create graph adjacency indices
     std::string outdexKey = makeGraphOutdexKey_(graph_id, from, edgeId);
     std::string indegKey = makeGraphIndegKey_(graph_id, to, edgeId);
-    batch->put(outdexKey, std::vector<uint8_t>(to.begin(), to.end()));
-    batch->put(indegKey, std::vector<uint8_t>(from.begin(), from.end()));
+    batch->putGraph(outdexKey, std::vector<uint8_t>(to.begin(), to.end()));
+    batch->putGraph(indegKey, std::vector<uint8_t>(from.begin(), from.end()));
 
     // Create type index entry if type exists
     if (typeOpt.has_value()) {
         std::string typeKey = makeTypeIndexKey_(graph_id, *typeOpt, edgeId);
-        batch->put(typeKey, std::vector<uint8_t>());
+        batch->putGraph(typeKey, std::vector<uint8_t>());
     }
 
     if (!batch->commit()) {
@@ -483,6 +510,13 @@ PropertyGraphManager::Status PropertyGraphManager::deleteEdge(std::string_view e
     if (!db_.isOpen()) {
         return Status::Error("deleteEdge: Database not open");
     }
+    if (edgeId.empty() || hasGraphKeySeparator(edgeId) || hasGraphKeySeparator(graph_id)) {
+        return Status::Error("deleteEdge: empty or ambiguous graph key component");
+    }
+
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("deleteEdge: Could not create fenced write batch");
 
     // Load edge to get _from, _to, _type
     std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
@@ -492,32 +526,31 @@ PropertyGraphManager::Status PropertyGraphManager::deleteEdge(std::string_view e
     }
 
     BaseEntity edge = BaseEntity::deserialize(std::string(edgeId), *blob);
+    const auto storedId = edge.getFieldAsString("id");
     auto fromOpt = edge.getFieldAsString("_from");
     auto toOpt = edge.getFieldAsString("_to");
     std::optional<std::string> typeOpt = extractType_(edge);
 
-    if (!fromOpt || !toOpt) {
-        return Status::Error("deleteEdge: Edge has no _from/_to fields");
-    }
-
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("deleteEdge: Could not create write batch");
+    if (!storedId || *storedId != edgeId || !fromOpt || !toOpt ||
+        fromOpt->empty() || toOpt->empty() ||
+        hasGraphKeySeparator(*fromOpt) || hasGraphKeySeparator(*toOpt) ||
+        (typeOpt && hasGraphKeySeparator(*typeOpt))) {
+        return Status::Error("deleteEdge: edge identity or key components are missing or ambiguous");
     }
 
     // Delete edge entity
-    batch->del(edgeKey);
+    batch->delGraph(edgeKey);
 
     // Delete graph adjacency indices
     std::string outdexKey = makeGraphOutdexKey_(graph_id, *fromOpt, edgeId);
     std::string indegKey = makeGraphIndegKey_(graph_id, *toOpt, edgeId);
-    batch->del(outdexKey);
-    batch->del(indegKey);
+    batch->delGraph(outdexKey);
+    batch->delGraph(indegKey);
 
     // Delete type index entry if type exists
     if (typeOpt.has_value()) {
         std::string typeKey = makeTypeIndexKey_(graph_id, *typeOpt, edgeId);
-        batch->del(typeKey);
+        batch->delGraph(typeKey);
     }
 
     if (!batch->commit()) {
@@ -538,30 +571,41 @@ PropertyGraphManager::getEdgesByType(std::string_view type, std::string_view gra
     oss << "type:" << graph_id << ":" << type << ":";
     std::string prefix = oss.str();
 
-    db_.scanPrefix(prefix, [this, &edges, &prefix, &graph_id](std::string_view key, std::string_view /*val*/) {
-        /**
-         * @brief Extract edgeId from key: type:<graph_id>:<type>:<edgeId>
-         * @param[in] key Input parameter.
-         * @return Return value.
-         */
-        std::string keyStr(key);
-        size_t lastColon = keyStr.rfind(':');
-        if (lastColon != std::string::npos && lastColon + 1 >= prefix.size()) {
-            std::string edgeId = keyStr.substr(lastColon + 1);
-            if (edgeId.empty()) {
-              return true;
+    auto snapshotResult = db_.createSnapshot();
+    if (!snapshotResult) {
+        return {Status::Error("getEdgesByType: could not create snapshot"), {}};
+    }
+    auto snapshot = std::move(snapshotResult.value());
+    auto scanResult = db_.newSafeIterator(snapshot);
+    auto documentResult = db_.newSafeIterator(snapshot);
+    if (!scanResult || !documentResult) {
+        return {Status::Error("getEdgesByType: could not create iterator"), {}};
+    }
+    auto scan = std::move(scanResult.value());
+    auto document = std::move(documentResult.value());
+    scan.Seek(prefix);
+    while (scan.Valid() && scan.key().starts_with(prefix)) {
+        const std::string edgeId(scan.key().substr(prefix.size()));
+        if (!edgeId.empty()) {
+            const auto edgeKey = makeEdgeKey_(graph_id, edgeId);
+            document.Seek(edgeKey);
+            if (const auto error = document.statusMessage(); !error.empty()) {
+                return {Status::Error("getEdgesByType: document read failed: " + error), {}};
             }
-            
-            // Load edge entity to get _from, _to
-            std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-            auto blob = db_.get(edgeKey);
-            if (blob.has_value()) {
-                BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
+            if (document.Valid() && document.key() == edgeKey) {
+                const auto bytes = document.value();
+                BaseEntity edge = BaseEntity::deserialize(
+                    edgeId, std::vector<uint8_t>(bytes.begin(), bytes.end()));
+                auto idOpt = edge.getFieldAsString("id");
                 auto fromOpt = edge.getFieldAsString("_from");
                 auto toOpt = edge.getFieldAsString("_to");
                 auto typeOpt = extractType_(edge);
-                
-                if (fromOpt && toOpt && typeOpt) {
+
+                // A different ID or type may belong to another legacy prefix.
+                if (idOpt && *idOpt == edgeId && typeOpt && *typeOpt == type) {
+                    if (!fromOpt || !toOpt) {
+                        return {Status::Error("getEdgesByType: matching edge document has missing endpoints"), {}};
+                    }
                     edges.push_back({
                         edgeId,
                         *fromOpt,
@@ -572,8 +616,11 @@ PropertyGraphManager::getEdgesByType(std::string_view type, std::string_view gra
                 }
             }
         }
-        return true;
-    });
+        scan.Next();
+    }
+    if (const auto error = scan.statusMessage(); !error.empty()) {
+        return {Status::Error("getEdgesByType: index scan failed: " + error), {}};
+    }
 
     return {Status::OK(), edges};
 }
@@ -614,49 +661,64 @@ PropertyGraphManager::getTypedOutEdges(
     oss << "graph:out:" << graph_id << ":" << fromPk << ":";
     std::string prefix = oss.str();
 
-    db_.scanPrefix(prefix, [this, &edges, &type, &graph_id, &fromPk](std::string_view key, std::string_view val) {
-        /**
-         * @brief Extract edgeId from key: graph:out:<graph_id>:<from_pk>:<edgeId>
-         * @param[in] key Input parameter.
-         * @return Return value.
-         */
-        std::string keyStr(key);
-        size_t lastColon = keyStr.rfind(':');
-        if (lastColon == std::string::npos) {
-          return true;
+    auto snapshotResult = db_.createSnapshot();
+    if (!snapshotResult) {
+        return {Status::Error("getTypedOutEdges: could not create snapshot"), {}};
+    }
+    auto snapshot = std::move(snapshotResult.value());
+    auto scanResult = db_.newSafeIterator(snapshot);
+    auto documentResult = db_.newSafeIterator(snapshot);
+    if (!scanResult || !documentResult) {
+        return {Status::Error("getTypedOutEdges: could not create iterator"), {}};
+    }
+    auto scan = std::move(scanResult.value());
+    auto document = std::move(documentResult.value());
+    scan.Seek(prefix);
+    while (scan.Valid() && scan.key().starts_with(prefix)) {
+        const std::string edgeId(scan.key().substr(prefix.size()));
+        if (edgeId.empty()) {
+            scan.Next();
+            continue;
         }
-        
-        std::string edgeId = keyStr.substr(lastColon + 1);
-        /**
-         * @brief To Pk.
-         * @param[in] val Input parameter.
-         * @return Return value.
-         */
-        std::string toPk(val);
-        
-        // Load edge to check type
-        std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-        auto blob = db_.get(edgeKey);
-        if (!blob.has_value()) {
-          return true;
+
+        const auto edgeKey = makeEdgeKey_(graph_id, edgeId);
+        document.Seek(edgeKey);
+        if (const auto error = document.statusMessage(); !error.empty()) {
+            return {Status::Error("getTypedOutEdges: document read failed: " + error), {}};
         }
-        
-        BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
+        if (!document.Valid() || document.key() != edgeKey) {
+            scan.Next();
+            continue;
+        }
+
+        const auto bytes = document.value();
+        BaseEntity edge = BaseEntity::deserialize(
+            edgeId, std::vector<uint8_t>(bytes.begin(), bytes.end()));
+        auto idOpt = edge.getFieldAsString("id");
+        auto fromOpt = edge.getFieldAsString("_from");
+        auto toOpt = edge.getFieldAsString("_to");
         std::optional<std::string> edgeTypeOpt = extractType_(edge);
-        
-        // Filter by type
-        if (edgeTypeOpt.has_value() && *edgeTypeOpt == type) {
-            edges.push_back({
-                edgeId,
-                std::string(fromPk),
-                toPk,
-                *edgeTypeOpt,
-                std::string(graph_id)
-            });
+
+        // A different ID or source can be an unrelated legacy prefix alias.
+        if (idOpt && *idOpt == edgeId && fromOpt && *fromOpt == fromPk) {
+            if (!toOpt || *toOpt != scan.value()) {
+                return {Status::Error("getTypedOutEdges: matching edge has inconsistent outgoing adjacency"), {}};
+            }
+            if (edgeTypeOpt && *edgeTypeOpt == type) {
+                edges.push_back({
+                    edgeId,
+                    *fromOpt,
+                    *toOpt,
+                    *edgeTypeOpt,
+                    std::string(graph_id)
+                });
+            }
         }
-        
-        return true;
-    });
+        scan.Next();
+    }
+    if (const auto error = scan.statusMessage(); !error.empty()) {
+        return {Status::Error("getTypedOutEdges: index scan failed: " + error), {}};
+    }
 
     return {Status::OK(), edges};
 }
@@ -816,11 +878,12 @@ PropertyGraphManager::Status PropertyGraphManager::addNodesBatch(
         return Status::Error("addNodesBatch: Database not open");
     }
 
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("addNodesBatch: Could not create write batch");
-    }
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("addNodesBatch: Could not create fenced write batch");
 
+    std::unordered_set<std::string> nodeKeys;
+    std::unordered_map<std::string, std::string> labelKeyOwners;
     for (const auto& node : nodes) {
         auto pkOpt = node.getFieldAsString("id");
         if (!pkOpt.has_value()) {
@@ -831,13 +894,22 @@ PropertyGraphManager::Status PropertyGraphManager::addNodesBatch(
 
         // Store node
         std::string nodeKey = makeNodeKey_(graph_id, pk);
-        batch->put(nodeKey, node.serialize());
+        if (!nodeKeys.insert(nodeKey).second) {
+            batch->rollback();
+            return Status::Error("addNodesBatch: duplicate node key in batch");
+        }
+        batch->putGraph(nodeKey, node.serialize());
 
         // Create label indices
         std::vector<std::string> labels = extractLabels_(node);
         for (const auto& label : labels) {
             std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-            batch->put(labelKey, std::vector<uint8_t>());
+            const auto [owner, inserted] = labelKeyOwners.emplace(labelKey, pk);
+            if (!inserted && owner->second != pk) {
+                batch->rollback();
+                return Status::Error("addNodesBatch: colliding label key in batch");
+            }
+            batch->putGraph(labelKey, std::vector<uint8_t>());
         }
     }
 
@@ -860,12 +932,15 @@ PropertyGraphManager::Status PropertyGraphManager::addEdgesBatch(
     if (!db_.isOpen()) {
         return Status::Error("addEdgesBatch: Database not open");
     }
-
-    auto batch = db_.createWriteBatch();
-    if (!batch) {
-        return Status::Error("addEdgesBatch: Could not create write batch");
+    if (hasGraphKeySeparator(graph_id)) {
+        return Status::Error("addEdgesBatch: ambiguous graph key component");
     }
 
+    auto graph_fence = db_.acquireGraphWriteGuard();
+    auto batch = db_.createGraphWriteBatch(graph_fence);
+    if (!batch) return Status::Error("addEdgesBatch: Could not create fenced write batch");
+
+    std::unordered_set<std::string> batchKeys;
     for (const auto& edge : edges) {
         auto edgeIdOpt = edge.getFieldAsString("id");
         auto fromOpt = edge.getFieldAsString("_from");
@@ -879,22 +954,42 @@ PropertyGraphManager::Status PropertyGraphManager::addEdgesBatch(
         const std::string& edgeId = *edgeIdOpt;
         const std::string& from = *fromOpt;
         const std::string& to = *toOpt;
+        std::optional<std::string> typeOpt = extractType_(edge);
+        if (edgeId.empty() || from.empty() || to.empty() ||
+            hasGraphKeySeparator(edgeId) || hasGraphKeySeparator(from) ||
+            hasGraphKeySeparator(to) ||
+            (typeOpt && hasGraphKeySeparator(*typeOpt))) {
+            batch->rollback();
+            return Status::Error("addEdgesBatch: empty or ambiguous graph key component");
+        }
 
         // Store edge
         std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-        batch->put(edgeKey, edge.serialize());
+        if (!batchKeys.insert(edgeKey).second) {
+            batch->rollback();
+            return Status::Error("addEdgesBatch: duplicate edge key in batch");
+        }
+        batch->putGraph(edgeKey, edge.serialize());
 
         // Create adjacency indices
         std::string outdexKey = makeGraphOutdexKey_(graph_id, from, edgeId);
         std::string indegKey = makeGraphIndegKey_(graph_id, to, edgeId);
-        batch->put(outdexKey, std::vector<uint8_t>(to.begin(), to.end()));
-        batch->put(indegKey, std::vector<uint8_t>(from.begin(), from.end()));
+        if (!batchKeys.insert(outdexKey).second ||
+            !batchKeys.insert(indegKey).second) {
+            batch->rollback();
+            return Status::Error("addEdgesBatch: colliding adjacency key in batch");
+        }
+        batch->putGraph(outdexKey, std::vector<uint8_t>(to.begin(), to.end()));
+        batch->putGraph(indegKey, std::vector<uint8_t>(from.begin(), from.end()));
 
         // Create type index if present
-        std::optional<std::string> typeOpt = extractType_(edge);
         if (typeOpt.has_value()) {
             std::string typeKey = makeTypeIndexKey_(graph_id, *typeOpt, edgeId);
-            batch->put(typeKey, std::vector<uint8_t>());
+            if (!batchKeys.insert(typeKey).second) {
+                batch->rollback();
+                return Status::Error("addEdgesBatch: colliding type key in batch");
+            }
+            batch->putGraph(typeKey, std::vector<uint8_t>());
         }
     }
 

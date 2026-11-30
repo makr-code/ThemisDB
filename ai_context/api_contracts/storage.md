@@ -76,6 +76,9 @@ weaken the C++ contract.
   environment; a supplied environment must outlive the wrapper and its RocksDB
   handles. The field is appended to preserve existing aggregate-initializer
   ordering, but consumers that depend on binary layout must rebuild.
+- `RocksDBWrapper::open()` rejects `Config::read_only=true` before closing an
+  existing DB or accessing its paths. It does not provide read-only access; the
+  flag is not a guard for mutating maintenance operations such as restore.
 - `StorageErrorCode` and the inline classification helpers are declared in
   `themis::storage` by `storage_api_contract.h`. They are not the `Result`
   error codes returned by `StorageEngine`'s `IStorageEngine` methods.

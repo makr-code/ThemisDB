@@ -46,7 +46,7 @@
 #include <numbers>
 #include <limits>
 #include <exception>
-#include "utils/thread_join_utils.h"
+#include "query/task_group_timeout.h"
 
 #if defined(__has_include)
 #if __has_include(<tbb/parallel_invoke.h>)
@@ -191,10 +191,9 @@ namespace geo = ::themis::geo;
 
 // ── Q1/Q4: Timeout enforcement helper ────────────────────────────────────────
 //
-// Wraps a tg.wait() call with deadline-aware telemetry.  If the elapsed time
-// after tg.wait() returns exceeds `timeout_ms`, a structured JSON audit event
-// is emitted and a WARN message is logged.  TBB task_group has no wait_until()
-// so cancellation is advisory — already-running morsels complete normally.
+// Wraps a tg.wait() call with deadline-aware telemetry. If the elapsed time
+// exceeds `timeout_ms`, a structured audit event and warning are emitted.
+// Cancellation does not interrupt already-running morsels.
 //
 // Usage:
 //   tbbWaitWithTimeout(tg, audit_logger_, query_timeout_ms_,
@@ -207,77 +206,13 @@ static void tbbWaitWithTimeout(
     const std::string&             phase,
     const std::string&             query_id = "")
 {
-    // [WAVE3B-FIX: blocking_no_timeout — query_engine.cpp tbbWaitWithTimeout]
-    //
-    // Replace the post-fact advisory pattern (tg.wait(); then check elapsed)
-    // with a watchdog-thread approach that actively cancels the task group
-    // when the deadline fires, so queued or cooperatively cancellable morsels
-    // stop promptly. Already-running work may still complete normally. Use
-    // tg.cancel() for real oneTBB task_group and keep
-    // cancel_group_execution() for the local fallback shim.
-    auto done = std::make_shared<std::atomic<bool>>(false);
-
-    std::thread watchdog([done, &tg, timeout_ms]() noexcept {
-        const auto deadline = std::chrono::steady_clock::now() + timeout_ms;
-        while (!done->load(std::memory_order_acquire)) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                if (!done->load(std::memory_order_acquire)) {
+    const auto elapsed = detail::waitForTaskGroup(tg, timeout_ms, [&tg]() noexcept {
 #if THEMIS_HAS_TBB
-                    tg.cancel();
+        tg.cancel();
 #else
-                    tg.cancel_group_execution();
+        tg.cancel_group_execution();
 #endif
-                }
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
     });
-
-    const auto t0 = std::chrono::high_resolution_clock::now();
-    tg.wait();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::high_resolution_clock::now() - t0);
-
-    done->store(true, std::memory_order_release);
-
-    // [WAVE3B-DEADLOCK-FIX: Timed watchdog join to prevent deadlock]
-    // Attempt to join the watchdog thread with a short deadline (1 second).
-    // If the watchdog thread doesn't finish within the deadline, return promptly
-    // to prevent deadlock in the query engine. The detached join_watcher will
-    // continue to wait for watchdog completion asynchronously.
-    //
-    // Watchdog bounded-ness: The watchdog thread (defined at line 189) is simple:
-    // it polls every 50ms and calls tg.cancel_group_execution() if the deadline fires,
-    // then returns.
-    // No locks are taken, so it cannot deadlock on synchronization primitives.
-    // Therefore, join_watcher's blocking on watchdog.join() is bounded by the
-    // watchdog's timeout duration (captured in timeout_ms parameter).
-    //
-    // Thread safety and lifetime: The watchdog captures tg by reference (&tg).
-    // This is safe because:
-    // 1. We set done->store(true) immediately after tg.wait() (line 208).
-    // 2. The watchdog thread's while loop condition is "!done->load()" (line 197).
-    // 3. Watchdog only accesses tg inside "if (deadline fired)" block (line 198-201).
-    // 4. Once done=true, the watchdog exits the loop without accessing tg again.
-    // 5. Even if joinThreadWithin() times out and detached watcher is waiting,
-    //    the watchdog will exit within 50ms of done being set (50ms sleep cycle).
-    // 6. Therefore, tg remains valid throughout the watchdog's execution.
-    //    The caller retains tg's lifetime (it's a parameter), and the watchdog
-    //    exits before tg can be destroyed.
-    //
-    // Thread safety: joinThreadWithin() uses std::move(watchdog) and passes it
-    // into a detached watcher lambda via promise/future. This ensures no concurrent
-    // join/detach calls on the same std::thread object. The watcher owns the thread
-    // exclusively via the lambda capture.
-    constexpr auto kWatchdogJoinDeadline = std::chrono::milliseconds(1000);
-    bool joined = themis::utils::joinThreadWithin(watchdog, kWatchdogJoinDeadline);
-    
-    if (!joined) {
-        THEMIS_WARN("Query phase '{}' watchdog thread join timed out after 1s; "
-                    "detaching to avoid deadlock. query_id='{}'", phase, query_id);
-    }
-
     if (elapsed > timeout_ms) {
         THEMIS_WARN("Query phase '{}' exceeded timeout: elapsed={}ms limit={}ms query_id='{}'",
                     phase, elapsed.count(), timeout_ms.count(), query_id);
@@ -1892,11 +1827,15 @@ QueryEngine::executeAndKeysSequential(
 	const RequestContext& request,
 	StopReason* stop_reason
 ) const {
-	if (stop_reason) {
-		*stop_reason = StopReason::None;
-	}
+	StopReason local_stop_reason = StopReason::None;
+	stop_reason = stop_reason ? stop_reason : &local_stop_reason;
+	*stop_reason = StopReason::None;
 	StopReason observed_stop_reason = StopReason::None;
 	const auto shouldStop = [&]() {
+		if (*stop_reason != StopReason::None) {
+			observed_stop_reason = *stop_reason;
+			return true;
+		}
 		observed_stop_reason = request.stopReason();
 		if (observed_stop_reason == StopReason::None) {
 			return false;
@@ -3600,7 +3539,7 @@ std::optional<std::string> extractRangeField(
 
 } // namespace
 
-std::vector<std::string> QueryEngine::fullScanAndFilter_(
+Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 	const ConjunctiveQuery& q,
 	const RequestContext* request,
 	StopReason* stop_reason
@@ -3623,7 +3562,8 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 		return true;
 	};
 	if (shouldStop()) {
-		return {};
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
 	}
 	auto span = Tracer::startSpan("QueryEngine.fullScan");
 	span.setAttribute("query.table", q.table);
@@ -3632,7 +3572,7 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 	std::vector<std::string> out = {};
 
 	if (q.table.empty()) {
-	  return out;
+	  return Ok(std::move(out));
 	}
 	const std::string prefix = KeySchema::makeRelationalKey(q.table, "");
 
@@ -3678,11 +3618,20 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 	if (request) {
 		std::vector<std::string> results;
 		size_t scanned_entries = 0;
+		const size_t scan_limit = request->fullScanEntryLimit();
+		bool scan_limit_exceeded = false;
 		span.setAttribute("fullscan.mode", "request_aware_streaming");
-		db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-			if ((scanned_entries++ & 63U) == 0U && shouldStop()) {
+		auto scan_result = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
+			if ((scanned_entries & 63U) == 0U && shouldStop()) {
 				return false;
 			}
+			if (scan_limit != 0 && scanned_entries >= scan_limit) {
+				if (!shouldStop()) {
+					scan_limit_exceeded = true;
+				}
+				return false;
+			}
+			++scanned_entries;
 			auto pk = KeySchema::extractPrimaryKey(key);
 			std::vector<uint8_t> blob(value.begin(), value.end());
 			try {
@@ -3695,22 +3644,40 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 			}
 			return true;
 		});
+		if (observed_stop_reason != StopReason::None) {
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
+		}
+		if (!scan_result) {
+			return Err<std::vector<std::string>>(
+				scan_result.error().code(), scan_result.error().context());
+		}
+		if (scan_limit_exceeded) {
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+				"Full scan exceeded max scan entries of " + std::to_string(scan_limit));
+		}
 		if (shouldStop()) {
-			return {};
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
 		}
 		span.setAttribute("fullscan.scanned", static_cast<int64_t>(scanned_entries));
 		span.setAttribute("query.result_count", static_cast<int64_t>(results.size()));
 		span.setStatus(true);
-		return results;
+		return Ok(std::move(results));
 	}
 
 	std::vector<RawEntry> raw_entries;
 
-	db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+	auto scan_result = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
 		std::string pk = KeySchema::extractPrimaryKey(key);
 		raw_entries.emplace_back(RawEntry{std::move(pk), {value.begin(), value.end()}});
 		return true;
 	});
+	if (!scan_result) {
+		return Err<std::vector<std::string>>(
+			scan_result.error().code(), scan_result.error().context());
+	}
 
 	const size_t n = raw_entries.size();
 	span.setAttribute("fullscan.scanned", static_cast<int64_t>(n));
@@ -3746,6 +3713,10 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 		 * @return Return value.
 		 */
 		std::vector<std::vector<std::string>> morsel_results(num_morsels);
+		// Separate bytes (not vector<bool>) permit concurrent writes by distinct
+		// morsels. An empty bucket alone cannot distinguish no matches from a
+		// task skipped by task-group cancellation.
+		std::vector<uint8_t> morsel_completed(num_morsels, 0);
 
 		tbb::task_group tg;
 		for (size_t m = 0; m < num_morsels; ++m) {
@@ -3767,6 +3738,7 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 					}
 				}
 				morsel_results[m] = std::move(local);
+				morsel_completed[m] = 1;
 			});
 		}
 			// Timeout enforcement via helper (Q1/REL-50): morsel-driven full scan
@@ -3774,6 +3746,12 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 				const auto audit_config = snapshotAuditConfig();
 				tbbWaitWithTimeout(tg, audit_config.audit_logger, audit_config.query_timeout_ms, "fullscan_parallel_morsels");
 			}
+
+		if (std::find(morsel_completed.begin(), morsel_completed.end(), 0) != morsel_completed.end()) {
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Full scan incomplete: parallel task cancelled");
+		}
 
 		// Merge per-morsel results into the output vector.
 		for (auto& bucket : morsel_results) {
@@ -3785,7 +3763,7 @@ std::vector<std::string> QueryEngine::fullScanAndFilter_(
 
 	span.setAttribute("query.result_count", static_cast<int64_t>(out.size()));
 	span.setStatus(true);
-	return out;
+	return Ok(std::move(out));
 }
 
 Result<std::vector<std::string>>
@@ -3815,6 +3793,10 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 	*effective_stop_reason = StopReason::None;
 	StopReason observed_stop_reason = StopReason::None;
 	const auto shouldStop = [&]() {
+		if (*effective_stop_reason != StopReason::None) {
+			observed_stop_reason = *effective_stop_reason;
+			return true;
+		}
 		if (!request) {
 			return false;
 		}
@@ -3828,7 +3810,9 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 	const auto stopped = [&]() {
 		const auto reason = observed_stop_reason != StopReason::None
 			? observed_stop_reason
-			: (request ? request->stopReason() : StopReason::None);
+			: (*effective_stop_reason != StopReason::None
+				? *effective_stop_reason
+				: (request ? request->stopReason() : StopReason::None));
 		const auto message = reason == StopReason::Cancelled
 			? "Full scan cancelled"
 			: "Full scan deadline exceeded";
@@ -3868,13 +3852,19 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 	// If no predicates at all, must do full scan
 	if (q.predicates.empty() && q.rangePredicates.empty() && !q.orderBy.has_value()) {
 		auto keys = fullScanAndFilter_(q, request, effective_stop_reason);
+		if (*effective_stop_reason != StopReason::None) {
+			return stopped();
+		}
+		if (!keys) {
+			return Err<std::vector<std::string>>(keys.error().code(), keys.error().context());
+		}
 		if (shouldStop()) {
 			return stopped();
 		}
 		span.setAttribute("query.exec_mode", "full_scan");
-		span.setAttribute("query.result_count", static_cast<int64_t>(keys.size()));
+		span.setAttribute("query.result_count", static_cast<int64_t>(keys->size()));
 		span.setStatus(true);
-		return Ok(std::move(keys));
+		return keys;
 	}
 	
 	// Try index-based path; on failure due to missing index, fallback to full scan
@@ -3986,13 +3976,19 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 
 	// Fallback: full scan (inkl. Range-Prädikate)
 	auto keys = fullScanAndFilter_(q, request, effective_stop_reason);
+	if (*effective_stop_reason != StopReason::None) {
+		return stopped();
+	}
+	if (!keys) {
+		return Err<std::vector<std::string>>(keys.error().code(), keys.error().context());
+	}
 	if (shouldStop()) {
 		return stopped();
 	}
 	span.setAttribute("query.exec_mode", "full_scan_fallback");
-	span.setAttribute("query.result_count", static_cast<int64_t>(keys.size()));
+	span.setAttribute("query.result_count", static_cast<int64_t>(keys->size()));
 	span.setStatus(true);
-	return Ok(std::move(keys));
+	return keys;
 }
 
 Result<std::vector<BaseEntity>>
@@ -4028,6 +4024,13 @@ QueryEngine::executeAndEntitiesWithFallback(
 	if (stop_reason) {
 		*stop_reason = StopReason::None;
 	}
+	StopReason observed_stop_reason = StopReason::None;
+	const auto shouldStop = [&]() {
+		if (observed_stop_reason == StopReason::None) {
+			observed_stop_reason = request.stopReason();
+		}
+		return observed_stop_reason != StopReason::None;
+	};
 	const auto stopped = [&](StopReason reason) {
 		if (reason == StopReason::None) {
 			reason = request.stopReason();
@@ -4041,8 +4044,8 @@ QueryEngine::executeAndEntitiesWithFallback(
 		return Err<std::vector<BaseEntity>>(
 			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
 	};
-	if (request.shouldStop()) {
-		return stopped(request.stopReason());
+	if (shouldStop()) {
+		return stopped(observed_stop_reason);
 	}
 
 	StopReason key_stop_reason = StopReason::None;
@@ -4060,12 +4063,12 @@ QueryEngine::executeAndEntitiesWithFallback(
 	std::vector<BaseEntity> entities;
 	entities.reserve(keys.size());
 	for (size_t i = 0; i < keys.size(); ++i) {
-		if ((i & 31U) == 0U && request.shouldStop()) {
-			return stopped(request.stopReason());
+		if ((i & 31U) == 0U && shouldStop()) {
+			return stopped(observed_stop_reason);
 		}
 		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, keys[i]));
-		if (request.shouldStop()) {
-			return stopped(request.stopReason());
+		if (shouldStop()) {
+			return stopped(observed_stop_reason);
 		}
 		if (!blob) {
 			continue;
@@ -4076,8 +4079,8 @@ QueryEngine::executeAndEntitiesWithFallback(
 			THEMIS_WARN("executeAndEntitiesWithFallback: Deserialisierung fehlgeschlagen für PK={}", keys[i]);
 		}
 	}
-	if (request.shouldStop()) {
-		return stopped(request.stopReason());
+	if (shouldStop()) {
+		return stopped(observed_stop_reason);
 	}
 	return Ok(std::move(entities));
 }
@@ -4098,11 +4101,15 @@ QueryEngine::executeAndKeysRangeAware_(
 	const RequestContext* request,
 	StopReason* stop_reason
 ) const {
-	if (stop_reason) {
-		*stop_reason = StopReason::None;
-	}
+	StopReason local_stop_reason = StopReason::None;
+	stop_reason = stop_reason ? stop_reason : &local_stop_reason;
+	*stop_reason = StopReason::None;
 	StopReason observed_stop_reason = StopReason::None;
 	const auto shouldStop = [&]() {
+		if (*stop_reason != StopReason::None) {
+			observed_stop_reason = *stop_reason;
+			return true;
+		}
 		if (!request) {
 			return false;
 		}
@@ -4153,10 +4160,13 @@ QueryEngine::executeAndKeysRangeAware_(
 		if (shouldStop()) {
 			return stopped();
 		}
+		if (!keys) {
+			return Err<std::vector<std::string>>(keys.error().code(), keys.error().context());
+		}
 		span.setAttribute("query.range_filter_mode", "exact_full_scan");
-		span.setAttribute("query.result_count", static_cast<int64_t>(keys.size()));
+		span.setAttribute("query.result_count", static_cast<int64_t>(keys->size()));
 		span.setStatus(true);
-		return Ok(std::move(keys));
+		return keys;
 	}
 	if (q.orderBy.has_value()) {
 		const auto& order = *q.orderBy;
@@ -4181,17 +4191,21 @@ QueryEngine::executeAndKeysRangeAware_(
 		if (shouldStop()) {
 			return stopped();
 		}
+		if (!matching_keys) {
+			return Err<std::vector<std::string>>(
+				matching_keys.error().code(), matching_keys.error().context());
+		}
 		struct OrderedKey {
 			std::string pk;
 			std::string value;
 		};
 		std::vector<OrderedKey> ordered_keys;
-		ordered_keys.reserve(matching_keys.size());
-		for (size_t i = 0; i < matching_keys.size(); ++i) {
+		ordered_keys.reserve(matching_keys->size());
+		for (size_t i = 0; i < matching_keys->size(); ++i) {
 			if ((i & 63U) == 0U && shouldStop()) {
 				return stopped();
 			}
-			const auto& pk = matching_keys[i];
+			const auto& pk = (*matching_keys)[i];
 			auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
 			if (!blob) {
 				continue;
@@ -4515,11 +4529,15 @@ QueryEngine::executeAndEntitiesRangeAware_(
 	const RequestContext& request,
 	StopReason* stop_reason
 ) const {
-	if (stop_reason) {
-		*stop_reason = StopReason::None;
-	}
+	StopReason local_stop_reason = StopReason::None;
+	stop_reason = stop_reason ? stop_reason : &local_stop_reason;
+	*stop_reason = StopReason::None;
 	StopReason observed_stop_reason = StopReason::None;
 	const auto shouldStop = [&]() {
+		if (*stop_reason != StopReason::None) {
+			observed_stop_reason = *stop_reason;
+			return true;
+		}
 		observed_stop_reason = request.stopReason();
 		if (observed_stop_reason == StopReason::None) {
 			return false;
@@ -4730,10 +4748,54 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	const std::shared_ptr<query::ReturnNode>& return_node,
 	const std::shared_ptr<query::SortNode>& sort,
 	const std::shared_ptr<query::LimitNode>& limit,
-	const EvaluationContext* parent_context  // Phase 4.1
+	const RequestContext& request,
+	StopReason* stop_reason,
+	const EvaluationContext* parent_context
+) const {
+	return executeJoin(for_nodes, filters, let_nodes, return_node, sort, limit,
+	                   parent_context, &request, stop_reason);
+}
+
+Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
+	const std::vector<query::ForNode>& for_nodes,
+	const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+	const std::vector<query::LetNode>& let_nodes,
+	const std::shared_ptr<query::ReturnNode>& return_node,
+	const std::shared_ptr<query::SortNode>& sort,
+	const std::shared_ptr<query::LimitNode>& limit,
+	const EvaluationContext* parent_context,  // Phase 4.1
+	const RequestContext* request,
+	StopReason* stop_reason
 ) const {
 	auto span = Tracer::startSpan("QueryEngine.executeJoin");
 	span.setAttribute("join.for_count", static_cast<int64_t>(for_nodes.size()));
+	if (stop_reason) {
+		*stop_reason = StopReason::None;
+	}
+	StopReason observed_join_stop = StopReason::None;
+	const auto shouldStopJoin = [&]() {
+		if (observed_join_stop == StopReason::None && request) {
+			observed_join_stop = request->stopReason();
+		}
+		return observed_join_stop != StopReason::None;
+	};
+	const auto stopped = [&](StopReason reason) {
+		if (observed_join_stop != StopReason::None) {
+			reason = observed_join_stop;
+		} else if (reason == StopReason::None && request) {
+			reason = request->stopReason();
+		}
+		if (stop_reason) {
+			*stop_reason = reason;
+		}
+		span.setStatus(false, reason == StopReason::Cancelled ? "cancelled" : "deadline");
+		return Err<std::vector<nlohmann::json>>(
+			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			reason == StopReason::Cancelled ? "Join cancelled" : "Join deadline exceeded");
+	};
+	if (shouldStopJoin()) {
+		return stopped(observed_join_stop);
+	}
 	
 	if (for_nodes.empty()) {
 		return Err<std::vector<nlohmann::json>>(
@@ -4828,6 +4890,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			if (build_cte.has_value()) {
 				// Build from CTE results
 				for (const auto& doc : build_cte.value()) {
+					if (shouldStopJoin()) {
+						return stopped(observed_join_stop);
+					}
 					// Apply pushed-down filters
 					auto build_filters = single_var_filters.find(build_for.variable);
 					if (build_filters != single_var_filters.end()) {
@@ -4863,7 +4928,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				// Apply pushed-down filters for build side
 				auto build_filters = single_var_filters.find(build_for.variable);
 				
-				db_->scanPrefix(build_prefix, [&](std::string_view key, std::string_view value) -> bool {
+				auto build_scan = db_->scanPrefixChecked(build_prefix, [&](std::string_view key, std::string_view value) -> bool {
+					if (shouldStopJoin()) {
+						return false;
+					}
 					std::string pk = KeySchema::extractPrimaryKey(key);
 					std::vector<uint8_t> blob(value.begin(), value.end());
 					try {
@@ -4898,6 +4966,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					} catch (...) {}
 					return true;
 				});
+				if (!build_scan) {
+					return Err<std::vector<nlohmann::json>>(
+						build_scan.error().code(), build_scan.error().context());
+				}
+				if (shouldStopJoin()) {
+					return stopped(observed_join_stop);
+				}
 			}
 			
 			// Probe phase: Scan second collection and probe hash table
@@ -4914,6 +4989,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			}
 		
 			auto processProbeDoc = [&]([[maybe_unused]] const nlohmann::json& doc) {
+				if (shouldStopJoin()) {
+					return;
+				}
 				// Apply pushed-down filters
 				if (probe_filters != single_var_filters.end()) {
 					EvaluationContext filter_ctx = initial_context;
@@ -4946,6 +5024,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				}
 			
 				for (const auto& build_doc : it->second) {
+					if (shouldStopJoin()) {
+						return;
+					}
 					EvaluationContext ctx = initial_context;
 					ctx.bind(build_for.variable, build_doc);
 					ctx.bind(probe_for.variable, doc);
@@ -5029,12 +5110,18 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
 					processProbeDoc(doc);
+					if (shouldStopJoin()) {
+						break;
+					}
 				}
 			} else {
 				// Probe from table scan
 				const std::string probe_prefix = KeySchema::makeRelationalKey(probe_for.collection, "");
 				std::vector<nlohmann::json> ordered_probe_docs;
-				db_->scanPrefix(probe_prefix, [&](std::string_view key, std::string_view value) -> bool {
+				auto probe_scan = db_->scanPrefixChecked(probe_prefix, [&](std::string_view key, std::string_view value) -> bool {
+					if (shouldStopJoin()) {
+						return false;
+					}
 					std::string pk = KeySchema::extractPrimaryKey(key);
 					std::vector<uint8_t> blob(value.begin(), value.end());
 					try {
@@ -5045,10 +5132,23 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					} catch (...) {}
 					return true;
 				});
+				if (!probe_scan) {
+					return Err<std::vector<nlohmann::json>>(
+						probe_scan.error().code(), probe_scan.error().context());
+				}
+				if (shouldStopJoin()) {
+					return stopped(observed_join_stop);
+				}
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
 					processProbeDoc(doc);
+					if (shouldStopJoin()) {
+						break;
+					}
 				}
+			}
+			if (shouldStopJoin()) {
+				return stopped(observed_join_stop);
 			}
 			
 			// Apply SORT/LIMIT and return
@@ -5061,9 +5161,16 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 		span.setAttribute("join.algorithm", "nested_loop");
 
 		// FOR var1 IN coll1 FOR var2 IN coll2 FILTER var1.x == var2.y RETURN {v1: var1, v2: var2}
-		
+		bool join_stopped = false;
+		bool nested_scan_failed = false;
+		errors::ErrorCode nested_scan_code = errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED;
+		std::string nested_scan_context;
 		std::function<void(size_t, EvaluationContext)> nestedLoop;
 		nestedLoop = [&](size_t depth, EvaluationContext ctx) {
+			if (join_stopped || shouldStopJoin()) {
+				join_stopped = true;
+				return;
+			}
 			if (depth >= for_nodes.size()) {
 				// Process LET bindings using LetEvaluator
 				query::LetEvaluator letEval;
@@ -5130,6 +5237,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				auto ordered_cte_docs = cte_data.value();
 				std::sort(ordered_cte_docs.begin(), ordered_cte_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_cte_docs) {
+					if (shouldStopJoin()) {
+						join_stopped = true;
+						return;
+					}
 					// Apply pushed-down filters
 					auto push_filters = single_var_filters.find(for_node.variable);
 					if (push_filters != single_var_filters.end()) {
@@ -5162,7 +5273,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			auto push_filters = single_var_filters.find(for_node.variable);
 			std::vector<nlohmann::json> ordered_scan_docs;
 			
-			db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+			auto nested_scan = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) -> bool {
+				if (shouldStopJoin()) {
+					return false;
+				}
 				// Extract PK
 				std::string pk = KeySchema::extractPrimaryKey(key);
 				
@@ -5194,6 +5308,17 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				}
 				return true; // Continue iteration
 			});
+			if (!nested_scan) {
+				join_stopped = true;
+				nested_scan_failed = true;
+				nested_scan_code = nested_scan.error().code();
+				nested_scan_context = nested_scan.error().context();
+			} else if (shouldStopJoin()) {
+				join_stopped = true;
+			}
+			if (join_stopped) {
+				return;
+			}
 
 			std::sort(ordered_scan_docs.begin(), ordered_scan_docs.end(), stableJsonLess);
 
@@ -5208,9 +5333,22 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 		};
 		
 		nestedLoop(0, initial_context);
+		if (nested_scan_failed) {
+			return Err<std::vector<nlohmann::json>>(nested_scan_code, nested_scan_context);
+		}
+		if (join_stopped) {
+			if (request) {
+				return stopped(observed_join_stop);
+			}
+			return Err<std::vector<nlohmann::json>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Join cancelled");
+		}
 	}
 	
 apply_sort_limit:
+	if (shouldStopJoin()) {
+		return stopped(observed_join_stop);
+	}
 	// Apply SORT if specified
 	if (sort && !sort->specifications.empty()) {
 		const auto& spec = sort->specifications[0];

@@ -1,0 +1,55 @@
+# Separate LLM-enabled developer database. This does not migrate or replace
+# docker-compose.devdb.yml or its data volume.
+name: themisdb-devdb-llm
+
+services:
+  themisdb-devdb-llm:
+    image: ${THEMIS_DEVDB_LLM_IMAGE:-themisdb-devdb:local-mcp-llm-vector-restore}
+    container_name: themisdb-devdb-llm
+    restart: unless-stopped
+    working_dir: /data/runtime
+    command:
+      - --config
+      - /data/runtime/config/devdb-llm.json
+      - --data-dir
+      - /data/db
+      - --port
+      - "8080"
+      - --server-profile
+      - standard
+      - --allow-degraded-build
+    environment:
+      THEMIS_DATA_DIR: /data/db
+      THEMIS_HTTP_PORT: "8080"
+      THEMIS_WIRE_PORT: "18765"
+      THEMIS_METRICS_PORT: "4318"
+      THEMIS_EDITION: community
+      THEMIS_LLM_DEFAULT_MODEL_PATH: /models/default.gguf
+      THEMIS_PROVENANCE_DB_PATH: /data/provenance
+    ports:
+      - "127.0.0.1:${THEMIS_DEVDB_LLM_HTTP_PORT:-28082}:8080"
+      - "127.0.0.1:${THEMIS_DEVDB_LLM_WIRE_PORT:-28766}:18765"
+      - "127.0.0.1:${THEMIS_DEVDB_LLM_METRICS_PORT:-24319}:4318"
+    volumes:
+      - devdb-llm-data:/data
+      - devdb-llm-models:/models:ro
+      - ../tools/themisdb-devdb-mcp/themisdb_devdb_mcp.py:/opt/themis/bin/themisdb-devdb-mcp.py:ro
+      - ./config/devdb-llm.json:/data/runtime/config/devdb-llm.json:ro
+      - ../config/security/pii_patterns.yaml:/data/runtime/config/security/pii_patterns.yaml:ro
+      - ../config/ai_ml/lora_training_config.yaml:/data/runtime/config/ai_ml/lora_training_config.yaml:ro
+      - ../config/data_management:/data/runtime/config/data_management:ro
+      - ../config/schemas:/data/runtime/config/schemas:ro
+    networks:
+      - devdb-llm-net
+
+networks:
+  devdb-llm-net:
+    driver: bridge
+
+volumes:
+  devdb-llm-data:
+    name: ${THEMIS_DEVDB_LLM_DATA_VOLUME:-themisdb-devdb-llm-data-v2}
+    driver: local
+  devdb-llm-models:
+    external: true
+    name: ${THEMIS_DEVDB_LLM_MODEL_VOLUME:-themisdb-devdb-models-v1}

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-14"
+Last Updated: "2026-11-28"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,17 @@ Related issues: #7093, #7167
   release its locks. The API also exposes release and two-phase-locking phase
   operations.
 - `Transaction::trackPredicateRead()` rejects a SERIALIZABLE read when predicate-lock capacity is exhausted; callers must stop or abort that operation. Predicate tracking remains a no-op when predicate locking is explicitly disabled.
+- `Transaction::addVector()`, `updateVector()`, and `removeVector()` reject
+  before staging entity or index mutations until commit-aware vector
+  publication is implemented. Other previously staged writes are unchanged.
+- `Transaction::getEntityVersion()`, `optimisticPut()`, and `optimisticErase()`
+  use a separate OCC version marker. They do **not** provide conflict protection
+  against ordinary entity writes or other writers that do not update that
+  marker. Missing, malformed, and unsuccessfully read markers can be treated
+  as version zero, and deleting and recreating an entity can reuse a version.
+  Do not use this API as a writer-independent create-if-absent or lost-update
+  guard. A failed optimistic mutation can have staged writes; roll back the
+  transaction rather than committing it after an error.
 - `Saga` registers compensating callbacks and exposes `compensate()` / `compensateWithRetry()`; retry count defaults to three.
 - `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions.
 - A prepare vote can fail; commit/abort operations are not interchangeable.

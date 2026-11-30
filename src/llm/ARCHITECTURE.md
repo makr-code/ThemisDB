@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-23"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -271,7 +271,7 @@ submit through it.
 - Invalid prompt-rule regex/configuration is rejected when rules are installed.
 - Missing model/plugin, model-load errors, and backend inference errors are distinct from successful empty output.
 - Async queue, deadline, cancellation, and resource exhaustion affect request completion; callers must inspect the result/status.
-- `EmbeddedLLM` contains a fallback embedding helper; that behavior does not imply a general fallback for text generation or backend failures.
+- `EmbeddedLLM` propagates missing-model, callback, and invalid-vector failures; it never substitutes synthetic embeddings.
 
 ## LoRA training-data snapshot provenance (WP H)
 

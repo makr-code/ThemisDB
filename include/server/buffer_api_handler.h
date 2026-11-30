@@ -61,9 +61,17 @@ public:
         const http::request<http::string_body>& req);
     
     /**
-     * @brief Handle Vector Add Buffered.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Enqueue a validated embedding in the vector buffer.
+     * @param[in] req Borrowed JSON request with non-empty string `pk` and a
+     * finite numeric `embedding` array matching the initialized dimension.
+     * Explicit `model_id` is unsupported at request or metadata level.
+     * @return HTTP 400 for invalid input, 503 for an unavailable index, 200
+     * on enqueue, or 500 on a buffer error. A size-triggered flush failure
+     * may already have enqueued or committed the operation; do not resubmit
+     * it. An error stating "not enqueued" rejects the new operation before
+     * enqueue; a capacity flush may still have committed earlier operations.
+     * @note Enqueue success is not a storage commit, ANN visibility, or a
+     * model-identity guarantee. This handler does not itself enforce auth.
      */
     http::response<http::string_body> handleVectorAddBuffered(
         const http::request<http::string_body>& req);
@@ -85,9 +93,12 @@ public:
         const http::request<http::string_body>& req);
     
     /**
-     * @brief Handle Buffer Flush.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Flush selected buffers.
+     * @param[in] req Borrowed JSON request optionally specifying `buffer`.
+     * @return HTTP 500 on a vector flush failure, including reported partial
+     * progress; otherwise HTTP 200. Previously committed batches are not rolled
+     * back, and queued vector operations may already have committed.
+     * @note Success is not an ANN consistency guarantee.
      */
     http::response<http::string_body> handleBufferFlush(
         const http::request<http::string_body>& req);

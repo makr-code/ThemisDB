@@ -4,6 +4,8 @@
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <chrono>
+#include <limits>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -183,22 +185,22 @@ TEST(LlamaCppPluginFocusedTests, E4_GenerateRAGHonoursExplicitContextOverrideFor
 
 // ── Group F – embed ───────────────────────────────────────────────────────────
 
-TEST(LlamaCppPluginFocusedTests, F1_EmbedReturnsEmptyWhenNotLoaded) {
+TEST(LlamaCppPluginFocusedTests, F1_EmbedFailsWhenNotLoaded) {
     LlamaCppPlugin p;
-    EXPECT_TRUE(p.embed("hello").empty());
+    EXPECT_THROW((void)p.embed("hello"), std::runtime_error);
 }
 
-TEST(LlamaCppPluginFocusedTests, F2_EmbedReturnsVectorWhenLoaded) {
+TEST(LlamaCppPluginFocusedTests, F2_EmbedFailsWithoutBackend) {
     LlamaCppPlugin p;
     p.loadModel("", {});
-    EXPECT_FALSE(p.embed("hello").empty());
+    EXPECT_THROW((void)p.embed("hello"), std::runtime_error);
 }
 
-TEST(LlamaCppPluginFocusedTests, F3_EmbedReturnsEmptyAfterUnload) {
+TEST(LlamaCppPluginFocusedTests, F3_EmbedFailsAfterUnload) {
     LlamaCppPlugin p;
     p.loadModel("", {});
     p.unloadModel();
-    EXPECT_TRUE(p.embed("hello").empty());
+    EXPECT_THROW((void)p.embed("hello"), std::runtime_error);
 }
 
 // ── Group G – LoRA load/list/unload ──────────────────────────────────────────
@@ -659,24 +661,23 @@ TEST(LlamaCppPluginFocusedTests, Q1_EmbedFn_InjectedFnCalled) {
     EXPECT_FLOAT_EQ(result[0], 1.0f);
 }
 
-// LCP-EMBED-02: fn returning empty vector causes zero-vector stub fallback
-TEST(LlamaCppPluginFocusedTests, Q2_EmbedFn_EmptyReturnFallsBackToStub) {
+TEST(LlamaCppPluginFocusedTests, Q2_EmbedFn_RejectsInvalidOutput) {
     LlamaCppPlugin plugin;
     plugin.loadModel("", {});
 
-    plugin.setEmbedFn([](const std::string&) -> std::vector<float> {
-        return {};  // empty → trigger stub fallback
-    });
-
-    auto result = plugin.embed("anything");
-    ASSERT_EQ(result.size(), 384) << "empty fn result must fall back to 384-dim zero vector";
-    for (float v : result) {
-        EXPECT_FLOAT_EQ(v, 0.0f);
+    for (const auto& invalid : std::vector<std::vector<float>>{
+             {}, {0.0f, 0.0f}, {1.0f, std::numeric_limits<float>::quiet_NaN()},
+             {std::numeric_limits<float>::infinity()}}) {
+        plugin.setEmbedFn([&invalid](const std::string&) { return invalid; });
+        EXPECT_THROW((void)plugin.embed("anything"), std::runtime_error);
     }
+    plugin.setEmbedFn([](const std::string&) -> std::vector<float> {
+        throw std::invalid_argument("backend failure");
+    });
+    EXPECT_THROW((void)plugin.embed("anything"), std::invalid_argument);
 }
 
-// LCP-EMBED-03: clearing fn (nullptr) reverts to zero-vector stub
-TEST(LlamaCppPluginFocusedTests, Q3_EmbedFn_ClearingRevertsToStub) {
+TEST(LlamaCppPluginFocusedTests, Q3_EmbedFn_ClearingFailsClosed) {
     LlamaCppPlugin plugin;
     plugin.loadModel("", {});
 
@@ -687,15 +688,10 @@ TEST(LlamaCppPluginFocusedTests, Q3_EmbedFn_ClearingRevertsToStub) {
     // Clear the fn
     plugin.setEmbedFn(nullptr);
 
-    auto result = plugin.embed("test");
-    ASSERT_EQ(result.size(), 384) << "after clearing embed_fn_, stub zero-vector must be returned";
-    for (float v : result) {
-        EXPECT_FLOAT_EQ(v, 0.0f);
-    }
+    EXPECT_THROW((void)plugin.embed("test"), std::runtime_error);
 }
 
-// LCP-EMBED-04: embed() with model not loaded but fn set still uses fn
-TEST(LlamaCppPluginFocusedTests, Q4_EmbedFn_UsedEvenWithoutModel) {
+TEST(LlamaCppPluginFocusedTests, Q4_EmbedFn_RequiresLoadedModel) {
     LlamaCppPlugin plugin;
     // Do NOT call loadModel → model_loaded_ is false
 
@@ -703,11 +699,14 @@ TEST(LlamaCppPluginFocusedTests, Q4_EmbedFn_UsedEvenWithoutModel) {
         return std::vector<float>(16, static_cast<float>(text.size()));
     });
 
-    // embed() early-returns {} when !model_loaded_; fn is not called in that path.
-    // This test documents the existing contract (model must be loaded).
-    auto result = plugin.embed("hi");
-    EXPECT_TRUE(result.empty())
-        << "embed() returns empty without a loaded model regardless of embed_fn_";
+    EXPECT_THROW((void)plugin.embed("hi"), std::runtime_error);
+}
+
+TEST(LlamaCppPluginFocusedTests, Q5_IdentifiedEmbeddingRequiresRealModel) {
+    LlamaCppPlugin plugin;
+    plugin.loadModel("", {});
+    plugin.setEmbedFn([](const std::string&) { return std::vector<float>{1.0f}; });
+    EXPECT_THROW((void)plugin.embedIdentified("hi"), std::runtime_error);
 }
 
 TEST(LlamaCppPluginFocusedTests, R1_GenerateFn_InjectedFnCalled) {

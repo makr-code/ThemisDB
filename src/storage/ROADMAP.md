@@ -61,6 +61,8 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 
 ## In Progress
 
+- [x] Fail closed when `RocksDBWrapper::open()` is requested read-only; verify no path creation or existing database mutation, and document that true read-only TransactionDB access is unsupported (Target: Q4 2026)
+- [ ] Design a separately owned read-only storage interface without weakening TransactionDB ownership or raw-handle contracts (Target: v3.0.0)
 - [~] Provide a process-local MVCC export reader using one RocksDB snapshot sequence and HLC watermark, bounded output, cancellation, and explicit tombstones; durable restart/resume and range authorization remain outside this primitive (Target: M2 · 2027-03-31)
 - [~] hardening failure-path behavior under sustained write/load and maintenance overlap (Target: Q3 2026)
 - [~] improving diagnostics consistency across storage, replay, and recovery stages (Target: Q3 2026)

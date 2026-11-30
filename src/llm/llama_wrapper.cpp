@@ -9,6 +9,7 @@
  */
 
 #include "llm/llama_wrapper.h"
+#include "llm/embedding_finite.h"
 #include "llm/llm_prefix_cache.h"
 #include "llm/llm_response_cache.h"
 #include "llm/paged_block_manager.h"
@@ -1972,6 +1973,20 @@ InferenceResponse LlamaWrapper::generateRAG(
  */
 std::vector<float> LlamaWrapper::embed(const std::string& text) {
     std::lock_guard<std::mutex> lock(mutex_);
+    return embedLocked(text, nullptr);
+}
+
+IdentifiedEmbedding LlamaWrapper::embedIdentified(const std::string& text) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (text.empty()) {
+        throw std::invalid_argument("Embedding text must not be empty");
+    }
+    std::string model_id;
+    auto embedding = embedLocked(text, &model_id);
+    return {std::move(embedding), std::move(model_id)};
+}
+
+std::vector<float> LlamaWrapper::embedLocked(const std::string& text, std::string* model_id) {
     
     if (current_model_id_.empty()) {
         throw std::runtime_error("No model loaded");
@@ -1990,6 +2005,14 @@ std::vector<float> LlamaWrapper::embed(const std::string& text) {
     );
     if (!cached) {
         throw std::runtime_error("Model failed to load");
+    }
+    if (model_id) {
+        const auto fingerprint =
+            cached->info.metadata.value("themis.base_model.sha256", std::string{});
+        if (fingerprint.empty()) {
+            throw std::runtime_error("Loaded model has no embedding identity");
+        }
+        *model_id = "sha256:" + fingerprint + ":llama-final-token-l2-v1";
     }
     
     void* model_handle = cached->model_handle;
@@ -2043,9 +2066,8 @@ std::vector<float> LlamaWrapper::embed(const std::string& text) {
             throw std::runtime_error("Failed to generate embeddings");
         }
         
-        // 4. Get embeddings from context
-        // Note: This requires the model to be loaded with embeddings enabled
-        float* embd = llama_get_embeddings(lctx);
+        // The first output can be the BOS token, which is independent of the text.
+        float* embd = llama_get_embeddings_ith(lctx, -1);
         if (!embd) {
             throw std::runtime_error("Failed to retrieve embeddings from context");
         }
@@ -2060,16 +2082,19 @@ std::vector<float> LlamaWrapper::embed(const std::string& text) {
         std::vector<float> embedding(embd, embd + n_embd);
         
         // 7. Normalize the embedding vector (L2 normalization)
-        float norm = 0.0f;
+        double norm_squared = 0.0;
         for (float val : embedding) {
-            norm += val * val;
-        }
-        norm = std::sqrt(norm);
-        
-        if (norm > 0.0f) {
-            for (float& val : embedding) {
-                val /= norm;
+            if (!detail::embeddingFinite(val)) {
+                throw std::runtime_error("Embedding contains non-finite values");
             }
+            norm_squared += static_cast<double>(val) * val;
+        }
+        const double norm = std::sqrt(norm_squared);
+        if (!detail::embeddingFinite(norm) || norm <= 0.0) {
+            throw std::runtime_error("Embedding has zero or invalid norm");
+        }
+        for (float& val : embedding) {
+            val = static_cast<float>(val / norm);
         }
         
         return embedding;

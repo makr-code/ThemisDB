@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -85,8 +86,28 @@ public:
     [[nodiscard]] RequestContext child(std::chrono::milliseconds timeout) const {
         const auto candidate = Clock::now() + timeout;
         const auto effective = deadline_ ? std::min(*deadline_, candidate) : candidate;
-        return RequestContext(token_, effective, cancellation_probe_,
-                              cancellation_probe_state_);
+        auto result = *this;
+        result.deadline_ = effective;
+        return result;
+    }
+
+    /// @brief Return a context with an opt-in per-full-scan entry budget.
+    /// @param limit Maximum entries processed in each request-aware QueryEngine
+    ///        fallback full scan; zero adds no new limit.
+    /// @return A copy using the tighter nonzero limit, never relaxing an existing one.
+    /// @note This does not bound other query stages, total I/O, or memory.
+    [[nodiscard]] RequestContext withFullScanEntryLimit(std::size_t limit) const noexcept {
+        auto result = *this;
+        if (limit != 0 &&
+            (result.full_scan_entry_limit_ == 0 || limit < result.full_scan_entry_limit_)) {
+            result.full_scan_entry_limit_ = limit;
+        }
+        return result;
+    }
+
+    /// @return Per-full-scan entry limit; zero means unlimited.
+    [[nodiscard]] std::size_t fullScanEntryLimit() const noexcept {
+        return full_scan_entry_limit_;
     }
 
     [[nodiscard]] bool hasDeadline() const noexcept { return deadline_.has_value(); }
@@ -157,6 +178,7 @@ private:
     std::optional<TimePoint> deadline_;
     CancellationProbe cancellation_probe_{nullptr};
     const void* cancellation_probe_state_{nullptr};
+    std::size_t full_scan_entry_limit_{0};
 };
 
 } // namespace query

@@ -18,6 +18,10 @@
 #include "utils/logger.h"
 #include "utils/tracing.h"
 
+#include <bit>
+#include <cstdint>
+#include <limits>
+
 namespace themis {
 namespace server {
 
@@ -202,15 +206,50 @@ http::response<http::string_body> BufferAPIHandler::handleVectorAddBuffered(
     try {
         auto body = json::parse(req.body());
         
-        // Validate required fields
-        if (!body.contains("pk") || !body.contains("embedding")) {
+        if (!body.is_object() || !body.contains("pk") || !body.contains("embedding")) {
             return makeErrorResponse(http::status::bad_request,
                                     "Missing required fields: pk, embedding", req);
         }
-        
-        // Create BaseEntity (simplified - in real implementation would be more complex)
+        if (body.contains("model_id") ||
+            (body.contains("metadata") && body["metadata"].is_object() &&
+             body["metadata"].contains("model_id"))) {
+            return makeErrorResponse(http::status::bad_request,
+                                    "Field 'model_id' cannot be verified by the vector index", req);
+        }
+        if (!body["pk"].is_string() || body["pk"].get<std::string>().empty() ||
+            !body["embedding"].is_array()) {
+            return makeErrorResponse(http::status::bad_request,
+                                    "pk must be a non-empty string and embedding an array", req);
+        }
+        const auto dimension = vector_index_->getDimension();
+        if (dimension <= 0) {
+            return makeErrorResponse(http::status::service_unavailable,
+                                    "Vector index is not initialized", req);
+        }
+        if (body["embedding"].size() != static_cast<size_t>(dimension)) {
+            return makeErrorResponse(http::status::bad_request,
+                                    "Vector dimension mismatch", req);
+        }
+        std::vector<float> embedding;
+        embedding.reserve(static_cast<size_t>(dimension));
+        static_assert(sizeof(float) == sizeof(std::uint32_t) &&
+                      std::numeric_limits<float>::is_iec559);
+        for (const auto& value : body["embedding"]) {
+            if (!value.is_number()) {
+                return makeErrorResponse(http::status::bad_request,
+                                        "Embedding elements must be finite numbers", req);
+            }
+            const auto v = value.get<float>();
+            if ((std::bit_cast<std::uint32_t>(v) & 0x7f800000u) == 0x7f800000u) {
+                return makeErrorResponse(http::status::bad_request,
+                                        "Embedding elements must be finite numbers", req);
+            }
+            embedding.push_back(v);
+        }
+
         BaseEntity entity;
         entity.setPrimaryKey(body["pk"].get<std::string>());
+        entity.setField("embedding", embedding);
         
         // Store embedding in metadata
         if (body.contains("metadata")) {
@@ -425,8 +464,15 @@ http::response<http::string_body> BufferAPIHandler::handleBufferFlush(
         
         if (buffer_type == "all" || buffer_type == "vector") {
             if (vector_buffer_) {
-                size_t count = vector_buffer_->flush();
+                size_t count = 0;
+                const auto status = vector_buffer_->flushWithStatus(count);
                 response["flushed"]["vector_buffer"] = count;
+                if (!status.ok) {
+                    response["error"] = "Vector flush failed: " + status.message +
+                        "; queued operations may already have committed; do not re-enqueue them";
+                    response["status_code"] = static_cast<int>(http::status::internal_server_error);
+                    return makeResponse(http::status::internal_server_error, response, req);
+                }
             }
         }
         

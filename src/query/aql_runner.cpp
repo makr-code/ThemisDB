@@ -455,7 +455,12 @@ static Result<nlohmann::json> executeAqlImpl(
     // Join query
     if (tr.join.has_value()) {
         auto& j = *tr.join;
-        auto result = engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node, j.sort, j.limit);
+        query::StopReason join_stop = query::StopReason::None;
+        auto result = request
+            ? engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
+                                j.sort, j.limit, *request, &join_stop)
+            : engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
+                                j.sort, j.limit);
         if (shouldStop()) {
             return stopped();
         }

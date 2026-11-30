@@ -1,0 +1,11 @@
+{
+  "llm": {
+    "enabled": true,
+    "required": true,
+    "model_path": "/models/default.gguf",
+    "gpu_layers": 0,
+    "threads": 4,
+    "context_size": 2048,
+    "auto_download": false
+  }
+}

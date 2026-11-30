@@ -5,11 +5,11 @@
 
 ARG THEMIS_EDITION=COMMUNITY
 ARG ENABLE_LLM=ON
+ARG ENABLE_MCP=ON
 ARG ENABLE_GPU=ON
 ARG FORCE_CPU_ONLY=OFF
 ARG BUILD_TESTS=OFF
 ARG BUILD_BENCHMARKS=OFF
-ARG LLAMA_CPP_REF=1e8924fd65ad349d1d838412a2172292618f3bbf
 # Must match the builtin-baseline in all docker/vcpkg-*.json manifests.
 # Fetching at this exact commit ensures `git show <baseline>:versions/baseline.json` succeeds
 # even with a shallow clone (the baseline commit IS HEAD of the fetched history).
@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         build-essential cmake ninja-build git curl ca-certificates pkg-config \
         zip unzip tar wget flex bison python3 perl nasm autoconf automake autoconf-archive libtool \
         aria2 sccache libssl-dev zlib1g-dev libkrb5-dev libvulkan-dev glslc linux-libc-dev \
-        libfmt-dev libspdlog-dev nlohmann-json3-dev \
+        libfmt-dev libspdlog-dev nlohmann-json3-dev libyaml-cpp-dev \
         ${EXTRA_COMPILERS} && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
@@ -101,32 +101,11 @@ RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg
     ln -sfn /build/vcpkg_installed/${TRIPLET}/include /build/include; \
     ln -sfn /build/vcpkg_installed/${TRIPLET}/lib /build/lib
 
-FROM base AS llama
-
-ARG ENABLE_LLM
-ARG LLAMA_CPP_REF
-WORKDIR /opt
-
-RUN if [ "${ENABLE_LLM}" = "ON" ]; then \
-        git clone https://github.com/ggerganov/llama.cpp.git /opt/llama.cpp && \
-        cd /opt/llama.cpp && \
-        git checkout "${LLAMA_CPP_REF}" && \
-        cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_CCACHE=OFF \
-            -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_EXAMPLES=OFF \
-            -DLLAMA_BUILD_SERVER=OFF \
-            -DLLAMA_BUILD_SHARED_LIB=ON && \
-        cmake --build build --parallel 1; \
-    else \
-        mkdir -p /opt/llama.cpp/build/bin; \
-    fi
-
 FROM deps AS build
 
 ARG THEMIS_EDITION
 ARG ENABLE_LLM
+ARG ENABLE_MCP
 ARG ENABLE_GPU
 ARG FORCE_CPU_ONLY
 ARG BUILD_TESTS
@@ -134,22 +113,25 @@ ARG BUILD_BENCHMARKS
 ARG TARGETARCH
 WORKDIR /src
 
-COPY CMakeLists.txt VERSION RELEASE_TYPE LICENSE ./
-COPY cmake ./cmake
-COPY include ./include
-COPY src ./src
-COPY proto ./proto
-COPY internal ./internal
-COPY plugins ./plugins
-COPY tests ./tests
-COPY docker ./docker
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        libcurl4-openssl-dev liblz4-dev libzstd-dev libsnappy-dev \
+        libtbb-dev libmimalloc-dev libpugixml-dev libgrpc++-dev \
+        libprotobuf-dev protobuf-compiler-grpc libzip-dev libsodium-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# LLM builds require the submodule initialized at the gitlink before building.
+# The filtered context lacks Git metadata, so CMake can validate only its API.
+# Copying the context also permits LLM-off builds without the submodule.
+COPY . ./
 COPY --from=deps /build/vcpkg.json ./vcpkg.json
 COPY --from=deps /tmp/triplet.txt /tmp/triplet.txt
-COPY --from=llama /opt/llama.cpp /opt/llama.cpp
 
 RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg/downloads,sharing=locked \
     --mount=type=cache,id=themis-vcpkg-buildtrees-${TARGETARCH},target=/opt/vcpkg/buildtrees,sharing=locked \
     --mount=type=cache,id=themis-vcpkg-packages-${TARGETARCH},target=/opt/vcpkg/packages,sharing=locked \
+    --mount=type=cache,id=themis-sccache-${TARGETARCH},target=/root/.cache/themisdb/sccache,sharing=locked \
     set -eux; \
     TRIPLET=$(cat /tmp/triplet.txt); \
     EDITION_UPPER=$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]'); \
@@ -165,10 +147,12 @@ RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg
         -DTHEMIS_COMPILER_CACHE_PROGRAM=/usr/bin/sccache \
         -DTHEMIS_EDITION=${EDITION_UPPER} \
         -DTHEMIS_ENABLE_LLM=${ENABLE_LLM} \
+        -DTHEMIS_ENABLE_MCP=${ENABLE_MCP} \
         -DTHEMIS_ENABLE_GPU=${ENABLE_GPU} \
         -DTHEMIS_ENABLE_VULKAN=$([ "${FORCE_CPU_ONLY}" = "ON" ] && echo "OFF" || echo "${ENABLE_GPU}") \
         -DTHEMIS_ENABLE_CUDA=OFF \
         -DTHEMIS_BUILD_TESTS=${BUILD_TESTS} \
+        -DTHEMIS_BUILD_CHIMERA=OFF \
         -DTHEMIS_MODELS_MODE=SKIP \
         -DTHEMIS_BUILD_BENCHMARKS=${BUILD_BENCHMARKS} \
         -DTHEMIS_ENABLE_TRACING=OFF \
@@ -182,11 +166,21 @@ RUN --mount=type=cache,id=themis-vcpkg-downloads-${TARGETARCH},target=/opt/vcpkg
     test -f /src/build/bin/themis_server && \
     mkdir -p /src/build/data
 
+RUN set -eux; \
+    mkdir -p /src/runtime-llm-libs; \
+    if [ "${ENABLE_LLM}" = "ON" ]; then \
+        find /src/build \( -type f -o -type l \) \
+            \( -name 'libllama.so*' -o -name 'libggml*.so*' \) \
+            -exec cp -a -t /src/runtime-llm-libs -- {} +; \
+    fi
+
 FROM prom/prometheus:v3.14.0@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0 AS prometheus-upstream
 FROM grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205 AS grafana-upstream
+
 FROM ubuntu:24.04 AS runtime
 
 ARG THEMIS_EDITION
+ARG ENABLE_MCP
 LABEL org.opencontainers.image.title="ThemisDB" \
     org.opencontainers.image.description="ThemisDB ${THEMIS_EDITION} runtime image" \
     org.opencontainers.image.source="https://github.com/makr-code/ThemisDB" \
@@ -207,18 +201,29 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /opt/themis
 
+COPY scripts/release/runtime-dependencies-ubuntu-24.04.txt /tmp/runtime-dependencies.txt
+
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl libssl3t64 zlib1g libstdc++6 libgomp1 libsodium23 libvulkan1 && \
+    apt-get update && \
+    tr -d '\r' < /tmp/runtime-dependencies.txt | xargs -r apt-get install -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates libssl3t64 zlib1g libstdc++6 libgomp1 libsodium23 libvulkan1 \
+        libyaml-cpp0.8 libcurl4t64 liblz4-1 libzstd1 && \
+    if [ "${ENABLE_MCP}" = "ON" ] && [ "$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]')" != "MINIMAL" ]; then \
+        apt-get install -y --no-install-recommends python3; \
+    fi && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
     mkdir -p /opt/themis/lib /etc/themis /var/log/themis /var/lib/themis/data /opt/themis/models
 
 COPY --from=build /src/build/bin/themis_server /opt/themis/themis_server
 COPY --from=build /src/build/lib/ /opt/themis/lib/
+COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/
 COPY --from=build /src/build/data/ /opt/themis/data/
 COPY docker/config/config.yaml /etc/themis/config.yaml
+COPY docker/config /etc/themis/config
+COPY tools/themisdb-devdb-mcp/themisdb_devdb_mcp.py /opt/themis/bin/themisdb-devdb-mcp.py
 COPY --from=prometheus-upstream /bin/prometheus /usr/local/bin/prometheus
 COPY --from=prometheus-upstream /LICENSE /NOTICE /usr/share/licenses/prometheus/
 COPY --from=grafana-upstream /usr/share/grafana /usr/share/grafana
@@ -229,13 +234,19 @@ COPY docker/grafana/dashboards /usr/share/themis-monitoring/dashboards
 COPY --chmod=755 docker/monitoring/entrypoint.sh /usr/local/bin/themis-entrypoint
 
 RUN set -eux; \
+    if [ "${ENABLE_MCP}" != "ON" ] || [ "$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]')" = "MINIMAL" ]; then \
+        rm /opt/themis/bin/themisdb-devdb-mcp.py; \
+    fi; \
     if ! getent group themis >/dev/null; then groupadd -r themis; fi; \
     if ! getent passwd themis >/dev/null; then useradd -r -d /opt/themis -s /bin/false -g themis themis; fi; \
     chown -R root:root /opt/themis; \
     chmod 755 /opt/themis /opt/themis/lib; \
     mkdir -p /var/lib/prometheus /var/lib/grafana/plugins /var/log/grafana; \
     chown -R themis:themis /var/lib/themis /var/log/themis /opt/themis/models /var/lib/prometheus /var/lib/grafana /var/log/grafana; \
+    chown -R themis:themis /etc/themis/config; \
     chmod 644 /etc/themis/config.yaml; \
+    mkdir -p /data/runtime /data/logs /data/db /data/provenance; \
+    chown -R themis:themis /data; \
     ldconfig
 
 USER themis

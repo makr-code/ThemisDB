@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-30"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -42,12 +42,98 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 
 ## In Progress
 
+- [~] Graph storage integrity: bounded property-graph BFS verifies both
+  adjacency directions and the edge document in one snapshot. This is a
+  detection guard, not a schema migration or proof of completeness or
+  ownership. Production cutover remains blocked on coordinated readers,
+  writers and deletes, cross-instance synchronization, namespace and
+  old-binary fencing, and deterministic offline migration with fail-closed
+  assessment and recovery from authoritative data where available. Collisions
+  may already have destroyed information and cannot be assumed reversible.
+  - [x] Reject empty or colon-bearing adjacency suffixes before PropertyGraph
+    node cascade deletion; this narrow guard is not an ownership, scan-success
+    or concurrency guarantee.
+  - [x] Correct PropertyGraph type and typed-outgoing queries to use the full
+    suffix after their requested prefix and check the matching edge fields.
+    Legacy collisions remain unresolved.
+  - [x] Use one snapshot for those query paths and return an error without
+    partial results for demonstrable matching-document inconsistencies; do not
+    classify unproven prefix aliases as corruption.
+  - [x] Reject direct, batch, and transaction GraphIndex additions that would
+    overwrite a committed same-ID edge document with ambiguous, missing, or
+    unverifiable identity/endpoints. The preflight is sequential only; it does
+    not fence staged, concurrent, raw-storage, or old-binary writers.
+  - [x] Reject empty required PropertyGraph edge identifiers/endpoints and
+    colon-bearing graph, edge, endpoint, or type components on direct/batch
+    adds; validate stored identity/endpoints before edge deletion and reject
+    ambiguous node-cascade inputs. Existing data and concurrent writers remain
+    outside this guard.
 - [~] hardening backend parity and deterministic fallback across mixed GPU/runtime capabilities (Target: Q3 2026)
 - [~] benchmark stabilization for vector search, rebuild, spatial, and quantization hot paths (Target: Q3 2026)
 - [~] diagnostics consistency for lifecycle, rebuild, and distributed index incidents (Target: Q3 2026)
 - [~] GPU vector index CUDA backend: L2, cosine, inner-product kernels (Target: Q4 2026)
 - [~] GPU vector index HIP backend: AMD ROCm support with feature-parity (Target: Q4 2026)
 - [~] hybrid retrieval rollout Phase B entry: buffer lifecycle RAII + concurrency hardening (Target: Q3 2026)
+- [~] DevDB vector model-identity integration: reject unsupported explicit HTTP
+  identity claims as an interim guard; protected generations are not yet
+  available. Completion requires atomic generation/identity binding with vector
+  writes, commit-aware caches, all ingress and retrieval paths, and
+  generation-bound save/restore and authoritative-data reindexing.
+  - Blockers: no manager-level identity contract or protected generation
+    lifecycle; per-instance locks do not coordinate other managers/processes
+    or direct storage writers. Manager external batch and transaction mutation
+    overloads now fail before staging; this avoids their prior premature cache
+    publication but is not commit-aware integration and does not fence raw
+    storage writes. `IndexMetadataStore` is separate from vector writes;
+    `IndexVersionInfo` serialization does not enforce identity.
+  - Cover all direct, batch, transactional, buffered, rotated and ingestion
+    writers; HTTP, AQL, wire/RPC, hybrid, ANN and internal readers; and
+    rebuild/incremental reindex paths. Do not rely on an adapter-only gate.
+  - Bind save/load, restart, backup/restore and ANN artifacts to the same
+    durable generation; reject missing, mismatched or unprovable identity and
+    require rebuilding from authoritative data rather than relabeling old
+    vectors. Prove commit failure, rollback, concurrent-manager/process,
+    migration, crash and restore behavior with integration tests.
+  - Partial hardening: manager direct, owned batch and rotated writes reject
+    missing, wrong-dimensional and non-finite vectors; external batch/MVCC
+    mutations fail closed before staging; invalid updates are preflighted
+    before deletion. Owned `addBatch` publishes its cache only after commit.
+    This does not bind dimensions or identity to durable generations, add
+    transaction-aware publication for external writes, or cover raw storage
+    writers and rebuilds.
+  - Interim field guard: direct, rotated, non-empty owned batch and buffered
+    vector writes require `embedding`; legacy custom-field records are not
+    migrated. This does not resolve partial caches, conflicting serialized
+    vector representations, or missing generation ownership.
+  - Transactional cache publication remains open. A correct design must tie
+    committed storage and all search-visible cache/HNSW/ANN state to a shared,
+    namespace-safe generation or equivalent ordering mechanism, across manager
+    instances and every writer. `getRawDB()` and `getDB()` expose writes that
+    bypass wrapper hooks; a wrapper-only callback cannot fence those writes.
+    Legacy vector-key prefixes cannot alone establish namespace ownership.
+  - External batch and MVCC staging must not publish. Current manager overloads
+    reject add/update/delete before staging for every backend; preserve this
+    fail-closed boundary until commit-aware publication is implemented.
+    Successful commits must
+    become visible in storage commit order, not staging or callback order;
+    rollback, failed commit, destruction, nested savepoint rollback and
+    savepoint pop must preserve the corresponding staged write set. The design
+    must also order pending encrypted direct writes, handle wrapper/manager/DB
+    lifetimes, and define a lock order avoiding manager-to-storage versus
+    storage-to-manager deadlocks. Search must not observe the interval between
+    storage commit and publication, including publication failures.
+  - Invalidating a local cache is not a complete recovery: the non-HNSW scan
+    uses a different prefix and cannot prove ownership, HNSW rebuild is guarded,
+    and `IAnnIndex` has no replace/delete operation. A solution needs verified
+    recovery or explicit fail-closed behavior for each affected backend and
+    reader, without treating approximate-search recall as exact.
+  - Acceptance tests must use exclusively created fresh temporary RocksDB
+    directories and cover external batch and MVCC add/update/delete before and
+    after commit, rollback, failure and destruction; nested savepoints;
+    reversed/concurrent commits; buffered writes; manager destruction and
+    multiple managers; and flat, HNSW and enabled ANN readers. Include
+    deterministic publication-failure and commit/search interleavings, and
+    verify raw-writer fencing or explicitly exclude it from the contract.
 - [~] **Phase D: Index Manifest V1 Schema & Version Governance** (Target: Q4 2026)
    - **Specification Document**: `src/index/INDEX_MANIFEST_V1_SCHEMA.json` — JSON Schema for index metadata persistence (2026-09-24 CREATED)
    - **Core Index Changes**:

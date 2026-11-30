@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -14,6 +14,10 @@ Canonical_Sources:
   - "include/index/ann_frontdoor.h"
   - "src/index/ann_frontdoor.cpp"
   - "include/index/vector_index.h"
+  - "src/index/detail/vector_write_validation.h"
+  - "include/index/vector_auto_buffer.h"
+  - "src/index/vector_auto_buffer.cpp"
+  - "tests/index/test_vector_write_validation.cpp"
   - "include/index/gpu_vector_index.h"
   - "include/index/index_manager.h"
   - "include/index/index_manifest_v1.h"
@@ -21,12 +25,28 @@ Canonical_Sources:
   - "include/index/secondary_index.h"
   - "src/index/secondary_index.cpp"
   - "tests/index/test_ann_frontdoor.cpp"
+  - "include/index/property_graph.h"
+  - "src/index/property_graph.cpp"
+  - "tests/graph/test_property_graph_batch_key_guard.cpp"
 Related: "Issue #7125; DOC-WEEKLY-2026-44"
 ---
 
 Exact model backend not verifiable from final document text alone.
 
 # Index API reference
+
+`PropertyGraphManager::deleteNode()` validates node, edge and reciprocal
+adjacency records using one storage snapshot before committing its cascade.
+It rejects inconsistent scanned records, but callers must exclude concurrent
+graph writers; legacy key ownership is not established by this check.
+
+PropertyGraph edge writes reject empty required edge identifiers/endpoints and
+the `:` key separator in graph ID, edge ID, endpoints or optional type. The
+batch form rolls back if any record is invalid. `deleteEdge()` validates the
+stored edge identity and key components before enqueuing deletion, while
+`deleteNode()` rejects ambiguous caller graph/node components. These are
+fail-closed guards against creating or acting on ambiguous keys; they do not
+repair legacy records or fence concurrent, raw-storage or old-binary writers.
 
 ## Purpose and reader
 
@@ -65,11 +85,37 @@ not deployment SLAs.
 
 Declared in [`vector_index.h`](../../include/index/vector_index.h). It
 initializes an entity namespace with a dimension and `L2`, `COSINE`, or `DOT`
-metric. Main operations include entity add/update/remove (direct, write-batch,
-or transaction overloads), `searchKnn()`, radius and filtered searches,
+metric. Main operations include direct and manager-owned entity add/update/remove
+plus external WriteBatch and transaction overloads that currently reject
+mutations, `searchKnn()`, radius and filtered searches,
 incremental reindex, storage rebuild, explicit save/load, statistics, and
 shutdown. Check the returned `Status` (or status/statistics pair); do not
 assume an error leaves a newly requested state available.
+If cache publication fails after a direct or owned-batch write, the manager
+rejects further cache-dependent operations; `getVectorCount()` throws. Storage
+may already be committed, or a write may remain staged in an encrypted buffer
+or an owned batch. The manager's external WriteBatch and MVCC add/update/delete
+overloads now return an error before staging because their wrappers have no
+commit-aware cache publication contract; the supplied batch/transaction and
+manager remain unchanged. `write_staged` is false for these rejected calls.
+This fail-closed boundary does not fence raw storage writers or other managers.
+The direct overloads remain supported.
+Direct, rotated and non-empty owned batch adds/updates require the vector
+field name `embedding`; other names are rejected before mutation, including
+when encryption or quantization is enabled. Empty owned batches remain no-ops.
+`VectorAutoBuffer` rejects custom field adds/updates before enqueue in every
+compression mode. If configuration changes to a custom field while writes are
+queued, flush retains them until a supported configuration is restored; removes
+remain independent of the field. This guard does not repair previously stored
+custom-field records or establish complete search visibility after restart.
+Empty-cache full-scan KNN currently scans a prefix that does not match vector
+keys; partial caches can also omit stored vectors.
+Radius-count estimation reports a count or sampling failure instead of
+returning an empty estimate.
+HTTP batch insert uses a manager-owned batch instead of external staging.
+`rebuildFromStorage()` and `incrementalReindex()` currently return an error
+for every backend without modifying the index: the stored key format cannot
+prove namespace ownership or a coordinated generation.
 
 The exact distance/result semantics, preconditions, overloads, and defaults
 are declared in the header. Search filter forms differ: whitelist IDs,

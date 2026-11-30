@@ -49,6 +49,7 @@
 #ifdef THEMIS_ENABLE_LLM
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/llm_plugin_interface.h"
+#include "utils/checksum_utils.h"
 #endif
 
 using namespace themis;
@@ -391,10 +392,13 @@ TEST_F(LlamaCppRealInferenceTest, D1_Embed_DimensionPositive) {
     ASSERT_TRUE(makePlugin(plugin));
 
     auto emb = plugin.embed("Hello world");
-    if (emb.empty()) {
-        GTEST_SKIP() << "This model / build does not expose embedding output — skipping D1";
+    ASSERT_FALSE(emb.empty()) << "embed() should return a non-empty vector";
+    double norm_squared = 0.0;
+    for (const float value : emb) {
+        ASSERT_TRUE(std::isfinite(value));
+        norm_squared += static_cast<double>(value) * value;
     }
-    EXPECT_GT(emb.size(), 0u) << "embed() should return a non-empty vector";
+    EXPECT_NEAR(std::sqrt(norm_squared), 1.0, 1e-4);
     spdlog::info("[D1] embedding dim={}", emb.size());
 #endif
 }
@@ -412,9 +416,8 @@ TEST_F(LlamaCppRealInferenceTest, D2_Embed_DimensionConsistent) {
 
     auto emb1 = plugin.embed("First sentence.");
     auto emb2 = plugin.embed("Second sentence.");
-    if (emb1.empty() || emb2.empty()) {
-        GTEST_SKIP() << "This model / build does not expose embedding output — skipping D2";
-    }
+    ASSERT_FALSE(emb1.empty());
+    ASSERT_FALSE(emb2.empty());
     EXPECT_EQ(emb1.size(), emb2.size())
         << "Embedding dimension should be constant across calls";
     spdlog::info("[D2] dim={}", emb1.size());
@@ -433,15 +436,37 @@ TEST_F(LlamaCppRealInferenceTest, D3_Embed_DifferentPromptsAreDifferent) {
     ASSERT_TRUE(makePlugin(plugin));
 
     auto emb_a = plugin.embed("The cat sat on the mat.");
+    auto emb_repeat = plugin.embed("The cat sat on the mat.");
     auto emb_b = plugin.embed("Quantum computing leverages superposition.");
-    if (emb_a.empty() || emb_b.empty()) {
-        GTEST_SKIP() << "This model / build does not expose embedding output — skipping D3";
-    }
+    ASSERT_FALSE(emb_a.empty());
+    ASSERT_FALSE(emb_repeat.empty());
+    ASSERT_FALSE(emb_b.empty());
+    ASSERT_EQ(emb_a.size(), emb_repeat.size());
     ASSERT_EQ(emb_a.size(), emb_b.size());
+    EXPECT_LT(l2Distance(emb_a, emb_repeat), 1e-5);
     double dist = l2Distance(emb_a, emb_b);
     EXPECT_GT(dist, 0.0)
         << "Different prompts should produce different embeddings (L2 dist > 0)";
     spdlog::info("[D3] L2 distance between embeddings={}", dist);
+#endif
+}
+
+TEST_F(LlamaCppRealInferenceTest, D4_EmbeddingIdentityMatchesLoadedModel) {
+#ifndef THEMIS_ENABLE_LLM
+    GTEST_SKIP() << "LLM support not enabled";
+#else
+    if (!model_available_) {
+        GTEST_SKIP() << "Real inference test requires GGUF model";
+    }
+    LlamaPlugin plugin;
+    ASSERT_TRUE(makePlugin(plugin));
+    const auto embedding = plugin.embedIdentified("Model identity check");
+    const auto sha256 = themis::utils::calculateSHA256(model_path_);
+    ASSERT_EQ(sha256.size(), 64u);
+    EXPECT_EQ(embedding.model_id, "sha256:" + sha256 + ":llama-final-token-l2-v1");
+    ASSERT_FALSE(embedding.embedding.empty());
+    plugin.unloadModel();
+    EXPECT_THROW((void)plugin.embedIdentified("Model identity check"), std::runtime_error);
 #endif
 }
 

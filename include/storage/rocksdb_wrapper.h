@@ -94,6 +94,11 @@ namespace themis {
 class BaseEntity;
 class SecondaryIndexMetadataCache;
 class SecondaryIndexManager;
+namespace graph_migration {
+struct StageOptions;
+struct StageResult;
+StageResult stage(const StageOptions& options);
+}
 
 /**
  * @brief High-level wrapper around RocksDB TransactionDB for MVCC support.
@@ -116,10 +121,13 @@ public:
         struct DbPath { std::string path; uint64_t target_size_bytes; };
         std::vector<DbPath> db_paths; // für SSTables auf mehreren NVMe-Mounts
 
-        // Read-Only Mode (v1.4.0+)
-        // Öffnet Datenbank im Read-Only-Modus - keine Schreiboperationen möglich
-        // Verhindert WAL-Updates und Compactions
-        // Ideal für: Dokumentations-Datenbanken, Archiv-Daten, Backup-Verification
+        /**
+         * @brief Request read-only access (unsupported by this TransactionDB wrapper).
+         * @details When true, open() logs an error and returns false before closing
+         * an existing DB or accessing its paths. This flag is not a general
+         * filesystem write guard; do not invoke mutating maintenance methods.
+         * Optional NVMe detection during construction may create a temporary file.
+         */
         bool read_only = false;
 
         // Write-Amplification Optimization (v1.5.0+):
@@ -305,7 +313,9 @@ public:
     RocksDBWrapper& operator=(RocksDBWrapper&&) noexcept;
 
     /// @brief Open the database.
-    /// @return true on success.
+    /// @return true on success; false for unsupported read_only or other open failures.
+    /// @note A read_only request is rejected before closing an existing DB or
+    ///       creating directories; it does not open a read-only database.
     bool open();
 
     /// @brief Close the database.
@@ -324,6 +334,15 @@ public:
     /// @param key Lookup key.
     /// @return Value bytes if the key exists; std::nullopt otherwise.
     std::optional<std::vector<uint8_t>> get(std::string_view key);
+
+    /// @brief Read a committed value while retaining the database lifetime.
+    /// @param key Exact lookup key, which may contain arbitrary bytes.
+    /// @return Value bytes, an empty optional for a missing key, or an error
+    ///         if the database is closed or RocksDB cannot complete the read.
+    /// @note Concurrent close waits for the read, potentially without a
+    ///         timeout. The result is not a multi-key snapshot; the wrapper
+    ///         must outlive the call and open/close calls must be serialized.
+    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getWithStatus(std::string_view key);
 
     /// @brief Get a value as a string.
     /// @param key Lookup key.
@@ -369,7 +388,10 @@ public:
 
     /// @brief Read a blob previously stored by putBlob() or put().
     /// @param key Logical blob key.
-    /// @return Blob bytes, or std::nullopt if not found.
+    /// @return Blob bytes, or std::nullopt on missing data or a read failure.
+    /// @note Reads the manifest, chunks and regular-key fallback from one
+    ///       transaction-aware snapshot under a close guard. This does not
+    ///       validate or repair inconsistent blob layouts already in storage.
     std::optional<std::vector<uint8_t>> getBlob(std::string_view key);
 
     /// @brief Delete a blob stored by putBlob() or put().
@@ -377,9 +399,11 @@ public:
     /// @return true if at least one key was deleted.
     bool delBlob(std::string_view key);
 
-    /// @brief Multi-get batch read.
+    /// @brief Transaction-aware multi-get batch read.
     /// @param keys Lookup keys.
-    /// @return Values aligned with the input keys.
+    /// @return Values aligned with the input keys; missing keys and per-key
+    ///         failures are nullopt, and a closed database returns an empty vector.
+    /// @note Read errors are logged. A close guard is held for the read.
     std::vector<std::optional<std::vector<uint8_t>>> multiGet(
         const std::vector<std::string>& keys
     );
@@ -410,10 +434,20 @@ public:
         void rollback();
 
     private:
+        WriteBatchWrapper(RocksDBWrapper* db, bool graph_writer);
+        void putGraph(std::string_view key, const std::vector<uint8_t>& value);
+        void delGraph(std::string_view key);
+
         RocksDBWrapper* db_;
         std::unique_ptr<rocksdb::WriteBatch> batch_;
+        bool graph_writer_ = false;
+        bool rejected_graph_write_ = false;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
+        friend class GraphIndexManager;
+        friend class PropertyGraphManager;
+        friend graph_migration::StageResult graph_migration::stage(
+            const graph_migration::StageOptions& options);
     };
 
     /// @brief Create a new write batch wrapper.
@@ -452,6 +486,7 @@ public:
     private:
         RocksDBWrapper* db_;
         std::unique_ptr<rocksdb::WriteBatchWithIndex> batch_;
+        bool rejected_graph_write_ = false;
         friend class RocksDBWrapper;
     };
 
@@ -594,9 +629,13 @@ public:
         TransactionIsolationLevel isolation_;
         State state_ = State::NotStarted;
         bool prepared_ = false;
+        bool rejected_graph_write_ = false;
+        bool graph_writer_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
+        friend class GraphIndexManager;
+        friend class PropertyGraphManager;
     };
 
     std::unique_ptr<TransactionWrapper> beginTransaction(TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
@@ -656,7 +695,14 @@ public:
     class SafeIterator {
     public:
         SafeIterator(SafeIterator&& other) noexcept = default;
-        SafeIterator& operator=(SafeIterator&& other) noexcept = default;
+        SafeIterator& operator=(SafeIterator&& other) noexcept {
+            if (this != &other) {
+                iterator_.reset();
+                guard_ = std::move(other.guard_);
+                iterator_ = std::move(other.iterator_);
+            }
+            return *this;
+        }
 
         // No copying - enforce move semantics for safety
         SafeIterator(const SafeIterator&) = delete;
@@ -697,16 +743,18 @@ public:
 
         SafeIterator(std::unique_ptr<rocksdb::Iterator> iter,
                      std::unique_ptr<OperationGuard> guard)
-            : iterator_(std::move(iter))
-            , guard_(std::move(guard)) {}
+            : guard_(std::move(guard))
+            , iterator_(std::move(iter)) {}
 
-        std::unique_ptr<rocksdb::Iterator> iterator_;
         std::unique_ptr<OperationGuard> guard_;  // Keeps database alive
+        std::unique_ptr<rocksdb::Iterator> iterator_;
     };
 
-    /// @brief Create a safe iterator with automatic lifecycle management.
-    /// @param read_options Optional read options.
-    /// @return Safe iterator wrapper or an error.
+    /// @brief Create a transaction-aware iterator with automatic lifecycle management.
+    /// @param read_options Optional RocksDB read options; any supplied snapshot must
+    ///        remain alive until the iterator is destroyed.
+    /// @return Safe iterator wrapper or an error if the database is unavailable.
+    /// @note The wrapper must outlive the iterator. Closing waits for its destruction.
     Result<SafeIterator> newSafeIterator(const rocksdb::ReadOptions* read_options = nullptr);
 
     /**
@@ -719,7 +767,8 @@ public:
 
     /**
      * @brief Create an iterator bound to a snapshot owned by this wrapper.
-     * @param snapshot Live snapshot handle returned by createSnapshot().
+     * @param snapshot Live snapshot handle returned by createSnapshot(); it must
+     *        remain alive until the iterator is destroyed.
      * @return Safe iterator or an error if the handle is invalid or belongs to another database.
      */
     [[nodiscard]] Result<SafeIterator> newSafeIterator(
@@ -730,7 +779,19 @@ public:
     /// @brief Scan entries that share a prefix.
     /// @param prefix Prefix to match.
     /// @param callback Callback invoked for each entry.
+    /// @note Uses transaction-aware visibility; errors are logged, not returned.
     void scanPrefix(std::string_view prefix, ScanCallback callback);
+
+    /// @brief Scan a prefix with transaction-aware visibility.
+    /// @param prefix Borrowed prefix bytes, valid until the call returns.
+    /// @param callback Invoked synchronously for each matching key and value.
+    ///        Its views are borrowed and valid only during that invocation;
+    ///        return false to stop normally without visiting further entries.
+    /// @return Success on exhaustion or callback stop; ERR_STORAGE_TRANSACTION_FAILED
+    ///         if the database is unavailable or the iterator fails.
+    /// @note Callback side effects before an error are not rolled back.
+    /// @throws Exceptions from the callback and allocation failures propagate.
+    [[nodiscard]] Result<void> scanPrefixChecked(std::string_view prefix, ScanCallback callback);
 
     /// @brief Create a prefix iterator for enumeration.
     /// @param prefix Prefix to search for.
@@ -741,16 +802,19 @@ public:
     /// @param start_key Range start.
     /// @param end_key Range end.
     /// @param callback Callback invoked for each entry.
+    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
     void scanRange(std::string_view start_key, std::string_view end_key, ScanCallback callback);
 
     /// @brief Iterate over a key range using a RocksDB iterator.
     /// @param start_key Range start.
     /// @param end_key Range end.
     /// @param callback Callback invoked for each entry.
+    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
     void iterateRange(std::string_view start_key, std::string_view end_key, ScanCallback callback);
 
     /// @brief Scan the whole database.
     /// @param callback Callback invoked for each entry.
+    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
     void scanAll(ScanCallback callback);
 
     // v1.3.0 Phase 2: Async I/O Scan Operations
@@ -774,18 +838,22 @@ public:
     std::vector<std::pair<std::string, std::vector<uint8_t>>> reverseScanWithAsyncIO(
         std::string_view start_key, int limit = 1000);
 
-    /// @brief MultiGet with async I/O optimization.
+    /// @brief Transaction-aware MultiGet with async I/O optimization.
     /// @param keys Lookup keys.
-    /// @return Values aligned with the input keys.
+    /// @return Values aligned with the input keys; missing keys and per-key
+    ///         failures are nullopt, and a closed database returns an empty vector.
+    /// @note Read errors are logged. A close guard is held for the read.
     std::vector<std::optional<std::vector<uint8_t>>> multiGetWithAsyncIO(
         const std::vector<std::string>& keys);
 
-    /// @brief Create an async iterator with prefetching.
-    /// @return Iterator or an error.
+    /// @brief Create a transaction-aware async iterator with prefetching.
+    /// @return Iterator or an error if the database is unavailable.
+    /// @note Callers must prevent database closure until the iterator is destroyed.
     Result<std::unique_ptr<rocksdb::Iterator>> newAsyncIterator();
 
-    /// @brief Create a standard iterator.
-    /// @return Iterator or an error.
+    /// @brief Create a transaction-aware iterator without lifecycle protection.
+    /// @return Iterator or an error if the database is unavailable.
+    /// @note Callers must prevent database closure until the iterator is destroyed.
     Result<std::unique_ptr<rocksdb::Iterator>> newIterator();
 
     /// @brief Check if async I/O is enabled.
@@ -904,10 +972,9 @@ private:
             if (wrapper_) {
                 std::lock_guard<std::mutex> lock(wrapper_->db_lifecycle_mutex_);
                 // Refuse to start a new operation once close() has begun (R-1 fix):
-                // closing_ is set under db_lifecycle_mutex_ before db_.reset(), so
-                // checking it here (while holding the same lock) makes the check
-                // and the db_.reset() in close() mutually exclusive and race-free.
-                if (wrapper_->db_ && !wrapper_->closing_.load(std::memory_order_relaxed)) {
+                // Check closing_ first: close() resets db_ after setting it, outside
+                // this mutex, so a closing guard must not inspect db_.
+                if (!wrapper_->closing_.load(std::memory_order_relaxed) && wrapper_->db_) {
                     wrapper_->active_operations_.fetch_add(1, std::memory_order_acquire);
                     db_ = wrapper_->db_.get();
                 }
@@ -935,6 +1002,40 @@ private:
     };
 
 private:
+    /**
+     * @brief Exclusive capability for graph preflight/write/commit.
+     *
+     * The lock is intentionally not exposed to callers. Graph managers acquire
+     * it before any consistency preflight and retain it through the batch
+     * commit. The offline staging operation also holds it for its isolated
+     * destination. Caller-owned batches and transactions cannot write graph
+     * keyspaces.
+     */
+    class GraphWriteGuard {
+    public:
+        GraphWriteGuard(GraphWriteGuard&&) noexcept = default;
+        GraphWriteGuard& operator=(GraphWriteGuard&&) noexcept = default;
+        GraphWriteGuard(const GraphWriteGuard&) = delete;
+        GraphWriteGuard& operator=(const GraphWriteGuard&) = delete;
+
+    private:
+        explicit GraphWriteGuard(RocksDBWrapper& db)
+            : db_(&db), lock_(db.graph_write_mutex_) {}
+
+        RocksDBWrapper* db_;
+        std::unique_lock<std::mutex> lock_;
+        friend class RocksDBWrapper;
+    };
+
+    GraphWriteGuard acquireGraphWriteGuard();
+    std::unique_ptr<WriteBatchWrapper> createGraphWriteBatch(const GraphWriteGuard& guard);
+    static bool isGraphStorageKey(std::string_view key) noexcept;
+
+    friend class GraphIndexManager;
+    friend class PropertyGraphManager;
+    friend graph_migration::StageResult graph_migration::stage(
+        const graph_migration::StageOptions& options);
+
     Config config_;
     std::unique_ptr<rocksdb::TransactionDB> db_;
     std::unique_ptr<rocksdb::Options> options_;
@@ -954,6 +1055,10 @@ private:
     // Set to true inside db_lifecycle_mutex_ when close() starts so that new
     // OperationGuards see it under the same lock and refuse to start (R-1 fix).
     mutable std::atomic<bool> closing_{false};
+    // Shared by both graph managers on this wrapper. RocksDB's database lock
+    // prevents another process from opening the same path; this mutex orders
+    // in-process graph preflight through commit.
+    mutable std::mutex graph_write_mutex_;
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)
     std::unique_ptr<storage::NVMeManager> nvme_manager_;
     std::unique_ptr<SecondaryIndexMetadataCache> secondary_index_metadata_cache_;
