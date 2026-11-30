@@ -1,8 +1,33 @@
+---
+Author: "ThemisDB Operations"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Operational Runbooks
 
 **Version:** 1.8.0-rc1  
-**Last Updated:** April 2026  
+**Last Updated:** 2026-11-30
 **Target Audience:** Operations Teams, SREs
+
+> **Recovery procedure status:** The DR/failover examples in this combined
+> historical runbook have not been verified against a current deployment and
+> are not drill evidence. Do not execute their CLI commands without confirming
+> them against the deployed version and provider documentation. Recovery
+> objectives and measured outcomes are not established here; use the
+> [DRP](DISASTER_RECOVERY_PLAN.md), the dedicated
+> [restore](RUNBOOKS/RESTORE_RUNBOOK.md) and
+> [failover](RUNBOOKS/FAILOVER_RUNBOOK.md) runbooks, and the
+> [drill record template](RUNBOOKS/DRILL_RECORD_TEMPLATE.md). RUN-01 remains
+> open pending approved objectives and an authorized, recorded exercise.
 
 ## Table of Contents
 
@@ -952,6 +977,11 @@ themisdb-cli failover status
 
 **Manual Failover:**
 
+The commands below are historical examples, not verified support or an
+approved procedure. Validate the applicable deployment's failover mechanism
+before use. The sample progress values are illustrative placeholders, not
+observed timings or RPO/RTO measurements.
+
 ```bash
 # 1. Initiate failover
 themisdb-cli failover initiate \
@@ -963,16 +993,16 @@ themisdb-cli failover initiate \
 themisdb-cli failover status --follow
 
 # Expected output:
-# [06:15:01] Draining primary node
-# [06:15:15] Final sync to spare
-# [06:15:20] Promoting spare to primary
-# [06:15:25] Spare promoted
-# [06:15:30] Redirecting traffic
-# [06:15:35] Failover complete
+# [example timestamp] Draining primary node
+# [example timestamp] Final sync to spare
+# [example timestamp] Promoting spare to primary
+# [example timestamp] Spare promoted
+# [example timestamp] Redirecting traffic
+# [example timestamp] Failover complete
 # 
-# New Primary: 192.168.1.101 (formerly spare-node)
-# Old Primary: 192.168.1.100 (now standby)
-# Failover Duration: 34 seconds
+# New Primary: [deployment-specific address]
+# Old Primary: [deployment-specific address] (now standby)
+# Failover Duration: [not measured]
 
 # 3. Verify new primary
 themisdb-cli health --node 192.168.1.101
@@ -1006,44 +1036,14 @@ themisdb-cli failover status
 
 ### Multi-Region Disaster Recovery Failover
 
-**Scenario:** Primary region fails, failover to DR region
-
-```bash
-# Pre-configured DR setup required (see DISASTER_RECOVERY.md)
-
-# 1. Declare disaster
-themisdb-cli dr declare-disaster \
-  --region us-west-2 \
-  --reason "Region outage"
-
-# 2. Activate DR site
-themisdb-cli dr activate \
-  --region us-east-1 \
-  --mode emergency
-
-# Expected output:
-# ✓ Validating DR site readiness
-# ✓ Promoting read replicas to primary
-# ✓ Redirecting traffic to us-east-1
-# ✓ Updating DNS (propagation may take 60s)
-# ✓ DR site active
-# 
-# New Primary Region: us-east-1
-# RPO: 15 seconds (data loss window)
-# RTO: 3 minutes (recovery time)
-
-# 3. Verify DR site operations
-themisdb-cli health --region us-east-1
-
-# 4. Monitor recovery
-themisdb-cli dr status --follow
-
-# 5. When primary region recovers, sync back
-themisdb-cli dr failback \
-  --from us-east-1 \
-  --to us-west-2 \
-  --sync-mode full
-```
+For a regional event, use the authorized topology-specific procedure in the
+[failover runbook](RUNBOOKS/FAILOVER_RUNBOOK.md) and the safety and measurement
+requirements in the [DRP](DISASTER_RECOVERY_PLAN.md#testing-validation).
+This repository does not establish a generic `themisdb-cli` regional
+failover/failback command. Do not infer measured RPO/RTO from the historical
+output formerly shown here. Capture approved objectives, synchronized UTC
+timestamps, acknowledged-write verification, fencing checks, and recovery
+results in the [drill record](RUNBOOKS/DRILL_RECORD_TEMPLATE.md).
 
 ### Shard Failover
 
@@ -1276,6 +1276,6 @@ PagerDuty: themisdb-production
 
 ---
 
-**Document Version:** 1.0  
-**Last Updated:** April 2026  
+**Document Version:** 1.8.0-rc1
+**Last Updated:** 2026-11-30
 **Next Review:** April 2026
