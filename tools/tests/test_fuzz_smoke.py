@@ -98,10 +98,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
             "military",
             "minimal",
         )
-        for name in (
-            ".github/workflows/build-sanitizer-nightly.yml",
-            ".github/workflows/security-fuzzing.yml",
-        ):
+        for name in (".github/workflows/security-fuzzing.yml",):
             workflow = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn(
                 "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
@@ -142,10 +139,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(affected_targets([path]), expected)
-        for workflow_path in (
-            ".github/workflows/build-sanitizer-nightly.yml",
-            ".github/workflows/security-fuzzing.yml",
-        ):
+        for workflow_path in (".github/workflows/security-fuzzing.yml",):
             with self.subTest(workflow=workflow_path):
                 workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
                 self.assertIn("- 'CMakeLists.txt'", workflow)
@@ -272,11 +266,11 @@ class FuzzSmokeScopeTests(unittest.TestCase):
                 "PASS aql_parser/seed_traversal_depth_overflow.aql", results
             )
 
-    def test_sanitizer_lane_has_narrow_pr_scope_and_tsan_targets(self):
+    def test_sanitizer_nightly_lane_and_tsan_targets(self):
         workflow = (ROOT / ".github/workflows/build-sanitizer-nightly.yml").read_text(encoding="utf-8")
-        self.assertIn("  pull_request:", workflow)
-        self.assertIn("- 'src/storage/**'", workflow)
-        self.assertIn("- 'include/sharding/**'", workflow)
+        self.assertIn("  schedule:", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertNotIn("  pull_request:", workflow)
         self.assertIn("enable_sccache_gha: false", workflow)
         self.assertEqual(workflow.count("-DTHEMIS_ENABLE_COMPILER_CACHE=OFF"), 2)
         self.assertEqual(
@@ -285,22 +279,6 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         self.assertIn("CMAKE_BUILD_TYPE=Debug", workflow)
         self.assertIn("tools/ci/sanitizer_targets.py", workflow)
         self.assertIn('SAN_FLAGS="-fsanitize=address,undefined', workflow)
-        for module in ("storage", "transaction", "query", "aql", "server", "auth", "network", "sharding"):
-            self.assertIn(f"- 'src/{module}/**'", workflow)
-            self.assertIn(f"- 'include/{module}/**'", workflow)
-            self.assertIn(f"- 'tests/{module}/**'", workflow)
-        root_module_tests = (
-            "tests/test_transaction_auditor.cpp",
-            "tests/test_shard_router_focused.cpp",
-            "tests/test_query_engine.cpp",
-            "tests/test_themis_wire_protocol_server.cpp",
-        )
-        for path in root_module_tests:
-            with self.subTest(path=path):
-                self.assertIn(f"- '{path}'", workflow)
-                self.assertTrue((ROOT / path).is_file())
-        self.assertNotIn("- 'tests/test_*.cpp'", workflow)
-        self.assertNotIn("- 'src/graph/**'", workflow)
         for target in (
             "module_storage_test_storage_contract_hardening_focused_focused",
             "test_query_engine_focused",
