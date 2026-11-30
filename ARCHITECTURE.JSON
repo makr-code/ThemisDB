@@ -793,12 +793,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "2234278a8c2566e8"
+      "sha256_prefix": "0c2f9d205b365a96"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "2950fdd7042f43ce"
+      "sha256_prefix": "e73cd3e4d71be3df"
     },
     {
       "category": "governance",
@@ -823,7 +823,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "03c4276f0fc91508"
+      "sha256_prefix": "c6dbf9eae3839eb7"
     },
     {
       "category": "governance",
@@ -2563,7 +2563,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "9604b28aff32270b"
+      "sha256_prefix": "f28126547f35db70"
     },
     {
       "category": "docs",
@@ -3043,7 +3043,7 @@
     {
       "category": "docs",
       "path": "docs/de/scheduled_edge_refresh.md",
-      "sha256_prefix": "9d8fe04550517dcd"
+      "sha256_prefix": "7e1576217bddfc55"
     },
     {
       "category": "docs",
@@ -5413,7 +5413,7 @@
     {
       "category": "docs",
       "path": "docs/performance/BENCHMARK_RUNBOOK.md",
-      "sha256_prefix": "8d26d3af2a880be9"
+      "sha256_prefix": "f1f12c2c840dcfa3"
     },
     {
       "category": "docs",
@@ -7091,14 +7091,14 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-11-30T02:01:55.901243+00:00",
+  "generated_at": "2026-11-30T09:25:41.847736+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "llm_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-11-28\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `34faaeee0bd6b2fe`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-11-30\nStatus: Active\nInventory hashes below are historical snapshot values, not verified hashes of\nthe merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `34faaeee0bd6b2fe`",
     "module_api_count": 80,
-    "source_count": 9580,
-    "wiki_generated_at": "2026-11-28T12:19:16+00:00",
-    "wiki_source_hash": "3277af63207cbb43343f8ce8455ba62cf4609367b05b0498765cf58b51033720"
+    "source_count": 8122,
+    "wiki_generated_at": "2026-11-30T03:02:52+00:00",
+    "wiki_source_hash": "70c6afe2919ea77e8b43456716b956ddcfecc3a94389634acec27f5bd24195fa"
   },
   "modules": [
     {
@@ -7410,9 +7410,9 @@
         {
           "api": "WAL durability and sequencing",
           "errors": "",
-          "input_contract": "`WALStorage` has a real file-backed append/replay/checkpoint API. `Config::recovery_timeout` applies one millisecond-duration deadline across segments (`0` means unbounded). The standalone Windows WAL runner passed all 29 cases, including timeout handling, 10,000 seeded single-bit mutations, 1,024 seeded two-bit mutations, 256 seeded single-bit and 384 seeded two-bit mutations across 12 segments with varied payload lengths, and corruption detected in a later segment. `WALProcessCrashRecoveryTests` additionally passed 50 real child-process terminations after the parent observed successful fsynced PUT ACKs; replay contained exactly those ACKs, with segment-rotation coverage. STR-01–04 and STR-09–11 in the contract-hardening test use `MockWal` and `MockKvStore`; they do not call `WALStorage` or exercise disk I/O. `tests/test_mvcc_wal_integration.cpp` configures RocksDB's internal WAL through `RocksDBWrapper`; it does not call `WALStorage`.",
+          "input_contract": "`WALStorage` has a file-backed append/replay/checkpoint API and a millisecond `Config::recovery_timeout`. Earlier Windows reports record 29 WAL tests and 50 ACK-boundary process crashes; those are historical results, not execution evidence for this merge. STR-01–04 and STR-09–11 use mocks; `tests/test_mvcc_wal_integration.cpp` uses RocksDB's internal WAL, not `WALStorage`.",
           "namespace": "Write-before-ack, idempotent replay, monotonic sequence numbers, checkpoint ordering, and bounded replay when a timeout is configured.",
-          "output_contract": "File-backed timeout/corruption and process termination at ACK boundaries are demonstrated for the separate `WALStorage` API. Interruption during an in-flight append/fsync, the RocksDB primary-store path, and checkpoint ordering under process kill remain unverified."
+          "output_contract": "Current-merge execution, in-flight append/fsync, the RocksDB primary-store path, and checkpoint ordering under process kill remain unverified."
         },
         {
           "api": "MVCC isolation",
@@ -7424,9 +7424,9 @@
         {
           "api": "Recovery",
           "errors": "",
-          "input_contract": "`WALStorage::open()` exposes `RecoveryResult` output and per-record progress snapshots; `MetricsCollector` records cumulative replay progress and terminal attempt/duration; non-complete outcomes emit through `storage.audit`. The standalone Windows WAL runner passed 29 file-backed cases, including timeout, torn-tail, checksum, 10,000 seeded single-bit cases, 1,024 seeded two-bit cases, 256 seeded single-bit and 384 seeded two-bit mutations across 12 segments and varied payload lengths, and rejection of incomplete records in earlier segments without truncation. `WALChecksumTest.InvalidSerializedEntryAbortsRecovery` also passed in a separately linked replication runner. `WALProcessCrashRecoveryTests` passed 50 process-kill/reopen iterations for ACK-gated WAL writes. The contract-hardening replay helper operates on mock entries. The MVCC integration test source includes normal database close/reopen persistence using RocksDB, not a crash/torn-tail test of `WALStorage`.",
+          "input_contract": "`WALStorage::open()` exposes `RecoveryResult` and progress snapshots; `MetricsCollector` records replay progress and terminal attempt/duration; non-complete outcomes emit through `storage.audit`. Earlier Windows reports record 29 file-backed WAL cases, a separately linked replication regression, and 50 ACK-gated process-kill iterations. The contract-hardening replay helper uses mocks; the MVCC test exercises normal RocksDB close/reopen, not `WALStorage` crash recovery.",
           "namespace": "Checkpoint-based replay, torn-tail handling, structured recovery status/progress, and recovery limits/diagnostics.",
-          "output_contract": "Structured report, metrics, timeout, torn-tail, sampled corruption, later-segment fail-closed handling, invalid replication payload failure, and ACK-boundary process restart are demonstrated; in-flight crash, RocksDB/index recovery, checkpoint/backup coverage, and quarantine override remain open."
+          "output_contract": "Historical runs are not current-merge execution evidence. In-flight crash, RocksDB/index recovery, checkpoint/backup coverage, and validation of the implemented quarantine override remain open."
         },
         {
           "api": "Backup and PITR",
@@ -9026,15 +9026,15 @@
   ],
   "schema_version": "1.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "2234278a8c2566e8",
+    "ARCHITECTURE.md": "0c2f9d205b365a96",
     "FUTURE_ENHANCEMENTS.md": "d9f033e9da09b940",
-    "ROADMAP.md": "2950fdd7042f43ce",
+    "ROADMAP.md": "e73cd3e4d71be3df",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "bf42dba44a39f8cb",
-    "ai_context/api_contracts/": "f029e4d6a42805da",
-    "ai_context/developer_llm_wiki/": "3a9bc3d887334986",
+    "ai_context/api_contracts/": "81072c2a76a37341",
+    "ai_context/developer_llm_wiki/": "08a503d07af69fb5",
     "ai_working/": "4f19a0e91cdc4e02",
-    "docs/": "71b9e6fc04f8f746"
+    "docs/": "ddb84b98510a0ec8"
   },
   "statistics": {
     "ai_working_artifact_count": 36,
