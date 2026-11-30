@@ -397,6 +397,61 @@ TEST_F(GlobalTransactionManagerTest, FailedPhase2DoesNotAcknowledgeCommit) {
 
     EXPECT_EQ(outcome.result, GlobalTxnResult::FAILURE);
     EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::COMMIT_DECIDED);
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::COMMITTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_TRUE(unresolved.front().decision_commit);
+}
+
+TEST_F(GlobalTransactionManagerTest, RecoveredUndecidedTransactionDoesNotClaimDurableAbort) {
+    MockRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    gtm_.reset();
+
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().transaction_id, txn_id);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(unresolved.front().decision_recorded);
+    EXPECT_EQ(participant.abortCount(), 0);
+
+    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({gtm_.get()});
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_EQ(report.in_doubt_after, 1u);
+    EXPECT_EQ(participant.abortCount(), 0);
+
+    EXPECT_TRUE(gtm_->abort(txn_id));
+    EXPECT_EQ(participant.abortCount(), 1);
+    EXPECT_TRUE(gtm_->getRecoverableTransactions().empty());
+}
+
+TEST_F(GlobalTransactionManagerTest, RecoveredDurableCommitRemainsReportedWhenDeliveryFails) {
+    CommitFailingRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    EXPECT_EQ(gtm_->commit(txn_id).result, GlobalTxnResult::FAILURE);
+    gtm_.reset();
+
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().transaction_id, txn_id);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::COMMITTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_TRUE(unresolved.front().decision_commit);
 }
 
 TEST_F(GlobalTransactionManagerTest, AsyncWALPersistsDecisionAndCompletionAcrossRestart) {
@@ -582,6 +637,10 @@ TEST_F(GlobalTransactionManagerTest, AsyncWALDecisionFlushFailureSuppressesPhase
     EXPECT_EQ(participant.commitCount(), 0);
     EXPECT_EQ(participant.abortCount(), 0);
     EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::COMMIT_DECIDED);
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(unresolved.front().decision_recorded);
     EXPECT_EQ(gtm_->getStatistics().at("total_errors"), 1);
     EXPECT_FALSE(gtm_->abort(txn_id)); // Never reverse an uncertain COMMIT.
 }
@@ -597,6 +656,32 @@ TEST_F(GlobalTransactionManagerTest, AbortFlushFailureDoesNotMarkCompleted) {
     EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::ACTIVE);
     EXPECT_EQ(participant.abortCount(), 0);
     EXPECT_EQ(gtm_->getStatistics().at("total_aborts"), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, AbortDecisionRemainsReportedWhenCompletionFlushFails) {
+    class Participant : public IGlobalRegionParticipant {
+    public:
+        bool prepare(const std::string&, const nlohmann::json&) override { return false; }
+        void commit(const std::string&, int64_t) override {
+            ADD_FAILURE() << "COMMIT must not be delivered";
+        }
+        void abort(const std::string&) override {
+            failure = std::make_unique<ScopedWALFsyncFailure>();
+        }
+        std::unique_ptr<ScopedWALFsyncFailure> failure;
+    } participant;
+
+    useAsyncWAL();
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    EXPECT_EQ(gtm_->commit(txn_id).result, GlobalTxnResult::FAILURE);
+    participant.failure.reset();
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::ABORTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_FALSE(unresolved.front().decision_commit);
 }
 
 #endif

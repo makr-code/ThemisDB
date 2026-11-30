@@ -1093,8 +1093,8 @@ TEST(AdapterRepository, AR11_findSimilarAdapters_respects_k_limit) {
     EXPECT_LE(results.size(), 2u);
 }
 
-// AR-12: findSimilarAdapters() returns empty for an adapter not in the graph.
-TEST(AdapterRepository, AR12_findSimilarAdapters_empty_for_unknown_adapter) {
+// AR-12: attaching a graph after writes rehydrates persisted adapters.
+TEST(AdapterRepository, AR12_setFingerprintGraph_hydrates_existing_adapters) {
     auto backend = std::make_shared<InMemoryTensorBackend>();
     AdapterRepository repo(backend, "tenant1");
     auto graph = std::make_shared<TensorFingerprintGraph>();
@@ -1105,12 +1105,55 @@ TEST(AdapterRepository, AR12_findSimilarAdapters_empty_for_unknown_adapter) {
     auto backend2 = backend;
     AdapterRepository repo2(backend2, "tenant1");
     ASSERT_TRUE(repo2.store("legal", "orphan", makeAR07Train()));
-    // The graph wired to repo still has 0 entries.
-    EXPECT_EQ(graph->size(), 0u);
+    repo.setFingerprintGraph(graph);
+    EXPECT_EQ(graph->size(), 1u);
+    EXPECT_TRUE(graph->entry("__adapters__:tenant1:legal:orphan").has_value());
 
-    // findSimilarAdapters on the graph-wired repo: adapter key is not registered.
+    // A single hydrated adapter has no peers, but its graph entry is present.
     auto results = repo.findSimilarAdapters("legal", "orphan", 5u);
     EXPECT_TRUE(results.empty());
+}
+
+TEST(AdapterRepository, AR21_nonemptyMetadataIsRejectedInsteadOfDiscarded) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository repo(backend, "tenant-meta");
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    repo.setFingerprintGraph(graph);
+
+    AdapterMetadata metadata;
+    metadata.author = "model-training-job";
+    EXPECT_FALSE(repo.store("legal", "llama3", makeAR07Train(), metadata));
+    EXPECT_FALSE(repo.loadAdapter("legal", "llama3").valid);
+    EXPECT_EQ(repo.stats().total_adapters, 0u);
+    EXPECT_EQ(graph->size(), 0u);
+}
+
+TEST(AdapterRepository, AR22_graphAttachmentFailsClosedForCorruptBackendRecord) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository repo(backend, "tenant-corrupt");
+    const std::vector<uint8_t> corrupt_bytes{'n', 'o', 't', '-', 'a', '-', 't', 'r', 'a', 'i', 'n'};
+    ASSERT_TRUE(backend->put(
+        "__adapters__:tenant-corrupt:legal:broken", corrupt_bytes));
+
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    EXPECT_THROW(repo.setFingerprintGraph(graph), std::runtime_error);
+    EXPECT_EQ(graph->size(), 0u);
+    EXPECT_TRUE(repo.findSimilarAdapters("legal", "broken", 1u).empty());
+}
+
+TEST(AdapterRepository, AR23_graphHydrationPreservesTypedShardDomains) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository writer(backend, "tenant-shard");
+    ASSERT_TRUE(writer.store("shard:alpha", "llama3", makeAR07Train()));
+
+    AdapterRepository reader(backend, "tenant-shard");
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    reader.setFingerprintGraph(graph);
+
+    const auto entry = graph->entry("__adapters__:tenant-shard:shard:alpha:llama3");
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(entry->domain, "shard:alpha");
+    EXPECT_EQ(entry->base_model_id, "llama3");
 }
 
 //   TFG-01  addAdapter() registers the entry; size() increases

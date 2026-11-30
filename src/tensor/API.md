@@ -36,32 +36,35 @@ Contract notes:
   estimated vector count; it does not select or instantiate an index.
 - `createIndex()` always creates a `FlatTensorIndex`; the manager does not
   automatically construct HNSW or HYBRID implementations from a route.
-- `createIndex()` returns `nullptr` for an invalid `epsilon`;
-  `getIndex()` returns `nullptr` when the key is not registered.
-- If an existing `.ttidx` file fails to load, `createIndex()` logs a warning
-  and returns a newly created empty index; callers cannot distinguish this
-  from a valid empty index through the current return value.
+- `createIndex()` returns `nullptr` for invalid parameters or when a persisted
+  snapshot cannot be restored; it never registers an empty index after a
+  failed restore. `getIndex()` returns `nullptr` when the key is not registered.
+- Snapshots use independently encoded tenant/collection/field components
+  under `<data_dir>/v2/`. Ambiguous snapshots from the former flat filename
+  layout are not imported; rebuild them from source data. Tenant deletion
+  fails while any unscoped legacy snapshot remains, rather than claiming that
+  all tenant files were removed.
 - The `RocksDBWrapper` passed to `create()` is not the storage backend for the
   manager's `ITensorIndex` contents. Those contents are restored from and
   explicitly flushed to `.ttidx` files in `data_dir`; host startup currently
   flushes them during clean shutdown. Mutations are not automatically
   persisted, so this is not a crash-durable write contract.
-- `dropTenantIndexes()` removes registered indexes and purges matching
-  RocksDB prefixes, but does not delete file-backed `.ttidx` snapshots.
-  `dropIndex()` deletes one corresponding file. Callers must not treat a
-  tenant-wide drop as complete persistent-data erasure until this is fixed.
-- If `dropIndex()` cannot remove its `.ttidx` file, it logs a warning but
-  still returns `true`; the return value does not prove persistent deletion.
-- Index filenames replace delimiters with `_`, which is not a collision-free
-  encoding of `(tenant, collection, field)`. Do not use the current file naming
-  as proof of tenant isolation.
+- `tryDropTenantIndexes()` returns `false` on file/database deletion failures;
+  for file-backed snapshots it removes the complete encoded tenant directory.
+  The existing `dropTenantIndexes()` void API delegates to this checked path
+  and logs failures. `dropIndex()` returns `false` if its persisted file cannot
+  be removed and leaves the live registry entry intact.
+- Registry keys use length-prefixed components and snapshot paths encode each
+  scope component independently, preventing delimiter and path aliases.
 - `getIndex()` and `createIndex()` return manager-owned raw pointers. The
   pointer expires on drop or manager destruction; external users must
-  coordinate those operations with access. Internally, `flushAll()` snapshots
-  raw pointers and releases the registry lock before saving, so concurrent
-  drop can invalidate a pointer during the save.
-- Malformed snapshot load and file-delete failures are logged, but current
-  return values do not expose these outcomes; see the failure cases above.
+  coordinate those operations with access. `flushAll()`, restore, and drop
+  are serialized so the manager does not destroy an index during its save.
+- `flushAll()` writes a temporary snapshot and atomically replaces the
+  destination. It remains an explicit flush operation, not per-mutation or
+  power-loss durability; the host currently flushes during clean shutdown.
+- Corrupt restore, filesystem deletion, and database deletion failures are
+  logged and exposed through the relevant return value.
 - `ggmlCorePtrs()` is deprecated; use the owning `mapCores()` API. Its cached
   bridge keeps pointers valid across index mutations, but cache eviction or
   manager destruction invalidates them.
@@ -116,15 +119,13 @@ Contract notes:
 - `store()` rejects trains that cannot be safely scored by the fingerprint
   graph before writing or replacing the stored adapter
 - `tenantId()` exposes the repository's fixed namespace, not caller authentication
-- although `store()` accepts `AdapterMetadata`, the current implementation
-  ignores it and serializes only the TT train; adapter provenance is therefore
-  not persisted by this API
-- `store()` writes the backend before attempting the optional fingerprint
-  graph update and ignores `addAdapter()`'s result. Attaching a graph with
-  `setFingerprintGraph()` does not hydrate it from existing backend records.
-  A restart or failed graph update can therefore leave repository and graph
-  state inconsistent; the API does not provide an atomic transaction across
-  them.
+- `store()` currently rejects non-empty `AdapterMetadata`; it does not report
+  success while silently discarding provenance.
+- `setFingerprintGraph()` rebuilds the tenant's graph entries from persisted
+  adapters and fails explicitly for corrupt records or rejected graph updates.
+  A failed graph update after `store()` rolls the backend record back; if that
+  rollback fails, the method throws. The backend and graph still do not share
+  a cross-component transaction.
 - missing or malformed adapter state is treated as a fail-safe condition
 
 ### `TensorMidLayer`
@@ -136,8 +137,10 @@ Contract notes:
   authorize the scope. Injected similarity backends remain responsible for
   their own data access and candidate provenance.
 - `summarizeFederatedShards()` loops over caller-supplied scope IDs and invokes
-  the same local repository/graph dependencies; it does not fetch remote
-  shards. `TensorRAGPipeline` supplies tenant and scope from its instance
+  the same local repository/graph dependencies; it is in-process scope
+  aggregation, not remote federation, and a scope counts as participating only
+  when candidates are returned. It does not fetch remote shards.
+  `TensorRAGPipeline` supplies tenant and scope from its instance
   configuration, not from each `step()` request. These are host composition
   boundaries, not distributed transport or per-request authentication.
 

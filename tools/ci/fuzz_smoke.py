@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -208,11 +212,111 @@ def run_smoke(targets: list[str]) -> int:
     return 0
 
 
+def run_afl_smoke(targets: list[str], cache_dir: Path) -> int:
+    """Run coverage-guided PR fuzzing and retain only successful queue inputs."""
+    findings = ROOT / "build-fuzz" / "afl-findings"
+    findings.mkdir(parents=True, exist_ok=True)
+    for target in targets:
+        binary = ROOT / "build-fuzz" / "fuzz" / "bin" / f"{target}_harness"
+        corpus = ROOT / "fuzz" / "corpus" / TARGET_CORPORA[target]
+        if not binary.is_file() or not corpus.is_dir():
+            print(f"ERROR: missing harness or corpus for {target}", file=sys.stderr)
+            return 1
+        seeds = [p for p in corpus.iterdir() if p.is_file() and not p.is_symlink()]
+        if REQUIRED_SEEDS[target] - {p.name for p in seeds}:
+            print(f"ERROR: required corpus seeds missing for {target}", file=sys.stderr)
+            return 1
+
+        with tempfile.TemporaryDirectory(prefix="parser-fuzz-") as temporary:
+            inputs = Path(temporary) / "inputs"
+            inputs.mkdir()
+            cached = cache_dir / target
+            sources = seeds + (
+                sorted(cached.iterdir())[:1000] if cached.is_dir() else []
+            )
+            for source in sources:
+                if source.is_symlink() or not source.is_file():
+                    continue
+                if not 0 < source.stat().st_size <= 65536:
+                    print(f"ERROR: invalid corpus input: {source}", file=sys.stderr)
+                    return 1
+                data = source.read_bytes()
+                (inputs / hashlib.sha256(data).hexdigest()).write_bytes(data)
+            if not any(inputs.iterdir()):
+                print(f"ERROR: empty corpus for {target}", file=sys.stderr)
+                return 1
+            output = findings / target
+            if output.exists():
+                shutil.rmtree(output)
+            command = [
+                "afl-fuzz", "-V", "60", "-G", "65536", "-m", "none",
+                "-i", str(inputs), "-o", str(output), "--", str(binary), "@@",
+            ]
+            print(f"START {target}: 60s AFL++ mutation budget", flush=True)
+            try:
+                with (findings / f"{target}.log").open("w", encoding="utf-8") as log:
+                    result = subprocess.run(
+                        command, cwd=ROOT, timeout=100, check=False,
+                        stdout=log, stderr=subprocess.STDOUT,
+                        env={
+                            **os.environ,
+                            "AFL_NO_UI": "1",
+                            "AFL_SKIP_CPUFREQ": "1",
+                            "ASAN_OPTIONS": "abort_on_error=1:symbolize=0:detect_leaks=0",
+                            "UBSAN_OPTIONS": "halt_on_error=1:abort_on_error=1:print_stacktrace=1",
+                        },
+                    )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"FAIL {target}: AFL++ execution failed: {exc}", file=sys.stderr)
+                return 1
+            instance = output / "default"
+            for kind in ("crashes", "hangs"):
+                directory = instance / kind
+                if directory.is_dir() and any(
+                    p.is_file() and p.name != "README.txt" for p in directory.iterdir()
+                ):
+                    print(f"FAIL {target}: AFL++ {kind} found", file=sys.stderr)
+                    return 1
+            stats = instance / "fuzzer_stats"
+            if result.returncode != 0 or not stats.is_file():
+                print(f"FAIL {target}: AFL++ exit {result.returncode} or missing stats", file=sys.stderr)
+                return 1
+            fields = {}
+            for line in stats.read_text(encoding="utf-8").splitlines():
+                key, separator, value = line.partition(":")
+                if separator:
+                    fields[key.strip()] = value.strip()
+            try:
+                elapsed = int(fields["last_update"]) - int(fields["start_time"])
+                executions = int(fields["execs_done"])
+            except (KeyError, ValueError):
+                print(f"FAIL {target}: invalid AFL++ stats", file=sys.stderr)
+                return 1
+            if elapsed < 55 or executions < 1:
+                print(f"FAIL {target}: incomplete AFL++ run", file=sys.stderr)
+                return 1
+            queue = instance / "queue"
+            if not queue.is_dir():
+                print(f"FAIL {target}: missing AFL++ queue", file=sys.stderr)
+                return 1
+            if cached.exists():
+                shutil.rmtree(cached)
+            cached.mkdir(parents=True)
+            for entry in sorted(queue.iterdir())[:1000]:
+                if entry.is_symlink() or not entry.is_file() or not 0 < entry.stat().st_size <= 65536:
+                    continue
+                data = entry.read_bytes()
+                (cached / hashlib.sha256(data).hexdigest()).write_bytes(data)
+            print(f"PASS {target}: {elapsed}s, {executions} executions", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("targets", "run"), required=True)
+    parser.add_argument("--mode", choices=("targets", "run", "afl-pr"), required=True)
     parser.add_argument("--target", default="changed", choices=("changed", "all", *TARGET_CORPORA))
     parser.add_argument("--changed-files", nargs="*", default=[])
+    parser.add_argument("--cache-dir", type=Path, default=ROOT / ".fuzz-cache")
     args = parser.parse_args()
     if args.target == "all":
         targets = list(TARGET_CORPORA)
@@ -224,8 +328,13 @@ def main() -> int:
         print("\n".join(targets))
         return 0
     if not targets:
+        if args.mode == "afl-pr":
+            print("ERROR: no parser target selected.", file=sys.stderr)
+            return 1
         print("No parser target affected; no fuzz-smoke work required.")
         return 0
+    if args.mode == "afl-pr":
+        return run_afl_smoke(targets, args.cache_dir)
     return run_smoke(targets)
 
 

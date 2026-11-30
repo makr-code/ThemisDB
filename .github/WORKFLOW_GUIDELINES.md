@@ -163,9 +163,13 @@ verified without the external setup and a maintainer's explicit approval.
   `include/storage/` und am Python-Harness. Der PR-Pfad nutzt die zentrale
   Release-Critical-Suite; CMake-Registrierungs- und WAL-Berichtsverträge laufen
   zusätzlich als schnelle Python-Checks im Preflight.
-- `build-sanitizer-nightly.yml` führt ausschließlich nach Zeitplan oder manuell
-  das ACK-Grenzen-Szenario mit 1.000 Iterationen vor den bisherigen CTests aus.
-  Ein Fehler stoppt die Validierung.
+- `build-sanitizer-nightly.yml` führt bei passenden Storage-PR-Änderungen
+  Linux-ASan/UBSan aus; der Pfadfilter wählt beide WAL-Crash-Szenarien mit je
+  1.000 Iterationen sowie die Tail-Grenzkampagne. Zeitplan und manueller Start
+  wählen alle konfigurierten Module; der Nightly-/manuelle Pfad führt zusätzlich
+  TSan für Transaction, Sharding und LLM aus. Ein Fehler stoppt die Validierung.
+  Beide Linux-Sanitizer-Setups installieren `spirv-headers`, das die
+  Vulkan-Konfiguration benötigt.
   Beide Sanitizer-Modi setzen fuer C und C++ `-fno-sanitize-recover=all`,
   damit insbesondere UBSan-Befunde nicht mit erfolgreichem Exit weiterlaufen.
   Dies aendert die Sanitizer-Build-Lane, nicht regulaere Produktionsbuilds.
@@ -183,8 +187,8 @@ verified without the external setup and a maintainer's explicit approval.
 - Lokale Workflow-Vertragstests und Lint sind kein erfolgreicher Linux-/
   Sanitizer-CI-Nachweis. Erst veröffentlichte Läufe belegen diese Verdrahtung.
   Abbrüche innerhalb laufender Appends/fsyncs sind nicht abgedeckt.
-- Der Nightly-Sanitizer führt zusätzlich `unobserved-append` mit 1.000 Iterationen
-  aus und lädt `wal-unobserved-append.json` separat hoch: ein weiterer Append
+- Der Storage-Sanitizer-Lauf führt zusätzlich `unobserved-append` mit 1.000
+  Iterationen aus und lädt `wal-unobserved-append.json` separat hoch: ein weiterer Append
   wird freigegeben, sein ACK nicht abgewartet. Replay darf genau diesen
   vollständig persistierten Eintrag zusätzlich enthalten; fehlende ACKs sind
   kein Rollback-Beweis. Ein gezielter Syscall-Abbruch ist weiter offen.
@@ -455,8 +459,9 @@ Kurzbeispiele:
 - Gate-Workflows duerfen Fehler nicht mit `continue-on-error` oder `|| true` verbergen. Jede verbleibende Ausnahme muss in `tools/ci/workflow_fail_open_allowlist.json` exakt nach Workflow/Job/Step und Muster mit Begruendung, Owner und Ablaufdatum klassifiziert sein.
 - `tools/ci/check_workflow_fail_open.py` prueft Gate-Workflows und lokal aufgerufene reusable Workflows transitiv; neue, abgelaufene, geaenderte oder veraltete Ausnahmen blockieren den Workflow. Gate-Aufrufe, die reusable `*_continue_on_error`-Inputs aktivieren, werden ebenfalls erfasst.
 - `pull_request_target` darf weder PR-Head-Code auschecken noch PR-Head-Daten an ausfuehrbare Schritte oder Actions weitergeben. Der Workflow Boundary Guard erlaubt explizite Base-Ref-Checkouts.
-- `Build: Mainline` baut Runtime und Plattformpakete; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
-- Der CTest-Evidenzbericht muss die JUnit-Testmenge mit dem registrierten CTest-Inventar abgleichen; fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass. Linux- und Windows-JUnit samt Modulsummary bleiben 90 Tage erhalten und werden in die Release-Evidenzkette aufgenommen.
+- `Build: Mainline` baut Runtime und Plattformpakete auf jedem `develop`-Push sowie nach Zeitplan/manuell; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
+- Linux- und Windows-Mainline-CTest bauen alle Testziele vor CTest, deaktivieren On-Demand-Builds, schliessen keine Test-Labels aus und validieren JUnit gegen das jeweilige aktivierte Inventar. Fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass; beide commit-keyed Artefakte haben 90 Tage Retention.
+- `maintenance-ctest-evidence-monitor.yml` prueft taeglich beide Plattformartefakte des aktuellen `develop`-Commits und schlaegt fehl, wenn dafuer kein erfolgreicher Mainline-Lauf oder ein fehlendes/abgelaufenes Artefakt vorliegt. Er setzt keine neue Frischefrist. Kryptografische Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen (EVD-01).
 - **Push-vs-PR-Doppelfeuer vermeiden**: Wenn ein Workflow sowohl `push:` (auf Branches) als auch `pull_request:` hat,
   feuert er doppelt für denselben Commit. Entweder `push:` oder `pull_request:` verwenden, nicht beide für Branch-Events.
 - **Concurrency-Pflicht (Sprint 9)**: Jeder Workflow MUSS einen `concurrency:`-Block haben.

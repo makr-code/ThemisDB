@@ -233,6 +233,12 @@ struct LoRASlot {
     std::string lora_id;
     std::string path;
     std::string base_model_id;
+    /// Registration-time file identity; empty for slots not loaded from a file.
+    std::string artifact_canonical_path;
+    std::string artifact_sha256;
+    bool requested_quantization = false;
+    LoRAQuantizationConfig registration_quantization;
+    GPUPlacement requested_placement = GPUPlacement::SINGLE_GPU;
     
     /// llama.cpp adapter handle. Owned by @ref bound_model (freed together with
     /// that model; never call the deprecated llama_adapter_lora_free()).  Valid only while
@@ -340,6 +346,22 @@ public:
      */
     LoRAQuantizationConfig getQuantizationConfig() const;
     
+    /**
+     * @brief Register a file-backed adapter or reuse an identical registration.
+     * @param lora_id Adapter identifier.
+     * @param lora_path Adapter file path, within the configured trusted directory.
+     * @param base_model_id Base-model identifier associated with the adapter.
+     * @param scale Finite adapter scale; compared exactly on a cache hit.
+     * @return false on load failure or if the existing id has a different canonical
+     *         path, file SHA-256, base-model id, scale, quantization request/configuration
+     *         or placement.
+     * @note File hashing occurs under the manager mutex. File contents and parent
+     *       directories must remain immutable and trusted
+     *       throughout registration, binding and use; hashing is not an atomic open
+     *       or an authorization/provenance check. Calls are serialized by the manager.
+     *       The default quantization decision and registration use the same locked
+     *       configuration snapshot.
+     */
     bool loadLoRA(
         const std::string& lora_id,
         const std::string& lora_path,
@@ -347,6 +369,16 @@ public:
         float scale = 1.0f
     );
     
+    /**
+     * @brief Register with an explicit quantization request.
+     * @param lora_id Adapter identifier.
+     * @param lora_path Trusted adapter file path.
+     * @param base_model_id Base-model identifier.
+     * @param quantize Requested quantization, part of cache identity.
+     * @param scale Finite adapter scale.
+     * @return true on successful load or matching cache hit; false on failure or conflict.
+     * @note The file immutability and synchronization requirements above apply.
+     */
     bool loadLoRA(
         const std::string& lora_id,
         const std::string& lora_path,
@@ -355,6 +387,17 @@ public:
         float scale = 1.0f
     );
     
+    /**
+     * @brief Register with explicit quantization and placement.
+     * @param lora_id Adapter identifier.
+     * @param lora_path Trusted adapter file path.
+     * @param base_model_id Base-model identifier.
+     * @param quantize Requested quantization.
+     * @param placement Requested GPU placement, part of cache identity.
+     * @param scale Finite adapter scale.
+     * @return true on successful load or matching cache hit; false on failure or conflict.
+     * @note The file immutability and synchronization requirements above apply.
+     */
     bool loadLoRA(
         const std::string& lora_id,
         const std::string& lora_path,
@@ -374,7 +417,7 @@ public:
      * returns true without re-loading when the slot is already bound to the same
      * @p model pointer and @p identity.generation.  When the model instance changed
      * (base-model reload) the stale handle is dropped and the adapter is re-initialised.
-     * Handles for the same (model instance, file path, size, mtime) are reused across
+     * Handles for the same (model instance, canonical path, SHA-256) are reused across
      * unload/reload of the adapter because llama.cpp releases adapter memory only with
      * the model.
      *
@@ -382,10 +425,12 @@ public:
      * @param[in] model    Loaded base model; must be non-null and outlive the binding.
      * @param[in] identity Known identity of the base model (file name, sha256, generation).
      * @return true when the adapter is bound to @p model; false when the id is unknown,
-     *         @p model is null, the GGUF metadata is missing/incompatible, or llama.cpp
-     *         rejects the adapter.  Errors are logged with the rejection reason.
+     *         @p model is null, the GGUF metadata is missing/incompatible, llama.cpp
+     *         rejects the adapter, or the file differs from its registration digest.
+     *         Errors are logged with the rejection reason.
      * @note Thread-safe (internal mutex).  Must be called before applyLoRA() on every
-     *       inference path.
+     *       inference path. The file and its parents must remain trusted and immutable
+     *       throughout registration, binding and use; hashing does not prevent replacement.
      */
     [[nodiscard]] bool initializeLoRAWithModel(const std::string& lora_id,
                                                llama_model* model,
@@ -430,9 +475,12 @@ public:
     [[nodiscard]] bool unloadLoRA(const std::string& lora_id, bool force = false);
     
     /**
-     * @brief Get Lo RA.
-     * @param[in] lora_id Identifier of the lora.
-     * @return Pointer to the result.
+     * @brief Get a borrowed mutable slot.
+     * @param[in] lora_id Registered adapter identifier.
+     * @return Non-owning pointer, or nullptr if absent.
+     * @note The mutex is released before returning. The caller must externally exclude
+     *       unload, eviction, replacement, manager destruction and concurrent slot access
+     *       for the entire use of the pointer.
      */
     LoRASlot* getLoRA(const std::string& lora_id);
     
@@ -493,6 +541,12 @@ public:
      *         produce failed responses with no generated text and no `lora_used` value.
      * @note Adapter-application failures are fail-closed: that adapter group is skipped rather
      *       than generated with base-model weights. Other groups are processed independently.
+     *       Each present adapter group records a lookup and an application attempt; after
+     *       successful application it also records the number of requests in the group,
+     *       including requests whose generation fails.
+     *       Callers must externally serialize context/model use and adapter lifecycle
+     *       operations, including unload and eviction, until inference and backend work
+     *       have quiesced. This method does not pin a model or adapter for inference.
      */
     std::vector<InferenceResponse> batchInferenceMultiLoRA(
         const std::vector<std::pair<InferenceRequest, std::string>>& requests,
@@ -779,7 +833,7 @@ private:
     struct BoundAdapterHandle {
         const llama_model* model = nullptr;
         std::uint64_t generation = 0;
-        std::string file_key;                 ///< canonical path | size | mtime
+        std::string file_key;                 ///< adapter id | canonical path | SHA-256
         llama_adapter_lora* handle = nullptr;
     };
     std::vector<BoundAdapterHandle> bound_adapter_handles_;  ///< protected by mutex_
@@ -891,6 +945,16 @@ private:
     RemoveAdapterFn remove_adapter_fn_;
     
     // Internal helpers
+    /// Caller holds mutex_, including when selecting the default quantization setting.
+    bool loadLoRALocked(
+        const std::string& lora_id,
+        const std::string& lora_path,
+        const std::string& base_model_id,
+        bool quantize,
+        GPUPlacement placement,
+        float scale
+    );
+
     LoRASlot* loadLoRAInternal(
         const std::string& lora_id,
         const std::string& lora_path,

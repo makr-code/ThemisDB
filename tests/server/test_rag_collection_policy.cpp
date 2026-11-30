@@ -357,18 +357,24 @@ http::response<http::string_body> postRagRequest(
 
 http::response<http::string_body> postJsonRequest(
     const std::string& body, bool authenticated,
-    const std::string& path = "/api/v1/llm/embed") {
+    const std::string& path = "/api/v1/llm/embed",
+    http::verb method = http::verb::post,
+    const std::string& token = RagPolicyHttpFixture::kToken,
+    const std::optional<std::string>& tenant_header = std::nullopt) {
     net::io_context ioc;
     tcp::resolver resolver(ioc);
     beast::tcp_stream stream(ioc);
     stream.connect(resolver.resolve("127.0.0.1",
                                     std::to_string(RagPolicyHttpFixture::kPort)));
-    http::request<http::string_body> request{http::verb::post, path, 11};
+    http::request<http::string_body> request{method, path, 11};
     request.set(http::field::host, "127.0.0.1");
     request.set(http::field::content_type, "application/json");
     if (authenticated) {
         request.set(http::field::authorization,
-                    std::string("Bearer ") + RagPolicyHttpFixture::kToken);
+                    std::string("Bearer ") + token);
+    }
+    if (tenant_header) {
+        request.set("X-Tenant-ID", *tenant_header);
     }
     request.body() = body;
     request.prepare_payload();
@@ -410,6 +416,88 @@ TEST(RagCollectionPolicyHttpTest, EmbeddingRequiresAuthorizationAndValidInput) {
                              R"({"text":"test","model":"other"})"}) {
         EXPECT_EQ(postJsonRequest(body, true).result(), http::status::bad_request);
     }
+}
+
+TEST(RagCollectionPolicyHttpTest, LoraTrainingFailsClosedThroughHttp) {
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(std::nullopt));
+    const std::string path = "/api/v1/llm/lora/adapters";
+    const std::string body =
+        R"({"adapter_id":"a1","base_model":"model","dataset_id":"data"})";
+
+    EXPECT_EQ(postJsonRequest(body, false, path).result(), http::status::unauthorized);
+    EXPECT_EQ(postJsonRequest(body, true, path, http::verb::post, "invalid-token").result(),
+              http::status::forbidden);
+    for (const auto& target : {path, path + "?source=test"}) {
+        for (const auto& tenant : {std::optional<std::string>{},
+                                   std::optional<std::string>{"untrusted-tenant"}}) {
+            const auto response = postJsonRequest(
+                body, true, target, http::verb::post, RagPolicyHttpFixture::kToken, tenant);
+            EXPECT_EQ(response.result(), http::status::service_unavailable) << response.body();
+            const auto result = nlohmann::json::parse(response.body());
+            EXPECT_FALSE(result.contains("job_id"));
+            EXPECT_FALSE(result.contains("status_url"));
+            EXPECT_FALSE(result.contains("status"));
+        }
+    }
+    EXPECT_EQ(postJsonRequest("not-json", true, path).result(),
+              http::status::service_unavailable);
+}
+
+TEST(RagCollectionPolicyHttpTest, LoraJobStatusFailsClosedThroughHttp) {
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(std::nullopt));
+    const std::string path = "/api/v1/llm/lora/jobs/nonexistent?detail=true";
+    EXPECT_EQ(postJsonRequest("", false, path, http::verb::get).result(),
+              http::status::unauthorized);
+    EXPECT_EQ(postJsonRequest("", true, path, http::verb::get, "invalid-token").result(),
+              http::status::forbidden);
+    const auto response = postJsonRequest("", true, path, http::verb::get);
+    EXPECT_EQ(response.result(), http::status::service_unavailable) << response.body();
+    const auto result = nlohmann::json::parse(response.body());
+    EXPECT_FALSE(result.contains("job_id"));
+    EXPECT_FALSE(result.contains("status"));
+}
+
+TEST(RagCollectionPolicyHttpTest, LoraRoutesRespectPolicyBeforeUnavailable) {
+    const std::string policies = R"json({
+        "policies": [{
+            "id": "deny-lora",
+            "subjects": ["rag_reader"],
+            "actions": ["llm"],
+            "resources": ["/api/v1/llm/lora/"],
+            "effect": "deny"
+        }]
+    })json";
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(policies, false, "tenant-a"));
+    EXPECT_EQ(postJsonRequest(
+                  R"({"adapter_id":"a1","dataset_id":"data"})", true,
+                  "/api/v1/llm/lora/adapters").result(),
+              http::status::forbidden);
+    EXPECT_EQ(postJsonRequest("", true, "/api/v1/llm/lora/jobs/id",
+                              http::verb::get).result(),
+              http::status::forbidden);
+}
+
+TEST(RagCollectionPolicyHttpTest, TenantBoundLoraRequestIsStillUnavailable) {
+    const std::string policies = R"json({
+        "policies": [{
+            "id": "allow-lora",
+            "subjects": ["rag_reader"],
+            "actions": ["llm"],
+            "resources": ["/api/v1/llm/lora/"],
+            "effect": "allow"
+        }]
+    })json";
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(policies, false, "tenant-a"));
+    const auto response = postJsonRequest(
+        R"({"adapter_id":"a1","dataset_id":"data","tenant_id":"tenant-b"})",
+        true, "/api/v1/llm/lora/adapters", http::verb::post,
+        RagPolicyHttpFixture::kToken, "tenant-b");
+    EXPECT_EQ(response.result(), http::status::service_unavailable) << response.body();
+    EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("job_id"));
 }
 
 TEST(RagCollectionPolicyHttpTest, AqlMaskedEntitiesRemainValidJson) {

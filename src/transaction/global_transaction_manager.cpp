@@ -304,6 +304,11 @@ GlobalTxnOutcome GlobalTransactionManager::commit(const std::string& txn_id) {
         return outcome;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        transactions_.at(txn_id).decision_durable = true;
+    }
+
     // ── Phase 2: COMMIT or ABORT ─────────────────────────────────────────
     // Wave 4C T3: Snapshot the record under the lock, then release before
     // Phase-2 delivery. This prevents holding the global mutex while blocking
@@ -429,11 +434,12 @@ bool GlobalTransactionManager::abort(const std::string& txn_id) {
     if (!wal_ && phase2_needed) {
         return false;
     }
-    if (phase2_needed) {
+    if (wal_) {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = transactions_.find(txn_id);
         if (it != transactions_.end()) {
             it->second.state = GlobalTxnState::ABORT_DECIDED;
+            it->second.decision_durable = true;
         }
     }
 
@@ -586,6 +592,7 @@ size_t GlobalTransactionManager::recoverInDoubtTransactions() {
                 rec.state = do_commit
                     ? GlobalTxnState::COMMIT_DECIDED
                     : GlobalTxnState::ABORT_DECIDED;
+                rec.decision_durable = true;
 
                 THEMIS_WARN("GlobalTransactionManager [{}] re-driving in-doubt txn {} "
                             "with decision {}",
@@ -711,14 +718,18 @@ GlobalTransactionManager::getRecoverableTransactions() const {
             rt.state = RecoverableTwoPhaseState::PREPARING;
             break;
         case GlobalTxnState::COMMIT_DECIDED:
-            rt.state             = RecoverableTwoPhaseState::COMMITTING;
-            rt.decision_recorded = true;
-            rt.decision_commit   = true;
+            if (rec.decision_durable) {
+                rt.state             = RecoverableTwoPhaseState::COMMITTING;
+                rt.decision_recorded = true;
+                rt.decision_commit   = true;
+            }
             break;
         case GlobalTxnState::ABORT_DECIDED:
-            rt.state             = RecoverableTwoPhaseState::ABORTING;
-            rt.decision_recorded = true;
-            rt.decision_commit   = false;
+            if (rec.decision_durable) {
+                rt.state             = RecoverableTwoPhaseState::ABORTING;
+                rt.decision_recorded = true;
+                rt.decision_commit   = false;
+            }
             break;
         case GlobalTxnState::FAILED:
             rt.state = RecoverableTwoPhaseState::FAILED;

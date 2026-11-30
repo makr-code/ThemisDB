@@ -175,10 +175,11 @@ public:
         
         // KV-Cache Reuse (Prefix Caching)
         LLMPrefixCache::Config prefix_cache_config;
-        // Response cache (optional) — disabled by default to avoid
-        // unconditional RocksDB initialisation during startup.
-        // Enable explicitly when a persistent response cache is desired.
+        // Fail closed: true is rejected at construction. The request interface
+        // does not establish trusted tenant identity or fence model/adapter
+        // lifecycle changes against cache use.
         bool enable_response_cache = false;
+        // Reserved configuration; no wrapper response cache is constructed.
         LLMResponseCache::Config response_cache_config;
         
         // Grammar-Constrained Generation (Phase 3.2)
@@ -239,7 +240,8 @@ public:
     /**
      * @brief Llama Wrapper.
      * @param[in] config Input parameter.
-     * @return Return value.
+     * @throws std::invalid_argument if the response cache is enabled or the
+     *         configuration is otherwise invalid.
      */
     explicit LlamaWrapper(const Config& config);
     ~LlamaWrapper() override;
@@ -255,11 +257,6 @@ public:
      */
     void setMetricsCollector(monitoring::LLMMetricsCollector* collector) {
         metrics_collector_ = collector;
-        
-        // Also set on response cache if enabled
-        if (response_cache_) {
-            response_cache_->setMetricsCollector(collector);
-        }
     }
     
     // ═══════════════════════════════════════════════════════════
@@ -590,9 +587,6 @@ private:
     std::unique_ptr<ContinuousBatchScheduler> batch_scheduler_;
     std::unique_ptr<PagedKVCache> paged_kv_cache_;
     bool batch_mode_active_ = false;
-    // Response cache for frequent queries
-    std::unique_ptr<LLMResponseCache> response_cache_;
-    
     // Grammar-Constrained Generation (Phase 3.2)
     std::unique_ptr<GrammarCache> grammar_cache_;
     std::unordered_map<std::string, std::string> builtin_grammars_;  // name -> ebnf text

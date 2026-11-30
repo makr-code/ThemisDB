@@ -101,6 +101,15 @@ TrainingSnapshotRead fail(SnapshotErrorCode code, std::string msg) {
     return r;
 }
 
+void releaseFailedReadPin(TrainingSnapshotRead& result,
+                          const std::shared_ptr<MVCCSnapshotPinRegistry>& pins,
+                          const std::optional<std::string>& lease) {
+    if (lease && (!pins || !pins->release(*lease))) {
+        result.error += "; snapshot pin release failed or could not be confirmed";
+        result.lease_id = lease;
+    }
+}
+
 }  // namespace
 
 // ─── Hash helpers ───────────────────────────────────────────────────────────
@@ -316,16 +325,25 @@ TrainingSnapshotRead TrainingSnapshotReader::readAt(const SnapshotSelector& sele
 
     const std::string prefix = selector.keyPrefix();
     std::vector<std::string> base_keys;
-    store_->scanBaseKeysWithPrefix(prefix, [&](std::string_view bk) -> bool {
+    auto scan = store_->scanBaseKeysWithPrefix(prefix, [&](std::string_view bk) -> bool {
         base_keys.emplace_back(bk);
         return true;
     });
+    if (!scan) {
+        return fail(SnapshotErrorCode::StorageFailure,
+                    "training snapshot key scan failed: " + scan.error().context());
+    }
 
     std::vector<SnapshotRecordRef> refs;
     nlohmann::json rows = nlohmann::json::array();
     for (const auto& bk : base_keys) {  // ascending bytewise order
         if (refs.size() >= selector.limit) break;
-        auto v = store_->getVersionAtTimestamp(bk, ts);
+        auto version = store_->getVersionAtTimestamp(bk, ts);
+        if (!version) {
+            return fail(SnapshotErrorCode::StorageFailure,
+                        "training snapshot version scan failed: " + version.error().context());
+        }
+        const auto& v = version.value();
         if (!v || v->value.empty()) continue;  // absent or tombstone at T
         std::string_view raw(reinterpret_cast<const char*>(v->value.data()), v->value.size());
         auto doc = nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
@@ -372,14 +390,15 @@ TrainingSnapshotRead TrainingSnapshotReader::capture(const SnapshotSelector& sel
     const HLCTimestamp t = store_->updateClock(store_->currentTimestamp());
 
     std::optional<std::string> lease;
-    if (auto pins = store_->snapshotPinRegistry()) {
+    auto pins = store_->snapshotPinRegistry();
+    if (pins) {
         auto pin = pins->acquire(t, owner);
         if (!pin) return fail(SnapshotErrorCode::PinFailed, "failed to persist snapshot retention pin");
         lease = pin->lease_id;
     }
     auto r = readAt(selector, t, split_seed, holdout_fraction, lease.has_value());
     if (!r.ok) {
-        if (lease) releasePin(*lease);
+        releaseFailedReadPin(r, pins, lease);
         return r;
     }
     r.lease_id = lease;
@@ -398,8 +417,10 @@ TrainingSnapshotRead TrainingSnapshotReader::verify(const TrainingSnapshotFinger
     }
 
     std::optional<std::string> lease;
+    std::shared_ptr<MVCCSnapshotPinRegistry> pins;
     if (acquire_pin) {
-        if (auto pins = store_->snapshotPinRegistry()) {
+        pins = store_->snapshotPinRegistry();
+        if (pins) {
             auto pin = pins->acquire(HLCTimestamp(expected.hlc_ts), owner);
             if (!pin) return fail(SnapshotErrorCode::PinFailed, "failed to persist snapshot retention pin");
             lease = pin->lease_id;
@@ -407,26 +428,26 @@ TrainingSnapshotRead TrainingSnapshotReader::verify(const TrainingSnapshotFinger
     }
     auto r = readAt(*sel, HLCTimestamp(expected.hlc_ts), expected.split_seed, expected.holdout_fraction,
                     expected.pinned);
-    auto release = [&] {
-        if (lease) releasePin(*lease);
-    };
     if (!r.ok) {
-        release();
+        releaseFailedReadPin(r, pins, lease);
         return r;
     }
     if (!r.fingerprint.sameData(expected)) {
-        release();
         if (r.fingerprint.record_count < expected.record_count) {
-            return fail(SnapshotErrorCode::SnapshotUnavailable,
-                        "training snapshot at hlc_ts=" + std::to_string(expected.hlc_ts) +
-                            " is no longer available: " + std::to_string(r.fingerprint.record_count) +
-                            " of " + std::to_string(expected.record_count) +
-                            " records readable (versions pruned or deleted)");
+            auto failure = fail(SnapshotErrorCode::SnapshotUnavailable,
+                                "training snapshot at hlc_ts=" + std::to_string(expected.hlc_ts) +
+                                    " is no longer available: " + std::to_string(r.fingerprint.record_count) +
+                                    " of " + std::to_string(expected.record_count) +
+                                    " records readable (versions pruned or deleted)");
+            releaseFailedReadPin(failure, pins, lease);
+            return failure;
         }
-        return fail(SnapshotErrorCode::FingerprintMismatch,
-                    "training snapshot at hlc_ts=" + std::to_string(expected.hlc_ts) +
-                        " does not reproduce: merkle_root " + r.fingerprint.merkle_root +
-                        " != recorded " + expected.merkle_root);
+        auto failure = fail(SnapshotErrorCode::FingerprintMismatch,
+                            "training snapshot at hlc_ts=" + std::to_string(expected.hlc_ts) +
+                                " does not reproduce: merkle_root " + r.fingerprint.merkle_root +
+                                " != recorded " + expected.merkle_root);
+        releaseFailedReadPin(failure, pins, lease);
+        return failure;
     }
     r.lease_id = lease;
     return r;

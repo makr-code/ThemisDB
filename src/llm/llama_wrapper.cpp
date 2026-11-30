@@ -43,37 +43,6 @@
 
 namespace {
 
-/**
- * @brief Builds the response-cache key for a request.
- *
- * The key covers prompt, model id and the requested LoRA adapter with its effective
- * scale (or an explicit "<none>" marker) so responses produced with different adapters
- * (or none) never collide.
- *
- * @param prompt Prompt text.
- * @param model_id Model identifier.
- * @param adapter_id Requested adapter id (std::nullopt / empty when none).
- * @param scale Effective adapter scale (ignored when no adapter is requested).
- * @return Cache key string.
- */
-[[nodiscard]] std::string makeResponseCacheKey(const std::string& prompt,
-                                               const std::string& model_id,
-                                               const std::optional<std::string>& adapter_id,
-                                               float scale) {
-    std::string key = prompt;
-    key += '|';
-    key += model_id;
-    key += "|lora=";
-    if (adapter_id && !adapter_id->empty()) {
-        key += *adapter_id;
-        key += '@';
-        key += std::to_string(scale);
-    } else {
-        key += "<none>";
-    }
-    return key;
-}
-
 void validatePromptTokenCount(const std::vector<llama_token> &prompt_tokens,
                               const llama_context *context) {
   if (prompt_tokens.size() > llama_n_ctx(context) ||
@@ -384,6 +353,11 @@ int resolveMaxTokensWithContextCap(int requested_max_tokens, int context_limit, 
  */
 
 void LlamaWrapper::validateConfig(const Config& config) {
+    if (config.enable_response_cache) {
+        throw std::invalid_argument(
+            "LlamaWrapper response cache is unavailable: trusted tenant identity and "
+            "model/adapter lifecycle fencing are not established");
+    }
     // Validate basic parameters
     if (config.n_ctx <= 0) {
         throw std::invalid_argument("n_ctx must be positive");
@@ -504,15 +478,6 @@ LlamaWrapper::LlamaWrapper(const Config& config)
             config_.prefix_cache_config
         );
         spdlog::info("  KV-Cache Reuse: enabled (10-20x first-token speedup)");
-    }
-    
-    // Initialize response cache (optional)
-    if (config_.enable_response_cache) {
-        response_cache_ = std::make_unique<LLMResponseCache>("response_cache", config_.response_cache_config);
-        spdlog::info("Response cache enabled (max_entries: {}, ttl: {}s, similarity: {})",
-                     config_.response_cache_config.max_entries,
-                     config_.response_cache_config.ttl_seconds,
-                     config_.response_cache_config.similarity_threshold);
     }
     
     // Initialize grammar cache (Phase 3.2)
@@ -1496,40 +1461,6 @@ InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
         }
     }
 #endif
-    // Response cache: the key covers prompt, model id and the requested LoRA adapter
-    // with its effective scale ("<none>" marker when no adapter) so responses generated
-    // with different adapters never collide.  B3: safe_request.prompt is sanitized and
-    // the key is only used for cache lookup, never passed to the LLM.
-    float requested_lora_scale = 0.0f;
-    if (safe_request.lora_adapter_id && !safe_request.lora_adapter_id->empty() && lora_manager_) {
-        if (const auto info = lora_manager_->getLoRAInfo(*safe_request.lora_adapter_id)) {
-            requested_lora_scale = info->scale;
-        }
-    }
-    const std::string cache_key = makeResponseCacheKey(
-        safe_request.prompt, safe_request.model_id, safe_request.lora_adapter_id, requested_lora_scale);
-    {
-        std::lock_guard<std::mutex> cache_lock(mutex_);  // W1-L04: Data race fix - protect response_cache access
-        auto* const response_cache_ptr = response_cache_.get();
-        if (response_cache_ptr) {
-            auto cached_response = response_cache_ptr->get(cache_key);
-            if (cached_response) {
-                spdlog::debug("Cache hit for prompt (length: {})", safe_request.prompt.length());
-                
-                // Update request_id to match current request
-                cached_response->request_id = safe_request.request_id;
-                
-                // Record cache hit in inference metrics too
-                if (metrics_collector_) {
-                    metrics_collector_->recordInferenceRequest(current_model_id_);
-                    metrics_collector_->recordInferenceSuccess(current_model_id_, 1.0); // Cached responses are ~1ms
-                    metrics_collector_->recordTokensGenerated(current_model_id_, cached_response->tokens_generated);
-                }
-                
-                return *cached_response;
-            }
-        }
-    }
     InferenceResponse response;
     try {
         response = generateRegular(safe_request);
@@ -1537,12 +1468,6 @@ InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
         spdlog::error("Regular inference error (context: model_id={}, prompt_length={}): {}", 
                      current_model_id_, safe_request.prompt.length(), e.what());
         throw;
-    }
-    if (response.success) {
-        std::lock_guard<std::mutex> cache_lock(mutex_);
-        if (auto* const response_cache_ptr = response_cache_.get()) {
-            response_cache_ptr->put(cache_key, response);
-        }
     }
     return response;
 }

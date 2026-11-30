@@ -109,6 +109,111 @@ The maintenance module provides an orchestration layer for schedule definition, 
 **Boundary:** `StorageCompactionHandler` calls `CompactionManager::compactAll()` and `MvccCleanupHandler` calls `MVCCStore::gcAllBefore()`. These are optional handler implementations, not direct storage/transaction calls in `DatabaseMaintenanceOrchestrator`.
 **Failure Mode:** Missing handlers create a task-level skip; delegated errors and unavailable direct index dependencies are reported as task failures. A later task failure does not roll back earlier side effects.
 
+## Domain effects at the storage boundary (source inspection 2026-11-30)
+
+The [HTTP API](../server/maintenance_api_handler.cpp) accepts a schedule and
+returns an accepted job for an asynchronous run; it does not return proof of
+any storage effect. The [server composition](../server/http_server.cpp)
+constructs the orchestrator with only its scheduler, starts it, then registers
+compaction and, when available, MVCC and replica handlers. The
+[registry](maintenance_registry.cpp) describes disabled default schedules; its
+monthly backup-verification task is not itself a handler. The server wiring
+shown does not call that setup or register a backup-verification handler.
+Other hosts can register callbacks; fixture callbacks are not evidence of
+production wiring. The orchestrator sources are gated by
+`THEMIS_ENABLE_HTTP_SERVER` in the [main](../../cmake/CMakeLists.txt) and
+[modular](../../cmake/ModularBuild.cmake) build lists; only the inspected
+modular list explicitly includes `maintenance_registry.cpp`.
+
+The handler interface passes only `job_id` and task type, not tenant, key
+range, table, index, cutoff, snapshot or backup identity
+([interface](../../include/maintenance/i_maintenance_task_handler.h)).
+Schedule tenant policy is not operation-level tenant isolation. Handler
+objects own shared references to their providers; the orchestrator copies the
+registered shared handler before executing it. No universal provider or
+result abstraction is needed to preserve these direct boundaries.
+
+### Compaction: registered handler to RocksDB
+
+`STORAGE_COMPACTION` → [StorageCompactionHandler](../../include/maintenance/maintenance_task_handler_impls.h)
+→ [CompactionManager::compactAll](../storage/compaction_manager.cpp) →
+[RocksDBWrapper::compactRange](../storage/rocksdb_wrapper.cpp) →
+RocksDB `CompactRange`. The handler ignores job and task parameters; the
+manager holds the shared DB and tests whether it is open. It passes empty
+start/end strings intending a whole-keyspace compaction, but the wrapper passes
+two **non-null empty slices**, not unbounded null endpoints, and discards the
+RocksDB status. Thus neither whole-range coverage nor a successful physical
+compaction is established by its `OkVoid()` and success text. The call has no
+tenant/table selector and uses the wrapper's default-column-family overload.
+The call is synchronous; repeated or concurrent schedules may contend with
+foreground I/O, but no measured regression is claimed. [MTN-EFFECT-1](ROADMAP.md#domain-effect-acceptance) tracks the consumer-specific correction.
+
+### MVCC cleanup: registered handler to version keys
+
+When the server creates an [MVCCStore with a snapshot-pin registry](../server/http_server.cpp),
+it shares that store with `MvccCleanupHandler`. The handler rejects a negative
+watermark, computes `HLCTimestamp::from(max(now_ms - watermark_ms, 0), 0)`
+(default 24 hours), then calls
+[`gcAllBefore`](../storage/mvcc_store.cpp). MVCC keys are
+`base_key || 0x00 || big-endian 8-byte HLC`; the global scan infers version
+keys by suffix, materializes and sorts base keys, then scans each prefix.
+There is no tenant/key-range argument. For each key, GC keeps at least one
+latest version and versions visible at registered pinned HLCs while holding
+the pin GC guard; this is an HLC visibility pin, not a RocksDB snapshot
+sequence or checkpoint/backup identity. The normal server attaches the
+registry; another host must wire it.
+
+The `gcVersionsBefore` path ignores scan completion and individual `del`
+results while incrementing its count for selected victims. The returned
+`"removed N"` string therefore counts attempted victims, not verified durable
+deletions; partial work may have occurred. Full scan, materialization, repeated
+prefix scans and deletes are source-based resource-contention risks, not
+measured costs. Cancellation is checked between tasks, not inside this call;
+retry recomputes the wall-clock cutoff. [MTN-EFFECT-2](ROADMAP.md#domain-effect-acceptance)
+tracks the maintenance consumer's checked outcome and bounded operation.
+
+### Index tokens: direct consumer of policy check, not an index handler
+
+An alternate host may inject `IndexMaintenanceManager`; the shown HTTP server
+does not. The [orchestrator switch](database_maintenance_orchestrator.cpp)
+maps rebuild, reorganize, statistics update, orphan cleanup and vector reindex
+to the same `triggerMaintenanceCheck()`; fragmentation and consistency tokens
+only report the active-job count. The
+[provider](../storage/index_maintenance.cpp) returns success after notifying a
+running worker, with no index identity or operation job ID. Its worker uses a
+predicate wait for `!running_`, so a notification while still running does not
+by itself satisfy the predicate; a policy interval may elapse before checking.
+Its discovery currently names `primary` and `secondary`, not a per-request
+index catalog. None of these acknowledgements proves the named operation or a
+consistent index publication; the index provider owns its separate rebuild and
+recovery backlog. [MTN-EFFECT-3](ROADMAP.md#domain-effect-acceptance) concerns
+only the maintenance consumer's honest request/outcome contract.
+
+### Publication, backup identity and recovery evidence
+
+Each handler's `Result<std::string>` becomes a temporary sub-job summary;
+the [execution loop](database_maintenance_orchestrator.cpp) does not copy
+that summary or per-task results into the retained parent job. The parent
+records aggregate state and last error; diagnostic events are bounded in
+memory. A skip is not treated as a failed sub-job in the aggregate loop.
+Optional [`MaintenanceScheduleStore`](maintenance_schedule_store.cpp) stores
+schedule JSON under `maint_sched::` keys, not task execution checkpoints or
+durable evidence of completed effects. Restart, cancellation or later task
+failure cannot establish or undo a prior partial effect.
+
+`BACKUP_VERIFICATION` is delegated and, without a host callback, skipped. The
+separate [`BackupManager::verifyBackup(backup_dir)`](../../include/storage/backup_manager.h)
+requires a backup directory; its [implementation](../storage/backup_manager.cpp)
+checks manifest readability, a nonempty full-backup checkpoint directory and,
+when configured, RAID shard presence; a missing WAL directory only warns.
+This is not a restore or comprehensive data-integrity proof. Its
+`createSnapshot` returns a snapshot directory identity. Neither is supplied
+by the maintenance handler interface or linked
+to a job in this server composition. A schedule, HLC pin, RocksDB checkpoint
+and backup directory are distinct identities; no scheduled completion proves
+backup integrity or recoverability. [MTN-EFFECT-4](ROADMAP.md#domain-effect-acceptance)
+is a proposed consumer contract, not an implemented backup path.
+
 - Verified files:
   - src/maintenance/database_maintenance_orchestrator.cpp
   - src/maintenance/maintenance_schedule_store.cpp

@@ -44,6 +44,84 @@ The module has implemented source surfaces for process-model lifecycle and forma
   loops; do not assume a new general graph runtime is required
   (Target: Q2 2027 proposal).
 
+### Process functional contract follow-ups
+
+These are source-derived proposals, not implemented guarantees. Use direct
+typed composition and the existing graph and analytics work; do not introduce a
+universal interface or duplicate their generic audits. No numeric performance
+threshold is proposed without a representative baseline.
+
+- [ ] **PROC-FLOW-01 — coherent model revision and deployment** (Owner:
+  process model manager, with index process-graph owner; Target: v2.5.0
+  hardening wave). In [`process_model_manager.cpp`](process_model_manager.cpp)
+  and [`process_graph.cpp`](../index/process_graph.cpp), define the minimal
+  revision/publication and active-instance policy for input model ID,
+  revision, normalized nodes/edges and output `ProcessModelResult`/graph
+  status. Current unchecked revision snapshot, read-then-write revision,
+  reindex-on-archive, revision-inclusive list, incremental deployment and
+  success-shaped undeploy violate coherent current model/graph/index outcomes.
+  Preserve or explicitly reject active-instance behavior and serialize or
+  detect concurrent conflicting writes across manager instances; report
+  partial failures rather than success. Acceptance: real-store import,
+  replace (removed/changed node and edge), archive, undeploy, list/search and
+  reopen; failure at snapshot/current/index/each deployment write, duplicate
+  edge IDs, two concurrent writers, and reads during publication must produce
+  the agreed old/new/explicit-incomplete result. Test budget/cancellation
+  before publication and non-cancellable work truthfully, without inventing a
+  hard deadline. Coordinate generic graph-key work rather than reimplement it.
+
+- [ ] **PROC-FLOW-02 — instance and normalized-graph consumer identity**
+  (Owner: process retrieval; collaborators: index process-graph and community
+  owners; Target: v2.5.0 hardening wave). In
+  [`process_light_retriever.cpp`](process_light_retriever.cpp),
+  [`process_graph_rag.cpp`](process_graph_rag.cpp) and
+  [`process_community_detector.cpp`](process_community_detector.cpp), resolve
+  the actual manager-owned instance `process_id` and model revision for GLOBAL
+  and similar cases, and preserve imported `type` when building KG nodes and
+  relations. Coordinate with index on task-output variable preservation and
+  checked token advancement; bind or invalidate persisted community reports
+  on model update.
+  Input is an instance ID plus retrieval configuration; output remains typed
+  context/effective mode with explicit missing, stale, partial or degraded
+  outcome. Acceptance: real manager start (not a synthetic `proc:inst:`
+  fixture), task completion with variables/conditional flow and failed token
+  writes, mixed BPMN edge types, equal and differing model revisions,
+  replacement/archive, restart and stale community replacement; absent versus
+  failed reads are distinct, and concurrent model/report updates cannot be
+  presented as one coherent revision. Exercise actual scan/work budgets and
+  cancellation or explicitly report the synchronous non-cancellable boundary.
+
+- [ ] **PROC-FLOW-03 — evidence-aware compliance** (Owner: process GraphRAG
+  and linker; Target: v2.5.0 hardening wave). In
+  [`process_graph_rag.cpp`](process_graph_rag.cpp) and
+  [`process_linker.cpp`](process_linker.cpp), define a typed outcome for
+  instance/model ID, node requirements and attachment metadata that separates
+  complete no-violation results from missing, corrupt, stale or partial
+  evidence; do not equate empty requirement scans with compliant. Scope
+  documented checks to the actual rules, not legal certification. Acceptance:
+  absent versus empty requirements, malformed records/scan failure, missing
+  or archived/replaced model, attachment mismatch, duplicate IDs across
+  collections and concurrent requirement/attachment updates; repeat after
+  reopen and test budget/cancellation during scans. Any incomplete result must
+  not be published as an unqualified passing score.
+
+- [ ] **PROC-FLOW-04 — discovered model handoff** (Owner: process model
+  manager; collaborator: analytics process mining; Target: v2.5.0 hardening
+  wave). Specify an explicit typed mapping from analytics
+  `DiscoveredProcess` and its case/activity/timestamp-based `EventLog` to
+  `ProcessModelRecord` revision, normalized node IDs/types and edge IDs, or
+  return unsupported when a lossless supported mapping is unavailable.
+  [`process_mining.cpp`](../analytics/process_mining.cpp) currently persists
+  different keys and ignores node/edge write results; that save is not a
+  manager import or deployment. Acceptance: real collection extraction
+  followed by discovery, approved mapping, save/deploy/read/reopen and
+  conformance against the intended model; duplicate activity names, timestamp
+  ties, identity/notation mismatch, replacement/removal, partial writes,
+  concurrent publication and cancellation must not imply a complete model.
+  Coordinate event completeness and AQL registration with the existing
+  [analytics task](../analytics/ROADMAP.md#in-progress), including its
+  Windows unsupported outcome; do not reproduce it here.
+
 ## Research findings and gap analysis
 
 | Area | Source-based finding | Gap / research implication |
@@ -212,7 +290,7 @@ These are planning proposals for v2.5.0 and v3.0.0, not release approvals or del
 
 ## Known Issues & Limitations
 
-- `ProcessLightRetriever::retrieve()` does not enforce the resource budgets declared in its header.
+- `ProcessLightRetriever` bounds selected outputs and depth, but not all dependency work, and cannot preempt synchronous calls.
 - Profile activation and rollback use multiple writes and provide no transaction guarantee.
 - Audit persistence/load is in-memory/no-op success; CRC32 is not adversarial tamper evidence. Delta-encoding guarantees are unverified.
 - Telemetry export is simplified; collector delivery and full trace-context interoperability are not demonstrated.

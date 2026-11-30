@@ -44,6 +44,10 @@ ctest --preset windows-debug -R 'llm_wiki' --output-on-failure
 
 Select the appropriate test-enabled preset for the host. The repository's `windows-release` configure preset sets `THEMIS_BUILD_TESTS=OFF` by default, so CTest must use a test-enabled configuration. A CTest invocation that reports “No tests were found” is not test-pass evidence.
 
+For issue #8354, the six governance documents already exist in this checkout;
+the older compliance snapshot is not the live inventory. See [`AUDIT.md`](AUDIT.md)
+for the discrepancy, validation limitations, and maintainer handoff.
+
 ## API/CLI Einstieg
 
 The public entry point is `ILLMWikiPlugin` in [`include/llm_wiki/llm_wiki_plugin_interface.h`](../../include/llm_wiki/llm_wiki_plugin_interface.h). The module does not provide a current standalone CLI entry point. See [`API.md`](API.md) for the declared SDK operations and implementation differences.
@@ -72,7 +76,9 @@ The diagram shows current component calls, not production-quality indexed retrie
 - `query()` uses a small plugin-local substring filter and returns the current in-memory chunks. It ignores `WikiQueryOptions` and does not perform index retrieval. With `fail_open=true`, a flagged query is allowed to continue.
 - `ingestWikipediaDump()` currently returns fixed result counts without reading the supplied dump.
 - Knowledge-sphere schema, policy, and runtime JSON files are static design/configuration artifacts; the plugin and process-policy loader do not currently load or enforce them.
-- The public header declares thread-safe methods and lock-free concurrent queries, but implementation locking does not meet that claim: `query()` takes an exclusive lock, while `wikiLint()` and `stats()` access plugin state without the plugin mutex. Serialize plugin calls externally until the API/source contract is reconciled; see [`API.md`](API.md).
+- The public header and implementation now agree that plugin operations are
+  thread-safe but serialized through the plugin mutex; configured concurrency
+  evidence remains required before promotion. See [`API.md`](API.md).
 - Workspace pages and state/log files are managed by the workspace orchestrator. `WorkspaceStateManager` is a separate persistence component; its checksum is 64-bit FNV-1a formatted with a `sha256:` prefix and is not cryptographic integrity protection.
 - `RocksDbWikiStore` is an optional low-level store. Its presence does not by itself prove that the plugin's ingest/query path uses RocksDB.
 

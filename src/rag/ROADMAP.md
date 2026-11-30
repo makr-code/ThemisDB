@@ -44,6 +44,75 @@ registration, persistent storage, external telemetry, or production readiness.
 
 ## In Progress
 
+### Functional RAG consumer contracts (source inspection; proposed)
+
+- [ ] **RAG-FUNC-01 — Preserve evidence identity through answer assembly**
+  (Target: v2.5.0, proposed). Owners: RAG/LLM and server;
+  [`rag_provider.cpp`](rag_provider.cpp),
+  [`rag_helpers.h`](../../include/llm/rag_helpers.h),
+  [`rag_helpers.cpp`](../llm/rag_helpers.cpp), and
+  [`http_server.cpp`](../server/http_server.cpp). The conversion drops exact
+  source reference/version and the HTTP result reports retrieval counts, not
+  used evidence or citations. Carry namespace, exact key, source revision and
+  selected/truncated status through the actual consumer boundary; distinguish
+  unavailable revision from a verified one. Report only evidence actually
+  admitted to the final prompt; do not imply generated claims are verified
+  citations. Test same ID in two collections, missing/version-mismatched
+  sources, concurrent source updates between index and hydration, omitted and
+  over-budget chunks, and restart/reindex with an old reference. With
+  [`LlamaWrapper`](../llm/llama_wrapper.cpp) response caching enabled, verify
+  changed text and same-text/new-revision behavior and make freshness policy
+  explicit; its prompt-based key does not separately encode source revision.
+  Define a
+  bounded, observable response/evidence budget. Do not claim a cross-index
+  snapshot until the owning storage contract provides one.
+- [ ] **RAG-FUNC-02 — Assemble orchestrator evidence exactly once**
+  (Target: v2.5.0, proposed). Owners: LLM orchestration/RAG;
+  [`ai_orchestrator.cpp`](../llm/ai_orchestrator.cpp) and
+  [`rag_helpers.cpp`](../llm/rag_helpers.cpp). `runRAG` first places all docs
+  in `request.prompt` and also passes them in `RAGContext`; the llama wrappers
+  call `prepareRAGRequest`, which treats nonempty `request.prompt` as the query
+  and separately packs documents. Thus raw evidence can be duplicated outside
+  the assembler's document selection, consuming the query budget and making
+  selected-document metadata incomplete. Pass the original query to the
+  generator and have one owner assemble evidence; preserve non-RAG ask
+  behavior and custom plugin contracts. Test one and many documents,
+  over-budget input, no context budget, failure, and both llama wrappers;
+  assert prompt evidence appears only when selected and exactly once. Make
+  estimated/tokenizer budget choice configurable and observable; do not
+  assert tokenizer-exact admission without backend verification.
+- [ ] **RAG-FUNC-03 — Define threshold semantics for RAG score consumers**
+  (Target: v2.5.0, proposed). Owners: RAG/query and AQL/LLM consumers;
+  [`rag_provider.cpp`](rag_provider.cpp),
+  [`query_engine.cpp`](../query/query_engine.cpp),
+  [`llm_aql_handler.cpp`](../aql/llm_aql_handler.cpp), and
+  [`ai_orchestrator.cpp`](../llm/ai_orchestrator.cpp). `1 - distance` is
+  thresholded like a similarity although indexed metric and brute-force L2
+  may differ; BM25 and graph scores also have different units. Carry or bind
+  the score kind/metric to the consuming threshold and reject incompatible
+  configuration rather than invent a probability. Coordinate existing
+  embedding/index version work instead of creating another binding layer.
+  Test cosine and L2, negative scores, typed non-vector retrieval, ties,
+  dimension/model mismatch, index absence/failure and fallback, and assert
+  diagnostics distinguish empty, rejected and backend error. Expose configured
+  threshold/metric and bounded retrieval work; benchmark only with actual
+  configured backends.
+- [ ] **RAG-FUNC-04 — Bound direct streaming lifecycle**
+  (Target: v2.5.0, proposed). Owners: RAG streaming;
+  [`streaming_retriever.cpp`](streaming_retriever.cpp),
+  [`streaming_retriever.h`](../../include/rag/streaming_retriever.h), and
+  [`test_rag_streaming_retriever.cpp`](../../tests/rag/test_rag_streaming_retriever.cpp).
+  The helper caps before ranking, uses inline callbacks and shared mutable
+  state, resets cancellation at stream start, and clears `streaming` only on
+  normal return. Define single-flight or per-call ownership, exception-safe
+  cleanup, cancellation and callback lifetime/reentrancy, plus explicit
+  synchronous backpressure behavior. Rank before a relevance-ordered cap when
+  configured. Test out-of-order input, throwing/slow callbacks, cancellation
+  before and during delivery, concurrent stream/configuration calls and
+  destruction only after completion. Make input, time and memory limits
+  configurable/observable. This is a direct helper contract, not a claim that
+  a network streaming host is wired.
+
 - [ ] **P0: Prove trusted context on every published RAG consumer** (Target:
   v2.5.0, proposed). `RAGProvider::retrieve` accepts a default empty
   `RetrievalExecutionContext`; its collection callback is optional and an

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,8 @@ Human_Author: "ThemisDB Team"
 ## Purpose and evidence
 
 This page tracks material gaps verified against current module source. It does not assert that every item is a release blocker; release decisions belong to the root [`ROADMAP.md`](../../ROADMAP.md) and maintainer sign-off.
+The [Excerpt traceability crosswalk](../../docs/architecture/ADR-excerpt-knowledge-entities.md#existing-gap-and-acceptance-traceability)
+maps these gaps to proposed migration work without closing or replacing them.
 
 ## Implementation gaps
 
@@ -28,11 +30,14 @@ This page tracks material gaps verified against current module source. It does n
 | LW-GAP-06 | Workspace checksum is not cryptographic | `workspace_state_manager.cpp` computes 64-bit FNV-1a and prefixes the value with `sha256:` | Replace or rename the integrity mechanism and add tampering tests before claiming cryptographic integrity |
 | LW-GAP-07 | Workspace components have distinct state representations and synchronization contracts | The orchestrator and `WorkspaceStateManager` have separate data structures; the latter requires caller-side synchronization | Documented format ownership, migration compatibility, and concurrency tests |
 | LW-GAP-08 | Knowledge-sphere artifacts are not runtime-integrated | A schema, policy YAML, and runtime JSON example exist, but no plugin loader/registry or focused tests consume them | Define the supported contract, wire schema/policy loading and lifecycle behavior if intended, and add focused integration tests; otherwise retain explicit design-only status |
-| LW-GAP-09 | Public thread-safety contract conflicts with plugin implementation | Header promises all-method thread safety and lock-free queries; `query()` takes an exclusive plugin lock, while `wikiLint()`/`stats()` access plugin members without that lock | API/source owner decision and aligned declaration/implementation, with concurrency tests covering query, lint, stats, and lifecycle interactions |
+| LW-GAP-09 | Public thread-safety contract conflicts with plugin implementation | Header previously promised lock-free queries, while `query()` takes an exclusive plugin lock and `wikiLint()`/`stats()` accessed plugin members without that lock | Contract now documents serialized thread-safe operations; lint and stats take the plugin lock. Focused configured concurrency and lifecycle evidence remains required before closure |
 
 ## Testing and performance evidence gaps
 
+- Issue #8354's historical report records no actionable implementation findings, but that is not a closure of LW-GAP-01 through LW-GAP-09. See the [audit](AUDIT.md) for the report's date and the current source review.
 - Tests are distributed across `tests/llm_wiki/`, `tests/llm/`, and `tests/integration/`. A discovered file is not evidence that the test was configured or passed.
+- The requested `windows-release` CTest preset found no tests in this checkout and its configure preset disables tests by default. A test-enabled supported build and a nonempty matching test run are still required; direct Doxygen also needs module XML evidence.
+- The latest available Doxygen artifact generated XML for 20 `llm_wiki` source files, but its direct-marker check reported 35 missing symbols, 45 missing briefs, 26 missing parameter descriptions, and 29 missing return descriptions (symbol-presence ratio 0.4776). The checker used its fallback because the issue's source graph is absent; these findings need source-level classification and closure evidence, not dismissal as a passing gate. See [`AUDIT.md`](AUDIT.md).
 - `bench_llm_wiki_dedicated_gates.cpp` measures local stub structures; `bench_wikipedia_throughput.cpp` generates synthetic article strings. Neither measures production plugin ingestion or query retrieval.
 - Representative hardware results, production-path latency/throughput baselines, and resource limits remain to be established.
 

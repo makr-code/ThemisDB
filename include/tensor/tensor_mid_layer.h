@@ -74,7 +74,9 @@ struct TensorLayerSummary {
 };
 
 /**
- * @brief Aggregated federated tensor summary across shard scopes.
+ * @brief In-process tensor summary aggregation across caller-supplied scopes.
+ *
+ * This type does not imply remote shard transport or remote participation.
  */
 struct FederatedTensorSummary {
     std::vector<TensorLayerSummary> shard_summaries;
@@ -113,10 +115,13 @@ public:
      */
     [[nodiscard]] TensorLayerSummary summarize(const TensorLayerContext& context) const;
     /**
-     * @brief Summarize each supplied shard scope and merge its candidates.
+     * @brief Summarize each supplied scope locally and merge its candidates.
      * @param context Shard scopes and tenant, authenticated and authorized by the caller.
-     * @return Per-shard summaries and merged candidates, or an empty result if
-     *         no shard scopes are supplied.
+     * @return Per-scope summaries and merged local candidates, or an empty
+     *         result if no scopes are supplied. A scope contributes to
+     *         `participating_shards` only when it returns candidates.
+     * @note This tensor-layer method performs no RPC or remote shard fan-out;
+     *       transport and remote result verification belong to the host layer.
      * @throws std::invalid_argument if a repository query has a mismatched tenant.
      */
     [[nodiscard]] FederatedTensorSummary summarizeFederatedShards(

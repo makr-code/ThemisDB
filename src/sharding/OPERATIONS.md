@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,8 +13,11 @@ SOT_Domain: module-behavior
 Canonical_References:
   - ../../include/sharding/operational_metrics.h
   - ../../include/sharding/health_monitor.h
+  - ../../include/core/production_mode.h
+  - ../../src/sharding/shard_rpc_server.cpp
+  - ../../tests/test_shard_mtls_enforcement.cpp
   - ../../tests/sharding/CMakeLists.txt
-Related_Issue: "#7381, #7494"
+Related_Issue: "#7381, #7494, #8237"
 Related_Milestone: DOC-WEEKLY-2026-W44
 ---
 
@@ -30,6 +33,23 @@ Exact model backend not verifiable from final document text alone.
 ## Operational mission
 
 The sharding module is responsible for safe routing, durable distributed coordination, and bounded recovery under topology churn. Operationally, it is the layer that decides whether a request is mapped to the right shard and whether the cluster remains correct while rebalancing or healing.
+
+## Shard RPC transport security
+
+The canonical production-mode parser is `themis::core::ProductionMode::isEnabled()`.
+`THEMIS_PRODUCTION_MODE` accepts `1`, `true`, `yes`, `on`, or `production`;
+`THEMIS_ENVIRONMENT` accepts `production` or `prod`. Matching is
+case-insensitive. If either variable selects production, shard RPC startup
+requires mTLS and client-certificate verification. Unknown values are rejected
+and prevent startup rather than selecting development behavior.
+
+For production shard RPC, configure `enable_mtls`, `tls_require_client_cert`,
+`tls_cert_path`, `tls_key_path`, and `tls_ca_cert_path`. The certificate and
+private key must be readable, non-empty, valid PEM credentials that match; the
+CA file must contain valid certificate data. Missing or invalid credentials
+make `ShardRPCServer::start()` fail. There is no plaintext fallback for an
+mTLS credential error. Outside production mode, disabling mTLS remains a
+development-only plaintext path.
 
 ## Primary operational signals
 

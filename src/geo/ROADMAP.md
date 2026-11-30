@@ -1,3 +1,18 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+`Created` records this metadata declaration; the roadmap predates it.
+
 # Geo Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
@@ -31,6 +46,63 @@ of the issue's status or the current build environment.
 - [ ] tighten deterministic behavior for mixed backend and precision-mode edge permutations (Target: Q4 2026)
 - [ ] expand regressions for geometry validation and complex join/raster edge cases (Target: Q4 2026)
 - [ ] improve operator diagnostics for backend fallback and capability drift incidents (Target: Q4 2026)
+
+### Geometry publication and query contract follow-up
+
+These refine the existing validation, indexing and bounded-query work, not
+new wrapper layers. Source chains and present behavior are in
+[architecture](ARCHITECTURE.md#observed-geometry-to-query-chains-2026-11-30-source-inspection).
+Owners below are responsible modules, not assigned individuals; no test
+execution or release evidence is implied.
+
+- [ ] **GEO-PC-01 — geometry ingress contract** (Owners: geo and API; files:
+  `src/api/geo_index_hooks.cpp`, `src/utils/geo/ewkb.cpp`,
+  `include/utils/geo/ewkb.h`; Target: v2.5.0). Establish one explicit
+  selected-field/encoding contract for put, update, delete and recheck;
+  enforce bounded EWKB reads, geometry type/ring validity and finite
+  coordinates, and reject or explicitly support non-4326 SRIDs without
+  silently treating them as WGS84. Invariant: malformed/unsupported input
+  cannot publish an apparently valid sidecar or crash the parser. Acceptance:
+  truncated/count-overflow EWKB, empty rings, NaN/Inf, invalid lon/lat,
+  explicit non-4326, Z, nested collections, GeoJSON/EWKB and configured
+  non-default fields across all participating paths; document antimeridian
+  semantics and budget failures.
+- [ ] **GEO-PC-02 — geometry change publication** (Owners: entity API,
+  index and storage; files: `src/server/entity_api_handler.cpp`,
+  `src/api/geo_index_hooks.cpp`, `src/index/secondary_index.cpp`,
+  `src/index/spatial_index.cpp`; Target: v2.5.0). Use the actual relational
+  entity identity/serialization and old/new geometry to remove and add the
+  correct Morton sidecars with primary mutation; publish or invalidate the
+  in-memory tree only at a successful commit boundary. Invariant: committed
+  primary, persisted sidecar and visible cache agree for each scoped
+  table/PK; failed or aborted mutations do not leak cache state. Acceptance:
+  move across Morton cells, geometry removal/field replacement, delete for
+  every accepted encoding, concurrent same-key writes, failed batch/commit,
+  restart, and same PK in distinct tenant-qualified scopes; verify error
+  propagation rather than silently acknowledge a partial update.
+- [ ] **GEO-PC-03 — predicate result fidelity** (Owners: index, geo and RPC;
+  files: `src/index/spatial_index.cpp`, `src/geo/boost_cpu_exact_backend.cpp`,
+  `src/server/rpc/rpc_service_impl.cpp`; Target: v2.5.0). Keep MBR candidates
+  explicitly distinct from exact predicate results; read the actual primary
+  encoding and selected field for recheck, and expose unsupported/missing
+  geometry, backend failure and partial work rather than silently presenting
+  candidates as exact. Correct RPC `within` dispatch for its documented
+  predicate. Acceptance: MBR false positive, boundary and hole, each accepted
+  encoding, unsupported geometry/backend, missing primary, concurrent change,
+  restart and deadline/resource exhaustion; compare to a trusted exact
+  reference within the explicitly supported planar/geographic mode.
+- [ ] **GEO-PC-04 — conservative distance candidates** (Owners: geo, index
+  and query/RPC; files: `src/utils/geo/ewkb.cpp`,
+  `src/geo/spatial_join.cpp`, `src/index/spatial_index.cpp`,
+  `src/server/rpc/rpc_service_impl.cpp`, `src/query/aql_runner.cpp`;
+  Target: v2.5.0). Replace or reject non-conservative radius windows and
+  k-NN early termination under the chosen distance contract; explicitly
+  distinguish centroid/MBR-center proximity from full-geometry distance and
+  report pair-limit truncation and cancellation. Acceptance: brute-force
+  oracle at high latitude, poles and antimeridian, a nearer point outside the
+  first k-NN square, complex geometry, zero/nonfinite/negative radius,
+  precision boundaries, dense data and `max_pairs`; exercise deadline and
+  memory/work budgets without arbitrary new hardcaps.
 
 ### Mid-term (6-12 months)
 - [ ] re-baseline p95/p99 envelopes for geo CPU/GPU and spatial index workloads (Target: Q1 2027)
@@ -248,7 +320,7 @@ The v3 track is a research proposal pending API-owner and release-governance dec
 | Antimeridian status | `research/implementation_influence/by_module.md` records an antimeridian fix as delivered in 2026-07, while current `src/geo/RESEARCH.md` limits planar containment and does not establish global correctness for every operation. | Identify the exact operation/test that supports the historical fix; do not generalize it until concrete test evidence does. |
 | Performance | GRG release gates are CPU-only mocks; benchmark source registration and comments are not results. | Require current production-path manifests, representative hardware and percentiles before promoting performance claims. |
 | GPU support | Build-time CUDA/HIP selection, runtime device availability and actual per-operation dispatch are distinct. | Record the backend actually executed; CPU fallback validates fallback, not GPU capability or performance. |
-| Workload scope | Current sources describe in-memory indexing and bounded/operation-specific query paths; they do not establish persistent/distributed geo indexing. | Treat distributed indexing as out of scope unless an architecture decision and storage/sharding owner are approved. |
+| Workload scope | The index owner persists table-scoped spatial sidecars in RocksDB and maintains an in-memory tree; individual query bounds differ. This is not evidence of distributed geo indexing. | Treat distributed indexing as out of scope unless an architecture decision and storage/sharding owner are approved. |
 | External research | Published speedups depend on implementation, hardware, data and selectivity; standards define semantics, not this module's compliance. | Treat papers/standards as design input and validate every selected behavior/performance target locally. |
 
 ### Research and evidence references

@@ -22,6 +22,68 @@ Related_Reference: "makr-code/ThemisDB#7426"
 
 ## Provider / consumer follow-up (proposed)
 
+The following refine the existing v2.5.0 Waves 1–3 capability, sink/replay,
+failure and bounds work below; they are proposed acceptance, not implemented
+behavior or a new universal importer abstraction. Evidence is in the
+[selected source-to-consumer analysis](ARCHITECTURE.md#source-to-consumer-contracts-selected-source-analysis-2026-11-30).
+
+- [ ] **IMP-PC-01 — Outcome and persistence ownership.** Importers and server
+  owners: `src/importers/flatfile_importer.cpp`,
+  `src/importers/gui_import_wizard.cpp`, `src/server/import_api_handler.cpp`,
+  and the selected destination owner must define typed, connector-appropriate
+  composition and distinguish parsed, callback-accepted, durably committed,
+  stopped, failed and dry-run outcomes. Do not claim persistence unless an
+  explicitly configured sink confirms it; assign tenant, table, stable key,
+  conflict and index/transaction ownership before wiring. Preserve a callback
+  stop and preceding partial effects rather than reporting full completion.
+  **Acceptance:** no-callback, dry-run, sink failure at row N, callback stop,
+  and server/wizard completion tests assert counts and durable sink state;
+  concurrent tenants with overlapping source IDs remain isolated; restart
+  after a partial commit demonstrates the selected retry/idempotency policy.
+  Cover CSV missing/excess columns and mapped-name collisions plus JSONL null,
+  nested types and mapped-name collisions without silently losing values.
+  Preview must return input-derived rows without side effects or report
+  unsupported. (Target: v2.5.0, Waves 1–2).
+- [ ] **IMP-PC-02 — SQLite value and statement fidelity.** SQLite importer
+  owner: `src/importers/sqlite_importer.cpp` and its focused tests must define
+  and implement supported SQL literal, NULL/empty, numeric, blob, schema,
+  column/table mapping, encoding and key behavior, explicitly rejecting
+  unsupported syntax without silent coercion. Propagate parse and tuple
+  failure according to `continue_on_error`, and distinguish statement totals
+  from emitted/committed tuple counts. **Acceptance:** multi-tuple statement
+  with a bad middle tuple, subsequent statement, callback stop, NULL versus
+  empty, quoted escape, large number, hex blob, missing schema and mapped-key
+  collision cases assert precise rows, error and partial sink effects under
+  both policies; SQL transaction/index syntax must not imply destination
+  atomicity. (Target: v2.5.0, Waves 1–2).
+- [ ] **IMP-PC-03 — Wikipedia page and restart boundary.** Wikipedia importer
+  and destination owners: `src/importers/wikipedia_dump_reader.cpp`,
+  `wikipedia_transform.cpp`, `wikipedia_pipeline.cpp` and
+  `wikipedia_checkpoint.cpp` must honor stop/failure, make dry-run free of
+  snapshot, sink and checkpoint mutation, and define page-level partial
+  effects and replay. Bind checkpoints to tenant, immutable source identity
+  and version plus the acknowledged destination boundary; fail visibly on
+  save errors and do not resume beyond unavailable snapshot/sink state.
+  **Acceptance:** fail/stop between a page and its derived rows; cancel or
+  crash before/after destination acknowledgement and checkpoint save; restart
+  a fresh process, change content at the same path, inject checkpoint I/O
+  failure and interleave two tenants. Verify no silent loss and the documented
+  duplicate/reconciliation policy; dry-run leaves all three states unchanged.
+  (Target: v2.5.0, Waves 1–2).
+- [ ] **IMP-PC-04 — Bounded progress and callback pressure.** Flat-file and
+  Wikipedia importer owners: `src/importers/flatfile_importer.cpp`,
+  `src/importers/wikipedia_dump_reader.cpp`,
+  `src/importers/wikipedia_pipeline.cpp` and server option validation must
+  reject or define zero batch size before modulo, set configurable observable
+  row/page/statement and in-flight budgets, and document synchronous
+  backpressure and cancellation while callbacks block. Avoid holding a
+  pipeline lock across an unbounded external callback; preserve ordering and
+  snapshot consistency. **Acceptance:** zero and boundary batch sizes, huge
+  page/row/statement, slow and re-entrant callbacks, concurrent cancellation
+  and budget exhaustion produce bounded, observable outcomes without
+  deadlock; benchmark representative workloads separately, without treating
+  source reasoning as throughput evidence. (Target: v2.5.0, Wave 3).
+
 - [ ] Resolve async worker ownership and cancellation routing:
   [`FlatFileImporter::importDataAsync`](flatfile_importer.cpp) detaches a
   worker capturing `this`, while its destructor only signals cancellation;

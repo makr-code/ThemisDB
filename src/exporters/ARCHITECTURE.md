@@ -63,6 +63,125 @@ trusted identity and policy wiring as well as existing recovery, feature
 matrix and measured-baseline work. [Focused tests](../../tests/exporters/CMakeLists.txt)
 register cases, not proof of a loaded server plugin or production performance.
 
+## Source-to-publication traces (current implementation)
+
+These are separate compositions, not one shared production pipeline. The
+developer wiki's 2026-11-30 incremental refresh is context, not verification
+of this worktree. Source and the
+[export contract](../../include/exporters/exporters_api_contract.h) take
+precedence over synthesized documentation.
+
+### HTTP JSONL training export
+
+The [HTTP route](../server/http_server.cpp) dispatches to the handler when
+`export_api_` exists; the [handler](../server/export_api_handler.cpp) checks
+the admin token and must successfully load the named plugin and obtain an
+`IExporter` instance. This trace is conditional on that instance actually
+being the [JSONL implementation](jsonl_llm_exporter.cpp), not proof that the
+plugin is installed or loaded. The handler builds an AQL predicate string for
+logging, but does not execute it as a query. It scans all raw default storage
+keys via [`scanAll`](../storage/rocksdb_wrapper.cpp), constructs
+`BaseEntity::fromJson(key, value)`, parses `toJson()` and applies its own
+filters; its 100,000 cap is on accepted records. Missing/non-string equality
+fields and missing/non-number rating do not reject a record; decode/filter
+exceptions skip it. The scan does not constrain the keyspace to the named
+collection. In contrast, [indexed entity writes](../index/secondary_index.cpp)
+use a relational key and `entity.serialize()`, which can produce binary bytes;
+[`fromJson`](../storage/base_entity.cpp) marks bytes JSON and decoding is lazy.
+Consequently this is not a general typed entity scan. `scanAll` owns one
+RocksDB iterator and operation guard for the callback, passes borrowed
+key/value views valid during iteration, returns `void`, and does not check
+iterator status; neither a reusable snapshot token nor scan-error/EOF
+distinction reaches the handler.
+
+The accepted entities are materialized in a vector. With default JSONL config,
+`question` and `answer` string accessors feed `instruction` and `output`
+(the accessor also converts numeric and boolean scalars to strings),
+optional nonempty `context` becomes `input`, `weight` is enabled, and configured
+`source`, `category`, `tags` metadata are included only when their string
+accessor returns a value ([configuration](../../include/exporters/jsonl_llm_exporter.h),
+[formatting](jsonl_llm_exporter.cpp)). Quality, duplicate and predicate
+filters may reduce cardinality; this is a training projection, not a
+lossless entity dump. The exporter writes newline-delimited objects and returns
+`ExportStats` counts and error strings; some rejects are not counted as
+`skipped_entities`. The handler does not inspect those errors, reads the
+whole file into a `string_body` without checking the read stream, removes the
+file and returns HTTP 200. Thus a partial or unreadable artifact can be
+presented as success. The accepted vector, duplicate-hash set and response
+body add independent memory costs; the endpoint is not a backpressured stream.
+
+### Caller cursor to streaming JSONL
+
+[`exportFromCursor`](streaming_exporter.cpp) borrows `ExportCursor&` for the
+synchronous call; no RocksDB cursor implementation or production caller is
+established by this trace. The built-in
+[`VectorExportCursor`](../../include/exporters/streaming_exporter.h) borrows
+its input vector for its lifetime, copies each page, and seeks by element
+offset. `hasNext()` is boolean, `nextPage()` returns an owned vector,
+`totalCount()` can be zero/unknown, and `currentOffset()`/`seekTo()` expose
+only an ordinal; the interface has no explicit error/EOF result, snapshot,
+transaction lifetime or cancellation contract. `exportEntities` constructs
+this vector cursor locally. Any external cursor owns consistency and must
+remain alive through the call; stable ordering and cross-page snapshot
+identity are not supplied by the exporter.
+
+For each nonempty field map, streaming writes `_id` from the primary key then
+selected fields: null is JSON null, float vectors arrays, binary bytes
+zero-padded hex strings without an encoding tag, and other values JSON
+scalars. A selected source `_id` overwrites the synthesized identifier;
+an empty field map produces no row. Filtered/empty rows do not increment
+`skipped_entities`. `nextPage()` advances before rows are processed, while the
+plain-text checkpoint is the cursor's current offset, written after the page
+loop even after a max-error break and before output close. Missing or malformed
+checkpoint reads as zero; failed seek logs and proceeds from the cursor's
+current state. A resumed run opens the same output path in truncating mode,
+so offset alone cannot reconstruct the preceding bytes. Checkpoint write or
+rename failures are warnings, without a checksum, source/config identity or
+sink acknowledgement. The page, a copied field map and a complete formatted
+line coexist with the writer buffer. `max_buffer_bytes` is compared to
+cumulative bytes written, so once reached it triggers flush on subsequent
+pages, rather than bounding in-flight memory.
+
+### Caller vector to incremental JSONL
+
+[`IncrementalExporter`](incremental_exporter.cpp) is registered as a format
+factory in the [registry](export_format_registry.cpp); that registration and
+[fixtures](../../tests/exporters/test_incremental_exporter.cpp) are not
+evidence of a production storage/CDC caller. It borrows a complete caller
+vector, not a transaction or CDC cursor. Default `_seq` is read as int first
+(including convertible numeric values), then double converted to `int64_t`;
+missing/unparseable uses the minimum
+sentinel and is exported by default. Rows at or below the prior watermark are
+skipped; predicates run before serialization. Its mapping has the same
+`_id` collision, empty-map omission, null, float-vector and untagged hex
+behavior as streaming.
+
+The watermark file contains JSON `last_sequence`, `last_export_time` and
+`exported_count`; missing/invalid state selects the minimum sentinel. After
+close and optional encryption, a completed non-size-limited scan attempts a
+temp-file rename to advance to the maximum successfully formatted sequence;
+rename failure only logs. A caught I/O exception and explicit size/error stop
+avoid advancing it, but a per-entity error under `continue_on_error` can leave
+the scan marked complete and let a later sequence advance past the failed
+row. The state carries no artifact identity/checksum, tie-breaker, snapshot
+or source-completeness proof; equal, fractional/truncated or late lower
+sequences therefore need an explicit source contract rather than a claimed
+exactly-once guarantee.
+
+### Shared publication boundary
+
+[`StreamWriter`](stream_writer.cpp) opens the destination directly in binary
+output mode, buffers data, optionally uses ZSTD (including a `gzip` request),
+and closes it; writes, flushes and close do not check stream state. Its byte
+counters and exporter progress callbacks describe attempted/buffered work,
+not durable publication. Normal output has no atomic staging/commit; optional
+encryption uses a separate rename after plaintext output. Failure can leave a
+partial file, and the canonical header's `STREAM_INTERRUPTED`/acknowledged
+chunk semantics are not established by these paths. There is no general
+cancellation or bounded downstream backpressure in these traced calls.
+Targets for these specific gaps refine existing waves in the
+[roadmap](ROADMAP.md), not a new universal exporter interface.
+
 ## Main Execution Planes
 
 1. Format pipeline plane
@@ -86,7 +205,7 @@ register cases, not proof of a loaded server plugin or production performance.
 
 | Contract | Behavior |
 |---|---|
-| format contract | deterministic format-specific export semantics |
+| format contract | format-specific projection and encoding; determinism and losslessness depend on the path and configuration |
 | orchestration contract | cursor/page-based streaming with writer buffering; watermark filtering of a supplied entity vector; budget-limited in-memory join state |
 | safety contract | explicit policy/filter/PII/encryption gating |
 | operations contract | observable metrics and registry/integration behavior |
@@ -113,7 +232,7 @@ register cases, not proof of a loaded server plugin or production performance.
   - src/exporters/pii_detector.cpp
 - Verified architecture claims:
   - explicit format/orchestration/safety/operations planes
-  - bounded failure behavior in policy and export execution paths
+  - path-specific policy and export failure behavior, including partial output
   - module-local ownership of export orchestration and integrations
 ---
 

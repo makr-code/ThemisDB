@@ -13,6 +13,7 @@
 
 #include "llm/lora_framework/adapter_provenance.h"
 #include "llm/lora_framework/lora_safetensors_package.h"
+#include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/training_snapshot.h"
 #include "security/signing.h"
 #include "storage/mvcc_snapshot_pins.h"
@@ -21,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
+#include <rocksdb/env.h>
 
 #include <algorithm>
 #include <atomic>
@@ -28,9 +30,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -111,6 +115,8 @@ std::shared_ptr<RocksDBWrapper> openDb(const fs::path& dir) {
     RocksDBWrapper::Config cfg;
     cfg.db_path = dir.string();
     cfg.enable_wal = false;
+    cfg.enable_blobdb = false;
+    cfg.level0_file_num_compaction_trigger = 100;
     auto db = std::make_shared<RocksDBWrapper>(cfg);
     if (!db->open()) return nullptr;
     return db;
@@ -279,8 +285,9 @@ TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
 
     EXPECT_EQ(store_->gcVersionsBefore(key, HLCTimestamp(5000)), 1u);  // only v2 removable
     auto at = store_->getVersionAtTimestamp(key, HLCTimestamp(1500));
-    ASSERT_TRUE(at.has_value());
-    EXPECT_EQ(at->timestamp.value, 1000u);
+    ASSERT_TRUE(at);
+    ASSERT_TRUE(at->has_value());
+    EXPECT_EQ(at->value().timestamp.value, 1000u);
 
     // deleteVersions (pruner path) re-checks pins.
     EXPECT_EQ(store_->deleteVersions(key, {HLCTimestamp(1000)}), 0u);
@@ -330,8 +337,9 @@ TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord) {
     // A record version that is visible at T is modified (simulated tamper:
     // rewrite the exact version key at its original timestamp).
     auto vb = store_->getVersionAtTimestamp(prefix + "b", HLCTimestamp(cap.fingerprint.hlc_ts));
-    ASSERT_TRUE(vb.has_value());
-    ASSERT_TRUE(db_->put(MVCCStore::encodeVersionedKey(prefix + "b", vb->timestamp),
+    ASSERT_TRUE(vb);
+    ASSERT_TRUE(vb->has_value());
+    ASSERT_TRUE(db_->put(MVCCStore::encodeVersionedKey(prefix + "b", vb->value().timestamp),
                          bytes(sample("qb", "tampered"))));
     auto mismatch = reader.verify(cap.fingerprint, /*acquire_pin=*/true, "lora:regen");
     EXPECT_FALSE(mismatch.ok);
@@ -360,6 +368,434 @@ TEST_F(MvccSnapshotStoreTest, VerifyReportsUnavailableWhenSnapshotWasPruned) {
     EXPECT_EQ(v.code, SnapshotErrorCode::SnapshotUnavailable);
     EXPECT_TRUE(pins_->list().empty());
 }
+
+TEST_F(MvccSnapshotStoreTest, ClosedDatabaseIsStorageFailureNotEmptySnapshot) {
+    TrainingSnapshotReader reader(store_);
+    db_->close();
+    EXPECT_THROW(MVCCSnapshotPinRegistry reloaded(db_), std::runtime_error);
+    const auto at = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
+    EXPECT_FALSE(at.ok);
+    EXPECT_EQ(at.code, SnapshotErrorCode::StorageFailure);
+    EXPECT_TRUE(at.rows.empty());
+    EXPECT_TRUE(at.fingerprint.merkle_root.empty());
+    const auto version = store_->getVersionAtTimestamp("missing", HLCTimestamp(1200));
+    EXPECT_FALSE(version);
+}
+
+TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto absent = store_->getVersionAtTimestamp(prefix + "missing", HLCTimestamp(25));
+    ASSERT_TRUE(absent);
+    EXPECT_FALSE(absent->has_value());
+    store_->putWithTimestamp(prefix + "a", bytes(sample("old", "a")), HLCTimestamp(10));
+    store_->putWithTimestamp(prefix + "a", {}, HLCTimestamp(20));
+    store_->putWithTimestamp(prefix + "b", bytes(sample("b", "b")), HLCTimestamp(10));
+    store_->putWithTimestamp(prefix + "c", bytes(sample("c", "c")), HLCTimestamp(10));
+    store_->putWithTimestamp(prefix + "d", bytes(sample("d", "d")), HLCTimestamp(30));
+    size_t delivered = 0;
+    const auto keys = store_->scanBaseKeysWithPrefix(prefix, [&](std::string_view) {
+        ++delivered;
+        return false;
+    });
+    ASSERT_TRUE(keys);
+    EXPECT_EQ(delivered, 1u);
+    TrainingSnapshotReader reader(store_);
+    auto result = reader.readAt(SnapshotSelector{"docs", 1}, HLCTimestamp(25), 7, 0.1, false);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_EQ(result.rows.size(), 1u);
+    EXPECT_EQ(result.rows[0]["input"], "b");
+    EXPECT_EQ(result.fingerprint.record_count, 1u);
+    auto verified = reader.verify(result.fingerprint, false, "verify");
+    ASSERT_TRUE(verified.ok) << verified.error;
+    EXPECT_TRUE(verified.fingerprint.sameData(result.fingerprint));
+}
+
+TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
+    const auto key = SnapshotSelector::keyPrefixFor("docs") + "many-versions";
+    uint32_t rng = 0x12345678;
+    for (uint64_t i = 1; i <= 256; ++i) {
+        std::string payload(1024, ' ');
+        for (auto& ch : payload) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            ch = static_cast<char>('!' + rng % 90);
+        }
+        store_->putWithTimestamp(key, bytes(payload), HLCTimestamp(i));
+    }
+    db_->flush();
+    std::set<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(dir_ / "db")) {
+        if (entry.path().extension() == ".sst") files.insert(entry.path());
+    }
+    ASSERT_EQ(files.size(), 1u);
+    const auto file_path = *files.begin();
+    const auto size = fs::file_size(file_path);
+    ASSERT_GT(size, 100000u);
+    db_->close();
+    {
+        std::fstream file(file_path, std::ios::in | std::ios::out | std::ios::binary);
+        ASSERT_TRUE(file.is_open());
+        const auto offset = static_cast<std::streamoff>(size / 2);
+        file.seekg(offset);
+        char byte = 0;
+        file.read(&byte, 1);
+        ASSERT_TRUE(file.good());
+        byte ^= 0x7f;
+        file.seekp(offset);
+        file.write(&byte, 1);
+        ASSERT_TRUE(file.good());
+    }
+    ASSERT_TRUE(db_->open());
+    size_t visited = 0;
+    auto scan = db_->scanPrefixChecked(MVCCStore::encodeVersionPrefix(key),
+                                       [&](std::string_view, std::string_view) {
+        ++visited;
+        return true;
+    });
+    ASSERT_FALSE(scan);
+    ASSERT_GT(visited, 0u);
+    auto result = store_->getVersionAtTimestamp(key, HLCTimestamp(300));
+    EXPECT_FALSE(result);
+}
+
+TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestratedJob) {
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    uint32_t rng = 0x12345678;
+    for (int i = 0; i < 256; ++i) {
+        std::string payload(1024, ' ');
+        for (auto& ch : payload) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            ch = static_cast<char>('!' + rng % 90);
+        }
+        store_->put(prefix + "a" + std::to_string(1000 + i), bytes(sample(payload, "answer")));
+    }
+    TrainingSnapshotReader reader(store_);
+    auto expected = reader.capture(SnapshotSelector{"docs", 300}, 42, 0.1, "initial");
+    ASSERT_TRUE(expected.ok) << expected.error;
+    ASSERT_TRUE(expected.lease_id);
+    ASSERT_TRUE(reader.releasePin(*expected.lease_id));
+    // Keep pin writes on a separate real RocksDB so a dataset corruption does
+    // not nondeterministically poison the pin backend during this scan test.
+    auto pin_db = openDb(dir_ / "pin-db");
+    ASSERT_TRUE(pin_db);
+    pins_ = std::make_shared<MVCCSnapshotPinRegistry>(pin_db);
+    store_->setSnapshotPinRegistry(pins_);
+    db_->flush();
+    std::set<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(dir_ / "db")) {
+        if (entry.path().extension() == ".sst") files.insert(entry.path());
+    }
+    ASSERT_EQ(files.size(), 1u);
+    const auto file_path = *files.begin();
+    const auto size = fs::file_size(file_path);
+    ASSERT_GT(size, 100000u);
+    db_->close();
+    {
+        std::fstream file(file_path, std::ios::in | std::ios::out | std::ios::binary);
+        ASSERT_TRUE(file.is_open());
+        const auto offset = static_cast<std::streamoff>(size / 2);
+        file.seekg(offset);
+        char byte = 0;
+        file.read(&byte, 1);
+        ASSERT_TRUE(file.good());
+        byte ^= 0x7f;
+        file.seekp(offset);
+        file.write(&byte, 1);
+        ASSERT_TRUE(file.good());
+    }
+    ASSERT_TRUE(db_->open());
+    size_t visited = 0;
+    auto raw_scan = db_->scanPrefixChecked(prefix, [&](std::string_view, std::string_view) {
+        ++visited;
+        return true;
+    });
+    ASSERT_FALSE(raw_scan);
+    ASSERT_GT(visited, 0u);
+
+    size_t delivered = 0;
+    auto key_scan = store_->scanBaseKeysWithPrefix(prefix, [&](std::string_view) {
+        ++delivered;
+        return true;
+    });
+    EXPECT_FALSE(key_scan);
+    EXPECT_EQ(delivered, 0u);
+
+    const auto cap = reader.capture(SnapshotSelector{"docs", 300}, 42, 0.1, "capture");
+    EXPECT_FALSE(cap.ok);
+    EXPECT_EQ(cap.code, SnapshotErrorCode::StorageFailure);
+    EXPECT_TRUE(cap.rows.empty());
+    EXPECT_TRUE(cap.fingerprint.merkle_root.empty());
+    EXPECT_FALSE(cap.lease_id);
+    EXPECT_TRUE(pins_->list().empty());
+
+    const auto verified = reader.verify(expected.fingerprint, true, "verify");
+    EXPECT_FALSE(verified.ok);
+    EXPECT_EQ(verified.code, SnapshotErrorCode::StorageFailure);
+    EXPECT_TRUE(verified.rows.empty());
+    EXPECT_TRUE(verified.fingerprint.merkle_root.empty());
+    EXPECT_TRUE(pins_->list().empty());
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    const auto id = orchestrator.createAdapterFromSnapshot("scan-test", "docs", 300);
+    const auto job = orchestrator.getJob(id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("training snapshot key scan failed"), std::string::npos);
+    EXPECT_FALSE(job->metadata.contains("snapshot"));
+    EXPECT_TRUE(pins_->list().empty());
+}
+
+namespace {
+
+// Inject a real WAL I/O error on the second pin-record write: acquisition
+// succeeds, then the subsequent persisted release fails.
+struct PinWalFault {
+    std::atomic<int> pin_writes{0};
+    std::atomic<bool> armed{false};
+    std::atomic<bool> triggered{false};
+};
+
+class PinWalFile final : public rocksdb::WritableFileWrapper {
+public:
+    PinWalFile(std::unique_ptr<rocksdb::WritableFile> file, PinWalFault& fault)
+        : rocksdb::WritableFileWrapper(file.get()), file_(std::move(file)), fault_(fault) {}
+
+    rocksdb::Status Append(const rocksdb::Slice& data) override {
+        const std::string_view bytes(data.data(), data.size());
+        if (fault_.armed && bytes.find(MVCCSnapshotPinRegistry::kKeyPrefix) != std::string_view::npos &&
+            ++fault_.pin_writes == 2) {
+            fault_.triggered = true;
+            return rocksdb::Status::IOError("injected snapshot pin WAL release failure");
+        }
+        return rocksdb::WritableFileWrapper::Append(data);
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> file_;
+    PinWalFault& fault_;
+};
+
+class PinWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit PinWalEnv(PinWalFault& fault)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()), fault_(fault) {}
+
+    rocksdb::Status NewWritableFile(const std::string& filename,
+                                    std::unique_ptr<rocksdb::WritableFile>* result,
+                                    const rocksdb::EnvOptions& options) override {
+        auto status = rocksdb::EnvWrapper::NewWritableFile(filename, result, options);
+        if (status.ok() && filename.size() >= 4 &&
+            filename.compare(filename.size() - 4, 4, ".log") == 0) {
+            *result = std::make_unique<PinWalFile>(std::move(*result), fault_);
+        }
+        return status;
+    }
+
+private:
+    PinWalFault& fault_;
+};
+
+class SnapshotPinWriteFailureTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = uniqueTempDir("pin_write_fault");
+        db_ = openDb(dir_ / "data");
+        ASSERT_TRUE(db_);
+        RocksDBWrapper::Config config;
+        config.db_path = (dir_ / "pins").string();
+        config.env = &env_;
+        config.enable_wal = true;
+        config.enable_blobdb = false;
+        pin_db_ = std::make_shared<RocksDBWrapper>(config);
+        ASSERT_TRUE(pin_db_->open());
+        pins_ = std::make_shared<MVCCSnapshotPinRegistry>(pin_db_);
+        store_ = std::make_shared<MVCCStore>(db_);
+        store_->setSnapshotPinRegistry(pins_);
+    }
+
+    void TearDown() override {
+        store_.reset();
+        pins_.reset();
+        pin_db_.reset();
+        db_.reset();
+        std::error_code ec;
+        fs::remove_all(dir_, ec);
+    }
+
+    void checkAndRecoverPin(const std::string& lease) {
+        EXPECT_TRUE(fault_.triggered);
+        EXPECT_TRUE(pins_->find(lease));
+        const auto key = std::string(MVCCSnapshotPinRegistry::kKeyPrefix) + lease;
+        const auto persisted = pin_db_->getWithStatus(key);
+        ASSERT_TRUE(persisted);
+        EXPECT_TRUE(persisted->has_value());
+        pin_db_->close();
+        ASSERT_TRUE(pin_db_->open());
+        MVCCSnapshotPinRegistry reloaded(pin_db_);
+        EXPECT_TRUE(reloaded.find(lease));
+        ASSERT_TRUE(pins_->release(lease));
+        const auto removed = pin_db_->getWithStatus(key);
+        ASSERT_TRUE(removed);
+        EXPECT_FALSE(removed->has_value());
+    }
+
+    fs::path dir_;
+    PinWalFault fault_;
+    PinWalEnv env_{fault_};
+    std::shared_ptr<RocksDBWrapper> db_;
+    std::shared_ptr<RocksDBWrapper> pin_db_;
+    std::shared_ptr<MVCCStore> store_;
+    std::shared_ptr<MVCCSnapshotPinRegistry> pins_;
+};
+
+class FailingSnapshotBackend final : public ILoRATrainingBackend {
+public:
+    std::function<void()> before_failure;
+    std::string error = "backend failure";
+
+    TrainingJobResult train(const TrainingJobRequest&, const ProgressCallback&,
+                            const std::atomic<bool>&) override {
+        if (before_failure) before_failure();
+        TrainingJobResult result;
+        result.error = error;
+        return result;
+    }
+
+    std::string name() const override { return "test-failure"; }
+};
+
+TEST_F(SnapshotPinWriteFailureTest, CaptureReturnsUnreleasedPersistedLease) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "bad", bytes("invalid-json"));
+    fault_.armed = true;
+    TrainingSnapshotReader reader(store_);
+    const auto result = reader.capture(SnapshotSelector{"docs", 10}, 1, 0.1, "capture");
+    ASSERT_FALSE(result.ok);
+    EXPECT_EQ(result.code, SnapshotErrorCode::InvalidRecord);
+    EXPECT_NE(result.error.find("pin release failed"), std::string::npos);
+    ASSERT_TRUE(result.lease_id);
+    EXPECT_TRUE(result.rows.empty());
+    checkAndRecoverPin(*result.lease_id);
+}
+
+TEST_F(SnapshotPinWriteFailureTest, VerifyMismatchReturnsUnreleasedPersistedLease) {
+    const auto key = SnapshotSelector::keyPrefixFor("docs") + "a";
+    store_->putWithTimestamp(key, bytes(sample("old", "a")), HLCTimestamp(10));
+    TrainingSnapshotReader reader(store_);
+    const auto expected = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(20), 1, 0.1, false);
+    ASSERT_TRUE(expected.ok) << expected.error;
+    ASSERT_TRUE(db_->put(MVCCStore::encodeVersionedKey(key, HLCTimestamp(10)), bytes(sample("new", "a"))));
+    fault_.armed = true;
+    const auto result = reader.verify(expected.fingerprint, true, "verify");
+    ASSERT_FALSE(result.ok);
+    EXPECT_EQ(result.code, SnapshotErrorCode::FingerprintMismatch);
+    EXPECT_NE(result.error.find("pin release failed"), std::string::npos);
+    ASSERT_TRUE(result.lease_id);
+    EXPECT_TRUE(result.rows.empty());
+    checkAndRecoverPin(*result.lease_id);
+}
+
+TEST_F(SnapshotPinWriteFailureTest, OrchestratorExposesUnreleasedPersistedLease) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "bad", bytes("invalid-json"));
+    fault_.armed = true;
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10);
+    const auto job = orchestrator.getJob(id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("pin release failed"), std::string::npos);
+    ASSERT_TRUE(job->metadata.contains("snapshot_unreleased_lease_id"));
+    EXPECT_FALSE(job->metadata.contains("snapshot"));
+    checkAndRecoverPin(job->metadata["snapshot_unreleased_lease_id"].get<std::string>());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, UnusableDatasetExposesUnreleasedLease) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    fault_.armed = true;
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10));
+    ASSERT_TRUE(job);
+    ASSERT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    ASSERT_TRUE(job->metadata.contains("snapshot_unreleased_lease_id"));
+    checkAndRecoverPin(job->metadata["snapshot_unreleased_lease_id"].get<std::string>());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, AdmissionRejectionExposesUnreleasedLease) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    fault_.armed = true;
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10));
+    ASSERT_TRUE(job);
+    ASSERT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("no training backend"), std::string::npos);
+    ASSERT_TRUE(job->metadata.contains("snapshot_unreleased_lease_id"));
+    checkAndRecoverPin(job->metadata["snapshot_unreleased_lease_id"].get<std::string>());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, FailedWorkerUsesCapturedReaderAndExposesLeaseBeforeTerminal) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    fault_.armed = true;
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    auto backend = std::make_shared<FailingSnapshotBackend>();
+    backend->before_failure = [&] { orchestrator.setTrainingSnapshotReader(nullptr); };
+    orchestrator.setTrainingBackend(backend);
+    auto policy = orchestrator.getAdapterSignaturePolicy();
+    policy.require_signed_training = false;
+    orchestrator.setAdapterSignaturePolicy(policy);
+    orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
+        return TrainingJobResult{};
+    });
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    const auto job = orchestrator.waitForJob(id, 10);
+    ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_EQ(job.error_message, "backend failure");
+    ASSERT_TRUE(job.metadata.contains("snapshot_unreleased_lease_id"));
+    checkAndRecoverPin(job.metadata["snapshot_unreleased_lease_id"].get<std::string>());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterReplacement) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    auto backend = std::make_shared<FailingSnapshotBackend>();
+    backend->before_failure = [&] { orchestrator.setTrainingSnapshotReader(nullptr); };
+    orchestrator.setTrainingBackend(backend);
+    auto policy = orchestrator.getAdapterSignaturePolicy();
+    policy.require_signed_training = false;
+    orchestrator.setAdapterSignaturePolicy(policy);
+    orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
+        return TrainingJobResult{};
+    });
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    const auto job = orchestrator.waitForJob(id, 10);
+    ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_FALSE(job.metadata.contains("snapshot_unreleased_lease_id"));
+    EXPECT_TRUE(pins_->list().empty());
+}
+
+} // namespace
 
 // ─── Adapter provenance signing / verification ─────────────────────────────
 

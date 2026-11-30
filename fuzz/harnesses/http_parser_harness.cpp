@@ -56,6 +56,7 @@ namespace http  = beast::http;
 
 // AFL++ persistent mode macros
 #ifdef __AFL_FUZZ_TESTCASE_LEN
+  __AFL_FUZZ_INIT();
   #define AFL_LOOP(count) __AFL_LOOP(count)
 #else
   #define AFL_LOOP(count) 1
