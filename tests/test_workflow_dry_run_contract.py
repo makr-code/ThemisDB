@@ -77,8 +77,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
         self.assertEqual(triggers["schedule"], [{"cron": "30 4 * * *"}])
+        self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
-        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         script = job["steps"][0]["run"]
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
