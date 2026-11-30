@@ -39,6 +39,40 @@ jobs:
           cmake --preset community-release \
             -DTHEMIS_BUILD_TESTS=ON 2>&1 | tee /tmp/release-critical-configure.log
 
+      - name: Generate Linux C++ test registration inventory
+        run: |
+          set -euo pipefail
+          inventory="build-community-release/test-registration-evidence/test-source-inventory-linux.json"
+          mkdir -p "$(dirname "$inventory")"
+          : > /tmp/tst03-changed-files.txt
+          : > /tmp/tst03-cmake.diff
+          python3 tools/ci/check_test_registration.py \
+            --repository-root . \
+            --compile-commands build-community-release/compile_commands.json \
+            --changed-files /tmp/tst03-changed-files.txt \
+            --cmake-diff /tmp/tst03-cmake.diff \
+            --inventory-report "$inventory"
+          python3 - "$inventory" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          inventory = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          summary = inventory["summary"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write("## Linux C++ test registration inventory\\n\\n")
+              output.write(f"- Profile: `{inventory['build_profile']}` ({inventory['platform']})\\n")
+              output.write(f"- Sources: {summary['total_test_sources']} total, "
+                           f"{summary['compiled_sources']} compiled, "
+                           f"{summary['not_in_profile_sources']} not in this profile\\n")
+              output.write(f"- Review required: {summary['sources_requiring_review']} "
+                           "(profile omissions or unresolved target metadata)\\n")
+              output.write("- Per-source details are retained in the "
+                           "`release-critical-triage` artifact. `requires_review` "
+                           "does not approve an exclusion.\\n")
+          PY
+
       - name: Build release-critical targets
         run: |
           set -euo pipefail
@@ -81,6 +115,7 @@ jobs:
         with:
           name: release-critical-triage-${{ github.run_number }}
           path: |
+            build-community-release/test-registration-evidence/test-source-inventory-linux.json
             /tmp/release-critical-configure.log
             /tmp/release-critical-build.log
             /tmp/release-critical-ctest.log

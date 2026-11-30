@@ -402,6 +402,33 @@ endfunction()
                                 for item in variables
                             ))
 
+    def test_linux_pr_gate_publishes_test_registration_inventory(self):
+        workflow = (
+            ROOT / ".github" / "workflows" / "reusable-pr-build-components-gate.yml"
+        ).read_text(encoding="utf-8")
+        configure = workflow.index("- name: Configure (community-release)")
+        inventory = workflow.index("- name: Generate Linux C++ test registration inventory")
+        build = workflow.index("- name: Build release-critical targets")
+        upload = workflow.index("- name: Upload release-critical triage bundle")
+
+        self.assertLess(configure, inventory)
+        self.assertLess(inventory, build)
+        self.assertLess(build, upload)
+        self.assertIn(
+            "--compile-commands build-community-release/compile_commands.json",
+            workflow,
+        )
+        self.assertIn(
+            "--inventory-report \"$inventory\"",
+            workflow,
+        )
+        self.assertIn(
+            "build-community-release/test-registration-evidence/"
+            "test-source-inventory-linux.json",
+            workflow,
+        )
+        self.assertIn("does not approve an exclusion", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
