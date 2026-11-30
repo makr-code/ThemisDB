@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-10-29"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # API Contracts (machine-readable)
 
 Datum: 2026-10-29
@@ -19,6 +33,7 @@ Dieses Verzeichnis enthält API-Vertragsübersichten in tabellarischer Form.
 
 ## Befüllung
 
+- [Excerpt base/profile decoder](excerpt_api_contracts.md)
 - Pro Modul eigene Datei (z. B. `tensor_api_contracts.md`)
 - Nur verifizierte Informationen aus `include/**`, `src/**`, Tests übernehmen
 - Bei Verhaltensänderungen im selben PR synchron aktualisieren

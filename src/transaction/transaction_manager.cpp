@@ -22,6 +22,7 @@
 #include "utils/logger.h"
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <thread>
 
 namespace themis {
@@ -1501,18 +1502,21 @@ static std::vector<uint8_t> encodeVersion([[maybe_unused]] uint64_t v) {
 }
 
 /**
- * @brief Decode Version.
- * @param[in] buf Input parameter.
- * @return Return value.
- * @details Calls: size().
+ * @brief Decodes a nonzero 64-bit OCC version marker.
+ * @param[in] buf Encoded marker bytes.
+ * @return The version when the marker has the expected encoding; nullopt when
+ *         the marker is malformed or encodes the reserved zero value.
  */
-static uint64_t decodeVersion(const std::vector<uint8_t>& buf) {
+static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& buf) {
     if (buf.size() != 8) {
-      return 0;
+      return std::nullopt;
     }
     uint64_t v = 0;
     for (int i = 0; i < 8; ++i) {
         v |= static_cast<uint64_t>(buf[i]) << (8 * i);
+    }
+    if (v == 0) {
+        return std::nullopt;
     }
     return v;
 }
@@ -1539,10 +1543,11 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
 // ---------------------------------------------------------------------------
 
 /**
- * @brief Get Entity Version.
- * @param[in] table Input parameter.
- * @param[in] pk Input parameter.
- * @return Return value.
+ * @brief Reads the OCC version marker for an entity.
+ * @param[in] table Entity table name.
+ * @param[in] pk Entity primary key.
+ * @return Version zero when the marker is absent; nullopt when the transaction
+ *         is inactive or the marker cannot be read or decoded.
  */
 std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
     std::string_view table, std::string_view pk)
@@ -1550,8 +1555,15 @@ std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return std::nullopt;
     }
-    auto raw = mvcc_txn_->get(makeNamespacedKey(versionKey(table, pk)));
-    if (!raw) return 0; // entity does not exist → version 0
+    auto raw_result = mvcc_txn_->getChecked(
+        makeNamespacedKey(versionKey(table, pk)));
+    if (!raw_result) {
+        return std::nullopt;
+    }
+    const auto& raw = raw_result.value();
+    if (!raw) {
+        return 0;
+    }
     return decodeVersion(*raw);
 }
 
@@ -1575,9 +1587,26 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     const std::string pk    = entity.getPrimaryKey();
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
 
-    // Read current version
-    auto raw = mvcc_txn_->get(verKey);
-    uint64_t current_version = raw ? decodeVersion(*raw) : 0;
+    // Lock the version marker so concurrent OCC writers cannot both validate
+    // the same version before either stages its update.
+    if (!mvcc_txn_->getForUpdate(verKey)) {
+        return Status::Error("optimisticPut: failed to lock version marker");
+    }
+    auto raw_result = mvcc_txn_->getChecked(verKey);
+    if (!raw_result) {
+        return Status::Error(
+            "optimisticPut: failed to read version marker: " +
+            raw_result.error().message());
+    }
+    const auto& raw = raw_result.value();
+    uint64_t current_version = 0;
+    if (raw) {
+        const auto decoded = decodeVersion(*raw);
+        if (!decoded) {
+            return Status::Error("optimisticPut: malformed version marker");
+        }
+        current_version = *decoded;
+    }
 
     // Version check
     if (expected_version == 0 && current_version != 0) {
@@ -1591,6 +1620,9 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
             " pk=" + pk +
             " expected=" + std::to_string(expected_version) +
             " actual=" + std::to_string(current_version));
+    }
+    if (expected_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("optimisticPut: version counter exhausted");
     }
 
     // SSI: check for predicate conflict
@@ -1643,8 +1675,24 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
 
     // Read current version
-    auto raw = mvcc_txn_->get(verKey);
-    uint64_t current_version = raw ? decodeVersion(*raw) : 0;
+    if (!mvcc_txn_->getForUpdate(verKey)) {
+        return Status::Error("optimisticErase: failed to lock version marker");
+    }
+    auto raw_result = mvcc_txn_->getChecked(verKey);
+    if (!raw_result) {
+        return Status::Error(
+            "optimisticErase: failed to read version marker: " +
+            raw_result.error().message());
+    }
+    const auto& raw = raw_result.value();
+    uint64_t current_version = 0;
+    if (raw) {
+        const auto decoded = decodeVersion(*raw);
+        if (!decoded) {
+            return Status::Error("optimisticErase: malformed version marker");
+        }
+        current_version = *decoded;
+    }
 
     if (current_version == 0) {
         return Status::Error(

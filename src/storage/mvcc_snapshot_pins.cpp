@@ -37,8 +37,12 @@ bool isHexLeaseId(std::string_view id) {
 MVCCSnapshotPinRegistry::MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper> db)
     : db_(std::move(db)) {
     if (!db_) return;
+    std::lock_guard<std::mutex> registry_lock(db_->mvcc_pin_registry_lifecycle_mutex_);
+    if (db_->mvcc_pin_registry_live_) {
+        throw std::logic_error("MVCC snapshot pin database already has an active registry");
+    }
     std::string error;
-    db_->scanPrefix(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
+    auto scan = db_->scanPrefixChecked(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
         std::string_view id = key.substr(kKeyPrefix.size());
         if (!isHexLeaseId(id) || value.size() < 8) {
             error = "MVCCSnapshotPinRegistry: malformed persisted pin record";
@@ -54,6 +58,17 @@ MVCCSnapshotPinRegistry::MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper>
     if (!error.empty()) {
         throw std::runtime_error(error);
     }
+    if (!scan) {
+        throw std::runtime_error("MVCCSnapshotPinRegistry: failed to load persisted pins: " +
+                                 scan.error().context());
+    }
+    db_->mvcc_pin_registry_live_ = true;
+}
+
+MVCCSnapshotPinRegistry::~MVCCSnapshotPinRegistry() {
+    if (!db_) return;
+    std::lock_guard<std::mutex> registry_lock(db_->mvcc_pin_registry_lifecycle_mutex_);
+    db_->mvcc_pin_registry_live_ = false;
 }
 
 std::string MVCCSnapshotPinRegistry::generateLeaseId() {
@@ -73,7 +88,14 @@ std::string MVCCSnapshotPinRegistry::generateLeaseId() {
 bool MVCCSnapshotPinRegistry::persist(const Pin& pin) {
     if (!db_) return true;
     const std::string key = std::string(kKeyPrefix) + pin.lease_id;
-    return db_->put(key, std::string_view(encodePinValue(pin)));
+    const auto value = encodePinValue(pin);
+    auto txn = db_->beginDurableTransaction();
+    if (!txn || !txn->isActive()) return false;
+    if (!txn->put(key, std::vector<uint8_t>(value.begin(), value.end()))) {
+        txn->rollback();
+        return false;
+    }
+    return txn->commit();
 }
 
 std::optional<MVCCSnapshotPinRegistry::Pin>
@@ -81,6 +103,21 @@ MVCCSnapshotPinRegistry::acquire(HLCTimestamp ts, std::string_view owner) {
     // Exclusive GC interlock: no GC pass is between victim selection and
     // deletion while the pin is published.
     std::unique_lock<std::shared_mutex> gc_lock(gc_mu_);
+    return acquireGuarded(ts, owner);
+}
+
+std::optional<MVCCSnapshotPinRegistry::Pin>
+MVCCSnapshotPinRegistry::acquireFresh(const std::function<HLCTimestamp()>& next_timestamp,
+                                      std::string_view owner) {
+    if (!next_timestamp) {
+        throw std::invalid_argument("snapshot timestamp callable is empty");
+    }
+    std::unique_lock<std::shared_mutex> gc_lock(gc_mu_);
+    return acquireGuarded(next_timestamp(), owner);
+}
+
+std::optional<MVCCSnapshotPinRegistry::Pin>
+MVCCSnapshotPinRegistry::acquireGuarded(HLCTimestamp ts, std::string_view owner) {
     Pin pin;
     pin.ts = ts;
     pin.owner = std::string(owner);
@@ -102,8 +139,14 @@ bool MVCCSnapshotPinRegistry::release(std::string_view lease_id) {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = pins_.find(std::string(lease_id));
     if (it == pins_.end()) return false;
-    if (db_ && !db_->del(std::string(kKeyPrefix) + it->first)) {
-        return false;
+    if (db_) {
+        auto txn = db_->beginDurableTransaction();
+        if (!txn || !txn->isActive()) return false;
+        if (!txn->del(std::string(kKeyPrefix) + it->first)) {
+            txn->rollback();
+            return false;
+        }
+        if (!txn->commit()) return false;
     }
     pins_.erase(it);
     return true;

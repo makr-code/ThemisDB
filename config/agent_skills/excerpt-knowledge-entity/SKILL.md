@@ -18,14 +18,17 @@ Exact model backend not verifiable from final document text alone.
 
 Use this guidance for entity-scoped research, source excerpting, synthesis or
 planning changes to a Domain Entity or Personal Entity. A separate
-`KnowledgeBaseEntity` is the proposed identity/lifecycle root. Domain/personal
-profiles, evidence, skill bindings and trusted execution context have distinct
+`KnowledgeBaseEntity` is the identity/lifecycle root of the implemented
+contract slice. Domain/personal profiles, evidence, skill bindings and trusted
+execution context have distinct
 data contracts; do not merge them into a single content object.
 
 This package is guidance, not an entity service or native executor. The
-entity contracts are currently a design proposal. Loading this skill does not
-implement them, register tools, authorize access or enable persistence.
-Do not invent an entity API, schema validator, AQL function or tool name.
+version-1 base/profile, excerpt-draft and synthesis-draft codecs and an
+in-memory reference check exist as C++ library APIs, not automatically as
+host tools. Loading this skill does not register tools, authorize access or
+enable persistence. Do not invent an exposed entity API, AQL function or tool
+name, or assume a deployed host has these library APIs.
 
 ## Establish the supported scope
 
@@ -40,8 +43,10 @@ Do not invent an entity API, schema validator, AQL function or tool name.
    draft only. Do not silently use an unscoped retrieval or generic write tool.
 3. If contract details are needed, explicitly load this package's
    `references/entity-contract-checklist.md` through the host's available
-   skill-resource interface. Its proposed fields are not evidence that a
-   deployed version accepts them. Preserve the host's supported contract.
+   skill-resource interface. For the implemented library slice, also load
+   `references/implemented-contracts.md` if available. Neither resource proves
+   that a deployed host exposes or accepts that contract. Preserve the host's
+   supported contract and report missing capabilities explicitly.
 
 ## Retrieve and excerpt
 

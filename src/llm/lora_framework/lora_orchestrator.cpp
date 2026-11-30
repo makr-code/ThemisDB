@@ -30,8 +30,10 @@
 #include <shared_mutex>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace themis {
@@ -344,6 +346,7 @@ public:
         TrainingDefaults defaults;  ///< Effective defaults (config.training or regeneration target).
         std::optional<TrainingSnapshotFingerprint> snapshot;  ///< Training-data snapshot (WP H).
         std::optional<std::string> snapshot_lease;            ///< Pin lease held for this job.
+        std::shared_ptr<TrainingSnapshotReader> snapshot_reader;
     };
 
     explicit Impl(Config cfg) : config(std::move(cfg)) {}
@@ -360,6 +363,7 @@ public:
     std::unordered_map<std::string, std::vector<std::string>> versions;
     std::unordered_map<std::string, int> version_counter;
     std::unordered_map<std::string, JobInfo> jobs;
+    std::unordered_set<std::string> waitable_training_jobs;
     std::unordered_map<std::string, std::shared_ptr<std::atomic<bool>>> cancel_flags;
     std::vector<EventCallback> callbacks;
 
@@ -449,27 +453,26 @@ public:
         job_cv.notify_all();
     }
 
-    void failTraining(const std::string& job_id, const std::string& adapter_id, const std::string& error) {
+    void failTraining(const std::string& job_id, const std::string& adapter_id, const std::string& error,
+                      const json& metadata = json::object()) {
         spdlog::warn("LoRAOrchestrator: training job {} for adapter '{}' failed: {}", job_id, adapter_id, error);
-        finishJob(job_id, JobStatus::Failed, error, json::object());
+        finishJob(job_id, JobStatus::Failed, error, metadata);
         const json payload = {{"job_id", job_id}, {"error", error}};
         fire(EventType::TrainingFailed, adapter_id, payload);
         fire(EventType::JobFailed, adapter_id, payload);
     }
 
-    /// Release a snapshot pin lease (no-op without reader/lease).
-    void releaseLease(const std::optional<std::string>& lease) {
+    /// Return a lease identifier when release could not be confirmed.
+    json releaseLease(const std::optional<std::string>& lease,
+                      const std::shared_ptr<TrainingSnapshotReader>& reader) {
         if (!lease) {
-            return;
+            return json::object();
         }
-        std::shared_ptr<TrainingSnapshotReader> reader;
-        {
-            std::shared_lock<std::shared_mutex> lock(state_mutex);
-            reader = snapshot_reader;
-        }
-        if (reader && !reader->releasePin(*lease)) {
+        if (!reader || !reader->releasePin(*lease)) {
             spdlog::warn("LoRAOrchestrator: failed to release snapshot pin {}", *lease);
+            return {{"snapshot_unreleased_lease_id", *lease}};
         }
+        return json::object();
     }
 
     /// Record a training job that is rejected before any training happens.
@@ -612,7 +615,8 @@ public:
                                const LoRAHyperparameters& hp, bool async, json job_metadata,
                                const TrainingDefaults* defaults_override = nullptr,
                                std::optional<TrainingSnapshotFingerprint> snapshot = std::nullopt,
-                               std::optional<std::string> snapshot_lease = std::nullopt);
+                               std::optional<std::string> snapshot_lease = std::nullopt,
+                               std::shared_ptr<TrainingSnapshotReader> reader = nullptr);
     std::string finalizeProvenance(WorkItem& item, const VerifiedPackage& pkg, StoredArtifact& art,
                                    const TrainingJobResult& result);
 };
@@ -633,7 +637,8 @@ void LoRAOrchestrator::Impl::enqueue(WorkItem item) {
             return;
         }
     }
-    finishJob(item.job_id, JobStatus::Cancelled, "orchestrator shutting down", json::object());
+    const auto release_metadata = releaseLease(item.snapshot_lease, item.snapshot_reader);
+    finishJob(item.job_id, JobStatus::Cancelled, "orchestrator shutting down", release_metadata);
 }
 
 void LoRAOrchestrator::Impl::workerLoop() {
@@ -666,16 +671,19 @@ void LoRAOrchestrator::Impl::shutdown() {
         for (auto& [id, flag] : cancel_flags) {
             flag->store(true);
         }
-        for (const auto& w : pending) {
-            if (w.snapshot_lease && snapshot_reader) {
-                (void)snapshot_reader->releasePin(*w.snapshot_lease);
-            }
+    }
+    for (const auto& w : pending) {
+        const auto release_metadata = releaseLease(w.snapshot_lease, w.snapshot_reader);
+        {
+            std::unique_lock<std::shared_mutex> lock(state_mutex);
             auto it = jobs.find(w.job_id);
             if (it != jobs.end() && !isTerminal(it->second.status)) {
                 it->second.status = JobStatus::Cancelled;
                 it->second.error_message = "orchestrator shutting down";
                 it->second.updated_at = Clock::now();
+                it->second.metadata.update(release_metadata);
             }
+            cancel_flags.erase(w.job_id);
         }
     }
     queue_cv.notify_all();
@@ -697,15 +705,30 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
     struct LeaseGuard {
         Impl* impl;
         const std::optional<std::string>& lease;
+        const std::shared_ptr<TrainingSnapshotReader>& reader;
         bool keep = false;
+        json release() {
+            keep = true;
+            return impl->releaseLease(lease, reader);
+        }
         ~LeaseGuard() {
             if (!keep) {
-                impl->releaseLease(lease);
+                (void)impl->releaseLease(lease, reader);
             }
         }
-    } lease_guard{this, item.snapshot_lease};
+    } lease_guard{this, item.snapshot_lease, item.snapshot_reader};
+
+    auto fail_job = [&](const std::string& error) {
+        const auto release_metadata = lease_guard.release();
+        failTraining(job_id, adapter_id, error, release_metadata);
+    };
+    auto cancel_job = [&] {
+        const auto release_metadata = lease_guard.release();
+        finishJob(job_id, JobStatus::Cancelled, "cancelled", release_metadata);
+    };
 
     std::shared_ptr<ILoRATrainingBackend> be;
+    bool already_cancelled = false;
     {
         std::unique_lock<std::shared_mutex> lock(state_mutex);
         auto it = jobs.find(job_id);
@@ -714,21 +737,20 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
             return;
         }
         if (cancel.load()) {
-            it->second.status = JobStatus::Cancelled;
-            it->second.error_message = "cancelled";
+            already_cancelled = true;
+        } else {
+            it->second.status = JobStatus::Running;
             it->second.updated_at = Clock::now();
-            cancel_flags.erase(job_id);
-            lock.unlock();
-            job_cv.notify_all();
-            return;
+            be = backend;
         }
-        it->second.status = JobStatus::Running;
-        it->second.updated_at = Clock::now();
-        be = backend;
+    }
+    if (already_cancelled) {
+        cancel_job();
+        return;
     }
     job_cv.notify_all();
     if (!be) {
-        failTraining(job_id, adapter_id, "no training backend configured");
+        fail_job("no training backend configured");
         return;
     }
     const json started = {{"job_id", job_id}, {"version", item.version}, {"backend", be->name()}};
@@ -766,18 +788,26 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         result.error = "training backend threw a non-standard exception";
     }
 
-    if (cancel.load() || (!result.success && result.error == "cancelled")) {
-        finishJob(job_id, JobStatus::Cancelled, "cancelled", json::object());
+    bool cancellation_requested;
+    {
+        std::unique_lock<std::shared_mutex> lock(state_mutex);
+        cancellation_requested = cancel.load() || (!result.success && result.error == "cancelled");
+        // Publication is not interruptible; reject new cancellation requests
+        // once the worker has crossed this boundary.
+        cancel_flags.erase(job_id);
+    }
+    if (cancellation_requested) {
+        cancel_job();
         return;
     }
     if (!result.success) {
-        failTraining(job_id, adapter_id, result.error.empty() ? "training failed (no error reported)" : result.error);
+        fail_job(result.error.empty() ? "training failed (no error reported)" : result.error);
         return;
     }
 
     // ── Publish: a job is Completed only with a validated, stored artifact ──
     if (result.gguf_adapter_path.empty()) {
-        failTraining(job_id, adapter_id, "backend reported success without a GGUF adapter");
+        fail_job("backend reported success without a GGUF adapter");
         return;
     }
     std::string safetensors_src;
@@ -785,19 +815,18 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         safetensors_src = result.raw_report.value("safetensors_path", std::string{});
     }
     if (safetensors_src.empty()) {
-        failTraining(job_id, adapter_id,
-                     "backend reported success without a safetensors distribution package "
-                     "(raw_report.safetensors_path)");
+        fail_job("backend reported success without a safetensors distribution package "
+                 "(raw_report.safetensors_path)");
         return;
     }
     const VerifiedPackage pkg = verifyPackage(safetensors_src, adapter_id, item.defaults);
     if (!pkg.ok) {
-        failTraining(job_id, adapter_id, "trained package rejected: " + pkg.error);
+        fail_job("trained package rejected: " + pkg.error);
         return;
     }
     StoredArtifact art = storePackage(item.defaults.artifact_root, adapter_id, item.version, pkg);
     if (!art.ok) {
-        failTraining(job_id, adapter_id, art.error);
+        fail_job(art.error);
         return;
     }
     art.gguf = art.version_dir / kStoredGguf;
@@ -806,7 +835,7 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         if (!prov_error.empty()) {
             std::error_code ec;
             fs::remove_all(art.version_dir, ec);
-            failTraining(job_id, adapter_id, prov_error);
+            fail_job(prov_error);
             return;
         }
     }
@@ -822,7 +851,7 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         artifact_extra["snapshot_lease_id"] = *item.snapshot_lease;
     }
     if (!finalizeArtifact(art, pkg, artifact_extra)) {
-        failTraining(job_id, adapter_id, art.error);
+        fail_job(art.error);
         return;
     }
     lease_guard.keep = true;
@@ -874,7 +903,7 @@ std::string LoRAOrchestrator::Impl::finalizeProvenance(WorkItem& item, const Ver
     AdapterConverter conv;
     {
         std::shared_lock<std::shared_mutex> lock(state_mutex);
-        reader = snapshot_reader;
+        reader = item.snapshot_reader;
         sig = signer;
         ver = verifier;
         policy = signature_policy;
@@ -894,7 +923,7 @@ std::string LoRAOrchestrator::Impl::finalizeProvenance(WorkItem& item, const Ver
         if (!reader) {
             return "training snapshot reader no longer configured; cannot re-verify snapshot";
         }
-        // Detects writes that were in flight (HLC ts <= snapshot ts) at capture time.
+        // Detects changes visible now, not delayed commits after this check.
         const TrainingSnapshotRead check = reader->verify(*item.snapshot, /*acquire_pin=*/false, {});
         if (!check.ok) {
             return "training snapshot changed during the job; adapter not published: " + check.error;
@@ -966,7 +995,8 @@ std::string LoRAOrchestrator::Impl::submitTraining(const std::string& adapter_id
                                                   json job_metadata,
                                                   const TrainingDefaults* defaults_override,
                                                   std::optional<TrainingSnapshotFingerprint> snapshot,
-                                                  std::optional<std::string> snapshot_lease) {
+                                                  std::optional<std::string> snapshot_lease,
+                                                  std::shared_ptr<TrainingSnapshotReader> reader) {
     JobInfo job;
     job.job_id = makeJobId("train");
     job.type = JobType::Training;
@@ -1007,12 +1037,19 @@ std::string LoRAOrchestrator::Impl::submitTraining(const std::string& adapter_id
             job.status = JobStatus::Failed;
             job.error_message = error;
         }
-        jobs[job.job_id] = job;
+        if (error.empty()) {
+            jobs[job.job_id] = job;
+            waitable_training_jobs.insert(job.job_id);
+        }
     }
-    job_cv.notify_all();
 
     if (!error.empty()) {
-        releaseLease(snapshot_lease);
+        job.metadata.update(releaseLease(snapshot_lease, reader));
+        {
+            std::unique_lock<std::shared_mutex> lock(state_mutex);
+            jobs[job.job_id] = job;
+        }
+        job_cv.notify_all();
         spdlog::warn("LoRAOrchestrator: training job {} for adapter '{}' rejected: {}", job.job_id,
                      adapter_id, error);
         const json payload = {{"job_id", job.job_id}, {"error", error}};
@@ -1024,6 +1061,8 @@ std::string LoRAOrchestrator::Impl::submitTraining(const std::string& adapter_id
     item.defaults = defaults_override ? *defaults_override : config.training;
     item.snapshot = std::move(snapshot);
     item.snapshot_lease = std::move(snapshot_lease);
+    item.snapshot_reader = std::move(reader);
+    job_cv.notify_all();
     const auto& d = item.defaults;
     item.job_id = job.job_id;
     TrainingJobRequest& req = item.request;
@@ -1209,16 +1248,24 @@ std::string LoRAOrchestrator::createAdapterFromSnapshot(
     TrainingSnapshotRead snap =
         reader->capture(sel, defaults.seed, defaults.holdout_fraction, "lora:" + adapter_id);
     if (!snap.ok) {
+        if (snap.lease_id) md["snapshot_unreleased_lease_id"] = *snap.lease_id;
         return impl_->rejectJob(adapter_id, "training snapshot capture failed: " + snap.error, md);
+    }
+    if (!snap.lease_id) {
+        return impl_->rejectJob(adapter_id, "training snapshot requires a retention pin", md);
+    }
+    if (!snap.lease_durable) {
+        md.update(impl_->releaseLease(snap.lease_id, reader));
+        return impl_->rejectJob(adapter_id, "training snapshot requires a durable retention pin", md);
     }
     DatasetLoadResult data = snapshotRowsToData(snap);
     if (!data.success) {
-        impl_->releaseLease(snap.lease_id);
+        md.update(impl_->releaseLease(snap.lease_id, reader));
         return impl_->rejectJob(adapter_id, "training snapshot unusable: " + data.error, md);
     }
     md["snapshot"] = snapshotJobMetadata(snap.fingerprint, snap.lease_id);
     return impl_->submitTraining(adapter_id, data.data, hyperparameters.value_or(LoRAHyperparameters{}),
-                                 async, md, &defaults, snap.fingerprint, snap.lease_id);
+                                 async, md, &defaults, snap.fingerprint, snap.lease_id, reader);
 }
 
 std::string LoRAOrchestrator::regenerateAdapter(
@@ -1277,11 +1324,16 @@ std::string LoRAOrchestrator::regenerateAdapter(
     // Pin first, then re-read at hlc_ts and compare: abort BEFORE training on any difference.
     TrainingSnapshotRead snap = reader->verify(*fp, /*acquire_pin=*/true, "lora:" + adapter_id);
     if (!snap.ok) {
+        if (snap.lease_id) md["snapshot_unreleased_lease_id"] = *snap.lease_id;
         return impl_->rejectJob(adapter_id, "regeneration aborted before training: " + snap.error, md);
+    }
+    if (!snap.lease_durable) {
+        md.update(impl_->releaseLease(snap.lease_id, reader));
+        return impl_->rejectJob(adapter_id, "regeneration requires a durable retention pin", md);
     }
     DatasetLoadResult data = snapshotRowsToData(snap);
     if (!data.success) {
-        impl_->releaseLease(snap.lease_id);
+        md.update(impl_->releaseLease(snap.lease_id, reader));
         return impl_->rejectJob(adapter_id, "training snapshot unusable: " + data.error, md);
     }
     defaults.base_model = target.base_model;
@@ -1293,7 +1345,7 @@ std::string LoRAOrchestrator::regenerateAdapter(
     carried.pinned = snap.lease_id.has_value();
     md["snapshot"] = snapshotJobMetadata(carried, snap.lease_id);
     return impl_->submitTraining(adapter_id, data.data, hyperparameters.value_or(LoRAHyperparameters{}),
-                                 async, md, &defaults, carried, snap.lease_id);
+                                 async, md, &defaults, carried, snap.lease_id, reader);
 }
 
 json LoRAOrchestrator::JobInfo::toJSON() const {
@@ -1537,41 +1589,16 @@ std::vector<AdapterInfo> LoRAOrchestrator::searchAdapters(const json& /*criteria
     return listAdapters();
 }
 
-/**
- * @brief Update Adapter.
- * @param[in] adapter_id Identifier of the adapter.
- * @param[in] training_data Input parameter.
- * @param[in] bool Input parameter.
- * @param[in] async Input parameter.
- * @return Return value.
- * @details Calls: lock(), count(), makeAdapterInfo(), push_back(), size(), Clock::now(), makeJobId().
- */
 std::string LoRAOrchestrator::updateAdapter(
     const std::string& adapter_id,
     const TrainingData& training_data,
-    bool /*incremental*/,
+    bool incremental,
     bool async) {
-    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
-    if (!impl_->adapters.count(adapter_id)) {
-        impl_->adapters[adapter_id] = makeAdapterInfo(adapter_id, "v1.0");
-        impl_->versions[adapter_id].push_back("v1.0");
+    const json metadata = {{"operation", "update"}, {"incremental", incremental}};
+    if (incremental) {
+        return impl_->rejectJob(adapter_id, "incremental warm-start training is unavailable", metadata);
     }
-
-    AdapterInfo& info = impl_->adapters[adapter_id];
-    info.metadata.training_samples += training_data.samples.size();
-    info.metadata.updated_at = Clock::now();
-
-    JobInfo job;
-    job.job_id = makeJobId("update");
-    job.type = JobType::Training;
-    job.status = async ? JobStatus::Running : JobStatus::Completed;
-    job.adapter_id = adapter_id;
-    job.progress = async ? 0.1f : 1.0f;
-    job.started_at = Clock::now();
-    job.updated_at = job.started_at;
-    impl_->jobs[job.job_id] = job;
-
-    return job.job_id;
+    return impl_->submitTraining(adapter_id, training_data, LoRAHyperparameters{}, async, metadata);
 }
 
 /**
@@ -1794,11 +1821,11 @@ std::vector<LoRAOrchestrator::JobInfo> LoRAOrchestrator::listJobs(const std::opt
 bool LoRAOrchestrator::cancelJob(const std::string& job_id) {
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
     auto it = impl_->jobs.find(job_id);
-    if (it == impl_->jobs.end()) {
+    auto flag = impl_->cancel_flags.find(job_id);
+    if (it == impl_->jobs.end() || isTerminal(it->second.status) || flag == impl_->cancel_flags.end()) {
         return false;
     }
-    it->second.status = JobStatus::Cancelled;
-    it->second.updated_at = Clock::now();
+    flag->second->store(true);
     return true;
 }
 
@@ -1809,14 +1836,34 @@ bool LoRAOrchestrator::cancelJob(const std::string& job_id) {
  * @return Return value.
  * @details Calls: lock(), find(), end().
  */
-LoRAOrchestrator::JobInfo LoRAOrchestrator::waitForJob(const std::string& job_id, int /*timeout_seconds*/) {
+LoRAOrchestrator::JobInfo LoRAOrchestrator::waitForJob(const std::string& job_id, int timeout_seconds) {
+    if (timeout_seconds < 0) {
+        throw std::invalid_argument("timeout_seconds must not be negative");
+    }
     std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
     auto it = impl_->jobs.find(job_id);
-    if (it != impl_->jobs.end()) {
-        return it->second;
+    if (it == impl_->jobs.end()) {
+        JobInfo missing{};
+        missing.job_id = job_id;
+        missing.status = JobStatus::Failed;
+        missing.error_message = "Job not found";
+        return missing;
     }
-
-    JobInfo missing;
+    if (!isTerminal(it->second.status) && !impl_->waitable_training_jobs.count(job_id)) {
+        throw std::logic_error("job has no managed worker to signal completion");
+    }
+    auto finished = [&] {
+        auto current = impl_->jobs.find(job_id);
+        return current == impl_->jobs.end() || isTerminal(current->second.status);
+    };
+    if (timeout_seconds == 0) {
+        impl_->job_cv.wait(lock, finished);
+    } else {
+        impl_->job_cv.wait_for(lock, std::chrono::seconds(timeout_seconds), finished);
+    }
+    it = impl_->jobs.find(job_id);
+    if (it != impl_->jobs.end()) return it->second;
+    JobInfo missing{};
     missing.job_id = job_id;
     missing.status = JobStatus::Failed;
     missing.error_message = "Job not found";

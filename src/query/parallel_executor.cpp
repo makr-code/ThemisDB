@@ -46,7 +46,7 @@
 
 #include "utils/error_registry.h"
 #include "utils/logger.h"
-#include "utils/thread_join_utils.h"
+#include "query/task_group_timeout.h"
 
 namespace themis {
 
@@ -157,80 +157,19 @@ public:
 // Task Timeout Helper (Batch 1D null-safety gate)
 // ============================================================================
 
-inline bool waitWithTimeout(tbb::task_group& tg, double timeout_seconds = 5.0) noexcept {
-    // Shared flag: main thread sets it when tg.wait() returns, watchdog sets it
-    // when the deadline fires.  Using atomic avoids an extra mutex.
-    auto done      = std::make_shared<std::atomic<bool>>(false);
-    auto timed_out = std::make_shared<std::atomic<bool>>(false);
-
-    const auto deadline_ms = static_cast<long long>(timeout_seconds * 1000.0);
-
-    // Watchdog thread: waits up to deadline_ms, then cancels the group if the
-    // main work hasn't finished yet.
-    std::thread watchdog([done, timed_out, &tg, deadline_ms]() noexcept {
-        const auto deadline = std::chrono::steady_clock::now()
-                            + std::chrono::milliseconds(deadline_ms);
-        // Poll every 50 ms so the watchdog exits promptly when work finishes.
-        while (!done->load(std::memory_order_acquire)) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                if (!done->load(std::memory_order_acquire)) {
-                    timed_out->store(true, std::memory_order_release);
-                    // Signal task group cancellation using the active backend API.
+inline bool waitWithTimeout(tbb::task_group& tg, double timeout_seconds = 5.0) {
+    bool timed_out = false;
+    const auto timeout = std::chrono::milliseconds(
+        static_cast<long long>(timeout_seconds * 1000.0));
+    query::detail::waitForTaskGroup(tg, timeout, [&]() noexcept {
+        timed_out = true;
 #if THEMIS_HAS_TBB
-                    tg.cancel();
+        tg.cancel();
 #else
-                    tg.cancel_group_execution();
+        tg.cancel_group_execution();
 #endif
-                }
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
     });
-
-    // Cancellation skips queued work; active tasks must return before wait completes.
-    tg.wait();
-    done->store(true, std::memory_order_release);
-
-    // [WAVE3B-DEADLOCK-FIX: Timed watchdog join to prevent deadlock]
-    // Attempt to join the watchdog thread with a short deadline (1 second).
-    // If the watchdog thread doesn't finish within the deadline, return promptly
-    // to prevent deadlock in the caller (e.g., parallelScan). The detached
-    // join_watcher will continue to wait for watchdog completion asynchronously.
-    //
-    // Watchdog bounded-ness: The watchdog thread (defined at line 126) is simple:
-    // it polls every 50ms and calls tg.cancel_group_execution() if the deadline fires,
-    // then returns.
-    // No locks are taken, so it cannot deadlock on synchronization primitives.
-    // Therefore, join_watcher's blocking on watchdog.join() is bounded by the
-    // watchdog's timeout duration (5.0 seconds by default, caller-configurable).
-    //
-    // Thread safety and lifetime: The watchdog captures tg by reference (&tg).
-    // This is safe because:
-    // 1. We set done->store(true) immediately after tg.wait() (line 145).
-    // 2. The watchdog thread's while loop condition is "!done->load()" (line 131).
-    // 3. Watchdog only accesses tg inside "if (deadline fired)" block (line 132-137).
-    // 4. Once done=true, the watchdog exits the loop without accessing tg again.
-    // 5. Even if joinThreadWithin() times out and detached watcher is waiting,
-    //    the watchdog will exit within 50ms of done being set (50ms sleep cycle).
-    // 6. Therefore, tg remains valid throughout the watchdog's execution.
-    //    The caller retains tg's lifetime (it's a parameter), and the watchdog
-    //    exits before tg can be destroyed.
-    //
-    // Thread safety: joinThreadWithin() uses std::move(watchdog) and passes it
-    // into a detached watcher lambda via promise/future. This ensures no concurrent
-    // join/detach calls on the same std::thread object. The watcher owns the thread
-    // exclusively via the lambda capture.
-    constexpr auto kWatchdogJoinDeadline = std::chrono::milliseconds(1000);
-    bool joined = themis::utils::joinThreadWithin(watchdog, kWatchdogJoinDeadline);
-    
-    if (!joined) {
-        THEMIS_WARN("ParallelExecutor::waitWithTimeout: watchdog thread join timed out "
-                    "after 1s; detaching to avoid deadlock. This indicates a stalled "
-                    "watchdog or slow system scheduler.");
-    }
-
-    return !timed_out->load(std::memory_order_acquire);
+    return !timed_out;
 }
 
 // ============================================================================

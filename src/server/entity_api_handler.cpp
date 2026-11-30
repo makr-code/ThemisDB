@@ -22,6 +22,7 @@
 #include "security/key_provider.h"
 #include "security/pki_key_provider.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "cdc/changefeed.h"
 #include "sharding/wal_manager.h"
 #include "sharding/replication_coordinator.h"
@@ -40,6 +41,7 @@
 #include <chrono>
 #include <sstream>
 #include <algorithm>
+#include <set>
 
 namespace themis {
 namespace server {
@@ -158,6 +160,7 @@ EntityApiHandler::AuthContext EntityApiHandler::extractAuthContext(
     auto ar = auth_->validateToken(*token);
     if (ar.authorized) {
         ctx.user_id = ar.user_id;
+        ctx.tenant_id = ar.tenant_id;
         ctx.groups = ar.groups;
     }
     
@@ -165,25 +168,28 @@ EntityApiHandler::AuthContext EntityApiHandler::extractAuthContext(
 }
 
 /**
- * @brief Require Access.
+ * @brief Require Tenant Access.
  * @param[in] req Input parameter.
  * @param[in] scope Input parameter.
- * @param[in] param Input parameter.
- * @param[in] param Input parameter.
- * @return Return value.
- * @details Calls: isEnabled(), empty(), makeErrorResponse(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), authorize().
+ * @param[out] context Receives the verified identity.
+ * @return An HTTP error response when authentication or tenant validation fails.
  */
-std::optional<http::response<http::string_body>> EntityApiHandler::requireAccess(
+std::optional<http::response<http::string_body>> EntityApiHandler::requireTenantAccess(
     const http::request<http::string_body>& req,
     const std::string& scope,
-    const std::string& /*action*/,
-    const std::string& /*resource*/
+    AuthContext& context
 ) {
+    context = {};
     if (!auth_ || !auth_->isEnabled()) {
-        return std::nullopt; // Auth disabled, allow access
+        if (config_.trusted_single_tenant_mode) {
+            return std::nullopt;
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Entity CRUD requires authentication or explicit trusted single-tenant mode",
+            req);
     }
     
-    // Extract token from Authorization header
     const auto auth_header = req[http::field::authorization];
     if (auth_header.empty()) {
         return makeErrorResponse(http::status::unauthorized, "Missing Authorization header", req);
@@ -196,16 +202,67 @@ std::optional<http::response<http::string_body>> EntityApiHandler::requireAccess
         return makeErrorResponse(http::status::unauthorized, "Invalid Authorization header format", req);
     }
     
-    // Authorize using configured scopes
     auto authz = auth_->authorize(*token_opt, scope);
     if (!authz.authorized) {
-        THEMIS_WARN("[AUDIT] authorize result=DENY user={}", authz.user_id);
-        auto reason = authz.reason.empty() ? "Unauthorized" : authz.reason;
-        return makeErrorResponse(http::status::unauthorized, reason, req);
+        THEMIS_WARN("[AUDIT] entity authorization result=DENY user={}", authz.user_id);
+        return makeErrorResponse(http::status::forbidden, "Required entity data scope is missing", req);
     }
-    THEMIS_INFO("[AUDIT] authorize result=ALLOW user={}", authz.user_id);
 
-    return std::nullopt; // Access granted
+    if (config_.tenant_id.empty() || authz.tenant_id.empty() ||
+        authz.tenant_id != config_.tenant_id) {
+        THEMIS_WARN("[AUDIT] entity tenant authorization result=DENY user={}", authz.user_id);
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Verified tenant does not match the database tenant",
+            req);
+    }
+
+    context.user_id = authz.user_id;
+    context.tenant_id = authz.tenant_id;
+    context.groups = authz.groups;
+    return std::nullopt;
+}
+
+std::optional<http::response<http::string_body>>
+EntityApiHandler::requireCollectionPolicy(
+    const http::request<http::string_body>& req,
+    const AuthContext& context,
+    const std::string& action,
+    const std::string& collection
+) {
+    if (!auth_ || !auth_->isEnabled()) {
+        return config_.trusted_single_tenant_mode
+            ? std::nullopt
+            : std::optional<http::response<http::string_body>>(
+                  makeErrorResponse(http::status::forbidden,
+                                    "Trusted single-tenant mode is not enabled", req));
+    }
+
+    if (!policy_engine_) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "An explicit collection policy is required",
+            req);
+    }
+
+    const auto decision = policy_engine_->authorizeWithEmptyPolicyDefault(
+        context.user_id,
+        action,
+        "collection:" + collection,
+        std::nullopt,
+        std::nullopt,
+        false,
+        true);
+    if (!decision.allowed) {
+        THEMIS_WARN("[AUDIT] entity collection policy result=DENY user={} action={}",
+                    context.user_id, action);
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Collection policy denied the operation",
+            req);
+    }
+
+    return std::nullopt;
 }
 
 /**
@@ -227,17 +284,10 @@ http::response<http::string_body> EntityApiHandler::handleGet(
                          std::to_string(get_counter.fetch_add(1, std::memory_order_relaxed));
     }
     
-    if (auth_ && auth_->isEnabled()) {
-        std::string path_only = std::string(req.target());
-        auto qpos = path_only.find('?');
-        if (qpos != std::string::npos) {
-          path_only = path_only.substr(0, qpos);
-        }
-        if (auto resp = requireAccess(req, "data:read", "read", path_only)) {
-            // OP-AUDIT-001: Log auth failure with correlation ID
-            THEMIS_WARN("Entity GET denied (correlation_id={}): {}", correlation_id, path_only);
-            return *resp;
-        }
+    AuthContext request_auth;
+    if (auto resp = requireTenantAccess(req, "data:read", request_auth)) {
+        THEMIS_WARN("Entity GET denied (correlation_id={})", correlation_id);
+        return *resp;
     }
     
     // OP-TIMEOUT-001: Set deadline for entity retrieval (5 second max)
@@ -272,6 +322,10 @@ http::response<http::string_body> EntityApiHandler::handleGet(
         }
         std::string table = key.substr(0, pos);
         std::string pk = key.substr(pos + 1);
+
+        if (auto resp = requireCollectionPolicy(req, request_auth, "read", table)) {
+            return *resp;
+        }
 
         // OP-LATENCY-001: Measure storage read latency
         auto read_start = std::chrono::steady_clock::now();
@@ -349,7 +403,7 @@ http::response<http::string_body> EntityApiHandler::handleGet(
                             }
                         }
                         // Extract user_id and groups from JWT for decryption context
-                        auto auth_ctx = extractAuthContext(req);
+                        const auto& auth_ctx = request_auth;
                         std::string user_ctx = auth_ctx.user_id.empty() ? "anonymous" : auth_ctx.user_id;
                         auto pki = std::dynamic_pointer_cast<themis::security::PKIKeyProvider>(key_provider_);
                         for (const auto& f : fields) {
@@ -433,23 +487,50 @@ http::response<http::string_body> EntityApiHandler::handleGet(
 }
 
 /**
+ * @brief Handle Post.
+ * @param[in] req Input parameter.
+ * @return Return value.
+ * @details Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse().
+ */
+http::response<http::string_body> EntityApiHandler::handlePost(
+    const http::request<http::string_body>& req
+) {
+    try {
+        const auto body_json = json::parse(req.body());
+        if (!body_json.contains("key") || !body_json["key"].is_string() ||
+            body_json["key"].get<std::string>().empty()) {
+            return makeErrorResponse(
+                http::status::bad_request,
+                "POST /entities requires a non-empty string 'key'",
+                req);
+        }
+
+        const std::string key = body_json["key"].get<std::string>();
+        auto put_request = req;
+        put_request.method(http::verb::put);
+        const std::string target = "/entities/" + key;
+        put_request.target(target);
+        return handlePut(put_request);
+    } catch (const json::exception& e) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "Invalid JSON: " + std::string(e.what()),
+            req);
+    }
+}
+
+/**
  * @brief Handle Put.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), json::parse().
+ * @details Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse().
  */
 http::response<http::string_body> EntityApiHandler::handlePut(
     const http::request<http::string_body>& req
 ) {
-    if (auth_ && auth_->isEnabled()) {
-        std::string path_only = std::string(req.target());
-        auto qpos = path_only.find('?');
-        if (qpos != std::string::npos) {
-          path_only = path_only.substr(0, qpos);
-        }
-        if (auto resp = requireAccess(req, "data:write", "write", path_only)) {
-          return *resp;
-        }
+    AuthContext request_auth;
+    if (auto resp = requireTenantAccess(req, "data:write", request_auth)) {
+        return *resp;
     }
     auto span = Tracer::startSpan("PUT /entities/:key");
     
@@ -457,17 +538,22 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         // Parse request body
         auto body_json = json::parse(req.body());
         
-        std::string key = {};
-        if (body_json.contains("key")) {
-            key = body_json["key"].get<std::string>();
-        } else {
-            // Extract from path if PUT /entities/{key}
-            key = extractPathParam(std::string(req.target()), "/entities/");
-        }
-
-        if (key.empty()) {
+        const std::string path_key =
+            extractPathParam(std::string(req.target()), "/entities/");
+        if (path_key.empty()) {
             span.setStatus(false, "Missing entity key");
             return makeErrorResponse(http::status::bad_request, "Missing entity key", req);
+        }
+
+        std::string key = path_key;
+        if (body_json.contains("key")) {
+            if (!body_json["key"].is_string() ||
+                body_json["key"].get<std::string>() != path_key) {
+                span.setStatus(false, "Body key does not match path key");
+                return makeErrorResponse(
+                    http::status::bad_request,
+                    "Body key must match the entity key in the URL", req);
+            }
         }
 
         span.setAttribute("entity.key", key);
@@ -485,6 +571,10 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         }
         std::string table = key.substr(0, pos);
         std::string pk = key.substr(pos+1);
+
+        if (auto resp = requireCollectionPolicy(req, request_auth, "write", table)) {
+            return *resp;
+        }
 
         span.setAttribute("entity.table", table);
         span.setAttribute("entity.pk", pk);
@@ -871,20 +961,14 @@ http::response<http::string_body> EntityApiHandler::handlePut(
  * @brief Handle Delete.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), extractPathParam().
+ * @details Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), extractPathParam().
  */
 http::response<http::string_body> EntityApiHandler::handleDelete(
     const http::request<http::string_body>& req
 ) {
-    if (auth_ && auth_->isEnabled()) {
-        std::string path_only = std::string(req.target());
-        auto qpos = path_only.find('?');
-        if (qpos != std::string::npos) {
-          path_only = path_only.substr(0, qpos);
-        }
-        if (auto resp = requireAccess(req, "data:write", "delete", path_only)) {
-          return *resp;
-        }
+    AuthContext request_auth;
+    if (auto resp = requireTenantAccess(req, "data:write", request_auth)) {
+        return *resp;
     }
     auto span = Tracer::startSpan("DELETE /entities/:key");
     
@@ -905,6 +989,10 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
         }
         std::string table = key.substr(0, pos);
         std::string pk = key.substr(pos+1);
+
+        if (auto resp = requireCollectionPolicy(req, request_auth, "delete", table)) {
+            return *resp;
+        }
 
         span.setAttribute("entity.table", table);
         span.setAttribute("entity.pk", pk);
@@ -979,15 +1067,14 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
  * @brief Handle Batch.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: isEnabled(), requireAccess(), Tracer::startSpan(), json::parse(), body(), contains(), is_array(), setStatus().
+ * @details Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse(), body(), contains(), is_array(), setStatus().
  */
 http::response<http::string_body> EntityApiHandler::handleBatch(
     const http::request<http::string_body>& req
 ) {
-    if (auth_ && auth_->isEnabled()) {
-        if (auto resp = requireAccess(req, "data:write", "write", "/entities/batch")) {
-          return *resp;
-        }
+    AuthContext request_auth;
+    if (auto resp = requireTenantAccess(req, "data:write", request_auth)) {
+        return *resp;
     }
     auto span = Tracer::startSpan("POST /entities/batch");
     
@@ -1130,6 +1217,18 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             }
         }
         
+        std::set<std::pair<std::string, std::string>> required_policies;
+        for (const auto& operation : validated_ops) {
+            const std::string action =
+                operation.op_type == "put" ? "write" : "delete";
+            if (required_policies.emplace(action, operation.table).second) {
+                if (auto resp = requireCollectionPolicy(
+                        req, request_auth, action, operation.table)) {
+                    return *resp;
+                }
+            }
+        }
+
         // Phase 2: Execute validated operations using WriteBatch
         auto batch = storage_->createWriteBatch();
         
@@ -1344,10 +1443,15 @@ http::response<http::string_body> EntityApiHandler::makeResponse(
 http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
     const http::request<http::string_body>& req)
 {
+    AuthContext request_auth;
+    if (auto resp = requireTenantAccess(req, "data:write", request_auth)) {
+        return *resp;
+    }
     if (auth_ && auth_->isEnabled()) {
-        if (auto resp = requireAccess(req, "data:write", "write", "/v2/documents")) {
-          return *resp;
-        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Authenticated document import is disabled until keys use canonical collection mapping",
+            req);
     }
     auto span = Tracer::startSpan("POST /v2/documents");
 

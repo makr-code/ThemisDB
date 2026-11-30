@@ -27,7 +27,8 @@
 //      a. Phase 1 PREPARE  – each region locks its rows and votes
 //      b. TrueTime stamp   – coordinator waits until timestamp is past
 //      c. Phase 2 COMMIT   – each region applies changes
-//   4. abort()             – broadcast ABORT to all registered regions
+//   4. abort()             – durably decide ABORT; notify regions if PREPARE
+//                            may have been sent
 //
 // Recovery: The manager writes a WAL (BEGIN_TX / COMMIT_TX / ABORT_TX)
 // so that an in-doubt transaction can be re-driven after a coordinator
@@ -37,6 +38,8 @@
 //   GlobalTransactionManager itself is thread-safe for concurrent callers.
 //   A single GlobalTransaction handle must only be used from one thread
 //   at a time.
+//   Registered participant objects must remain alive while lifecycle or
+//   recovery calls that may use them are in progress.
 
 #pragma once
 
@@ -113,8 +116,8 @@ struct GlobalTxnOutcome {
 enum class GlobalTxnState {
     ACTIVE,          ///< Coordinator created; Phase 1 not yet sent
     PREPARING,       ///< Phase 1 in progress
-    COMMIT_DECIDED,  ///< All voted COMMIT; Phase 2 in progress
-    ABORT_DECIDED,   ///< At least one voted ABORT; Phase 2 in progress
+    COMMIT_DECIDED,  ///< COMMIT selected; check decision_durable before assuming persistence.
+    ABORT_DECIDED,   ///< ABORT selected or recovery is undecided; check decision_durable.
     COMPLETED,       ///< Phase 2 complete; transaction finished
     FAILED           ///< Unrecoverable error
 };
@@ -135,6 +138,9 @@ struct GlobalTxnRecord {
     std::map<std::string, RegionTxnRecord> region_records;
 
     int64_t commit_timestamp_ns = 0;
+    bool decision_durable = false; ///< Confirmed by WAL flush or reconstructed from WAL replay.
+    bool lifecycle_in_flight = false; ///< One lifecycle owner, including WAL and Phase-2 I/O.
+    bool abort_phase2_needed = true; ///< Conservative for replay; false for an ACTIVE abort.
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -236,7 +242,13 @@ public:
     /**
      * @brief Abort.
      * @param[in] txn_id Identifier of the txn.
-     * @return True when the operation succeeds.
+     * @return True for a completed abort; false for a committed transaction,
+     *         a concurrent lifecycle owner, or an incomplete/uncertain abort.
+     * @note Once selected, ABORT excludes COMMIT even if WAL durability could
+     *       not be confirmed. A later abort() may retry the same decision.
+     *       In-process retries skip Phase 2 if the transaction was ACTIVE
+     *       when aborted. WAL replay conservatively assumes PREPARE may have
+     *       been sent. Participant handlers must tolerate repeated delivery.
      */
     bool abort(const std::string& txn_id);
 
@@ -245,11 +257,20 @@ public:
     /**
      * @brief Re-drive durable GlobalTransactionManager phase-2 decisions.
      * @return Number of in-doubt transactions resolved.
-     * @throws std::runtime_error when WAL replay fails or a COMMIT decision
-     *         lacks a positive signed 64-bit nanosecond timestamp. This also
-     *         applies to completed transactions. No replayed Phase-2 calls are
-     *         made for validation errors; callers must not report service ready
-     *         after an exception.
+     * @throws std::runtime_error when WAL replay fails, COMMIT lacks a positive
+     *         signed 64-bit nanosecond timestamp, decision or phase fields
+     *         are invalid, decisions conflict, a completion lacks a matching
+     *         earlier decision, an ID is empty,
+     *         BEGIN is duplicated, or a transaction lacks a preceding BEGIN
+     *         with a non-empty region list of strings. This also applies to
+     *         completed transactions.
+     *         No replayed Phase-2 calls are made for validation errors; callers
+     *         must not report service ready after an exception.
+     *         Incomplete cached history also throws, including after eviction
+     *         or a missing physical prefix. An incomplete physical tail causes
+     *         construction to fail without truncating it.
+     * @note Callers must serialize recovery with transaction lifecycle calls;
+     *       it is not an online recovery or admission gate.
      */
     size_t recoverInDoubtTransactions() override;
 
@@ -257,6 +278,14 @@ public:
 
     [[nodiscard]] std::string recoveryBackendName() const override;
 
+    /**
+     * @brief Snapshot non-final transactions for recovery reporting.
+     * @return Non-final states; a decision transition without confirmed WAL
+     *         durability is UNKNOWN and has decision_recorded == false. False
+     *         means unconfirmed, not proof that no record reached storage.
+     * @note Callers must serialize recovery with transaction lifecycle calls;
+     *       this snapshot does not gate service or enforce quiescence.
+     */
     [[nodiscard]] std::vector<RecoverableTwoPhaseTransaction>
     getRecoverableTransactions() const override;
 

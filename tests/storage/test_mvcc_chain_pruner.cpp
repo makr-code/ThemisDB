@@ -22,6 +22,7 @@
 
 #include "storage/hlc.h"
 #include "storage/mvcc_chain_pruner.h"
+#include "storage/mvcc_snapshot_pins.h"
 #include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "temporal/temporal_tier_manager.h"
@@ -133,6 +134,25 @@ TEST_F(MVCCChainPrunerTest, PruneKeyMigratesVersionsBelowHorizon) {
 
     // Tier manager should hold 2 migrated documents.
     EXPECT_EQ(countTierVersions("t1", "k1"), 2u);
+}
+
+TEST_F(MVCCChainPrunerTest, PruneKeyRetainsPinnedVersionWhileMigratingOthers) {
+    auto pins = std::make_shared<MVCCSnapshotPinRegistry>(rocksdb_);
+    mvcc_->setSnapshotPinRegistry(pins);
+    const auto tss = writeVersions("pinned", {"v0", "v1", "v2"});
+    ASSERT_EQ(tss.size(), 3u);
+    const auto pin = pins->acquire(tss[0], "pruner-test");
+    ASSERT_TRUE(pin);
+
+    const auto stats = pruner_->pruneKey("pinned", HLCTimestamp(tss[2].value + 1), {});
+    EXPECT_EQ(stats.versions_migrated, 1u);
+    EXPECT_EQ(stats.versions_deleted, 1u);
+    EXPECT_EQ(countMvccVersions("pinned"), 2u);
+    const auto version = mvcc_->getVersionAtTimestamp("pinned", tss[0]);
+    ASSERT_TRUE(version);
+    ASSERT_TRUE(version->has_value());
+    EXPECT_EQ(version->value().timestamp.value, tss[0].value);
+    EXPECT_TRUE(pins->release(pin->lease_id));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

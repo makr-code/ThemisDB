@@ -189,6 +189,103 @@ session/model loading require separate availability and integrity evidence;
 representative latency and throughput are not established by unit/fallback
 tests.
 
+## ML artifact lifecycle: implemented core and proposed target
+
+The source-backed gap is not another inference wrapper: AutoML's
+[`ModelServingEngine`](../../include/analytics/model_serving.h) keeps a
+thread-safe in-memory `(name, version)` registry and provides serialization/load
+helpers ([`model_serving.cpp:240`](model_serving.cpp),
+[`model_serving.cpp:487`](model_serving.cpp)). `ForecastModel` can serialize
+and deserialize its fitted state
+([`forecasting.h:318`](../../include/analytics/forecasting.h)), but that
+format does not supply durable registry identity or authorization.
+`AutoMLModel::serialize()` saves metadata only, not the trained model or
+preprocessing state; `deserialize()` does not restore the model pointer
+([`automl.cpp`](automl.cpp)). The serving registry rejects untrained model
+instances and rejects metadata-only loads even when the supplied digest matches.
+Direct AutoML prediction and explanation reject untrained and moved-from
+instances with `std::logic_error`. These fail-closed changes do not implement
+trained-model persistence. An internal
+[`ModelArtifactStore`](model_artifact_store.h) provides a bounded, RocksDB-backed
+core for immutable tenant/kind/model/version payloads. Each artifact is one
+canonical `BaseEntity` record containing metadata and a binary payload field;
+the RocksDB value is the serialized entity, not a separate raw-payload record.
+The lower-level RocksDB transaction provides the durable write boundary. Reads
+validate entity type, schema version, identity and SHA-256. List pages return
+metadata summaries without copying payload fields into the result, but scanning
+still reads and parses each complete entity value; per-record input is bounded
+by the configured payload limit, and scan performance is not measured.
+Deletion is a durable tombstone. Payload and page limits are required from the
+host rather than guessed here. The tenant key is not authentication or
+authorization, and SHA-256 detects content changes but does not establish
+signer provenance. The store does not deserialize or validate model formats.
+Focused real-RocksDB tests assert the BaseEntity representation and restart
+behavior, but their build/CTest result is not yet verified.
+
+This store is only the persistence core, not the complete lifecycle or
+transport-facing provider. The HTTP server now exposes an authenticated,
+tenant-scoped CRUD adapter over this store at `/api/v1/ml/artifacts`; the host
+derives tenant identity from the authorized token context and does not accept a
+caller-selected tenant. Request/response payloads use the existing
+`THEMIS_MAX_BODY_BYTES` bound, and list pages use
+`THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Payload transfer is
+buffered, and the adapter accepts opaque bytes without model-format validation.
+Thus store state `ACTIVE` means retrievable and digest-verified, not validated
+or safe to load for inference. Per-tenant cardinality/total-byte quotas,
+lineage, aliases, serving activation, MCP/AQL/Skill integration, retention,
+purge and recovery remain unimplemented.
+
+The MCP network ingress currently rejects tenant-scoped identities in
+[`HttpServer::authorizeMcpRequest`](../server/http_server.cpp), while
+[`McpServer::ToolHandler`](../../include/server/mcp_server.h) receives only
+JSON arguments. A client-supplied tenant argument is not an authorization
+context. Artifact MCP exposure therefore requires a trusted request-scoped
+identity and tool-specific authorization; simply removing the existing
+network guard would also expose tools that lack tenant isolation.
+
+The store keeps one BaseEntity per artifact in RocksDB rather than using
+`BlobStorageManager`; that first slice can commit the complete entity
+atomically, but does not provide blob cleanup, cross-backend reconciliation or
+streaming.
+`ModelServingEngine` remains the inference engine/cache, not a second source of
+durable truth. Before any later blob composition, verify the existing
+[`BlobStorageManager`](../../include/storage/blob_storage_manager.h), its
+production host wiring, tenant-safe blob IDs, encryption, backend and
+cleanup behavior. Its `put/get/remove` API does not provide an atomic
+transaction with metadata in RocksDB, so the lifecycle must use staged states
+and reconciliation rather than claiming cross-provider atomicity.
+
+Target records are:
+
+- immutable serialized AutoML/forecast model versions, keyed by authenticated
+  tenant, kind, opaque model ID and immutable version;
+- dataset lineage references to an authoritative collection/snapshot revision,
+  not copied collection contents;
+- training-run records with validated transitions and model-output references;
+- serving aliases that point to an exact immutable version and use
+  compare-and-swap promotion.
+
+Create validates schema/format and authorization, stores bytes under a
+tenant-isolated identifier, verifies SHA-256, then atomically publishes
+metadata and the idempotency result in RocksDB. Updates create a new version.
+Reads authorize before blob retrieval and verify integrity before model
+deserialization. Delete first tombstones and blocks new promotion/loads; purge
+waits for retention and references/in-flight inference to drain. Recovery
+classifies staged metadata, missing/corrupt payloads and orphan blobs, and
+never reports a partial object as ready.
+
+HTTP owns management and model-payload transfer with explicit size/duration
+bounds. Streaming is a target only if the selected blob provider supports it;
+otherwise enforce a configured maximum and bounded buffering. MCP is a thin
+adapter for principal-scoped metadata/lifecycle operations, not a binary
+transport. Skills orchestrate authorized transports and do not provide
+authorization. AQL is limited to bounded, read-only inference using an
+authorized collection and pinned model version. It must not carry model bytes
+or mutate registry state inside query execution.
+Do not introduce a transport-specific registry or duplicate feature-schema
+validation in handlers. These are target boundaries only; no route/tool/query
+registration or durable lifecycle is claimed as implemented.
+
 ## Failure and resource behavior
 
 - Use the component's declared result/status and the shared contract where

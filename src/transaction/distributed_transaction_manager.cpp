@@ -339,6 +339,7 @@ DistributedTransactionManager::DistributedTransactionManager(
         themis::sharding::WALManagerConfig wal_cfg;
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
+        wal_cfg.reject_incomplete_tail = true;
         wal_ = std::make_unique<themis::sharding::WALManager>(wal_cfg);
         THEMIS_INFO("DistributedTransactionManager [{}] WAL initialised at {}",
                     coordinator_id_, config_.wal_directory);
@@ -943,7 +944,8 @@ DistributedTxnStatus DistributedTransactionManager::applyAbort(const Transaction
 /**
  * @brief Recover In Doubt Transactions.
  * @return Return value.
- * @details Calls: runPhase2Unlocked(), lock(), findTransaction(), THEMIS_DEBUG(), push_back(), finalizeRecovery(), THEMIS_INFO(), getOldestLSN().
+ * @details With WAL enabled, requires a complete cache snapshot and confirmed
+ *          durable tail before delivering any replayed decision.
  */
 size_t DistributedTransactionManager::recoverInDoubtTransactions() {
     struct PendingRecovery {
@@ -1066,8 +1068,10 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
 
     THEMIS_INFO("DistributedTransactionManager [{}] starting in-doubt recovery", coordinator_id_);
 
-    const auto oldest_lsn = wal_->getOldestLSN();
-    const auto entries     = wal_->readRange(oldest_lsn);
+    const auto entries = wal_->readCompleteHistory();
+    if (!wal_->flushDurable()) {
+        throw std::runtime_error("cannot confirm WAL durability before recovery");
+    }
 
     // Build a map of txn_id → last WAL decision.
     std::map<std::string, themis::sharding::WALEntryType> last_decision;

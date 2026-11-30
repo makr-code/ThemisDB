@@ -43,8 +43,21 @@ Related milestone: DOC-WEEKLY-2026-W49
   failed parse state.
   `fromJson()` and `deserialize()` retain input bytes and defer validation until
   the first cache-backed field read.
+- `BaseEntity::serialize()` preserves the current JSON or binary bytes after
+  field reads. JSON-backed `toJson()` and ordinary `setField()` operations retain
+  nested values, including GeoJSON; direct `getField()` still exposes only
+  supported `Value` types. Setting binary bytes converts flat JSON to binary,
+  but rejects JSON containing structured fields rather than discarding them.
+  JSON-backed floating-point updates reject non-finite values. Previously lost
+  nested fields cannot be recovered by this change. Consumers that assumed
+  `serialize()` always returned binary must accept JSON-backed bytes as well.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. The operations use `Result` return values.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
+- `MVCCStore::scanBaseKeysWithPrefix()` returns a checked result and delivers
+  no callbacks if backend enumeration fails. `getVersionAtTimestamp()` returns
+  `Result<optional<VersionEntry>>`, distinguishing absent versions from storage
+  errors. Both are API changes requiring callers and binaries to be rebuilt;
+  neither operation supplies a common RocksDB sequence across separate calls.
 - `WALStorage::open()` returns a result containing the WAL instance and accepts an optional `RecoveryResult*` output. A progress overload synchronously reports each successfully replayed record and terminal status. `RecoveryResult` includes the valid replay prefix, bytes/segment counters, elapsed milliseconds, and failure detail; `segment` is a path and `segment_id` is its numeric ID. Its status is `InProgress`, `Complete`, `TruncatedTail`, `Corrupted`, `TimedOut`, or `Failed`. The default `RecoveryMode` is `Strict`; `Config::recovery_timeout` is in milliseconds, zero means unlimited, and a negative duration is rejected.
 - Recovery records progress and terminal metrics through `MetricsCollector`; non-complete outcomes emit through `storage.audit`. Blocking file I/O and callbacks are not interrupted by the recovery deadline. Public structure layout changes require binary consumers to rebuild.
 - `StreamingIngestManager::ingestBatch()` admits its entire input batch or none. It returns the accepted batch size, zero when DROP discards all events for insufficient capacity, or an error on rejection/timeout.
@@ -88,7 +101,29 @@ Related milestone: DOC-WEEKLY-2026-W49
 - Replication recovery returns false from its WAL callback when `WALEntry::deserialize` fails, so invalid serialized replication entries fail startup rather than being silently skipped.
 - Batch admission is all-or-nothing. During flush, each RocksDB WriteBatch chunk is atomic, not the entire ingested batch: earlier successful chunks remain committed. On write failure, the failed chunk and remaining suffix are requeued before newer events; the error identifies `failed_offset` and `total`. Retry preserves order and is PUT-idempotent.
 - Snapshot reads are timestamp-relative; do not substitute a latest-value read when the caller supplied a snapshot timestamp.
+- `MVCCSnapshotPinRegistry` construction fails if persisted pins cannot be
+  scanned completely; an empty or partial registry must not be used for GC.
+  Persistent lease acquisition and release use synchronous WAL transactions,
+  independently of the wrapper's default write options.
+- Bind the snapshot pin registry before readers or GC access any store on the
+  same RocksDB wrapper. Its first binding or observation fixes that registry,
+  including a null binding, for the wrapper's lifetime; replacement or
+  detachment throws. Stores on that wrapper share the binding. If a previously
+  bound registry expires, further access fails closed; reopen with a new
+  wrapper and recover pins before enabling GC. GC paths outside these stores
+  must use the same registry. A pin database wrapper permits only one live
+  persistent registry, so independent registries cannot race on its records.
+  `deleteVersions`
+  acquires the GC guard itself; callers must not hold that guard while calling
+  it. The chain pruner holds one guard across selection, archive and deletion.
+  `acquireFresh` issues its timestamp under the exclusive guard before
+  publishing a lease; its timestamp callback must not re-enter the registry.
 - The MVCC range-export reader is a process-local snapshot, not a durable export/checkpoint. A restart loses the reader; callers need a new migration snapshot rather than assuming resume. It does not derive sharding tokens, authorize a range assignment, quiesce writes, persist target staging, or commit ownership.
+- `SnapshotReader::selectVisiblePrefix` returns the first bounded live records
+  at a caller-supplied HLC timestamp from the reader's fixed RocksDB sequence.
+  Tombstones and keys with no eligible version do not count toward the limit.
+  Later commits are excluded from that reader but may change a new reader's
+  result at the same timestamp; the selection does not fence writers.
 - Snapshot export propagates cancellation, callback exceptions, invalid bounds, and RocksDB iterator errors; none means an empty successful export. The RocksDB sequence excludes transactions committed after snapshot capture even if their HLC was allocated before capture.
 - The `StorageEngine` constructor’s dependency requirements and production-mode behavior are implemented in `src/storage/storage_engine.cpp`; use the header and implementation rather than assuming optional dependencies are interchangeable.
 

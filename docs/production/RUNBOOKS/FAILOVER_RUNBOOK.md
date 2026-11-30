@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Operations"
 Created: "2026-11-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,8 @@ Human_Author: "ThemisDB Team"
 
 # Failover Runbook
 
-**Version:** 1.1 (v2.5.0 RC readiness review; operator approval pending)
-**Last Updated:** 2026-11-09
+**Version:** 1.2 (documentation review; operator approval pending)
+**Last Updated:** 2026-11-30
 **Target Audience:** Operations Teams, SREs
 
 > **Readiness status:** Review only. The procedures and RPO/RTO figures below have
@@ -23,6 +23,21 @@ Human_Author: "ThemisDB Team"
 > planning references, not v2.5.0 RC acceptance gates, until an authorized
 > maintainer approves the objectives. RUN-01 remains open pending an executed
 > restore/failover drill and recorded recovery verification.
+>
+> No generic `themisdb-cli` failure-injection or recovery-measurement command is
+> established by this repository. Confirm every command and failover control
+> against the deployed version and provider documentation before use. For safe
+> drill prerequisites, timestamps, RPO/RTO calculations, and evidence retention,
+> follow the [DRP drill protocol](../DISASTER_RECOVERY_PLAN.md#testing-validation)
+> and complete the [drill record template](DRILL_RECORD_TEMPLATE.md).
+>
+> **Not an executable ThemisDB failover procedure:** the in-tree
+> [`themisctl`](../../../tools/themisctl.cpp) dispatch does not provide
+> failover or fencing subcommands. The command examples below are not verified
+> ThemisDB interfaces; in particular, do not use force-promotion, fencing, or
+> traffic-cutover examples without a version-specific, provider-validated
+> procedure and explicit human authorization. No RTO/RPO in this document is a
+> measured result or approved service objective.
 
 ---
 
@@ -30,9 +45,12 @@ Human_Author: "ThemisDB Team"
 
 This runbook provides procedures for handling failover scenarios in ThemisDB.
 
-### Failover Scenarios
+### Failover Scenarios — unapproved planning proposals
 
-| Scenario | Detection Time | Failover Time | Automation |
+The timings below have not been approved for a deployed topology and are not
+measured results or acceptance gates.
+
+| Scenario | Proposed Detection Time | Proposed Failover Time | Proposed Automation |
 |----------|---------------|---------------|------------|
 | Single node failure | < 1 min | < 5 min | Automatic |
 | Availability zone failure | < 2 min | < 15 min | Semi-automatic |
@@ -90,8 +108,8 @@ themisdb-cli cluster rebalance --force
 
 ## Availability Zone Failover
 
-**RTO**: 15 minutes  
-**RPO**: 5 seconds
+**Proposed RTO**: 15 minutes (unapproved, unmeasured)  
+**Proposed RPO**: 5 seconds (unapproved, unmeasured)
 
 ### Step 1: Detect AZ Failure
 
@@ -182,8 +200,8 @@ themisdb-cli cluster rebalance
 
 ## Regional Failover
 
-**RTO**: 30 minutes  
-**RPO**: 1 minute
+**Proposed RTO**: 30 minutes (unapproved, unmeasured)  
+**Proposed RPO**: 1 minute (unapproved, unmeasured)
 
 ### Step 1: Declare Regional Disaster
 
@@ -370,32 +388,18 @@ themisdb-cli cluster status | grep PRIMARY
 
 ## Testing Failover
 
-### Monthly Failover Test
+Schedule the drill quarterly in an isolated, representative environment after
+operations and architecture approval. Use only a failure-injection and recovery
+control documented for that deployment; this repository does not provide a
+generic failure-simulation command. Capture the start, last acknowledged
+pre-failure write, restored-service, and latest recovered-write timestamps,
+then verify data consistency and single-primary fencing before rollback.
 
-```bash
-#!/bin/bash
-# Monthly failover drill (non-production)
-
-echo "=== Failover Drill: $(date) ==="
-
-# 1. Simulate node failure
-themisdb-cli test simulate-failure --node node-1
-
-# 2. Verify automatic failover
-sleep 60
-themisdb-cli cluster status
-
-# 3. Verify data consistency
-themisdb-cli data verify
-
-# 4. Restore node
-themisdb-cli test restore-node --node node-1
-
-# 5. Verify cluster health
-themisdb-cli cluster health
-
-echo "✅ Failover drill complete"
-```
+Record measured RPO/RTO, exact operator actions, evidence references, deviations,
+and reviewer sign-off in the [drill record template](DRILL_RECORD_TEMPLATE.md).
+A planned or aborted drill is not a pass; mark unavailable measurements as
+**not measured** and keep RUN-01 open until evidence and approved objectives are
+reviewed.
 
 ---
 

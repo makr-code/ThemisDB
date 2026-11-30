@@ -61,11 +61,10 @@ The tensor module composes tensor index management, bridge-oriented ingestion/ru
   the host, and the RAG pipeline retains those values in its instance config
   rather than receiving them per `step()` call. The host's manager receives a
   RocksDB handle, but its index snapshots are file-based; shutdown explicitly
-  calls `flushAll()`. A corrupt snapshot is logged and treated as an empty
-  index; failed file deletion is logged while `dropIndex()` still reports
-  success. `dropTenantIndexes()` does not remove snapshot files, and the
-  filename escaping is not injective. `flushAll()` also dereferences raw index
-  pointers after releasing the registry lock, so concurrent drop is not safe.
+  calls `flushAll()`. Corrupt snapshots fail restore, snapshot paths are
+  collision-free, and persistence operations serialize flush/drop/restore.
+  Failed file or RocksDB deletion is returned as failure. Manager-owned raw
+  index pointers still require callers to synchronize direct use against drop.
   See the [API contract](API.md) and [roadmap](ROADMAP.md).
 - **Target:** Keep storage, selection and serving as separate typed roles.
   The roadmap tracks shape/error checks, tenant isolation, lifetime,
@@ -142,25 +141,35 @@ backend capability, numerical/quality tests and runtime evidence. See
 - **Index lifecycle:** `main_server.cpp` calls `TensorIndexManager::create(db)`
   and configures a data directory. The manager writes `.ttidx` snapshots only
   when `flushAll()` is called; the host calls it during clean shutdown, not on
-  each index mutation. Tenant-wide drop removes in-memory entries and matching
-  RocksDB prefixes, but leaves `.ttidx` files behind. Recreating an index can
-  therefore reload data after tenant deletion. Replacing `:`, `/` and `\` with
-  `_` also permits distinct tenant/collection/field tuples to alias the same
-  file. The focused manager tests cover single-index file deletion and
-  in-memory tenant drop, but not file-backed tenant drop or path collisions.
-- **Adapter to RAG:** `AdapterRepository::store()` commits the serialized train
-  before attempting the optional graph update; it ignores the graph's boolean
-  result. `setFingerprintGraph()` only attaches a graph and does not backfill
-  existing records. The `AdapterMetadata` argument is accepted but not
-  persisted by the current implementation. These are separate consistency and
-  provenance contracts, not one atomic repository transaction. The RAG
-  pipeline's configured tenant and scope are fixed per pipeline instance;
+  each index mutation. Versioned snapshots encode tenant, collection and field
+  independently. Restore, flush, and drop share a persistence lock; flush
+  atomically replaces each snapshot. `mapCores()` holds the lifecycle lock
+  through the manager-owned lookup and bridge copy, so concurrent index drop
+  cannot invalidate that read. Tenant-wide drop removes the tenant snapshot
+  directory; `tryDropTenantIndexes()` uses checked RocksDB scans and reports
+  scan errors explicitly, then deletes matching database keys in one atomic
+  WriteBatch. Filesystem cleanup, database mutation, and registry/cache cleanup
+  are not one cross-resource transaction; a reported failure may require a
+  retry. The existing void API logs failures. Ambiguous flat-layout snapshots from prior
+  versions are not imported, and their
+  presence blocks restore/deletion until they are rebuilt or explicitly
+  removed; the tensor module cannot infer their owner.
+- **Adapter to RAG:** `AdapterRepository::store()` rejects non-empty
+  `AdapterMetadata` until the storage format supports it. It checks graph
+  registration and rolls back a backend write when graph registration fails;
+  failed rollback is surfaced as an exception. `setFingerprintGraph()` loads
+  and validates existing tenant records into a staging graph, then atomically
+  replaces only the repository tenant's graph entries; malformed records or
+  key collisions leave the shared graph unchanged. Backend and graph remain
+  separate stores without a shared transaction. The
+  RAG pipeline's configured tenant and scope are fixed per pipeline instance;
   hosts serving multiple tenants must not share that context without an
   external per-request authorization boundary.
 - **Federated summary:** `TensorMidLayer::summarizeFederatedShards()` iterates
   the supplied scope IDs and calls the same local `summarize()` dependencies
-  for each. It performs no ShardRPC fetch or remote shard lookup. Treat it as
-  in-process multi-scope aggregation, not distributed execution; the
+  for each. A scope is counted as contributing only when it returns candidates.
+  It performs no ShardRPC fetch or remote shard lookup. Treat it as in-process
+  multi-scope aggregation, not distributed execution; the
   [distributed tensor architecture](../distributed_tensor/ARCHITECTURE.md)
   documents the separate opt-in publisher/fetcher path.
 

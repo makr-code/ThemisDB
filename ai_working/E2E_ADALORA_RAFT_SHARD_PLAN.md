@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-11-26"
+Last Updated: "2026-11-30"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,87 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-11-30)
+
+The dated inventory below is historical; verify current sources before applying
+any removal or Raft work. In particular, Raft now has an optional DB
+committed-prefix callback, not a completed LoRA manifest state machine. The
+previously recorded backup under `build/` is no longer present.
+
+The existing `EpochFencingManager` increments a local epoch and `LeaseManager`
+grants from its local map; its optional WAL write errors are logged without
+failing acquisition. They are not, on their own, a quorum-committed
+tenant/domain training lease. Static per-node configuration rollout likewise
+does not fence an old owner during a split or partial rollout. The owner
+transition must be backed by an authoritative committed epoch that both
+training and publication validate; failover tests must prove this property.
+
+The current safety batch rejects unavailable HTTP job routes and wrapper
+response-cache enablement, propagates snapshot storage failures, checks
+adapter registration identity, and rejects sync success without transport.
+These changes do not constitute distributed publication or serving. Isolated
+Windows tests using newly compiled objects and existing libraries passed for
+the snapshot scan, pin-failure, registry lifecycle and job-lifecycle cases
+(32 cases; an earlier selector revision repeated twice), the guarded pruner
+path (9 cases), adapter identity
+and batch paths (6 passed), no-transport sync, HTTP
+fail-closed routes, and wrapper cache rejection. Pin recovery also rejects
+failed storage scans, and unreleased pins are exposed before terminal job
+states for operator follow-up. Job cancellation now signals the backend;
+the captured reader remains bound to its job and `waitForJob` waits or
+times out. The successful batch test used a real local base model with a
+test-generated compatible GGUF adapter, not a trained adapter.
+A prior intermittent pin-release failure with a shared corrupted backend was
+not reproduced after separating the test's pin backend; its root cause remains
+unconfirmed. A clean CMake build and standard CTest runs remain required.
+An isolated CPU-only CMake configuration succeeded with dependency installation
+disabled. Its two focused targets expanded to 1,463 build steps; the build was
+stopped early to avoid a prolonged workload on the shared machine, so it is
+not clean-build or CTest evidence.
+`updateAdapter` rejects unsupported incremental warm starts and sends
+non-incremental updates to the real training job path. The separate update
+HTTP handler returns 503 until a truthful update lifecycle is wired.
+MVCC stores sharing a RocksDB wrapper now fix one pin registry at first
+binding or observation, rejecting replacement, detachment and access after
+expiry. GC outside these stores must use the same registry. A pin database
+wrapper rejects a second live persistent registry. Its lifecycle lock is
+separate from the store binding lock; concurrent construction and a last
+release racing a rejected binding have focused tests.
+Stores sharing data also need a coordinated HLC; separate default clocks and
+explicitly backdated writes are not fenced by the shared pin registry.
+Each snapshot read uses one RocksDB sequence for its key and version scans;
+verification uses a new sequence. An in-flight transaction may commit a
+timestamp at or below T after pre-signing verification.
+Verification only detects changes already visible at that point. A durable
+commit barrier or equivalent reproducible snapshot contract covering all
+writer paths is a prerequisite for cluster publication; a pin alone is not
+that barrier.
+Direct `deleteVersions` calls now hold the GC guard through deletion, while the
+pruner retains its existing guard across selection, archive and deletion.
+Callers must no longer hold the guard when invoking the public deletion method;
+all dependent binaries need rebuilding after the wrapper and store layout
+changes. The
+isolated Windows pruner link initially selected no tests with GMock linked;
+removing GMock from that diagnostic link allowed all nine tests to run.
+Snapshot-backed training and regeneration reject absent or in-memory leases,
+and requested pin acquisition during verification fails when no registry is
+bound. Capture issues its timestamp while holding the GC interlock through
+pin publication. Persistent pin acquisition and release use synchronous WAL.
+
+Continue in this order, with independent training and cluster tracks parallel
+only after their contracts are fixed:
+
+1. Establish trusted tenant, domain and immutable model identities, ownership,
+   fenced trainer lease, snapshot isolation/budgets and bounded jobs.
+2. In parallel, integrate the real native trainer and validated llama.cpp fork;
+   implement the Raft manifest state machine and fenced owner transitions.
+3. Implement authenticated, verified artifact transfer and consumer reconcile;
+   only committed compatible adapters may be activated. No documents travel.
+4. Wire real HTTP job lifecycle and serving to these contracts; test restart,
+   failover, revocation, deletion and concurrent model/adapter lifecycle.
+5. Qualify real training on Vulkan first, then CUDA; measure quality, latency,
+   throughput and resource limits before acceptance.
 
 Constraint (user, 2026-11-26): complete end-to-end implementation, **no legacy and no migration
 code**. Repository rules §11 (no legacy paths, no stubs/simulations in production code) apply.
@@ -30,8 +111,9 @@ Relation to existing working plans:
   the orchestrator reads the selected data through the pinned MVCC snapshot so provenance covers
   the exact training input.
 
-Review revision (2026-11-26): a design review produced 13 findings (RV-1 … RV-13). All of
-them are resolved in this revision; §15 maps each finding to the changed sections.
+Review revision (2026-11-26): a design review produced 13 findings (RV-1 … RV-13);
+§15 maps them to the historical design revision. The later ownership-authority
+gap above remains open and must be resolved independently.
 
 Roadmap acceptance context: `ROADMAP.md:392-397` (P1 native specialization lifecycle),
 `src/llm/ROADMAP.md:271`, `src/training/ROADMAP.md:37-45,114`,
@@ -386,10 +468,10 @@ stays fail-closed.
 |----|----------|-----------|----------------------|
 | D1 | Reuse `PeftSubprocessTrainingBackend` and adapt the source-neutral native pipeline behind `ILoRATrainingBackend`. The current pipeline is output-only; the delivery target is patched Attention/MLP LoRA with explicit CPU/GPU qualification (§19.3). Select engine and device explicitly per job; no fallback. | Reuse provider and admission contracts while replacing the stubbed native backend; GPU training is a required target, not evidence supplied by CPU tests | A parallel native/GPU training pipeline or silent engine/device fallback |
 | D2 | Native AdaLoRA becomes P·Λ·Q (Λ = per-triplet vector):<br>• sensitivity `|w·∇w|` with EMA Ī/Ū;<br>• triplet score;<br>• cubic budget schedule;<br>• **masking** of λ during training (paper), compaction to an active prefix only at export;<br>• orthogonality regulariser.<br>Checkpoint format **v3**; v1/v2 are rejected (no reader, no converter). | Paper conformance (arXiv:2303.10512). Same fold formula as `themis_lora_train.py:404-445` | Keeping B·A with physical pruning (not paper-conformant; prevents reactivation) |
-| D3 | Distribution is scoped to the **shard Raft groups** of `RaftShardManager`. Placement is an explicit `target_shards` list (default: all shards whose replicas run the base model). Each shard group commits independently; job status aggregates them. V1 requires externally provisioned, identical static voter lists on every node; the manifest records that list and its digest, but cannot repair or prove correctness of a misconfigured Raft group. Dynamic membership is a separate sharding capability. | Matches the existing shard ownership boundary without taking on an unrelated Raft membership rewrite | Dedicated control group; dynamic membership in the AdaLoRA change |
+| D3 | Distribution is scoped to the **shard Raft groups** of `RaftShardManager`, with explicit `target_shards`. Each group commits independently; this does not establish a unique domain owner across groups. Select and verify a single quorum-committed ownership authority before implementing owner transitions. Static voter configuration remains subject to mismatch checks. | Reuses existing shard boundaries without assuming independent commits establish global ownership | Uncommitted local lease or independent configuration rollout as the ownership authority |
 | D4 | Keep the orchestrator's pinned MVCC snapshot as the canonical **publishable** training source, using the existing `TrainingSnapshotReader` and provider contracts. Keep existing AQL/docs.db providers for supported local training workflows; do not let an unpinned result publish through the Raft path. | Provenance and Merkle fingerprint must cover all data used by a cluster-published artifact | Removing established providers or adding a parallel sample reader |
 | D5 | Raft carries **manifests and receipts only**; blobs move by **pull** (`TransferBlob`) with 1 MiB chunks, a per-chunk Merkle proof and resume from the last verified chunk. Sources are group members holding the digest, or the trainer **seed** under a persisted `PublicationGrant` (§3.4). | 1 MiB command limit; resumable and verifiable; no push storms. The seed grant solves the first fetch when the trainer is outside the group | Blob bytes in the log; HTTPS whole-payload push (`SecureTransportClient`); forcing the trainer into every target group (Q4) |
-| D6 | Add the smallest committed-entry dispatch seam needed by the LoRA manifest store: ordered replay on every replica and durable `last_applied` atomically with LoRA state. Extend the existing snapshot extension flow to capture/restore LoRA at the same Raft index; retain the 2PC store's existing capture/restore contract. | Followers need committed-entry delivery, which is currently missing; avoid turning AdaLoRA into a general Raft framework rewrite | Leader-only scan; moving or redesigning the 2PC store |
+| D6 | Reuse the optional DB committed-prefix callback where appropriate and add only the dispatch needed by the LoRA manifest store: ordered replay on every replica and durable `last_applied` atomically with LoRA state. Extend the existing snapshot extension flow to capture/restore LoRA at the same Raft index; retain the 2PC store's existing capture/restore contract. | The callback exists but does not itself implement LoRA state-machine delivery or recovery | Leader-only scan; moving or redesigning the 2PC store |
 | D7 | Durable cluster truth = `AdapterManifestStateMachine` (RocksDB). `AdapterRegistry` stays a **node-local runtime index**, rebuilt by the reconciler and updated through existing hot-load APIs. | One cluster source of truth; reuse the current inference registry | A second durable adapter registry |
 | D8 | Activation requires every voter in the version's committed static voter snapshot to report `loaded` for the current round. A committed activation sets the **desired** alias only. Each node serves an alias only while its runtime holds the exact active digest; `/api/v1/llm/ready` remains false until every desired alias is SERVING locally. A leader-local watchdog proposes timeout abort; apply itself does not depend on wall-clock time. | Deterministic apply; no partial serving guarantee; runtime failures cannot stall Raft apply | Dynamic/joint-consensus membership; quorum activation with redirect; treating receipts as permanent serving guarantees |
 | D9 | Package format per user requirement 2026-11-10:<br>• serving GGUF is distributed to every member;<br>• portable safetensors is distributed to every member as well;<br>• both carry the verified provenance metadata/signature;<br>• GGUF is produced once on the trainer node (no per-node Python). | Preserves the explicit format decision while reusing the existing signer/converter | Per-node conversion |
@@ -1017,11 +1099,17 @@ shard; there is no transfer path for them (§3.4).
 
 ### 18.2 Ownership and fencing
 
-- Static domain configuration: `domain → {owner_shard, owner_epoch, base_models[], consumers[]}`,
-  identical on all nodes, digest `domain_config_sha256` carried in every `publish`/`follow`.
-- Owner move = operator increments `owner_epoch` and redeploys the configuration. Apply rejects
-  `publish` with a stale epoch (`not_domain_owner`) and consumers reject `follow` from an older epoch.
-  The new owner starts with an empty lineage; its first version is a full retrain on its own data.
+- Static configuration is keyed by `(tenant_id, domain, base_model_digest)` and
+  identifies the owner and eligible consumers. The domain configuration digest
+  is carried in every `publish`/`follow`; matching digests are necessary but do
+  not replace a committed ownership authority.
+- Owner move requires a single authoritative quorum-committed transition, not just
+  incrementing `owner_epoch` and redeploying independent node configurations.
+  The old owner must be fenced at training and publication before the new owner
+  can publish. Consumers reject stale `follow` commands. Select and verify the
+  authority and transition protocol before implementing this step; separate
+  shard groups alone do not prove exclusive ownership. The new owner starts
+  with an empty lineage and performs a full retrain on its own data.
 - One running training job per `DomainKey` (submit-time `409 job_in_progress`, §17.2).
 - A shard can be owner for some domains and consumer for others. Training on a consumer is rejected
   with `421 wrong_domain_owner`; training data is never forwarded.
@@ -1200,7 +1288,8 @@ stub #304, OCR placeholder samples.
     all 14 Attention/MLP A/B pairs on generated F32/Q4_0 dense Llama models.
     Native training is CPU-only, requires full-context batches and
     `GGML_CPU_REPACK=OFF`; this does not complete steps 2.x or cluster serving.
-    The original 25-file dirty clone remains at `build/llama-original-20261126`.
+    The previously recorded dirty-clone backup under `build/` is no longer
+    present; its uncommitted contents are not available for verification.
 - [ ] **0.2 Static configuration contracts**: voter lists, domain config (§18.2), base-model catalog
   (§18.5) with fail-closed startup validation and digests.
 - [ ] **0.3 Phase 1 symbol inventory** (§5, WP-X): every caller of the direct-load path,

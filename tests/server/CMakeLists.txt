@@ -45,7 +45,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
     set(_target "module_server_${_stem}_focused")
     set(_ctest "${_stem}_server_FocusedTests")
-    if(_stem STREQUAL "test_rope_search_request_context" AND
+    if((_stem STREQUAL "test_rope_search_request_context" OR
+        _stem STREQUAL "test_model_artifact_api_handler") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
@@ -90,7 +91,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     )
     set(_server_test_libs ${TEST_LIBS})
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
-    if((_stem STREQUAL "test_api_integration" OR _stem MATCHES "^test_mcp_")
+    if((_stem STREQUAL "test_api_integration"
+        OR _stem STREQUAL "test_rag_collection_policy"
+        OR _stem MATCHES "^test_mcp_")
        AND TEST_GMOCK_LIB)
         list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()

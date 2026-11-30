@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -38,6 +39,7 @@ class SpatialIndexManager;
 }
 
 class KeyProvider;
+class PolicyEngine;
 
 namespace sharding {
 class WALManager;
@@ -55,6 +57,8 @@ class Tracer;
 }
 
 namespace server {
+
+class HttpServer;
 
 // Configuration for entity operations
 struct EntityApiConfig {
@@ -76,12 +80,22 @@ struct EntityApiConfig {
      * Production mode rejects this setting in ShardRPCClient.
      */
     bool shard_rpc_allow_insecure = false;
+    /** @brief The sole tenant allowed to access this dedicated database. */
+    std::string tenant_id;
+    /**
+     * @brief Explicitly permits unauthenticated CRUD for a trusted single-tenant deployment.
+     * @note This is intended only for an isolated local developer database; it provides no
+     *       tenant or collection isolation.
+     */
+    bool trusted_single_tenant_mode = false;
 };
 
 class EntityApiHandler {
 public:
     struct AuthContext {
         std::string user_id;
+        /** @brief Tenant identifier returned by verified authentication. */
+        std::string tenant_id;
         std::vector<std::string> groups;
     };
 
@@ -112,8 +126,20 @@ public:
     http::response<http::string_body> handleGet(const http::request<http::string_body>& req);
 
     /**
+     * @brief Creates an entity using the canonical entity write path.
+     * @param req POST request with a string `key` in `table:primary-key` form and a JSON blob.
+     * @return HTTP 201 on success, HTTP 400 for invalid input, or an authorization/storage error.
+     * @note The request is routed through the same tenant, collection, encryption, index, and
+     *       replication checks as a keyed entity write.
+     */
+    http::response<http::string_body> handlePost(const http::request<http::string_body>& req);
+
+    /**
      * @brief Validates and upserts one entity, then applies configured MIRROR redundancy.
-     * @param req PUT request with a `table:primary-key` key and JSON blob.
+     * @param req PUT request whose URL contains the `table:primary-key` entity
+     *        key and whose JSON body contains the blob. An optional body `key`
+     *        must exactly match the URL key; mismatch or a non-string key returns
+     *        HTTP 400 before any entity mutation.
      * @return HTTP 201 after the primary write and configured RAID operation
      *         succeed. MIRROR with write concern ALL returns HTTP 503 when any
      *         target does not acknowledge; because the primary may already be
@@ -145,6 +171,12 @@ public:
     http::response<http::string_body> handleBulkNdjson(const http::request<http::string_body>& req);
 
 private:
+    friend class HttpServer;
+
+    void setPolicyEngine(PolicyEngine* policy_engine) noexcept {
+        policy_engine_ = policy_engine;
+    }
+
     std::shared_ptr<RocksDBWrapper> storage_;
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<GraphIndexManager> graph_index_;
@@ -209,19 +241,33 @@ private:
      */
     AuthContext extractAuthContext(const http::request<http::string_body>& req) const;
     /**
-     * @brief Require Access.
+     * @brief Validates the request scope and the database's configured single-tenant identity.
      * @param[in] req Input parameter.
      * @param[in] scope Input parameter.
-     * @param[in] action Input parameter.
-     * @param[in] resource Input parameter.
-     * @return Return value.
+     * @param[out] context Receives the verified identity when authentication is enabled.
+     * @return An HTTP error response when authentication or tenant validation fails.
      */
-    std::optional<http::response<http::string_body>> requireAccess(
+    [[nodiscard]] std::optional<http::response<http::string_body>> requireTenantAccess(
         const http::request<http::string_body>& req,
         const std::string& scope,
-        const std::string& action,
-        const std::string& resource
+        AuthContext& context
     );
+    /**
+     * @brief Requires an explicit exact collection policy for an authenticated request.
+     * @param[in] req Original request used to construct an HTTP error response.
+     * @param[in] context Verified identity from requireTenantAccess().
+     * @param[in] action One of `read`, `write`, or `delete`.
+     * @param[in] collection Logical entity collection name from the canonical key.
+     * @return An HTTP 403 response if the policy engine or an exact grant is unavailable.
+     */
+    [[nodiscard]] std::optional<http::response<http::string_body>> requireCollectionPolicy(
+        const http::request<http::string_body>& req,
+        const AuthContext& context,
+        const std::string& action,
+        const std::string& collection
+    );
+
+    PolicyEngine* policy_engine_ = nullptr;  // Borrowed from HttpServer.
 };
 
 } // namespace server

@@ -163,10 +163,10 @@ struct WALManagerConfig {
     std::string wal_directory = "./wal";
     /** @brief Max bytes per segment before rotating to next segment file. */
     size_t segment_size = 16 * 1024 * 1024;  // 16 MB per segment
-    /** @brief Maximum number of WAL segments retained on disk. */
-    size_t max_segments = 100;                // Max segments to keep
+    /** @brief Reserved segment limit; WALStorage does not enforce it here. */
+    size_t max_segments = 100;
     /** @brief Maximum number of entries kept in memory for read-range serving. */
-    size_t max_in_memory_entries = 10'000;    // Bound RAM growth while still allowing replay
+    size_t max_in_memory_entries = 10'000;    // Entry-count bound, not a byte limit
     /** @brief Flush stream on each append (durability over throughput). */
     bool sync_on_write = true;                // fsync after each write
     /** @brief Buffered-write threshold before forced flush. */
@@ -177,6 +177,8 @@ struct WALManagerConfig {
      *       cache is trimmed. Returning false aborts WAL initialization.
      */
     std::function<bool(const WALEntry&)> recovery_callback;
+    /** @brief Reject rather than discard an incomplete physical WAL tail. */
+    bool reject_incomplete_tail = false;
 };
 
 /** @brief Thread-safe write-ahead log manager with segment rotation and retention. */
@@ -200,7 +202,8 @@ public:
     /**
      * @brief Read one entry at exact LSN.
      * @param lsn Target LSN.
-     * @return Entry when found, otherwise std::nullopt.
+     * @return Cached entry when found, otherwise std::nullopt (including
+     *         when it has been evicted from memory).
      */
     std::optional<WALEntry> read(const LSN& lsn);
     
@@ -208,7 +211,8 @@ public:
      * @brief Read entries in half-open LSN interval [start_lsn, end_lsn).
      * @param start_lsn Inclusive start LSN.
      * @param end_lsn Optional exclusive end LSN; nullopt reads to current tail.
-     * @return Ordered WAL entries in requested range.
+     * @return Ordered cached entries in the requested range; older entries
+     *         may have been evicted even when still present on disk.
      */
     std::vector<WALEntry> readRange(const LSN& start_lsn, 
                                     const std::optional<LSN>& end_lsn = std::nullopt);
@@ -216,8 +220,21 @@ public:
     /** @brief Return current LSN (position of next append). */
     LSN getCurrentLSN() const;
     
-    /** @brief Return oldest retained LSN after segment retention cleanup. */
+    /** @brief Return the oldest cached LSN, not the oldest on-disk LSN. */
     LSN getOldestLSN() const;
+
+    /**
+     * @brief Atomically snapshot the complete cached history from sequence 1.
+     * @return Copy of cached entries, bounded by the configured entry count.
+     * @throws std::runtime_error if eviction, truncation, an incomplete or
+     *         non-contiguous startup scan, or an ambiguous write prevents proof.
+     * @note Bounded by max_in_memory_entries, not a persistent disk scan.
+     *       Requires exclusive WAL-directory ownership and intact storage.
+     *       Strict tail rejection must be configured for every open; earlier
+     *       permissive repair or external deletion cannot be detected here.
+     *       Callers must serialize recovery with writes and truncation.
+     */
+    [[nodiscard]] std::vector<WALEntry> readCompleteHistory() const;
     
     /**
      * @brief Best-effort flush buffered WAL bytes to the active segment stream.
@@ -244,8 +261,10 @@ public:
     LSN checkpoint();
     
     /**
-     * @brief Truncate segment retention before target LSN boundary.
-     * @param lsn Entries strictly before this boundary become eligible for deletion.
+     * @brief Evict cached entries before an LSN and checkpoint the backing WAL.
+     * @param lsn Exclusive cache-eviction boundary.
+     * @warning The backing checkpoint deletes all older segments, regardless
+     *          of this LSN; this is not transaction-aware retention.
      */
     void truncate(const LSN& lsn);
     
@@ -277,6 +296,7 @@ private:
     std::vector<WALEntry> entries_;
     /** @brief True only when the current WAL tail has been durably flushed. */
     bool durability_confirmed_{false};
+    bool complete_history_{true};
     
     // Current write position
     LSN current_lsn_;
@@ -306,7 +326,7 @@ struct WALManager::Statistics {
     uint64_t segments = 0;
     /** @brief Current append cursor (position of next append). */
     LSN current_lsn;
-    /** @brief Oldest retained LSN after retention/truncation cleanup. */
+    /** @brief Oldest cached LSN after eviction/truncation. */
     LSN oldest_lsn;
 };
 

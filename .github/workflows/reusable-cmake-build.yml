@@ -1215,9 +1215,10 @@ jobs:
           CTEST_COMMIT_SHA: ${{ github.sha }}
           CTEST_WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CTEST_PRESET: ${{ inputs.ctest_preset }}
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
           set -euo pipefail
-          python3 tools/ci/summarize_ctest_evidence.py \
+          "$PYTHON" tools/ci/summarize_ctest_evidence.py \
             --build-dir "${CTEST_BUILD_DIR}" \
             --junit "${CTEST_JUNIT_PATH}" \
             --output "${CTEST_SUMMARY_PATH}" \

@@ -19,7 +19,10 @@ Exact model backend not verifiable from final document text alone. -->
 
 ## Overview
 
-The cache module composes query and embedding cache behaviors into bounded, observable runtime layers. It provides multi-tier data reuse with tenant isolation, invalidation/warmup flows, and distributed coordination for multi-node scenarios.
+The cache module supplies separate query, response and embedding reuse
+implementations, with optional tiering, isolation, warmup and coordination.
+Their ownership, admission, invalidation and observability differ by path;
+these capabilities do not imply universal bounds or freshness.
 
 ## Main Execution Planes
 
@@ -102,6 +105,133 @@ composition; do not introduce a cache-wide service locator.
 - **SLO monitor:** `evaluate(CacheMetrics)` evaluates supplied metrics; `recordLatency()` and `recordTenantEvictionRate()` are separate reporting calls. The monitor is not an implicit hook on every cache operation.
 
 The cache owns reuse, expiry, tier placement, and cache-specific diagnostics. Callers and data-owning modules remain responsible for authorization, freshness, and ordering invalidations with writes.
+
+### Functional cache paths and publication boundaries (source review 2026-11-30)
+
+This is a scoped source review, not runtime or benchmark evidence. These
+implementations have independent owners and are not a single coherent cache:
+
+1. **Explicit HTTP response cache → RocksDB.** With
+   `feature_semantic_cache` enabled at construction,
+   [`HttpServer`](../server/http_server.cpp#L590) borrows its primary
+   `TransactionDB` and passes a null column-family handle to `SemanticCache`;
+   the default background expiry interval is 300 seconds
+   ([declaration](../../include/cache/semantic_cache.h#L64)). The routed
+   [`CacheApiHandler`](../server/http_server.cpp#L7742) explicitly reads and
+   writes caller-provided prompt, JSON parameters, response and metadata
+   ([lookup](../server/cache_api_handler.cpp#L36),
+   [put](../server/cache_api_handler.cpp#L101)); this does not demonstrate
+   automatic query or inference result caching. The key is SHA-256 of
+   `prompt + params.dump()` with no namespace, delimiter or automatic tenant,
+   model, generation settings or data revision
+   ([key](semantic_cache.cpp#L102)). Metadata is not part of identity. Zero
+   TTL selects the one-hour server default; negative effective TTL never
+   expires ([put and expiry](semantic_cache.cpp#L116)). TTL does not
+   invalidate after a source mutation. `query` maps RocksDB errors, malformed
+   records and expiry to the same miss; callers supply arbitrary response text
+   without a success/completeness marker. Cache ownership and caller-selected
+   scope are therefore not evidence of fresh or complete responses.
+
+   **Critical storage boundary:** [`clearExpired()`](semantic_cache.cpp#L252)
+   iterates the *entire* chosen column family and batches deletes for expired
+   semantic-looking records and malformed JSON; in the server's default CF,
+   unrelated malformed/non-JSON primary data can meet that condition.
+   [`clear()`](semantic_cache.cpp#L340) deletes every iterated key.
+   `clearExpired` does not check the iterator or batch-write status before
+   returning its count. A scan followed by an unconditional batch delete can
+   also delete a same-key replacement written after the iterator observed the
+   old value. The background thread is joined on destruction, but DB/CF
+   lifetime remains borrowed; atomics cover counters, not scan/write
+   serialization. These are source-derived risks, not an observed incident.
+   See [CACHE-FUNC-01–02](ROADMAP.md#functional-cache-contracts).
+
+2. **Enhanced inference → prefix cache → optional embedding cache.** When
+   context caching and per-request `allow_caching` are enabled,
+   [`processBatch`](../llm/inference_engine_enhanced.cpp#L1445) checks before
+   selecting the actual model, and publishes nonempty response text after a
+   cancellation recheck ([fill](../llm/inference_engine_enhanced.cpp#L1895)).
+   `makeAdapterCacheKey` uses prompt, *requested* model ID and adapter ID/scale,
+   but not tenant, generation settings, selected model or model/adapter
+   revision ([key and hit](../llm/inference_engine_enhanced.cpp#L2024);
+   [request fields](../../include/llm/llm_plugin_interface.h#L150)).
+   The hit reconstructs only text, prompt token count and cache-hit flag;
+   richer response fields are not restored, and `success` remains its default
+   `false` ([response](../../include/llm/llm_plugin_interface.h#L252)).
+   The fill gate checks nonempty text,
+   not an explicit success/completeness outcome. A cancel after the recheck can
+   race publication. Model registration, removal and swap change the plugin
+   without a corresponding prefix-cache generation fence
+   ([model lifecycle](../llm/inference_engine_enhanced.cpp#L440)).
+
+   [`LLMPrefixCache`](../llm/llm_prefix_cache.cpp#L24) owns a mutex-protected
+   map keyed by prefix; its TTL is sliding from `last_used`. For non-adapter
+   requests, similarity may return a *different* key from the embedding index
+   or linear scan, without model or tenant filtering
+   ([lookup](../llm/llm_prefix_cache.cpp#L111)). Adapter requests suppress
+   the query vector. Embeddings are stored with prefix text as metadata;
+   `EmbeddingCache` is configured with dimension 1536 despite the auto-adjust
+   comment, and a failed `store` is ignored
+   ([construction and fill](../llm/llm_prefix_cache.cpp#L37)).
+   Pattern invalidation and LRU removal erase the prefix map but do not remove
+   matching embedding entries; a candidate must still exist in the prefix map,
+   and stale nearest candidates can mask usable candidates. The prefix map's
+   entry limit is not a byte budget. `clear()` clears both maps but does not
+   fence an in-flight inference fill. `LlamaWrapper` separately constructs a
+   prefix cache under its own option; construction alone does not demonstrate
+   a generation-path lookup ([constructor](../llm/llama_wrapper.cpp#L501)).
+   See [CACHE-FUNC-03](ROADMAP.md#functional-cache-contracts).
+
+3. **Async job snapshots → dedicated adaptive instance, registry → status
+   consumer.** [`HttpServer`](../server/http_server.cpp#L1956) constructs
+   `AsyncJobApiHandler` with a query-handler executor and no supplied cache;
+   the [handler](../server/async_job_api_handler.cpp#L312) accepts a shared
+   cache or creates a separate instance with a process-unique L3 path and
+   one-hour tier TTLs. Default tenant isolation is disabled, so the tenant
+   argument alone does not namespace this instance
+   ([keying](adaptive_query_cache.cpp#L652)). The worker captures shared ownership and
+   writes completed, cancelled or failed snapshots keyed by job ID with
+   `"async_jobs"` as the tenant argument, ignoring `put`'s outcome
+   ([publication](../server/async_job_api_handler.cpp#L517)).
+   The status endpoint reads the in-memory registry, not that cache
+   ([status](../server/async_job_api_handler.cpp#L725)); the inspected
+   handler has no cache read/recovery path. A cancelled snapshot is a terminal
+   job status, not a successful query result. Registry pruning and the
+   process-unique cache path do not establish restart recovery. Other hosts
+   may supply a different instance; deployment activation remains unverified.
+
+**Concurrency and admission:** `EmbeddingCache` owns an in-memory map and an
+optional index/DB. `query` takes a shared lock yet writes entries and shared
+statistics; `getStats()` reads the latter without that lock
+([query](embedding_cache.cpp#L105),
+[stats](../../include/cache/embedding_cache.h#L91)). Concurrent direct
+readers can race; prefix-cache calls happen under its own mutex and do not
+prove other users are safe. Indexed lookup asks for one neighbor and does not
+fall back to the in-memory scan when an active index returns no usable
+candidate; initialization failure does fall back. The in-memory map is not
+restored from the persisted index on construction. Index insertion failure
+disables the index and may follow eviction
+([store](embedding_cache.cpp#L243)). No measured latency or bounded
+byte-allocation claim follows from entry-count limits. See
+[CACHE-FUNC-04](ROADMAP.md#functional-cache-contracts).
+
+**Other distinct paths:** `QueryCacheManager` creates basic or adaptive caches,
+but a scoped C++ reference search found only test construction, not a
+production owner; the server comment is not proof of query-engine wiring. Its
+adaptive path uses an empty tenant, drops supplied dependencies and calculated
+TTL, and dependency invalidation is basic-only
+([manager](../query/query_cache_manager.cpp#L127),
+[invalidation](../query/query_cache_manager.cpp#L259),
+[fill](../query/query_cache_manager.cpp#L612)). Treat it as a conditional
+integration contract until an actual host is established. The optional content
+deduplicator instead uses an in-memory `BoundedLRUCache` keyed by MinHash band
+and first observed content ID, not the semantic or query cache
+([checker](../content/deduplication_checker.cpp#L161)); its consumer checks
+before ingest and registers only after storage succeeds
+([check](../content/content_manager.cpp#L2750),
+[registration](../content/content_manager.cpp#L3075)). Only test injection
+was found in the scoped source search; eviction, TTL, delete and restart are
+not proof that a duplicate decision remains current. Content identity and
+deletion ownership remain in the [content roadmap](../content/ROADMAP.md).
 
 
 

@@ -204,6 +204,56 @@ bool TensorFingerprintGraph::replaceTenantDomainEntries(
     return true;
 }
 
+bool TensorFingerprintGraph::replaceTenantEntries(
+    const std::string& tenant_id,
+    const TensorFingerprintGraph& validated) {
+    if (this == &validated || tenant_id.empty()) {
+        return false;
+    }
+
+    std::shared_lock validated_lock(validated.mutex_);
+    for (const auto& [key, entry] : validated.entries_) {
+        if (entry.tenant_id != tenant_id || entry.adapter_key != key ||
+            !isTrainValid(entry.exact_train) ||
+            !validated.trains_.contains(key) ||
+            !validated.train_self_ip_.contains(key)) {
+            return false;
+        }
+    }
+
+    std::unique_lock lock(mutex_);
+    auto next_entries = entries_;
+    auto next_trains = trains_;
+    auto next_self_ips = train_self_ip_;
+    for (auto it = next_entries.begin(); it != next_entries.end();) {
+        if (it->second.tenant_id == tenant_id) {
+            next_trains.erase(it->first);
+            next_self_ips.erase(it->first);
+            it = next_entries.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const auto& [key, entry] : validated.entries_) {
+        if (next_entries.contains(key)) {
+            return false;
+        }
+        next_entries.emplace(key, entry);
+        next_trains.emplace(key, validated.trains_.at(key));
+        next_self_ips.emplace(key, validated.train_self_ip_.at(key));
+    }
+
+    entries_.swap(next_entries);
+    trains_.swap(next_trains);
+    train_self_ip_.swap(next_self_ips);
+    {
+        std::unique_lock stats_lock(stats_mutex_);
+        stats_.total_adapters = entries_.size();
+    }
+    return true;
+}
+
 bool TensorFingerprintGraph::addAdapter(const std::string&        adapter_key,
                                          const storage::TTTrain&   train,
                                          const std::string&        domain,

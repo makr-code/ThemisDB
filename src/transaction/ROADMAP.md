@@ -26,6 +26,16 @@ Source level: 1; SOT domain: module-behavior. Canonical references: current tran
 The source tree contains local transaction lifecycle, MVCC-backed operations, savepoints, distributed-coordination, saga, audit, and batching components. Release maturity/active-deployment claims are governed by the root roadmap and release evidence, not established by this source inventory.
 
 ## In Progress
+### Coordinator WAL history safety (2026-11-30)
+
+- [ ] **P0: Complete bounded coordinator recovery** (Target: v2.5.0).
+  Global and distributed transaction recovery must not infer readiness from
+  the bounded sharding WAL cache. Establish a durable retention/checkpoint
+  and reconciliation protocol, bounded replay state and admission/serialization
+  contract; test eviction, appended decisions, completion, truncation,
+  repeated recovery and restart. Until then, reject recovery when complete
+  history cannot be established; this trades availability for safety.
+
 ### RocksDB transaction-to-API boundary (source review 2026-11-30)
 
 - [ ] **P0: Distinguish snapshot tags from recoverable snapshots**
@@ -119,19 +129,23 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   transitions. After a successful write, switching to read-only must fail or
   follow an explicitly approved non-lossy contract; reopen real RocksDB and
   verify the reported commit result matches persisted state.
-- [ ] **P0: Bind OCC versions to every supported entity mutation**
+- [~] **P0: Bind OCC versions to every supported entity mutation**
   (Target: v2.5.0). `optimisticPut/Erase` use `occ:ver:table:pk`, but ordinary
   and bulk entity mutations do not maintain it. A committed ordinary update
   can therefore leave a previously observed OCC version unchanged and allow a
-  later stale `optimisticPut` to pass. Missing, unreadable and malformed
-  version values can all become zero; optimistic erase deletes the counter,
-  allowing version reuse after recreation. Define shared version ownership,
-  checked reads, conditional update, deletion/recreation and overflow
-  semantics across all supported writers before choosing migration for
-  existing records and the separate gRPC `__ver/` keys. Test normal/bulk/OCC
-  interleavings, concurrent writers, corruption and read failure, delete/
-  recreate ABA, rollback, restart and HTTP transaction/version endpoints.
-  Assert stale conditions never overwrite a later supported mutation.
+  later stale `optimisticPut` to pass. Checked OCC reads now distinguish missing
+  markers from storage errors and reject malformed or stored-zero markers;
+  optimistic mutations lock the marker and reject counter overflow before
+  staging. Ordinary/bulk entity mutations and gRPC `__ver/` writers still do
+  not maintain the same marker, missing markers on existing records still map
+  to zero, and optimistic erase still deletes the counter, allowing version
+  reuse after recreation. Define shared version ownership, deletion/recreation
+  and migration semantics across all supported writers before closing this
+  item. A deterministic active read-failure test seam remains unavailable.
+  Test normal/bulk/OCC interleavings, concurrent writers, corruption and read
+  failure, delete/recreate ABA, rollback, restart and HTTP transaction/version
+  endpoints. Assert stale conditions never overwrite a later supported
+  mutation.
 - [ ] **P0: Align bulk and OCC mutation bookkeeping** (Target: v2.5.0).
   Unlike `putEntity/eraseEntity`, the inspected bulk and OCC methods do not
   call `HistoryManager::recordPut/recordDel`, populate `base_values_`/
@@ -273,6 +287,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
 
 - [~] Issue #7552 — Durable decisions and fail-closed recovery are implemented; HTTP distributed-transaction startup/readiness now consumes the runtime coordinator state, while the full coordinator/participant/replica crash matrix and CI evidence remain open (Target: WS1/WS2)
   - DTM and GlobalTransactionManager confirm WAL append+flush before Phase-2 decision delivery; delivery/completion failures remain unresolved.
+  - GlobalTransactionManager reserves an exclusive in-process ABORT before WAL I/O; an unconfirmed decision blocks COMMIT and remains UNKNOWN in recovery reporting. In-process retries retain whether Phase 2 was necessary. Recovery remains externally serialized and conservatively re-drives durable incomplete decisions after restart; blocked PREPARE and BEGIN still hold the manager mutex.
   - DTM WAL now stores stable participant node IDs on BEGIN/PREPARE/decision/completion records; restart recovery requires a configured node-ID endpoint resolver and keeps legacy/malformed metadata unresolved.
   - The HTTP `/dtxn/*` runtime enables coordinator WAL beneath the configured storage WAL/database directory; WAL recovery errors now fail server construction, and `/health/ready` blocks on durable recovery blockers or an unreadable recovery snapshot without treating normal in-flight transactions as blockers. The runtime resolves `node_address`, numeric `node_id`, and `shard<node_id>`/`shard-<node_id>` aliases from `ShardingManager`, then retries only known recovery blockers periodically from readiness checks and after topology changes.
   - Missing or malformed participant IDs/endpoints remain in-doubt instead of being skipped and falsely marked complete; the shared recovery report is not a universal gate for other coordinator implementations.

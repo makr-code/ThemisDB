@@ -143,10 +143,16 @@ WALManager::WALManager(const WALManagerConfig& config)
     durability_cfg.dir = config_.wal_directory;
     durability_cfg.rotation_threshold_bytes = config_.segment_size;
     durability_cfg.fsync_on_write = config_.sync_on_write;
+    durability_cfg.reject_incomplete_tail = config_.reject_incomplete_tail;
 
+    uint64_t previous_sequence = 0;
     auto open_res = themis::WALStorage::open(
         durability_cfg,
-        [this](const themis::WALStorage::Entry& recovered) {
+        [this, &previous_sequence](const themis::WALStorage::Entry& recovered) {
+            if (recovered.sequence != previous_sequence + 1) {
+                complete_history_ = false;
+            }
+            previous_sequence = recovered.sequence;
             if (recovered.type != themis::WALStorage::EntryType::PUT) {
                 return true;
             }
@@ -173,6 +179,9 @@ WALManager::WALManager(const WALManagerConfig& config)
     }
 
     durability_wal_ = std::move(*open_res);
+    if (recovery_result_.status != themis::WALStorage::RecoveryStatus::Complete) {
+        complete_history_ = false;
+    }
     if (!entries_.empty()) {
         oldest_lsn_ = entries_.front().lsn;
     }
@@ -201,6 +210,8 @@ LSN WALManager::append(const WALEntry& entry) {
     // Set this before the storage operation so even a partial/failed append
     // cannot leave a stale "durable" result visible to a later flushDurable().
     durability_confirmed_ = false;
+    const bool history_was_complete = complete_history_;
+    complete_history_ = false;
     auto append_res = durability_wal_->appendPut("wal_entry", value);
     if (!append_res) {
         throw std::runtime_error("WALManager durable append failed: " +
@@ -209,6 +220,7 @@ LSN WALManager::append(const WALEntry& entry) {
 
     entry_copy.lsn = sequenceToLsn(*append_res);
     entries_.push_back(entry_copy);
+    const bool retained_all = entries_.size() <= config_.max_in_memory_entries;
     trimInMemoryEntries();
     current_lsn_ = sequenceToLsn(*append_res + 1);
     if (entries_.size() == 1) {
@@ -217,6 +229,7 @@ LSN WALManager::append(const WALEntry& entry) {
 
     total_entries_++;
     total_bytes_ += payload.size();
+    complete_history_ = history_was_complete && retained_all;
 
     if (config_.sync_on_write) {
         // WALStorage::appendPut() applies its fsync_on_write policy and reports
@@ -251,6 +264,15 @@ std::vector<WALEntry> WALManager::readRange(const LSN& start_lsn,
         result.push_back(entry);
     }
     return result;
+}
+
+std::vector<WALEntry> WALManager::readCompleteHistory() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!complete_history_) {
+        throw std::runtime_error(
+            "WAL history is not provably complete; reconciliation required");
+    }
+    return entries_;
 }
 
 LSN WALManager::getCurrentLSN() const {
@@ -310,8 +332,12 @@ LSN WALManager::checkpoint() {
     // Do not let a later explicit flush be elided by the append's marker.
     durability_confirmed_ = false;
     if (durability_wal_) {
+        const bool history_was_complete = complete_history_;
+        complete_history_ = false;
         auto res = durability_wal_->checkpoint(false);
-        if (!res) {
+        if (res) {
+            complete_history_ = history_was_complete;
+        } else {
             THEMIS_WARN("Sharding WALManager checkpoint durability marker failed: {}",
                         res.error().context());
         }
@@ -321,6 +347,8 @@ LSN WALManager::checkpoint() {
 
 void WALManager::truncate(const LSN& lsn) {
     std::lock_guard<std::mutex> lock(mutex_);
+    // A checkpoint can delete whole segments irrespective of the requested LSN.
+    complete_history_ = false;
 
     auto first_to_keep = std::lower_bound(
         entries_.begin(), entries_.end(), lsn,
@@ -363,6 +391,9 @@ themis::WALStorage::RecoveryResult WALManager::getRecoveryResult() const {
 
 void WALManager::trimInMemoryEntries() {
     if (config_.max_in_memory_entries == 0) {
+        if (!entries_.empty()) {
+            complete_history_ = false;
+        }
         entries_.clear();
         oldest_lsn_ = current_lsn_;
         return;
@@ -377,6 +408,7 @@ void WALManager::trimInMemoryEntries() {
     }
 
     const auto drop_count = entries_.size() - max_entries;
+    complete_history_ = false;
     entries_.erase(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(drop_count));
     if (!entries_.empty()) {
         oldest_lsn_ = entries_.front().lsn;

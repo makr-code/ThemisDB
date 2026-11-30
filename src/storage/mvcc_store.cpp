@@ -410,9 +410,19 @@ uint64_t MVCCStore::deleteVersions(std::string_view key,
     if (timestamps.empty()) {
         return 0;
     }
-    // Re-check pins against the current version chain.  The caller is
-    // expected to hold the GC guard; re-checking keeps this method safe even
-    // if it does not.
+    auto pins = snapshotPinRegistry();
+    std::shared_lock<std::shared_mutex> pin_guard;
+    if (pins) {
+        pin_guard = pins->gcGuard();
+    }
+    return deleteVersionsGuarded(key, timestamps);
+}
+
+uint64_t MVCCStore::deleteVersionsGuarded(std::string_view key,
+                                          const std::vector<HLCTimestamp>& timestamps) {
+    if (timestamps.empty()) {
+        return 0;
+    }
     std::vector<HLCTimestamp> pinned;
     if (auto pins = snapshotPinRegistry()) {
         pinned = pins->pinnedTimestamps();
@@ -498,12 +508,12 @@ void MVCCStore::scanBaseKeys(std::function<bool(std::string_view base_key)> call
     }
 }
 
-void MVCCStore::scanBaseKeysWithPrefix(
+Result<void> MVCCStore::scanBaseKeysWithPrefix(
     std::string_view prefix,
     std::function<bool(std::string_view base_key)> callback
 ) {
     std::vector<std::string> base_keys;
-    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() >= prefix.size() + 9 &&
             static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
             std::string_view bk(vkey.data(), vkey.size() - 9);
@@ -513,6 +523,7 @@ void MVCCStore::scanBaseKeysWithPrefix(
         }
         return true;
     });
+    if (!scan) return tl::unexpected(scan.error());
     std::sort(base_keys.begin(), base_keys.end());
     base_keys.erase(std::unique(base_keys.begin(), base_keys.end()), base_keys.end());
     for (const auto& bk : base_keys) {
@@ -520,6 +531,7 @@ void MVCCStore::scanBaseKeysWithPrefix(
             break;
         }
     }
+    return OkVoid();
 }
 
 MVCCStore::SnapshotReader::SnapshotReader(
@@ -560,6 +572,71 @@ Result<MVCCStore::SnapshotExport> MVCCStore::exportSnapshot(
     }
     auto reader = std::move(reader_result).value();
     return reader.exportRecords(options);
+}
+
+Result<std::vector<MVCCStore::SnapshotRecord>>
+MVCCStore::SnapshotReader::selectVisiblePrefix(
+    std::string_view prefix, HLCTimestamp timestamp, size_t limit
+) const {
+    if (limit == 0) {
+        return Err<std::vector<SnapshotRecord>>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "MVCC snapshot selection requires a nonzero limit"
+        );
+    }
+    auto iterator_result = db_->newSafeIterator(snapshot_);
+    if (!iterator_result) return tl::unexpected(iterator_result.error());
+    auto& iterator = iterator_result.value();
+    const std::string prefix_string(prefix);
+    std::vector<std::string> keys;
+    for (iterator.Seek(prefix_string); iterator.Valid(); iterator.Next()) {
+        const auto key = iterator.key();
+        if (key.substr(0, prefix.size()) != prefix) break;
+        if (key.size() >= prefix.size() + 9 && key[key.size() - 9] == '\0') {
+            const std::string_view base_key(key.data(), key.size() - 9);
+            if (keys.empty() || keys.back() != base_key) {
+                keys.emplace_back(base_key);
+            }
+        }
+    }
+    auto error = iterator.statusMessage();
+    if (!error.empty()) {
+        return Err<std::vector<SnapshotRecord>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "MVCC snapshot key scan failed: " + error
+        );
+    }
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+
+    std::vector<SnapshotRecord> records;
+    for (const auto& key : keys) {
+        const auto version_prefix = MVCCStore::encodeVersionPrefix(key);
+        std::optional<SnapshotRecord> visible;
+        for (iterator.Seek(version_prefix); iterator.Valid(); iterator.Next()) {
+            const auto version_key = iterator.key();
+            if (version_key.substr(0, version_prefix.size()) != version_prefix) break;
+            const auto ts = MVCCStore::decodeTimestamp(version_key);
+            if (ts > timestamp) break;
+            const auto value = iterator.value();
+            visible = SnapshotRecord{
+                value.empty() ? SnapshotRecordKind::Delete : SnapshotRecordKind::Put,
+                key, ts, std::vector<uint8_t>(value.begin(), value.end())
+            };
+        }
+        error = iterator.statusMessage();
+        if (!error.empty()) {
+            return Err<std::vector<SnapshotRecord>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "MVCC snapshot version scan failed: " + error
+            );
+        }
+        if (visible && visible->kind == SnapshotRecordKind::Put) {
+            records.push_back(std::move(*visible));
+            if (records.size() == limit) break;
+        }
+    }
+    return Ok(std::move(records));
 }
 
 Result<MVCCStore::SnapshotExport> MVCCStore::SnapshotReader::exportRecords(
@@ -706,28 +783,57 @@ Result<MVCCStore::SnapshotExport> MVCCStore::SnapshotReader::exportRecords(
     return Ok(std::move(exported));
 }
 
-std::optional<MVCCStore::VersionEntry> MVCCStore::getVersionAtTimestamp(
+Result<std::optional<MVCCStore::VersionEntry>> MVCCStore::getVersionAtTimestamp(
     std::string_view key,
     HLCTimestamp ts
 ) {
     std::optional<VersionEntry> visible;
-    scanVersions(key, [&](const VersionEntry& e) -> bool {
-        if (e.timestamp > ts) {
+    const auto prefix = encodeVersionPrefix(key);
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+        const auto timestamp = decodeTimestamp(vkey);
+        if (timestamp > ts) {
             return false;  // ascending order: nothing later can be visible
         }
-        visible = e;
+        VersionEntry entry;
+        entry.timestamp = timestamp;
+        entry.value.assign(raw_val.begin(), raw_val.end());
+        visible = std::move(entry);
         return true;
     });
-    return visible;
+    if (!scan) return tl::unexpected(scan.error());
+    return Ok(std::move(visible));
 }
 
 void MVCCStore::setSnapshotPinRegistry(std::shared_ptr<MVCCSnapshotPinRegistry> pins) {
-    std::lock_guard<std::mutex> lk(pins_mu_);
+    std::shared_ptr<MVCCSnapshotPinRegistry> current;
+    std::lock_guard<std::mutex> lk(db_->mvcc_pin_mutex_);
+    if (db_->mvcc_pin_configured_) {
+        if (db_->mvcc_pin_is_null_) {
+            if (pins) throw std::logic_error("MVCC snapshot pin registry is already fixed to null");
+        } else {
+            current = db_->mvcc_pin_registry_.lock();
+            if (!current) throw std::logic_error("MVCC snapshot pin registry expired");
+            if (current != pins) throw std::logic_error("MVCC snapshot pin registry is already fixed");
+        }
+    } else {
+        db_->mvcc_pin_registry_ = pins;
+        db_->mvcc_pin_is_null_ = !pins;
+        db_->mvcc_pin_configured_ = true;
+    }
     pins_ = std::move(pins);
 }
 
 std::shared_ptr<MVCCSnapshotPinRegistry> MVCCStore::snapshotPinRegistry() const {
-    std::lock_guard<std::mutex> lk(pins_mu_);
+    std::shared_ptr<MVCCSnapshotPinRegistry> current;
+    std::lock_guard<std::mutex> lk(db_->mvcc_pin_mutex_);
+    if (!db_->mvcc_pin_configured_) {
+        db_->mvcc_pin_configured_ = true;
+        db_->mvcc_pin_is_null_ = true;
+    }
+    if (db_->mvcc_pin_is_null_) return nullptr;
+    current = db_->mvcc_pin_registry_.lock();
+    if (!current) throw std::logic_error("MVCC snapshot pin registry expired");
+    pins_ = std::move(current);
     return pins_;
 }
 

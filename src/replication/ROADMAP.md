@@ -74,20 +74,76 @@ coordination flow as an architecture target and consult the
 
 ### RocksDB-to-replica integration boundary (source review 2026-11-30)
 
-- [ ] **P0: Specify local-commit to follower-ACK ordering** (Target: v2.5.0).
-  Trace actual callers and bootstrap for `ReplicationManager::replicate`,
-  separate sharding WAL shipping and RocksDB transaction commits. For each
-  supported ingress, specify local commit/sync, log append, replica persistence,
-  ACK and client-response order, as well as timeout/unknown-outcome and retry
-  semantics. Do not count local WAL persistence, compression, queue acceptance,
-  or a simulated ACK as remote durability.
-  - Acceptance: configured sync modes fail closed if the selected transport or
-    durable acknowledgement is unavailable; async mode explicitly reports its
-    local-only acknowledgement boundary. A real multi-process test kills and
-    restarts nodes across append, follower persistence and response boundaries,
-    checks exact data and retry behavior, and retains artifacts. Coordinate
-    the separate sharding write-concern gate in
-    [sharding ROADMAP](../sharding/ROADMAP.md); no shared WAL is assumed.
+- [ ] **RPL-01 — Bind entity concern to verified follower outcome** (P0,
+  Target: v2.5.0). Owners: replication and server/sharding maintainers;
+  [`entity_api_handler.cpp`](../server/entity_api_handler.cpp),
+  [`wal_shipper.cpp`](../sharding/wal_shipper.cpp),
+  [`replication_coordinator.cpp`](../sharding/replication_coordinator.cpp),
+  [`wal_api_handler.cpp`](../server/wal_api_handler.cpp). Replace the current
+  disconnected response/wait contract with a concrete authenticated follower
+  identity, source epoch/LSN and explicitly selected persisted/applied ACK.
+  Never silently downgrade a requested non-ONE concern; define timeout as
+  potentially committed locally and specify safe retry/idempotency. Validate
+  transport configuration and supported compressed wire encodings end to end.
+  - Acceptance: real multi-process tests cover absent/disabled transport,
+    duplicate, unknown, early and late ACKs, out-of-order batches, unavailable
+    replicas, authentication/codec failure, timeout and restart at append,
+    follower persistence and client response. One replica counts once per
+    eligible write; no local append, queue acceptance or HTTP acceptance alone
+    satisfies a durable quorum. Configurable timeout and pending/ACK/timeout
+    metrics are observable. Coordinate the
+    [sharding write-concern gate](../sharding/ROADMAP.md); no shared WAL is assumed.
+- [ ] **RPL-02 — Preserve entity representation through follower apply**
+  (P0, Target: v2.5.0). Owners: server, index and replication maintainers;
+  [`main_server.cpp`](../main_server.cpp),
+  [`entity_api_handler.cpp`](../server/entity_api_handler.cpp),
+  [`wal_applier.cpp`](../sharding/wal_applier.cpp). Select a versioned,
+  canonical post-encryption entity operation and direct apply owner; preserve
+  primary key, entity bytes and indexes rather than treating raw `table:pk`
+  and JSON-dumped original blob as the primary storage representation. Bind
+  source identity and apply progress atomically to the data or provide an
+  equivalent crash-safe protocol; never mark failed data application successful.
+  - Acceptance: compare primary and follower entity/index reads for inserts,
+    updates, deletes, encrypted fields and multiple source identities. Inject
+    WAL, data and marker failures, duplicate delivery, partial batches and
+    crashes at every apply/marker boundary; restart yields one correct
+    effect and cannot acknowledge an unapplied record. No new compatibility
+    path or global wrapper is implied.
+- [ ] **RPL-03 — Make sequence and logical-consumer progress exact** (P1,
+  Target: v2.5.0). Owners: replication maintainers;
+  [`replication_manager.cpp`](replication_manager.cpp) and
+  [`logical_replication.cpp`](logical_replication.cpp). Deliver the exact
+  durable assigned sequence/term and record to listeners, specify listener
+  registration, snapshot handoff, bounded buffering, acknowledgement and
+  restart replay without using a sampled concurrent tail. Distinguish a local
+  append, notification, consumer ACK and any remote ACK. Establish actual
+  production ingress/bootstrap or explicitly keep this surface unsupported.
+  - Acceptance: concurrent appends and delayed callbacks retain one-to-one
+    sequence/payload identity, including caller-supplied sequence; crash before
+    and after read/advance, slot restart, overflow and snapshot overlap have
+    explicit tested no-silent-gap/duplicate behavior. Buffer and retry limits
+    are configurable and observable.
+- [ ] **RPL-04 — Close retained-range and shipping recovery gaps** (P1,
+  Target: v2.5.0). Owners: replication and storage/sharding maintainers;
+  [`replication_manager.cpp`](replication_manager.cpp),
+  [`async_wal_shipper.cpp`](async_wal_shipper.cpp),
+  [`wal_manager.cpp`](../sharding/wal_manager.cpp),
+  [`wal_shipper.cpp`](../sharding/wal_shipper.cpp), and
+  [`wal_applier.cpp`](../sharding/wal_applier.cpp). Connect consumer/replica
+  progress to a declared retention policy, detect missing ranges and recover
+  from durable history or an explicit snapshot; do not silently jump to a
+  cache tail. Define persisted per-peer progress, duplicate/partial-batch
+  replay, bounded retry and queue ownership; gate a no-op handler from any
+  supported delivery claim.
+  - Acceptance: force in-memory eviction while offline, disk retention
+    exhaustion, strict-applier bootstrap of the first `1/1` source LSN from
+    `0/0`, queue saturation, handler failure, blocked callbacks, partial
+    apply, duplicate redelivery, restart and replica reconnection. Recovery
+    either restores contiguous correct state or reports an actionable gap
+    without advancing durable ACK; limits, retained-range head, lag, retries
+    and rejected/dropped work are configurable or observable as appropriate.
+    Run real process/transport fault tests with captured artifacts; no
+    benchmark or current runtime pass is claimed.
 - [ ] **P1: Establish transport-backed baselines** (Target: v3.0.0). Measure
   replication lag, throughput, p50/p95/p99 acknowledgement and recovery time
   using the selected real transport and durable follower, on documented

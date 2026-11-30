@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-01
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -12,9 +12,15 @@ Source_Level: level1
 SOT_Domain: security
 Canonical_References:
   - ../../include/sharding/sharding_api_contract.h
+  - ../../include/core/production_mode.h
+  - ../../src/sharding/shard_rpc_server.cpp
+  - ../../src/sharding/shard_rpc_client.cpp
   - ../../SECURITY.md
+  - ../../tests/test_production_mode_enforcement.cpp
+  - ../../tests/test_shard_mtls_enforcement.cpp
+  - ../../tests/CMakeLists.txt
   - ../../tests/sharding/CMakeLists.txt
-Related_Issue: "#7381"
+Related_Issue: "#7381, #8237"
 Related_Milestone: DOC-WEEKLY-2026-W44
 ---
 
@@ -78,5 +84,7 @@ that they are complete, invoked on every path, or enabled in a deployed configur
   - include/core/production_mode.h
   - src/sharding/shard_rpc_server.cpp
   - src/sharding/shard_rpc_client.cpp
+  - tests/test_production_mode_enforcement.cpp
+  - tests/test_shard_mtls_enforcement.cpp
 - The public contract and component sources are starting points for review; their presence does
   not prove these controls are complete or uniformly applied.

@@ -45,6 +45,82 @@ This plan is a research-backed proposal, not a release commitment. It separates 
 
 **Benchmark evidence boundary:** `tests/llm/bench_continuous_batch_scheduler.cpp` explicitly runs without a loaded model or GPU; `benchmarks/llm/bench_llm_hotpaths.cpp` labels its inference/plugin/embed paths as stubs; and `bench_phase1_flash_attention.cpp` contains simulated timing. These are valid component or harness checks, not model-serving results. `benchmarks/llm/bench_llm_real_models.cpp` provides a real-model path, but results count toward release evidence only when the model, hardware, runtime, workload and output artifact are recorded. Do not promote paper results or synthetic measurements to ThemisDB SLO evidence.
 
+### Inference chain contract reconciliation
+
+These are source-derived acceptance refinements to Waves 2 and 4, not
+evidence of a running backend. See the
+[observed chains](ARCHITECTURE.md#inference-request-to-result-chains-observed-source).
+Maintain direct typed composition; do not introduce a universal inference
+envelope or silently emulate unsupported provider capabilities.
+
+- [ ] **INF-C1 — Render and honor the selected provider's generation contract**
+  (Owner: `llm` inference and `server` adapter; Target: v2.5.0).
+  Invariant: the text and settings accepted for a request are applied by the
+  selected model/tokenizer or rejected as unsupported, and token counts describe
+  the rendered input and generated token IDs. In
+  [`openai_compat_adapter.cpp`](openai_compat_adapter.cpp#L73-L194) and
+  [`llama_wrapper.cpp`](llama_wrapper.cpp#L3228-L3388), connect the selected
+  model's supported chat rendering to `{messages/system,prompt}` and enforce
+  accepted `{temperature,top_p,top_k,repetition_penalty,stop,tools,grammar}`;
+  otherwise return an explicit capability error rather than ignore a field.
+  Correct sampler selection, including zero and `top_p=1`, without assuming a
+  particular model template. Return actual input/output token counts. Verify
+  multiple system/user/assistant turns, Unicode, stop crossing token
+  boundaries, zero/one sampling values, unsupported structured output and
+  context exhaustion. Switch model/tokenizer between requests and check
+  rendering and counts change only with the selected generation; include
+  cancellation and deadline at prefill/decode boundaries. Measure sampler
+  costs on representative profiles, not inferred speedups.
+- [ ] **INF-C2 — Preserve failure and terminal reason end to end**
+  (Owner: `llm`, `llama_cpp`, `server`; Target: v2.5.0).
+  Invariant: a failed provider result is never HTTP success or a successful
+  final stream, and successful termination distinguishes EOS/stop from token
+  limit and backend failure. Preserve wrapper `success/error` in
+  [`llama_cpp_plugin.cpp`](../llama_cpp/llama_cpp_plugin.cpp#L385-L405);
+  propagate status through both
+  [`HttpServer`](../server/http_server.cpp#L6385-L6451) and
+  [`LLMApiHandler`](../server/llm_api_handler.cpp#L2443-L2523). Define the
+  smallest provider-specific terminal-reason extension needed by
+  [`OpenAICompatAdapter`](openai_compat_adapter.cpp#L207-L265), with any
+  public compatibility decision reviewed. For `{request,provider result}`,
+  produce either `{text,actual model,usage,reason}` or a documented error,
+  not a fabricated `stop`. Test failed LoRA bind, policy denial, unloaded
+  model, thrown and returned backend errors, decode failure after partial
+  output, EOS, stop and max-token completion, buffered stream and ordinary
+  response, cancellation/timeout and a model switch during execution. Do not
+  infer network-incremental streaming from buffered handler tests.
+- [ ] **INF-C3 — Couple async completion to cooperative execution lifetime**
+  (Owner: `llm` async engine and backend implementers; Target: v2.5.0).
+  Invariant: completion, callbacks and resource lifetime reflect whether work
+  is queued, executing, cancelled, expired or finished; a resolved future is
+  not proof that the backend stopped. In
+  [`async_inference_engine.cpp`](async_inference_engine.cpp#L1014-L1047),
+  propagate the request's engine cancellation signal and earliest deadline
+  without discarding caller signals, and document/implement capability-aware
+  behavior where a backend cannot interrupt. Ensure exactly one terminal
+  outcome and drain or otherwise safely own shared-pool work through shutdown;
+  pin the selected plugin and model generation for in-flight work, or reject
+  switch/unload until safe. Test queued and in-flight cancellation/deadline,
+  backend that cooperates and one that does not, late callback, concurrent
+  swap/unload, shutdown with shared-pool work and raw-pointer owner lifetime.
+  Coordinate model-resource details with the existing llama.cpp lifecycle
+  task rather than duplicate its loading work.
+- [ ] **INF-C4 — Bind async dedup to authority, policy and execution identity**
+  (Owner: `llm` async engine/cache; Target: v2.5.0).
+  Invariant: optional dedup may return a response only after the current policy
+  authorizes the effective request and its tenant, rendered prompt, generation
+  settings and immutable provider/model/tokenizer/adapter generation match.
+  Fix or disable unsafe caching in
+  [`async_inference_engine.cpp`](async_inference_engine.cpp#L1049-L1155):
+  its input key currently omits those dimensions and lookup precedes policy and
+  plugin selection. Return a fresh request correlation identity on a hit.
+  Cover same prompt across tenants, different system text/settings, newly
+  blocking or redacting policy, same-name model/adapter replacement,
+  plugin swap/unload, concurrent policy changes, cancellation/timeout and
+  failed response; a miss or explicit rejection is acceptable when trustworthy
+  identity is unavailable. This is the async dedup cache, distinct from the
+  existing enhanced-inference cache task.
+
 ### Research findings and engineering implications
 
 - **Serving systems:** Orca's iteration-level scheduling motivates measuring request-level latency as well as aggregate throughput; PagedAttention motivates measuring KV-cache utilization and fragmentation alongside scheduler performance. KIVI demonstrates that low-bit KV-cache methods can be effective in its evaluated settings, but its reported gains are not transferable guarantees for ThemisDB. [Orca (OSDI 2022)](https://www.usenix.org/conference/osdi22/presentation/yu), [PagedAttention (SOSP 2023)](https://arxiv.org/abs/2309.06180), [KIVI (2024)](https://arxiv.org/abs/2402.02750).
@@ -199,6 +275,25 @@ This plan is a research-backed proposal, not a release commitment. It separates 
 
 **Remaining (Target: Q3–Q4 2026):**
 
+- [ ] Reconcile `WikiIndexStore` → `IWikiIndexReader` → `WikiRagSource`
+  failure/completeness and batch-write contracts with the
+  [LLM Wiki integration plan](../llm_wiki/ARCHITECTURE.md#direct-workspace-reader-query).
+  The current vector-only result cannot convey BM25/KNN failures, and batch
+  secondary/vector writes have no documented all-or-nothing guarantee.
+  Define explicit error/partial outcomes and a recoverable index consistency
+  strategy; test each backend failure, genuinely empty results, partial batch
+  writes, retries and restart using the actual reader and RAG adapter. Do not
+  claim the core plugin is already connected to this index. (Target: Wave B
+  contract gate)
+  - Make readiness reflect selected backend initialization, and hydrate
+    content plus source/line metadata from the authoritative stored record
+    before producing a RAG candidate; report missing/corrupt records explicitly.
+    Test BM25-only, vector-only and hybrid reads before and after reopening
+    RocksDB, including deleted records and backend initialization failures.
+  - Bind chunk and query embedding-cache identity to the actual model/adapter
+    revision and scope, and specify finite limits and invalidation on model
+    change; gate legacy cache migration on verifiable identity. Test same
+    content/query across different model revisions, eviction, and restart.
 - [x] Persistent embedding cache keyed by chunk_id in RocksDB (2026-08-09: WikiIndexConfig::enable_persistent_cache; lazy RocksDB lookup via fetchPersistedEmbedding + persistEmbedding)
 - [x] Embedding dimension auto-probe on first `embed()` call (2026-08-09: WikiIndexConfig::auto_probe_dim; probeEmbeddingDim() called on first write; dim_probed_ atomic guard)
 - [x] Streaming ingest via `WriteBatch` with configurable batch size (2026-08-09: WikiIndexConfig::batch_size, default=32; writeBatch() uses config batch size instead of hardcoded 32)
@@ -283,6 +378,24 @@ This plan is a research-backed proposal, not a release commitment. It separates 
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
+  - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
+    and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
+    owner and consumers serve only a verified, committed compatible digest;
+    no source documents are distributed. The direct HTTP job routes currently
+    fail closed with 503; wire a genuine job and keep local artifact,
+    registration and replicated activation outcomes distinct. Test real
+    ingress, absent backend/signer, partial transfer, wrong tenant/model,
+    stale owner, leader failover, idempotent retry and replica restart.
+  - Runtime provider/consumer: `MultiLoRAManager` and all request/cache paths.
+    Bind immutable artifact identity and model generation, pin in-flight
+    residency and invalidate or reject stale cache hits. Test same-ID changed
+    weights/base/scale, revoked/unloaded adapter, application failure, concurrent
+    unload/generation, cross-tenant same-key and similar-prompt cross-model/
+    cross-adapter cache hits, and restart; no base-only response may claim the
+    adapter.
+  - Bound queued training data and transfer buffering with explicit admission
+    and cancellation/shutdown behavior; test saturation and interrupted
+    transfers. Measure on real workloads rather than asserting speedups.
 - [ ] Qualify GPU-trained native Attention/MLP LoRA artifacts with Multi-LoRA
   serving and shared VRAM/inference admission; track real GPU training and
   CPU/GPU parity gates in [the training roadmap](../training/ROADMAP.md)
@@ -383,19 +496,19 @@ signing, and script execution require separate designs and approval.
 
 ### Agent Skills module extraction
 
-The current registry is implemented under `src/llm/` and compiled with the
-orchestrator. The target is an independently buildable `agent_skills` module
-(`themis_agent_skills`) owning portable package metadata, discovery,
-validation, explicit loading and package/revision identity. This is a planned
-boundary, not a claim that the module or its CMake target exists.
+The registry core now resides under `src/agent_skills/` in the
+`themis_agent_skills` target; the ToolRegistry adapter remains in `llm`.
+The existing `themis::llm` namespace is retained, while header paths change.
+Package/revision identity, complete build matrix and release acceptance remain
+open; see the [module roadmap](../agent_skills/ROADMAP.md).
 The [source/build inventory](../../docs/architecture/ADR-excerpt-knowledge-entities.md#build-plugin-and-test-ownership-observed-snapshot)
 also identifies modular and root focused-test registrations that may compile
 the registry directly or alias a canonical target. Record the actual configured
 path before moving registry-only tests and retaining LLM adapter tests.
 
 The module must not depend on LLM inference or `ToolRegistry`, execute scripts,
-access Excerpt records, or grant permissions. Move the package/registry core to
-`include/agent_skills/` and `src/agent_skills/`; keep the optional
+access Excerpt records, or grant permissions. The package/registry core is in
+`include/agent_skills/` and `src/agent_skills/`; the optional
 `ToolRegistry` adapter in `llm`. Keep `SkillDelegationContext` with the current
 host/orchestrator boundary unless independent non-LLM consumers justify a
 separately reviewed shared module. No compatibility alias or silent namespace
@@ -429,7 +542,8 @@ migration is assumed.
 target and focused tests; it has no LLM/Excerpt dependency; orchestration
 adapters depend on it in one direction; the existing package trust, mode and
 authorization constraints remain explicit. Namespace/API compatibility,
-release timing and any migration alias require explicit review.
+release timing and any migration alias require explicit review. The retained
+namespace and changed header paths were selected for this extraction.
 
 ### Proposed Excerpt and Skill integration
 

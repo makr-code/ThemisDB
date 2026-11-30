@@ -100,6 +100,90 @@ provider-side code even when their historical filename contains "helpers".
 5. Ingestion is a separate path; `RAGIngestionBridge` writes only to configured
    injected sinks and does not guarantee their persistence.
 
+### Functional evidence paths (source inspection, 2026-11-30)
+
+These are direct compositions, not a universal pipeline. Source files and build
+lists establish possible call paths, not a running host, configured index,
+registered model, or measured result. The incremental developer-wiki snapshot
+is not verified against this dirty worktree; source is authoritative here.
+
+1. **HTTP vector RAG:** The direct
+   [`HttpServer` route](../server/http_server.cpp) constructs a request-local
+   `QueryEngine` borrowing storage and indexes, obtains a query vector from
+   the default plugin, and invokes a stack `RAGProvider`. The provider executes
+   `VectorGeoQuery`; [`QueryEngine`](../query/query_engine.cpp) uses the vector
+   index and materializes entity blobs from storage, or has plan-dependent
+   brute-force paths. The returned owned candidates become `RAGContext`
+   documents and go to `LLMPluginManager::generateRAG`, which selects the
+   requested generation plugin. The route returns text, retrieved/rejected
+   counts and token statistics, not an evidence list or citations.
+   [`LLMApiHandler::handleRAG`](../server/llm_api_handler.cpp) is a separate
+   handler with an injected engine, also embedding with the default plugin; its
+   actual host registration is not established by this inspection.
+2. **AQL RAG:** With `THEMIS_ENABLE_LLM`, [`HttpServer`](../server/http_server.cpp)
+   also constructs an `LLMAQLHandler` for `/api/v1/llm/aql/rag`, retaining handler and dependency
+   lifetimes through timeout cleanup. [`executeRAG`](../aql/llm_aql_handler.cpp)
+   embeds, retrieves, filters on a similarity threshold, and calls the plugin
+   manager for generation. It returns answer text; the route returns that text
+   with retrieval-attempt and request fields, not citations. The provider
+   observes cancellation/deadline around, not inside, blocking index calls.
+3. **Direct orchestrator API:** [`AIOrchestrator`](../llm/ai_orchestrator.cpp)
+   uses supplied documents, an injected `QueryEngine` with a typed retrieval
+   request, or an allowed `docs_search` tool depending on configuration.
+   Internal candidates are converted, thresholded and sorted before the
+   injected plugin generates. Adapter selection is optional; no reranker is
+   invoked in these three traced chains. Its real host wiring and backend
+   configuration are not established by the direct API or tests.
+
+`RAGCandidate` owns content, `(source_namespace, doc_id)`, score, retrieval
+tags and an optional exact source reference
+([contract](../../include/rag/rag_candidate.h)). For ingestion references,
+`readIngestionSourceText` looks up the relational `ingestion_sources` record
+by exact chunk key and checks `source_file_id`; for content chunks,
+`readContentChunkText` reads exact `chunk:` RocksDB keys and checks chunk ID,
+content ID and, when supplied, the indexed version against `created_at`.
+Missing or mismatched sources are rejected; backend/corruption errors propagate.
+There is no common snapshot across index match and subsequent source read, and
+an absent content version does not prove freshness.
+
+[`toRAGDocuments`](../../include/llm/rag_helpers.h) preserves content, score,
+ID, collection and tags in document metadata but drops the exact reference
+and version; the visible `source` is only `doc_id`. The shared
+[`prepareRAGRequest`](../llm/rag_helpers.cpp) labels selected text with that
+source, ranks it and uses estimated tokens, not model-tokenizer-exact packing.
+Whole chunks are selected with partial chunks disabled; an over-budget first
+chunk stops selection even if a later smaller chunk could fit. llama.cpp
+wrappers expose used-count and truncation in response metadata, but the traced
+HTTP responses do not forward those fields. Neither a source label nor
+generated text is a validated claim-to-evidence citation.
+
+When enabled, [`LlamaWrapper`](../llm/llama_wrapper.cpp) caches generated
+responses by sanitized prepared prompt, requested model ID and LoRA identity
+and scale. Changed admitted text normally changes that key, but it does not
+include the dropped source revision as a separate field. A cache hit therefore
+is not proof of index/source freshness or revision provenance. Other plugins'
+cache behavior is not established by this path.
+
+Provider result limits apply to emitted candidates and bytes, not necessarily
+index work. Conjunctive and graph paths explicitly mark result truncation;
+vector top-k does not establish whether more matches exist. Rejected documents
+are counted separately; a successful empty result differs at the provider from
+an error, though these generation consumers reject empty usable evidence.
+Vector score is `1 - distance`, while other typed queries emit raw BM25,
+graph-depth or constant scores; none is declared a calibrated probability.
+Configured index metric and fallback L2 distance need not share units. AQL and
+orchestrator apply a scalar threshold without carrying metric semantics.
+
+The direct [`StreamingRetriever`](streaming_retriever.cpp) is a synchronous
+consumer of an already materialized vector, not evidence of production network
+streaming: it caps input before sorting, calls callbacks inline, and checks
+cancellation between documents. Callback lifetime, exceptions, concurrent calls
+and reconfiguration require care; cancellation cannot interrupt a callback.
+No backpressure protocol or production host using it was established here.
+See `RAG-FUNC-01..04` in [ROADMAP.md](ROADMAP.md) for proposed fixes and
+acceptance; runtime impact, answer-cache freshness and actual backends remain
+unverified rather than measured claims.
+
 ### Verified ingestion-to-RAG boundary (source-verified; 2026-11-16)
 
 The [RAGIngestionBridge](rag_ingestion_bridge.cpp) now sets the

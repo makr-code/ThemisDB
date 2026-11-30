@@ -94,6 +94,8 @@ namespace themis {
 class BaseEntity;
 class SecondaryIndexMetadataCache;
 class SecondaryIndexManager;
+class MVCCStore;
+class MVCCSnapshotPinRegistry;
 namespace graph_migration {
 struct StageOptions;
 struct StageResult;
@@ -109,8 +111,8 @@ StageResult stage(const StageOptions& options);
  * no concurrent operations are active.
  *
  * @warning Move construction and move assignment are only safe during
- *          initialization or teardown, not while other threads are using the
- *          wrapper.
+ *          initialization or teardown, not while other threads, MVCC stores,
+ *          or pin registries are using the wrapper.
  */
 class RocksDBWrapper {
 public:
@@ -1033,6 +1035,8 @@ private:
 
     friend class GraphIndexManager;
     friend class PropertyGraphManager;
+    friend class MVCCStore;
+    friend class MVCCSnapshotPinRegistry;
     friend graph_migration::StageResult graph_migration::stage(
         const graph_migration::StageOptions& options);
 
@@ -1062,6 +1066,13 @@ private:
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)
     std::unique_ptr<storage::NVMeManager> nvme_manager_;
     std::unique_ptr<SecondaryIndexMetadataCache> secondary_index_metadata_cache_;
+    mutable std::mutex mvcc_pin_mutex_;
+    std::weak_ptr<MVCCSnapshotPinRegistry> mvcc_pin_registry_;
+    bool mvcc_pin_configured_ = false;
+    bool mvcc_pin_is_null_ = false;
+    // Registry destruction must not acquire the store binding mutex.
+    mutable std::mutex mvcc_pin_registry_lifecycle_mutex_;
+    bool mvcc_pin_registry_live_ = false;
 
     #ifdef THEMIS_DEBUG_THREADING
     // Track if object is being moved (debug only)

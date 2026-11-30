@@ -69,7 +69,30 @@ flag are only sums of observed values, not totals. A failed recovery may have
 partial effects and does not provide a resolved or after count. These new
 report fields change the C++ struct layout; consumers must rebuild. The report
 is not itself a service-readiness gate, and callers must serialize the pass
-against coordinator lifecycle operations. The HTTP
+against coordinator lifecycle operations.
+`GlobalTransactionManager` snapshot reports decision transitions as `UNKNOWN`
+until the decision's WAL flush is confirmed or its record is reconstructed
+from WAL. `decision_recorded=false` means unconfirmed, not proof of absence;
+recovery without a decision remains unresolved. The new durable-decision
+field changes the C++ record layout, so consumers must rebuild.
+An in-process GlobalTransactionManager ABORT reserves the transaction before
+WAL I/O. A concurrent lifecycle owner is rejected, and an unconfirmed ABORT
+blocks COMMIT while remaining UNKNOWN in the recovery report. An ABORT retry
+retains whether the live transaction could have sent PREPARE; after restart,
+recovery conservatively re-drives durable incomplete decisions. Participant
+objects must outlive lifecycle and recovery calls that may use them, including
+calls concurrent with unregister. These record additions also require a rebuild.
+Global WAL replay rejects conflicting final decisions, inconsistent repeated
+COMMIT timestamps, and completion records without a matching earlier
+decision before delivering phase two. Decision and phase fields must match
+the record type; malformed or contradictory fields fail replay. BEGIN requires
+a non-empty region list of strings; COMMIT and ABORT require a preceding BEGIN,
+and all transaction
+records require a non-empty identifier. Duplicate BEGIN records for the same
+ID are rejected. Historical conflicting or incomplete WALs require
+operator-controlled reconciliation; callers must block readiness when replay
+throws.
+The HTTP
 `/dtxn/*` runtime persists its `DistributedTransactionCoordinator` WAL below the
 configured storage WAL directory (or database directory), replays it before
 server construction completes, and propagates WAL/replay errors to fail startup.

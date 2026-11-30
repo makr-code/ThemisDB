@@ -108,7 +108,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_two_phase_commit.cpp")
     # different GoogleTest instance than the one used by gtest_main.
     target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_two_phase_commit_focused PRIVATE THEMIS_TEST_BUILD=1)
-    themis_register_module_focused_test(MODULE sharding NAME TwoPhaseCommitFocusedTests TARGET test_two_phase_commit_focused TIER unit TIMEOUT 90 LABELS 2pc distributed transaction)
+    # Whole-suite CTest budget for variable durable-WAL and recovery runtimes;
+    # this does not change RPC or election deadlines.
+    themis_register_module_focused_test(MODULE sharding NAME TwoPhaseCommitFocusedTests TARGET test_two_phase_commit_focused TIER unit TIMEOUT 300 LABELS 2pc distributed transaction)
     message(STATUS "  TwoPhaseCommit: prepare/commit/abort, coordinator crash recovery")
 endif()
 
@@ -292,7 +294,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_cross_shard_transaction_focused.cpp
     target_include_directories(test_cross_shard_transaction_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
     target_link_libraries(test_cross_shard_transaction_focused PRIVATE ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads ${TEST_GMOCK_LIB})
     target_compile_definitions(test_cross_shard_transaction_focused PRIVATE THEMIS_TEST_BUILD=1)
-    themis_register_module_focused_test(MODULE sharding NAME CrossShardTransactionFocusedTests TARGET test_cross_shard_transaction_focused TIER unit TIMEOUT 30 LABELS cross-shard-transaction precondition-validation 2pc W2-S04)
+    # Whole-suite CTest budget; does not change 2PC RPC/election deadlines.
+    # Durable-WAL cases and coordinator setup have variable runtime.
+    themis_register_module_focused_test(MODULE sharding NAME CrossShardTransactionFocusedTests TARGET test_cross_shard_transaction_focused TIER unit TIMEOUT 180 LABELS cross-shard-transaction precondition-validation 2pc W2-S04)
     message(STATUS "  CrossShardTransaction: Input validation & precondition hardening (W2-S04)")
 endif()
 

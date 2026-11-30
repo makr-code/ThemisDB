@@ -226,13 +226,14 @@ public:
 
 
         /**
-         * @brief Get Entity Version.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @return Return value.
+         * @brief Reads the OCC version marker for an entity.
+         * @param table Entity table name.
+         * @param pk Entity primary key.
+         * @return Version 0 when no marker exists; nullopt when the transaction
+         *         is inactive or the marker cannot be read or decoded.
          */
-        std::optional<uint64_t> getEntityVersion(std::string_view table,
-                                                  std::string_view pk);
+        [[nodiscard]] std::optional<uint64_t> getEntityVersion(
+            std::string_view table, std::string_view pk);
 
         /**
          * @brief Optimistic Put.
@@ -241,9 +242,9 @@ public:
          * @param[in] expected_version Input parameter.
          * @return Return value.
          */
-        Status optimisticPut(std::string_view table,
-                              const BaseEntity& entity,
-                              uint64_t expected_version);
+        [[nodiscard]] Status optimisticPut(std::string_view table,
+                                           const BaseEntity& entity,
+                                           uint64_t expected_version);
 
         /**
          * @brief Optimistic Erase.
@@ -252,9 +253,9 @@ public:
          * @param[in] expected_version Input parameter.
          * @return Return value.
          */
-        Status optimisticErase(std::string_view table,
-                                std::string_view pk,
-                                uint64_t expected_version);
+        [[nodiscard]] Status optimisticErase(std::string_view table,
+                                             std::string_view pk,
+                                             uint64_t expected_version);
 
 
         /**

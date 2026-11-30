@@ -27,7 +27,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace themisdb::analytics;
@@ -338,6 +340,31 @@ TEST_F(BinaryClassTest, SerializeDeserializePreservesMetadata) {
     EXPECT_EQ(restored.task(), model.task());
 }
 
+TEST_F(BinaryClassTest, MetadataOnlySnapshotRejectsPredictionAndExplanation) {
+    auto restored = AutoMLModel::deserialize(model.serialize());
+    ASSERT_FALSE(restored.isTrained());
+    EXPECT_THROW(restored.predictOne(data.front()), std::logic_error);
+    EXPECT_THROW(restored.predict(data), std::logic_error);
+    EXPECT_THROW(restored.predictProba(data), std::logic_error);
+    EXPECT_THROW(restored.explainOne(data.front()), std::logic_error);
+    EXPECT_THROW(restored.explain(data), std::logic_error);
+    EXPECT_THROW(restored.predict({}), std::logic_error);
+    EXPECT_THROW(restored.predictProba({}), std::logic_error);
+    EXPECT_THROW(restored.explain({}), std::logic_error);
+}
+
+TEST(AutoMLModelState, MovedFromModelRejectsInference) {
+    AutoMLModel original;
+    auto destination = std::move(original);
+    EXPECT_FALSE(original.isTrained());
+    EXPECT_THROW(original.predictOne(DataPoint{}), std::logic_error);
+    EXPECT_THROW(original.predict({}), std::logic_error);
+    EXPECT_THROW(original.predictProba({}), std::logic_error);
+    EXPECT_THROW(original.explainOne(DataPoint{}), std::logic_error);
+    EXPECT_THROW(original.explain({}), std::logic_error);
+    EXPECT_FALSE(destination.isTrained());
+}
+
 // ============================================================================
 // Multi-class classification
 // ============================================================================
@@ -445,6 +472,36 @@ TEST(FeatureEngineeringTest, PolyExpansionIncreasesFeatureCount) {
     // With 2 raw features + 2 squared = 4 total features
     auto fi = model.featureImportance();
     EXPECT_GE(fi.size(), 2u);
+}
+
+TEST(FeatureEngineeringTest, LiteralSquaredSuffixMatchesTrainingWithAndWithoutExpansion) {
+    std::vector<DataPoint> data;
+    for (int i = 0; i < 100; ++i) {
+        DataPoint point;
+        const double x = (static_cast<double>(i) - 50.0) / 10.0;
+        const double literal = std::sin(i * 0.7);
+        point.set("x", x);
+        point.set("x^2", literal);
+        point.set("y", 0.1 * x + 3.0 * literal);
+        data.push_back(std::move(point));
+    }
+
+    for (const bool expand : {false, true}) {
+        AutoML automl;
+        auto cfg = fastConfig("y", AutoMLTask::REGRESSION);
+        cfg.algorithms = {ModelAlgorithm::LINEAR_REGRESSION};
+        cfg.feature_engineering = expand;
+        cfg.max_trials = 1;
+        auto model = automl.trainRegressor(data, cfg);
+
+        DataPoint probe;
+        probe.set("x", 2.0);
+        probe.set("x^2", -0.5);
+        EXPECT_NEAR(std::stod(model.predictOne(probe)), -1.3, 0.15)
+            << "feature_engineering=" << expand;
+        EXPECT_NEAR(model.explainOne(probe).predicted_value, -1.3, 0.15)
+            << "feature_engineering=" << expand;
+    }
 }
 
 // ============================================================================

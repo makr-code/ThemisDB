@@ -164,6 +164,9 @@ public:
         bool        fsync_on_write = true;            ///< fsync every individual entry (max durability)
         RecoveryMode recovery_mode = RecoveryMode::Strict; ///< Strictly reject corruption unless explicitly overridden
         std::chrono::milliseconds recovery_timeout{0}; ///< Zero means no recovery timeout
+        /** Reject an incomplete tail without modifying or quarantining it,
+         *  including on subsequent opens and in SkipCorrupted mode. */
+        bool reject_incomplete_tail = false;
     };
 
     /**

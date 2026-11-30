@@ -14,7 +14,7 @@
  *
  * A thread-safe registry for trained AutoML models that provides
  * low-latency online inference, batch inference, health-metric
- * tracking, and round-trip serialization / deserialization.
+ * tracking, and metadata serialization.
  *
  * Features:
  *   - Named + versioned model registry
@@ -22,7 +22,7 @@
  *   - Batch inference (predictBatch)
  *   - Class-probability output (predictProba, classification only)
  *   - Per-model health metrics (prediction count, latency percentiles)
- *   - Model serialization / deserialization (round-trip via AutoMLModel)
+ *   - Metadata serialization via AutoMLModel (not an inference-ready snapshot)
  *   - Configurable registry capacity and latency-tracking window
  *
  * Thread-safety:
@@ -131,10 +131,16 @@ public:
 
 
     /**
-     * @brief Register Model.
-     * @param[in] name Input parameter.
-     * @param[in] version Input parameter.
-     * @param[in] model Input parameter.
+     * @brief Register a trained model for in-process inference.
+     * @param[in] name Non-empty model name.
+     * @param[in] version Non-empty model version.
+     * @param[in] model Trained model, transferred to the registry by value.
+     * @throws std::invalid_argument if the name or version is empty or the model
+     *         has no trained implementation.
+     * @throws std::runtime_error if the registry is full or the key exists.
+     * @note Name and version form an exact pair; colons in either component do
+     *       not cause aliasing. Registration does not establish tenant scope,
+     *       provenance or schema compatibility.
      */
     void registerModel(const std::string& name,
                        const std::string& version,
@@ -223,21 +229,31 @@ public:
                                 const std::string& version) const;
 
     /**
-     * @brief Load Model.
-     * @param[in] name Input parameter.
-     * @param[in] version Input parameter.
-     * @param[in] serialized_data Input parameter.
+     * @brief Load and register a serialized AutoML model for inference.
+     * @param[in] name Non-empty model name.
+     * @param[in] version Non-empty model version.
+     * @param[in] serialized_data Serialized AutoML model bytes.
+     * @throws std::invalid_argument if integrity policy requires an explicit digest or
+     *         the name or version is empty.
+     * @throws std::runtime_error if the snapshot has no trained model or registration fails.
+     * @note Current AutoML snapshots contain metadata only and are rejected; failure leaves
+     *       existing registry entries unchanged. Parsing errors may also propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,
                    const std::string& serialized_data);
 
     /**
-     * @brief Load Model.
-     * @param[in] name Input parameter.
-     * @param[in] version Input parameter.
-     * @param[in] serialized_data Input parameter.
-     * @param[in] expected_sha256_hex Input parameter.
+     * @brief Verify a serialized AutoML model's SHA-256 and register it for inference.
+     * @param[in] name Non-empty model name.
+     * @param[in] version Non-empty model version.
+     * @param[in] serialized_data Serialized AutoML model bytes.
+     * @param[in] expected_sha256_hex Expected 64-character hexadecimal SHA-256 digest.
+     * @throws std::invalid_argument if the digest is absent or malformed, or the name
+     *         or version is empty.
+     * @throws std::runtime_error on a digest mismatch, missing trained model or registration failure.
+     * @note Current AutoML snapshots contain metadata only and are rejected even with a
+     *       matching digest; failure leaves existing entries unchanged. Parsing errors may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,
@@ -269,11 +285,12 @@ private:
 // ============================================================================
 
 /**
- * @brief Make Model Key.
- * @param[in] name Input parameter.
- * @param[in] version Input parameter.
- * @return Return value.
- * @details Implements makeModelKey without additional internal calls.
+ * @brief Formats a model name and version for display.
+ * @param[in] name Model name.
+ * @param[in] version Model version.
+ * @return The two components joined with a colon.
+ * @note This display string is ambiguous when either component contains a colon;
+ *       it must not be used as an identity or authorization key.
  */
 inline std::string makeModelKey(const std::string& name,
                                  const std::string& version) {

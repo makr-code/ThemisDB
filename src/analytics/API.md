@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -94,6 +94,93 @@ schema discovery mechanism. `BoundedExecutionPolicy` controls implemented
 concurrency and wall-clock timeout boundaries; `queue_depth` is currently
 declarative and not an implemented waiting queue. Timeout does not cancel the
 backend future.
+
+## Planned contract: ML artifact CRUD and lifecycle
+
+This section is a target contract, not a declaration of an existing public API.
+`ModelServingEngine` CRUD-like methods mutate an in-memory registry;
+its keys are exact `(name, version)` pairs, including when either contains
+colons. The `makeModelKey()` display string is not an identity key.
+`ForecastModel::serialize()` is a snapshot, not durable storage. The internal
+`src/analytics/model_artifact_store.*` supplies a bounded RocksDB
+create/read/list/tombstone slice. Each artifact's metadata and binary payload
+are fields in one canonical `BaseEntity` record. The HTTP server now exposes a
+bounded adapter at `GET /api/v1/ml/artifacts`,
+`GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. `PUT`
+accepts non-empty `application/octet-stream` bytes; identical retries return
+200, a new immutable identity returns 201, conflicting bytes return 409, and
+DELETE is an idempotent tombstone. GET returns digest-verified bytes with an
+ETag; tombstoned reads return 410. Listing returns tenant-scoped summaries and
+an opaque cursor; clients may URL-encode it for the next request. Malformed
+escapes, duplicate decoded parameters and cross-tenant cursors are rejected.
+For an active existing identity, PUT verifies the stored payload before
+reporting a conflict; corruption returns 500. If the stored payload exceeds the
+current limit, PUT returns 413 without verifying its integrity, even when the
+new request itself fits. Tombstoned identities still return 409.
+
+The adapter authorizes with `analytics:artifacts:read` or
+`analytics:artifacts:write` and derives tenant identity from the authorized
+token result. It ignores `X-Tenant-ID`; a missing authenticated tenant fails
+closed. `THEMIS_MAX_BODY_BYTES` bounds buffered request/response payloads, and
+`THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` sets the list cap (default 100).
+These limits do not establish a model-size SLO or per-tenant storage quota.
+The adapter treats the bytes as opaque: it does not validate serializer
+format/schema and stored `ACTIVE` means readable, not approved for inference.
+`AutoMLModel::serialize()` currently saves metadata without model weights, so
+its output is not an inference-ready model snapshot. `ModelServingEngine`
+rejects model instances without a trained implementation and rejects these
+metadata-only snapshots on load, including when their SHA-256 matches. This
+changes the previous behavior that registered unusable snapshots; it does not
+implement model serialization, tenant authorization or serving activation.
+Direct AutoML prediction and explanation also throw `std::logic_error` for
+untrained or moved-from instances, including empty batch requests.
+Inference maps the original feature names by their training positions; a
+literal name ending in `^2` remains a literal input even with polynomial
+expansion enabled. Generated squared features use the corresponding original
+input, not a second lookup by the generated name.
+Generated feature labels can still duplicate literal names (for example,
+`x^2`); explanation labels are ambiguous and the feature-importance map
+merges entries with the same label.
+There is no durable lineage, alias/promotion, retention/purge, or recovery
+contract yet; MCP, AQL, and Skill integrations remain unimplemented. See the
+[roadmap acceptance plan](./ROADMAP.md#in-progress) and
+[target data flow](./ARCHITECTURE.md#ml-artifact-lifecycle-implemented-core-and-proposed-target).
+
+| Operation | Target semantics |
+|---|---|
+| Create/import | Authenticate and derive tenant from request context; validate model format, schema and limits; accept an idempotency key; persist immutable payload and metadata; publish `READY` only after digest verification. |
+| Read/list | Authorize before payload access; scope every query by tenant; return metadata with stable pagination; verify SHA-256 before deserialization. Not-found is distinct from backend-unavailable and corrupt/incompatible data. |
+| Update | Never replace a published version. Create a new immutable version with explicit parent/source lineage. |
+| Train/run | Record a dataset collection plus authoritative snapshot revision and a validated run-state transition. Scheduling/training is a separate capability; run metadata is not proof that training completed. |
+| Promote/serve | Compare-and-swap a serving alias to an exact immutable version. AQL inference is read-only, bounded and collection-authorized; it does not upload bytes or mutate aliases. |
+| Delete | Idempotently tombstone and prevent new loads; hard purge is deferred until retention and serving references/in-flight leases permit it. |
+
+Target identity is `(authenticated tenant, artifact kind, opaque ID,
+immutable version)`. Metadata carries schema and serialization versions,
+feature-schema digest, SHA-256, source dataset revision, provenance, state and
+retention. The caller cannot select another tenant by supplying an ID prefix.
+Idempotency keys are tenant-scoped and bind to a canonical request digest;
+reusing a key with different content returns conflict.
+
+The internal store uses a RocksDB transaction to atomically write the complete
+artifact `BaseEntity`. If a later lifecycle implementation moves payload bytes
+to the existing `BlobStorageManager`, blob and metadata writes will not share
+an atomic commit: staging, publish, orphan cleanup and restart reconciliation
+will be mandatory.
+Authorization failures must not disclose artifact existence across tenants.
+Integrity/schema failures never fall back to an older or unverified version.
+
+**Transport target:** HTTP owns management and model-payload transfer with
+explicit size/duration bounds. Streaming is conditional on the selected blob
+provider; otherwise enforce a configured maximum and bounded buffering. MCP
+exposes bounded metadata/lifecycle operations, not model bytes; it may accept
+an authorized opaque upload reference if a shared upload flow is implemented.
+Skills are caller-side orchestration, not a provider or security boundary. Do
+not expose artifact mutation as AQL side effects. Any future AQL inference
+function must pin a model version, enforce collection access, define
+timeout/cancellation and reject schema-incompatible inputs. These transport
+contracts require their own source-backed integration tests before being
+marked available.
 
 ## Namespace and compatibility notes
 

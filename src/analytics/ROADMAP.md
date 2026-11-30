@@ -106,18 +106,133 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   **Acceptance:** tests cover saturation, queued/waiting, timeout, backend
   cancellation where available, repeated timeout, max-concurrent release,
   ONNX/TF mismatch and no automatic fallback after a backend error.
-- [ ] **P1: Define forecast model identity, persistence and invalidation**
-  (Target: v2.5.0, proposed). `ForecastModel` has real in-process fit/predict/
-  update/serialization behavior, but serialization is self-contained text
-  without registry identity, tenant/model version, training dataset revision
-  or expiry. CRC-32 detects serialisation mismatch but is not artifact
-  authentication. Legacy deserialization deliberately accepts missing checksums.
-  Define model registry keys, compatibility/schema versions, cache/invalidation,
-  retention, dataset lineage and fail-closed versus legacy migration.
-  **Acceptance:** persisted/restored models have immutable model/dataset
-  versions; corrupt data fails or an approved legacy migration is explicit;
-  update/predict/reload/restart and concurrent fit/predict use real
-  RocksDB/registry storage evidence, not in-memory-only fixtures.
+- [~] **P1: Define durable, tenant-scoped ML artifact identity, CRUD and serving lifecycle**
+  (Target: v2.5.0 contract; v3.0.0 implementation, proposed). `ForecastModel`
+  has in-process fit/predict/update/serialization, while `ModelServingEngine`
+  has a thread-safe in-memory `(name, version)` registry and serialization/load
+  helpers. `AutoMLModel::serialize()` stores metadata only, not the model
+  weights or preprocessing state; its deserialized output is not a usable
+  inference snapshot. `ModelServingEngine` now rejects those snapshots and
+  untrained instances instead of registering them; this guard does not supply
+  serialization. Neither owns durable tenant identity, dataset revision lineage,
+  retention or activation. CRC-32 in forecast serialization is corruption
+  detection, not artifact authentication; the existing AutoML SHA-256 load
+  overload verifies supplied bytes but does not persist or authorize them.
+  **Scope:** immutable serialized `AutoMLModel` and `ForecastModel` versions;
+  dataset snapshot references (collection plus an authoritative source
+  revision, not copied dataset contents); training-run records with controlled
+  state transitions; and serving aliases pinned to exact model versions.
+  External ONNX/TF Serving models are references to an approved backend/model
+  version, not arbitrary uploaded paths. LLM/LoRA artifacts, raw dataset CRUD,
+  and a new training scheduler remain owned/out of scope.
+  **Target contract:** derive tenant/principal scope from authenticated request
+  context, never a caller-supplied tenant field. Key metadata by
+  `(tenant, artifact-kind, opaque-id, immutable-version)`; store schema and
+  serialization versions, feature-schema digest, payload SHA-256, source
+  dataset revision, provenance, timestamps, state and retention metadata.
+  Create is idempotent with a caller idempotency key; changing model bytes
+  creates a new version, never overwrites a published version. Use staging to
+  publish only after blob persistence and digest verification. Metadata commits
+  atomically in RocksDB; recovery reconciles staged metadata, missing blobs and
+  orphan blobs because blob storage and RocksDB do not share a transaction.
+  Read authorizes before retrieving bytes and rechecks the digest before
+  deserialization. Not-found, unauthorized, conflict, unavailable-backend,
+  corrupt/incompatible artifact and invalid-input outcomes remain distinct.
+  Delete first tombstones the version and blocks new activations; hard purge
+  waits for retention and references/in-flight serving leases to drain.
+  Promotion is a compare-and-swap of an alias to an exact immutable version;
+  failed loads do not silently serve stale or unverified bytes.
+  **Integration boundary:** one Analytics-owned artifact lifecycle/provider
+  owns metadata, blob references, state transitions and recovery. Verify the
+  existing `BlobStorageManager` composition, tenant namespace, encryption,
+  backend availability and cleanup contract before reusing it; do not add a
+  parallel blob manager or transport-specific registry. HTTP owns management
+  and payload-byte transfer with explicit size/duration bounds; claim streaming
+  only if the selected blob provider supports it. MCP exposes bounded metadata
+  and lifecycle operations, not model bytes. Skills orchestrate authorized
+  transports but grant no access. AQL may expose bounded, read-only inference
+  against an authorized collection and pinned model version, but not blob
+  upload or artifact mutation.
+  **Phases / acceptance:**
+  1. Phase 1 — contract: approve identity, schema compatibility, tenant/authz
+     source, dataset revision provider, quotas, state machine, storage choice,
+     idempotency, retention and error mapping. Acceptance: contract tests and
+     migration decision cover legacy checksum-bearing and checksum-less models.
+  2. Phase 2 — core: implement metadata persistence, immutable model payload
+     storage, CRUD/list pagination, dataset/run lineage, alias promotion and
+     serving load-through. Every artifact must be one canonical `BaseEntity`
+     with its binary payload as a field, never a parallel raw payload value.
+     Acceptance: round-trip and restart preserve entity schema, exact versions
+     and aliases; create retry with the same idempotency key has one effect.
+     For AutoML, persist and validate the model weights and preprocessing state
+     for each supported algorithm, and prove prediction parity after restart;
+     reject unsupported or incomplete snapshots rather than registering them.
+  3. Phase 3 — failure/recovery: stage/publish, digest verification,
+     tombstone/purge, orphan reconciliation, concurrent activation/delete and
+     backend failure handling. Acceptance: injected crash at every write
+     boundary recovers to a truthful state; retries never publish partial or
+     wrong-tenant artifacts.
+  4. Phase 4 — tests: unit, real-RocksDB restart, configured blob-backend,
+     authorization-negative, compatibility, concurrency and transport
+     contract tests. Acceptance: cross-tenant reads/writes fail closed;
+     not-found differs from backend failure; corrupt/incompatible bytes are
+     rejected; deletion preserves already-pinned in-flight inference and
+     prevents later activation.
+  5. Phase 5 — performance/hardening: define nonzero configurable limits for
+     payload bytes, metadata/list page, concurrent loads, training records,
+     retention and upload duration; select defaults from representative model
+     sizes/workloads, not guessed constants. Acceptance: limit and limit+1
+     tests, bounded-memory upload/read, paginated listing, measured cold/warm
+     load and cleanup cost, and no claim of SLO until representative evidence
+     is retained.
+  6. Phase 6 — docs/acceptance: document provider/consumer ownership, HTTP/MCP
+     schemas, AQL inference semantics, Skill instructions, migration and
+     operator recovery. Acceptance: real-ingress CRUD/inference tests cover
+     create/read/new-version/promote/predict/tombstone/restart/retry and
+     authorization; module docs and wiki links match the released behavior.
+  **Current partial implementation:** internal
+  `src/analytics/model_artifact_store.*` stores each immutable
+  `(tenant, artifact-kind, model, version)` artifact as one canonical
+  `BaseEntity` containing both metadata and binary payload, in one synchronous
+  RocksDB transaction. No model bytes or custom metadata are stored as a
+  separate raw key/value record. It implements identical-content retry,
+  conflicting-content rejection, SHA-256-verified bounded reads, summary
+  pagination and durable tombstones. Listing scans serialized entity values
+  but does not copy payload fields into the page result; scan performance is
+  not measured. The host must supply positive payload/page limits; SHA-256 is
+  integrity checking, not signer provenance. It does not implement the planned
+  blob-provider staging/reconciliation contract. Tenant-key separation is not
+  request authentication/authorization. Dataset lineage, run records, aliases,
+  model-format validation, serving load-through, hard purge, MCP/AQL/Skill
+  integration and staged recovery remain open. A bounded HTTP adapter now
+  exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
+  derives tenant identity from the authorized token result, requires
+  `analytics:artifacts:read` / `analytics:artifacts:write`, ignores
+  caller-supplied tenant headers, and maps immutable retry/conflict, tombstone,
+  size, corruption and storage outcomes to explicit HTTP statuses. Request
+  bodies use the existing `THEMIS_MAX_BODY_BYTES` bound; list size is
+  configurable with `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100).
+  This adapter persists opaque bytes only: it does not validate model
+  serialization/schema, and `ACTIVE` means retrievable rather than serveable.
+  Per-tenant cardinality/total-byte quotas and request-duration limits remain
+  open. Focused real-RocksDB tests assert the BaseEntity representation and
+  restart behavior; HTTP adapter tests cover tenant scope, immutable CRUD,
+  binary transfer, request limits and a handler-level database reopen after
+  create and tombstone. These tests do not exercise actual network ingress or
+  crash recovery. Neither configured build/CTest result has yet been verified,
+  and this partial source implementation does not satisfy Phase 2 acceptance.
+  **MCP prerequisite:** `HttpServer::authorizeMcpRequest` currently rejects
+  tenant-scoped identities and the MCP `ToolHandler` receives only JSON
+  arguments, not an authorized tenant and artifact-specific grants. Do not
+  remove the network tenant guard globally: existing tools also lack tenant and
+  collection authorization. Introduce a request-scoped trusted identity and
+  authorization contract at the MCP dispatch boundary, then permit only
+  explicitly tenant-safe artifact metadata operations to use it.
+  Acceptance: authenticated tenants can list only their own artifacts;
+  forged tenant arguments and cursors fail; missing identity or artifact scope
+  fails closed on every enabled transport; concurrent calls retain separate
+  contexts; existing non-tenant-safe tools remain unavailable to tenant-scoped
+  callers; storage errors remain errors rather than empty pages.
 - [ ] **P0: Make incremental view results and replay semantics explicit**
   (Target: v2.5.0, proposed). `IncrementalView` holds aggregate state in
   memory; its `ChangeRecord` has no event identity or checkpoint. Reapplying
@@ -245,12 +360,14 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   - [x] **AN1**: Wire federated query coordinator — per-shard retry with exponential backoff and ±20% jitter; permanent-failure fast-path skips retry; `Config::RetryConfig` (max_retries=2, base_delay_ms=50, max_delay_ms=500) (Completed 2026-08-26)
   - [x] **AN2**: Forecasting model integrity check — CRC-32 computed at `serialize()` time, verified at `deserialize()` time; legacy models without checksum pass with `THEMIS_WARN`; corrupted checksum returns error (Completed 2026-08-26)
   - [x] `tests/analytics/test_wave_next_analytics_hardening.cpp` — AN1-01..AN1-04, AN2-01..AN2-04 regression tests (Completed 2026-08-26)
-
 ## Implementation Phases
 
 ### Phase 1: Design / API Contract
 - [x] freeze analytics runtime contracts for critical execution paths (Completed 2026-07-29)
 - [x] define explicit failure classes for unsupported dependency/capability states (Completed 2026-07-29)
+- [ ] approve ML artifact identity, tenant authorization source, durable
+  dataset-revision provider, blob/metadata commit-recovery contract and CRUD
+  error/state semantics before adding a public API (Target: v2.5.0)
 
 ### Phase 2: Core Implementation
 - [x] streaming window runtime limits (max_open_windows, max_records_per_window/session, eviction) implemented
@@ -267,6 +384,9 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   - [x] `BoundedExecutionPolicy policy` integrated into `ExportOptions`: used as fallback in `exportToFile(…, policy)` when the explicit policy is unconstrained (Completed 2026-08-19 Batch 6)
   - [x] 15 targeted regression tests added for policy enforcement paths (BEP-01..BEP-15 in `test_analytics_bounded_execution_policy.cpp`) (Completed 2026-08-19 Batch 6)
   - [x] `operation_id`, `correlation_id`, `failure_class`, and `operator_hints` surfaced across export/serving/distributed result types (Completed 2026-09-16)
+- [ ] implement the approved artifact repository and lifecycle provider for
+  immutable AutoML/forecast versions, lineage records and pinned serving
+  aliases; do not overwrite published payloads (Target: v3.0.0)
 
 ### Phase 3: Error Handling and Edge Cases
 - [x] standardize fail-closed behavior across optional-backend and degraded states (Completed 2026-08-19)
@@ -279,19 +399,33 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   - [x] stricter LLM JSON schema validation for high-risk tasks (Completed 2026-08-19)
   - [x] consistent `spdlog::debug` late-record diagnostics added to SlidingWindow, SessionWindow, HoppingWindow (TumblingWindow was already done) (Completed 2026-08-19)
   - [x] OLAP input validation diagnostics (empty collection, GroupingSets mode) already present (Verified 2026-08-19)
+- [ ] add idempotent retries, crash reconciliation, integrity/schema rejection,
+  tenant isolation and tombstone-versus-in-flight serving behavior for
+  artifact CRUD (Target: v3.0.0)
 
 ### Phase 4: Tests
 - [x] expand focused regressions for high-load streaming, distributed merge, and integration failure paths (Completed 2026-07-29 — test_analytics_contract_hardening_focused.cpp, ANC-01..ANC-16)
 - [x] extend deterministic fixture coverage for optional dependency off/on matrixes (Completed 2026-07-29)
+- [ ] verify lifecycle with real RocksDB restart and configured blob backend,
+  HTTP/MCP ingress, AQL read-only inference and cross-tenant negative tests;
+  keep in-memory registry fixtures separate from durability evidence (Target:
+  v3.0.0)
 
 ### Phase 5: Performance and Hardening
 - [x] lock benchmark-backed release gates for analytics-critical paths (Completed 2026-07-29 — bench_analytics_release_gates.cpp, ARG-01..ARG-06)
 - [~] validate p95/p99 behavior under representative production load profiles (Target: Q4 2026) — ARG-01..ARG-06 + BM_AnalyticsChain_SustainedLoad require representative hardware execution; instrumentation complete, baseline run sandbox-blocked; pending hardware sign-off
+- [ ] select and test configurable artifact payload, paging, concurrency,
+  upload-duration and retention limits from representative workloads; publish
+  cold/warm load, memory and cleanup evidence before claiming an SLO (Target:
+  v3.0.0)
 
 ### Phase 6: Documentation and Acceptance
 - [x] core analytics module docs aligned to source-verifiable behavior
 - [x] roadmap remains forward-looking while changelog captures historical completion
 - [x] analytics_api_contract.h frozen contract header published (Completed 2026-07-29)
+- [ ] publish and review HTTP/MCP/AQL/Skill contracts, migration guidance and
+  operator recovery procedures for the implemented artifact lifecycle (Target:
+  v3.0.0)
 
 ## Production Readiness Checklist
 
@@ -335,6 +469,10 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 - representative-hardware execution evidence for analytics p95/p99 baselines is still pending.
 - behavior and availability remain partially capability-dependent on optional integrations.
 - continued hardening is required for cross-cluster/federated scenarios.
+- ML model registry state is currently process-local; forecast serialization
+  does not establish tenant ownership, immutable registry identity or dataset
+  provenance. No Analytics artifact CRUD transport or durability guarantee is
+  established by the current headers.
 
 ## Breaking Changes
 

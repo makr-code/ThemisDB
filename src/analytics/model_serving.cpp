@@ -16,7 +16,7 @@
  *
  * Data flow:
  *   ModelServingEngine::registerModel(name, version, model, info)
- *     → stored in entry map keyed by "name:version" (exclusive lock)
+ *     → stored in entry map keyed by (name, version) (exclusive lock)
  *   ModelServingEngine::predict(name, version, point)
  *     → shared lock lookup → AutoMLModel::predict(point)
  *     → InferenceResult{class_label, probabilities} + latency update
@@ -37,7 +37,7 @@
  *   tests/analytics/test_model_serving.cpp — registry, inference, health metrics
  *   - Each registered model is stored in an Entry that bundles the
  *     AutoMLModel, its ModelInfo, and a mutable ModelHealthMetrics.
- *   - Entries are keyed by "name:version" in a std::unordered_map.
+ *   - Entries are keyed by the exact (name, version) pair.
  *   - A std::shared_mutex protects the map: read operations (predict*,
  *     list*, health*) acquire a shared lock; write operations
  *     (register, unregister, load) acquire an exclusive lock.
@@ -61,7 +61,7 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <string_view>
-#include <unordered_map>
+#include <utility>
 
 namespace themisdb {
 namespace analytics {
@@ -181,7 +181,7 @@ std::string sha256Hex(std::string_view input) {
 struct ModelServingEngine::Impl {
     ModelServingConfig config;
     mutable std::shared_mutex mu;
-    std::unordered_map<std::string, std::shared_ptr<ModelServingEntry>> registry;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<ModelServingEntry>> registry;
 
     explicit Impl(ModelServingConfig cfg) : config(std::move(cfg)) {}
 };
@@ -206,10 +206,10 @@ ModelServingEngine::~ModelServingEngine() = default;
 std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrThrow_(const std::string &name,
                                                                            const std::string &version) const {
     std::shared_lock lock(impl_->mu);
-    const std::string key = makeModelKey(name, version);
+    const auto key = std::make_pair(name, version);
     auto it               = impl_->registry.find(key);
     if (it == impl_->registry.end()) {
-        throw std::out_of_range("ModelServingEngine: model not found: " + key);
+        throw std::out_of_range("ModelServingEngine: model not found: " + makeModelKey(name, version));
     }
     return it->second;
 }
@@ -217,7 +217,7 @@ std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrThrow_(const
 std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrNull_(const std::string &name,
                                                                           const std::string &version) const noexcept {
     std::shared_lock lock(impl_->mu);
-    auto it = impl_->registry.find(makeModelKey(name, version));
+    auto it = impl_->registry.find(std::make_pair(name, version));
     if (it == impl_->registry.end()) {
         return nullptr;
     }
@@ -235,7 +235,6 @@ std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrNull_(const 
  * @param[in] model Input parameter.
  * @throws std::invalid_argument if an error occurs.
  * @throws std::runtime_error if an error occurs.
- * @details Calls: empty(), lock(), size(), std::to_string(), makeModelKey(), count(), task(), algorithm().
  */
 void ModelServingEngine::registerModel(const std::string &name, const std::string &version, AutoMLModel model) {
     if (name.empty()) {
@@ -243,6 +242,9 @@ void ModelServingEngine::registerModel(const std::string &name, const std::strin
     }
     if (version.empty()) {
         throw std::invalid_argument("model version must not be empty");
+    }
+    if (!model.isTrained()) {
+        throw std::invalid_argument("ModelServingEngine: model has no trained implementation");
     }
 
     std::unique_lock lock(impl_->mu);
@@ -252,9 +254,9 @@ void ModelServingEngine::registerModel(const std::string &name, const std::strin
             "ModelServingEngine: registry is full (max_models=" + std::to_string(impl_->config.max_models) + ")");
     }
 
-    std::string key = makeModelKey(name, version);
+    auto key = std::make_pair(name, version);
     if (impl_->registry.count(key)) {
-        throw std::runtime_error("ModelServingEngine: model already registered: " + key);
+        throw std::runtime_error("ModelServingEngine: model already registered: " + makeModelKey(name, version));
     }
 
     ModelInfo info;
@@ -287,11 +289,10 @@ void ModelServingEngine::registerModel(const std::string &name, const std::strin
  * @param[in] name Input parameter.
  * @param[in] version Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: lock(), erase(), makeModelKey().
  */
 bool ModelServingEngine::unregisterModel(const std::string &name, const std::string &version) {
     std::unique_lock lock(impl_->mu);
-    return impl_->registry.erase(makeModelKey(name, version)) > 0;
+    return impl_->registry.erase(std::make_pair(name, version)) > 0;
 }
 
 // ============================================================================
@@ -423,7 +424,7 @@ std::vector<ModelInfo> ModelServingEngine::listModels() const {
 
 std::optional<ModelInfo> ModelServingEngine::modelInfo(const std::string &name, const std::string &version) const {
     std::shared_lock lock(impl_->mu);
-    auto it = impl_->registry.find(makeModelKey(name, version));
+    auto it = impl_->registry.find(std::make_pair(name, version));
     if (it == impl_->registry.end()) {
         return std::nullopt;
     }
@@ -452,7 +453,7 @@ std::optional<ModelHealthMetrics> ModelServingEngine::healthMetrics(const std::s
 
 bool ModelServingEngine::isRegistered(const std::string &name, const std::string &version) const {
     std::shared_lock lock(impl_->mu);
-    return impl_->registry.count(makeModelKey(name, version)) > 0;
+    return impl_->registry.count(std::make_pair(name, version)) > 0;
 }
 
 // ============================================================================
@@ -484,6 +485,10 @@ void ModelServingEngine::loadModel(const std::string &name, const std::string &v
             "ModelServingEngine::loadModel requires explicit SHA-256 when require_model_integrity=true");
     }
     auto model = AutoMLModel::deserialize(serialized_data);
+    if (!model.isTrained()) {
+        throw std::runtime_error(
+            "ModelServingEngine::loadModel: snapshot has no trained model implementation");
+    }
     registerModel(name, version, std::move(model));
 }
 
@@ -510,6 +515,10 @@ void ModelServingEngine::loadModel(const std::string &name, const std::string &v
     }
 
     auto model = AutoMLModel::deserialize(serialized_data);
+    if (!model.isTrained()) {
+        throw std::runtime_error(
+            "ModelServingEngine::loadModel: snapshot has no trained model implementation");
+    }
     registerModel(name, version, std::move(model));
 }
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,6 +60,10 @@ not supersede them. Internal `.cpp` files under `src/utils` are not public API.
 - Audit chain updates are serialized with the primary append and follow a
   successful append. The log and chain-state files are not an atomic crash
   transaction; a crash between their writes requires integrity investigation.
+- `AuditLogger::generateComplianceReportWithEntries` returns the report and
+  matching chronological records from one locked file scan. Its range is
+  `[from, to)`, while chain verification covers the full log; the existing
+  `generateComplianceReport` contract remains available unchanged.
 - In modular builds, `AuditWaveCIntegrityExportFocusedTests` covers the
   bounded audit regressions; `AuditWaveCIntegrityExportLoadTests` runs the
   concurrent and high-volume cases with the `soak` label.

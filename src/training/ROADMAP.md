@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-26"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,10 +36,26 @@ The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint ha
 
 - [ ] Qualify bounded source-neutral AdaLoRA training -> evaluated/versioned
   GGUF artifact -> explicit Multi-LoRA promotion and rollback; retain actual
-  `output.weight` training scope (Target: Q2 2027 proposal).
+  `output.weight` training scope until the separate Attention/MLP work lands
+  (Target: Q2 2027 proposal).
+  - Providers/consumers: source provider and native pipeline to orchestrator
+    backend and artifact admission. Invariant: only an authorized tenant's
+    fenced owner produces a publishable artifact; explicit cancellation or
+    failed load cannot masquerade as promotion. Connect the existing pipeline
+    to the existing backend seam without a parallel source reader. Test
+    wrong-tenant, stale-owner, cancellation, incompatible model, partial
+    export/load failure and restart before and after checkpoint publication.
 - [ ] Bind sample/snapshot provenance, base/tokenizer, adaptive rank schedule,
   target shapes/scaling and artifact trust; test real-GGUF serving outcomes
   rather than equate export/load success with quality (Target: Q2 2027 proposal).
+  - Provider/consumer: MVCC snapshot reader to orchestrator. Invariant: a
+    successful fingerprint covers the complete authorized tenant-scoped
+    selection, never an undetected partial scan. Checked key/version scans
+    propagate storage failures; focused corruption testing exposed an
+    intermittent pin-release failure that remains under investigation.
+    Enforce a bounded scan/materialization budget; distinguish
+    pin-unavailable from a pinned snapshot. Test scan failure after partial
+    progress, concurrent writes/GC, selector mismatch, pin failure and restart.
 - [ ] Qualify optional AdaLoRA-to-TT round-trip and serving bridges with
   measured scaled-update error and held-out task quality; compare native,
   RAG and adapter/tensor variants under shared resource budgets
@@ -236,6 +252,8 @@ The measurements needed to close the gaps are not yet present as release evidenc
   - [ ] Add explicit checkpoint/manifest schema versioning and document the version-1 migration decision, supported inputs, and sunset; require maintainer approval before introducing any compatibility fallback. (Target: v2.5.0)
   - [ ] Verify checkpoint payload integrity and manifest-to-payload binding before resume, deployment, or rollback; preserve the last known-good checkpoint until replacement verification succeeds. (Target: v2.5.0)
   - [ ] Extend recovery tests for truncated payloads, stale/mismatched manifests, interrupted replacement, corrupt newest checkpoint, and all-candidates-invalid outcomes. (Target: v2.5.0)
+  - [ ] **TRN-RECOVERY-03:** Specify distinct restart semantics for `IncrementalLoRATrainer` checkpoints and native AdaLoRA checkpoints; bind resumable state to the exact dataset/source revision, model and tokenizer identity, training configuration, adapter-generation/request identity, and completed epoch/step/sample position. Until all required state is persisted, label checkpoint reuse as warm-start rather than exact resume. Return an explicit partial outcome when weights/checkpoint/export exist but a later stage fails; define retry behavior for the same request/output path without silently overwriting an artifact. (Target: v2.5.0)
+    - Acceptance: interrupt before/after checkpoint, after GGUF export, and during local adapter load; restart with unchanged and changed source/model/tokenizer; retry with an existing output path; run concurrent requests targeting the same checkpoint/output. Verify identity mismatch or incomplete state is rejected, the prior valid artifact remains intact, result state distinguishes checkpointed/exported/loaded from fully successful, and no exact-resume or cancellation guarantee is claimed without an implemented contract.
 - **Dependencies:** Wave 2.5-1 artifact identity/signature contract; checkpoint-format review.
 - **Risk / trade-off:** rejecting an unsupported old format protects integrity but may require an explicit migration utility and operator downtime.
 - **Success metrics:** every malformed or unsupported checkpoint fails with a stable diagnostic; 100% of fault-injection cases preserve the prior valid checkpoint or report no resumable state; accepted checkpoint versions are listed and tested.
@@ -259,7 +277,11 @@ The measurements needed to close the gaps are not yet present as release evidenc
 - **Goal:** replace proxy-only confidence in selection and multi-task training with held-out task-quality evidence.
 - **Effort:** 4–6 person-weeks, plus domain-owner evaluation time.
 - **Tasks:**
-  - [ ] Record dataset origin, permitted use, task/domain, composition, selection configuration, and evaluation split in a reviewable dataset/evaluation manifest; avoid raw sensitive training content in logs. (Target: v2.5.0)
+  - [ ] Record dataset origin, permitted use, task/domain, composition, selection configuration, and evaluation split in a reviewable dataset/evaluation manifest; include source/snapshot revision and selected-versus-consumed identity where supported, and avoid raw sensitive training content in logs. (Target: v2.5.0)
+  - [ ] **TRN-DATA-01:** Bind selection and training to the same auditable source revision or reject stale input. Cover collection `_key`/`input`/`output` rows and the AQL/docs.db `TrainingSampleRecord` path; record sample IDs, source references, query/keyspace, transform/truncation policy, model/tokenizer identity, and train/holdout grouping without persisting raw content. Make sample/scan/byte/token and execution-memory limits configurable and report configured limits, scanned/accepted/rejected counts, consumed target tokens, and observed peak memory. Replace the zero-sample "quality pass" and constant no-drift reports with source-backed outcomes or mark these stages unavailable. (Target: v2.5.0)
+    - Acceptance: update/delete a selected row between selection and trainer fetch; change docs.db contents between restart attempts; test duplicate/missing IDs, invalid/empty targets, over-limit records, token truncation, and overlapping chunks from one source. Exercise quality/drift stages with malformed, low-confidence, and shifted data. A run must either use the bound revision or fail stale/partial, never silently train a different row under the same key; budgets must stop work at their configured boundary and expose why samples were skipped. A zero/empty placeholder must not be reported as validation evidence.
+  - [ ] **TRN-OBJECTIVE-02:** Tag metrics and outcomes with their actual training path and objective. Keep the IncrementalLoRATrainer's character-hash feature-vector MSE, deterministic offline synthetic path, no-LLM simulated-loss path, stored-version `evaluate()` ("not measured"), and model-backed AdaLoRA next-token cross-entropy separate; define whether per-sample weights affect AdaLoRA's objective because the current single-sample normalization cancels the supplied weight. (Target: v2.5.0)
+    - Acceptance: exercise DB-backed and no-QueryEngine incremental runs, an LLM-disabled build, and model-backed AdaLoRA with the required real GGUF; verify source/objective identity, metric availability, sample/token denominators, prompt-versus-target positions, truncation, adapter tensor shapes, and weight semantics in each result. Synthetic/simulated or zero-valued unmeasured metrics must not satisfy held-out model-quality acceptance. RAG selection, a retraining counter, or an A/B deployment of an existing adapter must not be reported as a successful training result without a trainer/backend result and artifact identity.
   - [ ] Compare heuristic selection against random and full-data baselines on at least three representative tasks, with held-out data and three seeds; report per-task quality and sample/compute cost. (Target: v2.5.0)
   - [ ] Re-run the existing multi-task LoRA acceptance gates on representative task datasets; retain current synthetic tests as unit-level checks, not quality evidence. (Target: v2.5.0)
 - **Dependencies:** approved datasets/licenses, task owners, and repeatable evaluation metrics.

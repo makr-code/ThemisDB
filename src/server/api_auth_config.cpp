@@ -83,6 +83,12 @@ ApiAuthConfig ApiAuthConfig::createSecureDefaults() {
         {"/entities", "DELETE", "data:write", "delete", true, 500, 50},
         {"/query", "*", "data:read", "query", true, 500, 50},
         {"/query/aql", "*", "data:read", "query", true, 300, 30},
+
+        // Tenant-scoped Analytics model artifact management
+        {"/api/v1/ml/artifacts", "GET", "analytics:artifacts:read", "analytics.artifacts.read", true, 200, 30},
+        {"/api/v1/ml/artifacts/*", "GET", "analytics:artifacts:read", "analytics.artifacts.read", true, 200, 30},
+        {"/api/v1/ml/artifacts/*", "PUT", "analytics:artifacts:write", "analytics.artifacts.write", true, 50, 10},
+        {"/api/v1/ml/artifacts/*", "DELETE", "analytics:artifacts:write", "analytics.artifacts.delete", true, 50, 10},
         
         // Index management - require admin or data:write
         {"/index/*", "*", "data:write", "index", true, 100, 20},

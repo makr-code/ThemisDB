@@ -142,6 +142,114 @@ apply to the inspected call paths, not to every ingestion workflow.
   aggregates returned reports; its default shared checkpoint/leader-election
   components are in-memory.
 
+### Functional data paths and acknowledgement boundaries
+
+Source inspection, 2026-11-30; no runtime, durability, throughput or deployment
+claim. The incremental developer-wiki snapshot is not verified against this
+dirty worktree. A registered configuration is not proof of a running job:
+[`registerSource`](ingestion_manager.cpp) copies it by `source_id`; each
+`ingestSource` snapshots it and constructs a connector. The
+[in-process worker](ingestion_coordinator.cpp) creates a fresh manager per
+call, sets collection and parallelism and registers its assigned sources; it
+does not inject a workflow, sink or manager checkpoint store there. Inspected
+`src/` callers establish this coordinator path, not a server startup or a
+deployed connector. The [modular source list](../../cmake/ModularBuild.cmake)
+contains these implementations, subject to module/build configuration; real
+Kafka code additionally requires `THEMIS_ENABLE_KAFKA` and librdkafka in the
+[core build](../../cmake/CMakeLists.txt).
+
+1. **Registered filesystem → optional workflow or filesystem connector.**
+   In [`ingestion_manager.cpp`](ingestion_manager.cpp) a non-dry run with an
+   eligible source and injected engine branches before connector creation,
+   schema injection, rate limiting, quarantine and manager checkpointing.
+   The workflow walks all regular files, collects paths first, sets manifest
+   `file_id` to the path, MIME/format from extension, and executes the selected
+   or matched profile. [`WorkflowEngine`](workflow_engine.cpp) returns an
+   entity set; skipped steps and a missed quality gate can be warnings in the
+   context. The manager discards the result and those warnings and counts
+   success, not persisted entities. No target collection or tenant is supplied
+   to that workflow.
+   The ordinary [`FileSystemIngester`](filesystem_ingester.cpp) filters files,
+   extracts text, validates raw JSON for JSON field rules (otherwise extracted
+   text), counts nonempty extraction and bytes, and ignores target collection:
+   its insert is a comment, not a storage call. Empty extraction is not a
+   failed document; validation rejection increments failures, and warning-only
+   violations can proceed. Progress counts visited files, not committed rows.
+   Whole-directory path vectors and full text/JSON copies grow with workload;
+   byte quota is checked only after connector completion. Pause changes enabled
+   state for future snapshots, not active I/O. Both paths need the
+   [Wave 1 refinement ING-FLOW-01](ROADMAP.md#functional-pipeline-contracts-proposed-refinements).
+
+2. **Registered Kafka → payload extraction → checkpoint/close.**
+   The [manager](ingestion_manager.cpp) creates a Kafka connector and injects
+   a file checkpoint store only in incremental mode. The
+   [connector](kafka_connector.cpp) ignores collection, polls broker messages,
+   extracts configured JSON text (or non-object payload; Avro strips a
+   five-byte prefix without schema decoding), counts nonempty text and bytes,
+   and never hands the message, partition, offset or extracted record to a
+   sink. Empty text is skipped rather than counted as a failure. It disables
+   auto-commit, writes a source-level processed count and calls consumer close;
+   it does not explicitly commit an acknowledged per-partition prefix or check
+   checkpoint/close results. Checkpoint write is attempted even after caught
+   exceptions; broker close/offset effects require runtime verification. The
+   [`CheckpointStore`](ingestion_manager.cpp) truncates a local file and
+   returns a boolean, without shown fsync/atomic replacement; manager and
+   Kafka ignore that result. Manager reads the generic count informationally,
+   replaces stats with the connector result, then may overwrite the checkpoint
+   when `documents_failed == 0`, even when errors were reported. No durable
+   sink acknowledgement, replay deduplication or at-least-once sink delivery
+   follows from these steps. See [ING-FLOW-02](ROADMAP.md#functional-pipeline-contracts-proposed-refinements).
+
+3. **Direct RAG caller → workflow → optional typed sinks.**
+   This is a separate caller path, not a manager-wired Kafka/filesystem sink:
+   [`RAGIngestionBridge::indexDocument`](../rag/rag_ingestion_bridge.cpp)
+   accepts text and collection, derives `collection/SHA-256(text)` as document
+   and manifest ID, and executes the injected toolbox engine. Workflow
+   [chunk embedding](steps/chunk_embed_step.cpp) makes
+   `file_id:sequence` records; fallback makes `doc_id#0` with no embedding.
+   [Entity normalization](entity_assembler.cpp) also uses type-specific IDs:
+   e.g. person/organization hashes depend on text, not collection. Bridge
+   adds collection and source/content metadata and writes optional vector and
+   graph adapters independently; it has no document-sink write. A successful
+   result can have no configured writers or no chunks; fallback is `DEGRADED`
+   with `ok=true`. Sink failures are partial/failure outcomes, not rollback.
+   No production construction of this bridge or adapters was established by
+   the inspected `src/` calls; tests exercise direct use. RAG bridge compilation
+   is conditional on content in the modular build.
+
+   For an explicitly injected [`VectorIndexSinkAdapter`](ingestion_sinks.cpp),
+   source rows go via `SecondaryIndexManager::put` to `ingestion_sources` keyed
+   by exact chunk ID, containing source ID and snippet; the vector entity uses
+   that chunk ID, embedding, metadata and typed source reference, then goes to
+   `VectorIndexManager`. A source row can remain if the vector write fails;
+   dimensions and nonempty source/text are required. The graph adapter writes
+   node key `node_key_prefix + node.id` via `RocksDBWrapper`, then relations
+   via `GraphIndexManager`; collection is not an argument. An independently
+   injected `DocumentStoreSinkAdapter` calls `IDocumentStore::put` and on
+   already-exists `update`, using collection and `ingested-` plus
+   `source_file_id` (or a clock-derived ID if empty). Its serialized JSON carries
+   source, quality, node/provenance, edge and chunk data; actual durability is
+   that of the injected store, not inherent in the adapter. The header's
+   `source_doc_id`/UUID description differs from this implementation. The
+   bundle writes graph → vector → document fail-fast without rollback.
+   Identity, version, scope and required-writer assumptions are tracked in
+   [ING-FLOW-03](ROADMAP.md#functional-pipeline-contracts-proposed-refinements);
+   underlying content publication is tracked by the
+   [content roadmap](../content/ROADMAP.md).
+
+**Retry and ownership.** The manager quarantines only fatal errors, creating
+in-memory entries from error details without populating raw payload. The
+[admin retry](ingestion_manager.cpp) assumes success when a payload exists but
+no injected test write function exists; without payload it removes the entry,
+reruns the source and returns true without inspecting the result. Neither is
+evidence of sink commit. Parallel `ingestAll` submits source waves and shares
+the callback, which must tolerate concurrent calls; source configuration is
+copied per run and pause does not stop that run. Quarantine, callback and
+per-run coordinator manager lifetime and configurable backpressure/cancellation
+are the separate [ING-FLOW-04](ROADMAP.md#functional-pipeline-contracts-proposed-refinements)
+follow-up. No global provider base, data bus or universal result envelope is
+required by these proposed fixes.
+
 ## Sequenz (kritischer Ablauf)
 
 ```mermaid

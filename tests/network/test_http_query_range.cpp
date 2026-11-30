@@ -5,6 +5,11 @@
 #include <thread>
 #include <chrono>
 #include <filesystem>
+#include <cstdlib>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -14,6 +19,44 @@ namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
 using json = nlohmann::json;
+
+class ScopedEnvironmentVariable {
+public:
+    ScopedEnvironmentVariable(std::string name, std::string value)
+        : name_(std::move(name)) {
+        if (const char* previous = std::getenv(name_.c_str())) {
+            previous_ = previous;
+        }
+#ifdef _WIN32
+        if (_putenv_s(name_.c_str(), value.c_str()) != 0) {
+            throw std::runtime_error("Failed to set test environment variable");
+        }
+#else
+        if (setenv(name_.c_str(), value.c_str(), 1) != 0) {
+            throw std::runtime_error("Failed to set test environment variable");
+        }
+#endif
+    }
+
+    ~ScopedEnvironmentVariable() {
+#ifdef _WIN32
+        _putenv_s(name_.c_str(), previous_ ? previous_->c_str() : "");
+#else
+        if (previous_) {
+            setenv(name_.c_str(), previous_->c_str(), 1);
+        } else {
+            unsetenv(name_.c_str());
+        }
+#endif
+    }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+
+private:
+    std::string name_;
+    std::optional<std::string> previous_;
+};
 
 class HttpQueryRangeFixture {
 public:
@@ -27,6 +70,8 @@ public:
         try {
             if (check("/health") == http::status::ok) { server_running_ = true; return; }
         } catch (...) {}
+        ScopedEnvironmentVariable trusted_single_tenant(
+            "THEMIS_ENTITY_TRUSTED_SINGLE_TENANT", "1");
 #ifdef _WIN32
     STARTUPINFOW si{}; PROCESS_INFORMATION pi{}; si.cb = sizeof(si);
     wchar_t modulePath[MAX_PATH];

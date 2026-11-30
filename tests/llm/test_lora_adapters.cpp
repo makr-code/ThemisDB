@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 #include "../test_performance_helpers.h"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -29,12 +30,18 @@
 #include <chrono>
 #include <vector>
 #include <fstream>
+#include <limits>
+#include <array>
+#include <cstring>
 
 // Conditional compilation for LLM support
 #ifdef THEMIS_ENABLE_LLM
 #include "llm/llm_plugin_interface.h"
 #include "llm/multi_lora_manager.h"
 #include "llm/model_loader.h"
+#include "llm/gguf_loader.h"
+#include <ggml.h>
+#include <gguf.h>
 using themis::llm::InferenceRequest;
 using themis::llm::MultiLoRAManager;
 using themis::llm::LoRASlot;
@@ -81,6 +88,42 @@ protected:
         config.lora_ttl = std::chrono::seconds(0);
         config.multi_gpu.enabled = false;
         return std::make_unique<MultiLoRAManager>(config);
+    }
+
+    bool createCompatibleAdapter(const std::string& model_path, const std::string& adapter_path) const {
+        ggml_context* model_tensors_raw = nullptr;
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> model_gguf(
+            gguf_init_from_file(model_path.c_str(), {true, &model_tensors_raw}), gguf_free);
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> model_tensors(model_tensors_raw, ggml_free);
+        if (!model_gguf || !model_tensors) return false;
+        const auto arch_key = gguf_find_key(model_gguf.get(), "general.architecture");
+        const auto* weight = ggml_get_tensor(model_tensors.get(), "blk.0.attn_q.weight");
+        if (arch_key < 0 || gguf_get_kv_type(model_gguf.get(), arch_key) != GGUF_TYPE_STRING ||
+            std::string(gguf_get_val_str(model_gguf.get(), arch_key)) != "llama" || !weight ||
+            weight->ne[0] <= 0 || weight->ne[1] <= 0 ||
+            weight->ne[0] > 1000000 || weight->ne[1] > 1000000) {
+            return false;
+        }
+
+        const auto bytes = static_cast<size_t>(weight->ne[0] + weight->ne[1]) * sizeof(float);
+        ggml_init_params params{bytes + 1024 * 1024, nullptr, false};
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> tensors(ggml_init(params), ggml_free);
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> adapter(gguf_init_empty(), gguf_free);
+        if (!tensors || !adapter) return false;
+        auto* a = ggml_new_tensor_2d(tensors.get(), GGML_TYPE_F32, weight->ne[0], 1);
+        auto* b = ggml_new_tensor_2d(tensors.get(), GGML_TYPE_F32, 1, weight->ne[1]);
+        if (!a || !b) return false;
+        ggml_set_name(a, "blk.0.attn_q.weight.lora_a");
+        ggml_set_name(b, "blk.0.attn_q.weight.lora_b");
+        std::fill_n(static_cast<float*>(a->data), weight->ne[0], 0.01f);
+        std::fill_n(static_cast<float*>(b->data), weight->ne[1], 0.01f);
+        gguf_set_val_str(adapter.get(), "general.type", "adapter");
+        gguf_set_val_str(adapter.get(), "general.architecture", "llama");
+        gguf_set_val_str(adapter.get(), "adapter.type", "lora");
+        gguf_set_val_f32(adapter.get(), "adapter.lora.alpha", 1.0f);
+        gguf_add_tensor(adapter.get(), a);
+        gguf_add_tensor(adapter.get(), b);
+        return gguf_write_to_file(adapter.get(), adapter_path.c_str(), false);
     }
 #endif
     
@@ -162,6 +205,156 @@ TEST_F(LoRAAdapterTest, Loading_InvalidPath) {
 }
 
 #ifdef THEMIS_ENABLE_LLM
+TEST_F(LoRAAdapterTest, Loading_RejectsConflictingIdentity) {
+    const auto path = createMockAdapter("identity");
+    const auto other = createMockAdapter("other");
+    auto manager = createManager();
+    using themis::llm::GPUPlacement;
+
+    EXPECT_FALSE(manager->loadLoRA("nonfinite", path, "model",
+                                   std::numeric_limits<float>::infinity()));
+    ASSERT_TRUE(manager->loadLoRA("id", path, "model", false, 1.0f));
+    EXPECT_TRUE(manager->loadLoRA("id", path, "model", false, 1.0f));
+    EXPECT_TRUE(manager->loadLoRA("id", (test_dir_ / "." / "identity.bin").string(),
+                                  "model", false, 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("id", other, "model", false, 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("id", path, "other-model", false, 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("id", path, "model", false, 0.5f));
+    EXPECT_FALSE(manager->loadLoRA("id", path, "model", true, 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("id", path, "model", false, GPUPlacement::MULTI_GPU, 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("id", path, "model",
+                                   std::numeric_limits<float>::quiet_NaN()));
+
+    // Same pathname, length and timestamp: metadata-only cache keys cannot detect this.
+    const auto timestamp = fs::last_write_time(path);
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(file.good());
+        file.put(static_cast<char>(42));
+        ASSERT_TRUE(file.good());
+    }
+    fs::last_write_time(path, timestamp);
+    EXPECT_FALSE(manager->loadLoRA("id", path, "model", false, 1.0f));
+    const auto info = manager->getLoRAInfo("id");
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(info->base_model_id, "model");
+    EXPECT_FLOAT_EQ(info->scale, 1.0f);
+    ASSERT_TRUE(manager->unloadLoRA("id"));
+    EXPECT_TRUE(manager->loadLoRA("id", path, "model", false, 1.0f));
+}
+
+TEST_F(LoRAAdapterTest, Loading_ConcurrentConflictsRemainRejected) {
+    const auto path = createMockAdapter("concurrent-identity");
+    auto manager = createManager();
+    ASSERT_TRUE(manager->loadLoRA("id", path, "model", false, 1.0f));
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 50; ++i) {
+                if (!manager->loadLoRA("id", path, "model", false, 1.0f) ||
+                    manager->loadLoRA("id", path, "other", false, 1.0f)) {
+                    ++failures;
+                }
+            }
+        });
+    }
+    for (auto& thread : threads) thread.join();
+    EXPECT_EQ(failures.load(), 0);
+}
+
+TEST_F(LoRAAdapterTest, Loading_ConcurrentSnapshotAndUnload) {
+    const auto path = createMockAdapter("concurrent-snapshot");
+    auto manager = createManager();
+    ASSERT_TRUE(manager->loadLoRA("id", path, "model", false, 1.0f));
+    std::atomic<int> failures{0};
+    std::thread reader([&] {
+        for (int i = 0; i < 200; ++i) {
+            const auto info = manager->getLoRAInfo("id");
+            if (info && (info->base_model_id != "model" || info->scale != 1.0f)) {
+                ++failures;
+            }
+        }
+    });
+    for (int i = 0; i < 50; ++i) {
+        if (!manager->unloadLoRA("id") ||
+            !manager->loadLoRA("id", path, "model", false, 1.0f)) {
+            ++failures;
+        }
+    }
+    reader.join();
+    EXPECT_EQ(failures.load(), 0);
+}
+
+TEST_F(LoRAAdapterTest, Loading_DefaultQuantizationUsesOneConcurrentConfigSnapshot) {
+    // A real GGUF tensor lets the existing quantization path read actual tensor
+    // bytes, rather than its size-based fallback for non-GGUF files.
+    const auto adapter_path = (test_dir_ / "snapshot.gguf").string();
+    {
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> gguf(gguf_init_empty(), gguf_free);
+        ggml_init_params params{1024 * 1024, nullptr, false};
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> ggml(ggml_init(params), ggml_free);
+        ASSERT_NE(gguf, nullptr);
+        ASSERT_NE(ggml, nullptr);
+        gguf_set_val_str(gguf.get(), "general.architecture", "llama");
+        gguf_set_val_str(gguf.get(), "adapter.type", "lora");
+        auto* tensor = ggml_new_tensor_2d(ggml.get(), GGML_TYPE_F32, 2, 2);
+        ASSERT_NE(tensor, nullptr);
+        ggml_set_name(tensor, "blk.0.attn_q.weight.lora_a");
+        const std::array<float, 4> values{1.0f, 0.5f, -0.5f, -1.0f};
+        std::memcpy(tensor->data, values.data(), sizeof(values));
+        gguf_add_tensor(gguf.get(), tensor);
+        ASSERT_TRUE(gguf_write_to_file(gguf.get(), adapter_path.c_str(), false));
+    }
+    {
+        themis::llm::GGUFLoader loader;
+        ASSERT_TRUE(loader.parseFile(adapter_path));
+        ASSERT_FALSE(loader.getTensorData("blk.0.attn_q.weight.lora_a").empty());
+    }
+
+    MultiLoRAManager::Config config;
+    config.lora_base_dir = test_dir_.string();
+    config.lora_ttl = std::chrono::seconds(0);
+    config.quantization.mode = themis::llm::QuantizationMode::NONE;
+    config.quantization.calibration_samples = 31;
+    MultiLoRAManager manager(config);
+    std::atomic<bool> done{false};
+    std::atomic<int> updates{0};
+    std::thread setter([&] {
+        auto quant = config.quantization;
+        while (!done.load()) {
+            quant.enabled = !quant.enabled;
+            quant.calibration_samples = quant.enabled ? 73 : 31;
+            manager.setQuantizationConfig(quant);
+            ++updates;
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    });
+    while (updates.load() == 0) std::this_thread::yield();
+    int failures = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (!manager.loadLoRA("id", adapter_path, "model", 1.0f)) {
+            ++failures;
+            break;
+        }
+        // The setter changes only configuration; this thread exclusively owns
+        // slot access and lifecycle until it finishes inspecting the borrowed slot.
+        const auto* slot = manager.getLoRA("id");
+        if (!slot || slot->requested_quantization != slot->registration_quantization.enabled ||
+            slot->registration_quantization.calibration_samples !=
+                (slot->registration_quantization.enabled ? 73 : 31)) {
+            ++failures;
+        }
+        if (!manager.unloadLoRA("id")) {
+            ++failures;
+            break;
+        }
+    }
+    done.store(true);
+    setter.join();
+    EXPECT_EQ(failures, 0);
+}
+
 TEST_F(LoRAAdapterTest, BatchInference_FailsClosedWhenAdapterApplicationFails) {
     const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (model_path == nullptr || !fs::exists(model_path)) {
@@ -191,6 +384,7 @@ TEST_F(LoRAAdapterTest, BatchInference_FailsClosedWhenAdapterApplicationFails) {
     auto manager = std::make_unique<MultiLoRAManager>(config);
     ASSERT_TRUE(manager->loadLoRA(
         "z-failing", createMockAdapter("z-failing"), "base_model", 1.0f));
+    const auto initial_count = manager->getUsageHeatmap()[0]["use_count"].get<size_t>();
 
     InferenceRequest failing_request;
     failing_request.prompt = "must not be generated";
@@ -226,6 +420,59 @@ TEST_F(LoRAAdapterTest, BatchInference_FailsClosedWhenAdapterApplicationFails) {
     EXPECT_TRUE(responses[2].text.empty());
     EXPECT_FALSE(responses[2].lora_used.has_value());
     EXPECT_NE(responses[2].error_message.find("Failed to apply LoRA"), std::string::npos);
+    // One group lookup and one application attempt, but no per-request increments.
+    EXPECT_EQ(manager->getUsageHeatmap()[0]["use_count"].get<size_t>(), initial_count + 2);
+}
+
+TEST_F(LoRAAdapterTest, BatchInference_AccountsForAppliedGroupAndRequests) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    const char* adapter_path = std::getenv("THEMIS_TEST_LORA_PATH");
+    if (!model_path || !fs::exists(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a GGUF model";
+    }
+    const auto generated_adapter = (test_dir_ / "batch-adapter.gguf").string();
+    if (!adapter_path) {
+        ASSERT_TRUE(createCompatibleAdapter(model_path, generated_adapter));
+        adapter_path = generated_adapter.c_str();
+    }
+    ASSERT_TRUE(fs::exists(adapter_path));
+
+    themis::llm::LazyModelLoader::Config model_config;
+    model_config.max_models = 1;
+    model_config.default_n_gpu_layers = 0;
+    model_config.default_n_ctx = 512;
+    model_config.prefer_custom_gguf_loader = false;
+    themis::llm::LazyModelLoader model_loader(model_config);
+    const auto loaded_model = model_loader.getOrLoadModelShared(
+        "batch-usage-test", model_path,
+        {{"n_ctx", 512}, {"n_batch", 512}, {"n_threads", 1}, {"n_gpu_layers", 0}});
+    ASSERT_NE(loaded_model, nullptr);
+    auto* context = reinterpret_cast<llama_context*>(loaded_model->context_handle);
+    auto* model = reinterpret_cast<llama_model*>(loaded_model->model_handle);
+    ASSERT_NE(context, nullptr);
+    ASSERT_NE(model, nullptr);
+
+    MultiLoRAManager::Config config;
+    config.lora_base_dir = fs::path(adapter_path).parent_path().string();
+    config.lora_ttl = std::chrono::seconds(0);
+    config.enable_multi_lora_batch = true;
+    MultiLoRAManager manager(config);
+    ASSERT_TRUE(manager.loadLoRA("adapter", adapter_path, "base_model", 1.0f));
+    ASSERT_TRUE(manager.initializeLoRAWithModel("adapter", model));
+    const auto initial_count = manager.getUsageHeatmap()[0]["use_count"].get<size_t>();
+
+    InferenceRequest request;
+    request.prompt = "Hello";
+    request.max_tokens = 1;
+    const std::vector<std::pair<InferenceRequest, std::string>> requests = {
+        {request, "adapter"}, {request, "adapter"}
+    };
+    const auto responses = manager.batchInferenceMultiLoRA(requests, context);
+    ASSERT_EQ(responses.size(), requests.size());
+    EXPECT_TRUE(responses[0].success);
+    EXPECT_TRUE(responses[1].success);
+    // One lookup, one application and two requests.
+    EXPECT_EQ(manager.getUsageHeatmap()[0]["use_count"].get<size_t>(), initial_count + 4);
 }
 #endif
 

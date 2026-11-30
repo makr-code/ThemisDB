@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,10 @@ These are release-readiness requirements for integrators and maintainers. They d
 - **Workspace integrity:** Do not treat the `sha256:`-prefixed FNV-1a checksum as cryptographic integrity or tamper evidence. Restrict write access and maintain protected backups.
 - **Policy configuration:** If a process-policy path is configured, validate the file and schema during deployment. Hot reload is opt-in. Do not assume the YAML's full scheduling, ML rollout, telemetry, or governance behavior is active in plugin requests.
 - **Resource limits:** Apply input-size, concurrency, timeout, disk, and memory limits in the integrating service; the module does not establish a complete enforceable limit set.
+- **Concurrency:** The public contract and implementation now serialize lifecycle,
+  query, `wikiLint()` and `stats()` access through the plugin mutex. A configured
+  concurrency run remains required before LW-GAP-09 can be closed; see
+  [`MODULE_GAPS.md`](MODULE_GAPS.md).
 - **Persistence:** Confirm the configured workspace root is writable and backed up. Confirm RocksDB build/runtime availability separately; the optional store wrapper alone does not establish end-to-end persistence.
 
 ## Required behavior before release
@@ -43,8 +47,10 @@ These are release-readiness requirements for integrators and maintainers. They d
 - [ ] Verify content-based ingestion, option-aware retrieval, and Wikipedia import behavior.
 - [ ] Verify malformed policy, reload failure, corrupt workspace, and unavailable optional storage behavior.
 - [ ] Run focused tests in a configured build and attach test results.
+- [ ] Attach the module direct Doxygen report and resolve or explicitly track its findings.
 - [ ] Collect production-path performance and resource measurements.
 - [ ] Complete maintainer security and operational review.
+- [ ] Obtain maintainer merge approval only after the required evidence is attached; issue closure follows that gate.
 
 No item should be marked complete based only on an interface declaration, synthetic benchmark, or documentation statement.
 

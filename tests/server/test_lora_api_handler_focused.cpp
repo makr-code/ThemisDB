@@ -54,6 +54,20 @@ TEST(LoraApiHandlerFocused, LA1_NullOrchestrator_ConstructDoesNotThrow) {
     });
 }
 
+TEST(LoraApiHandlerFocused, NullOrchestratorRejectsSubmissionAndJobLookup) {
+    LoRAApiHandler handler(nullptr);
+    handler.setRequestAuthorizer(
+        [](const http::request<http::string_body>&, bool)
+            -> std::optional<http::response<http::string_body>> { return std::nullopt; });
+    const auto submitted = handler.handleRequest(makeRequest(
+        http::verb::post, "/api/v1/llm/lora/adapters",
+        R"({"adapter_id":"a1","dataset_id":"data"})"));
+    EXPECT_EQ(submitted.result(), http::status::service_unavailable);
+    const auto job = handler.handleRequest(
+        makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/id"));
+    EXPECT_EQ(job.result(), http::status::service_unavailable);
+}
+
 // ── LA2: GET /api/v1/llm/lora/health returns a response without crash ────────
 TEST_F(LoraApiHandlerTest, LA2_HealthEndpoint_ReturnsResponse) {
     auto req = makeRequest(http::verb::get, "/api/v1/llm/lora/health");
@@ -161,6 +175,17 @@ TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutSnapshotReader_Returns503) {
     EXPECT_EQ(resp.result(), http::status::service_unavailable);
     const auto j = bodyOf(resp);
     EXPECT_NE(j.value("error", std::string{}).find("snapshot reader"), std::string::npos);
+}
+
+TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion) {
+    auto resp = handler_->handleRequest(makeRequest(
+        http::verb::put, "/api/v1/llm/lora/adapters/a1",
+        R"({"additional_training_data":{"dataset_id":"qa_pairs"}})"));
+    EXPECT_EQ(resp.result(), http::status::service_unavailable);
+    EXPECT_FALSE(bodyOf(resp).contains("job_id"));
+    EXPECT_FALSE(bodyOf(resp).contains("version"));
+    EXPECT_TRUE(orch_->listJobs().empty());
+    EXPECT_FALSE(orch_->exists("a1"));
 }
 
 // LA9: invalid input is rejected before any job is created.

@@ -421,6 +421,264 @@ defined at its actual consumer. Do not merge the providers behind a generic
 time wrapper, assume in-memory snapshots survive restart, or claim retention
 completeness from successful deletion of only one record representation.
 
+#### Document and spatial-query contracts
+
+The document module's local store is not the generic RocksDB entity path,
+and a spatial index candidate is not an exact geometry match. The following
+boundaries prevent those similar names from implying shared persistence,
+validation or query guarantees.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Document manager -> local store -> document reads | The inspected manager owns a private in-memory store addressed by `collection + ":" + id`; update replaces the full JSON body. Schema validation is a separate operation. An optional ingestion adapter consumes `IDocumentStore`; its inspected consumer wiring uses an in-memory test store, not established production RocksDB integration. | Delimiter collisions and prefix-based collection counting violate scoped identity. Calling document writes does not establish schema validation or atomic ingestion publication. [DOC-CONTRACT-01/02](../document/ROADMAP.md) own identity, validation and sequential-sink outcomes; generic entity CRUD must not be presented as this store's durable backend. |
+| Document merge / optional RAG relay -> round-trip editor -> store | Merge consumes JSON field states; the optional relay writes instruction/document snapshots under `<relay_id>:<zero-padded index>`. These are separate consumers of the document store, not a transactional revision log. | Merge can conflate field absence/deletion with JSON null. Process-local relay IDs can repeat after restart if reused with retained storage; returned write failures permit partial histories, and malformed snapshot types can throw. [DOC-CONTRACT-03/04](../document/ROADMAP.md) own field-state semantics, snapshot identity, validation and explicit partial outcomes. |
+| HTTP entity mutation -> geo hook -> spatial sidecars / in-memory R-tree | Primary writes use `rel:<table>:<pk>`, whereas the inspected delete/exact-recheck paths read `entity:<table>:<pk>`. Single PUT invokes its best-effort geo hook after the primary commit; batch PUT invokes it before primary batch commit. Geometry input representation varies by field. | Primary geometry, persisted sidecars and cached tree have no demonstrated common publication boundary. Replacement can retain old sidecars and batch helpers update the cache before commit. [GEO-PC-01/02](../geo/ROADMAP.md) own geometry validation/SRID/encoding and coordinated publication/cleanup, without inventing a second primary-key interpretation. |
+| Spatial candidates -> exact predicate / proximity / AQL join | The index stores centroid-Morton and per-PK bounding-box sidecars; nearby/KNN rank bounding-box centers. Exact recheck handles a JSON `geometry` object, while other ingress paths accept EWKB. AQL spatial join materializes GeoJSON vectors and uses its own tree and centroid-distance check. | Missing/erroring exact reads can accept candidates; RPC `within` invokes intersects. Radius/KNN stopping and fixed-degree join expansion are not generally conservative, particularly at high latitude or the antimeridian; join pair truncation lacks a completeness flag. [GEO-PC-03/04](../geo/ROADMAP.md) own exact predicate semantics, candidate completeness, distance/units and bounded, explicit query outcomes. |
+
+The [document architecture](../document/ARCHITECTURE.md) and
+[geo architecture](../geo/ARCHITECTURE.md) preserve source references and
+activation caveats. The minimal target is explicit store/schema ownership,
+distinct missing/null/delete states, one geometry/key contract and a
+conservative candidate stage followed by an authoritative exact decision.
+Reuse the actual domain owners; neither a generic document wrapper nor
+transport-to-transport forwarding repairs these mismatches. Durable document
+integration, geometry correctness and failure/performance evidence remain
+open; this inventory is not proof of deployed exposure or observed incidents.
+
+#### Cache freshness and execution-result contracts
+
+Cache implementations and execution APIs have different callers and
+activation paths. Neither a constructed scheduler nor a cache declaration
+establishes participation in the HTTP query path. The following records
+functional contracts, not measured performance or passing runtime tests.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Explicit semantic-cache HTTP operations -> `SemanticCache` -> RocksDB | The host supplies the primary default column family. Callers explicitly provide prompt, parameters and response; the key hashes `prompt + params.dump()` without automatically adding tenant, model or revision. This is not automatic query/inference caching. | TTL is not mutation invalidation. Cleanup scans the shared column family and can race replacement; isolation from unrelated data and write-failure visibility are not established. [CACHE-FUNC-01/02](../cache/ROADMAP.md) own namespace/storage isolation, scoped identity, freshness and complete-outcome admission. |
+| Enhanced inference -> prefix cache -> optional embedding similarity cache | With context caching enabled, lookup precedes actual model selection. Prefix reuse omits effective tenant/settings/revision binding; similarity reuse can cross keys. A hit reconstructs only part of the inference response and leaves `success` false. | A text/similarity match is not proof of request/model-generation equivalence or a complete result. Embedding lookup also mutates entries/statistics under a shared lock. [CACHE-FUNC-03/04](../cache/ROADMAP.md) own generation-bound reuse, fill fencing, response shape and concurrency. The separate async-job cache is not established restart authority: status reads its in-memory registry and cache-write outcomes are ignored. |
+| HTTP AQL -> scalar `QueryEngine` -> index PKs -> blobs -> owning entities -> JSON | The inspected HTTP path materializes entities before LIMIT and response-size checks. The module-gated scheduler/pool is constructed but not used by this request path. Missing/corrupt blobs can be skipped and a key cap can truncate with a warning. | A successful scalar response does not itself establish full cardinality or bounded upstream work. Existing entity/index tasks own missing-row/completeness behavior; the [execution architecture](../execution/ARCHITECTURE.md) records this actual path without attributing scheduler guarantees to it. |
+| Direct vectorized / row-plan APIs -> batches or callback rows -> consumer | Vectorized input is caller-owned JSON or a synchronous offset/count callback; batch columns have shared ownership and the cancellation token is borrowed. The row-plan API consumes already-materialized typed maps and lends a temporary row to its callback. No production caller was found for either in the inspected source scope. | Ordinary sort/aggregation is batch-local; only final SORT+LIMIT has a cross-batch top-K merge. Type/null conversion depends on batch inference. Row streaming can return partial counts for timeout, abort, build failure, limits or callback stop without an unambiguous completion outcome. [EX-CONTRACT-1–3](../execution/ROADMAP.md) own global operator semantics, batch-independent values and explicit stream completion. |
+
+The [cache architecture](../cache/ARCHITECTURE.md) and
+[execution architecture](../execution/ARCHITECTURE.md) retain detailed traces
+and wiring limits. The minimal target is request/data-generation-bound cache
+reuse and execution results whose schema, cardinality and completion meaning
+do not silently change with batching or cache hits. Keep ownership and
+invalidation explicit between actual providers; do not add another cache
+facade, route requests through a different transport, or claim a scheduler
+controls work merely because the host constructs one.
+
+#### Import and export acknowledgement contracts
+
+Parsing, callback acceptance, durable storage, output serialization and
+consumer acknowledgement are different progress boundaries. The inspected
+import/export APIs do not establish an interchangeable database round-trip
+format or a backup/recovery contract.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Flat-file / SQLite reader -> mapping -> caller-supplied JSON callback | Flat-file counts imported records even without a callback or during dry-run. CSV fields are strings; SQLite mapping also represents null and empty string as `""` and retains numeric/blob literals as text. No persisting consumer was established for these inspected chains. | Parsed/emitted counts are not committed-row counts. Callback stop does not undo earlier effects; SQL transaction/index statements do not establish target transaction/index publication. [IMP-PC-01/02](../importers/ROADMAP.md) own sink acknowledgement, key/tenant mapping, type/null fidelity and explicit partial outcomes. Do not equate server route declaration with an injected database writer. |
+| Wikipedia XML -> in-memory snapshot / callbacks -> page-count checkpoint | Identity comes from page/revision IDs; resume uses a path and page count. Snapshot state is process-local, while callback and checkpoint effects are separate. | Callback rejection and checkpoint-save errors are ignored; dry-run changes snapshot/checkpoint state. A reopened process can skip pages without restoring the snapshot. [IMP-PC-03/04](../importers/ROADMAP.md) own version-bound resume, stop/preview behavior, validated batch settings and bounded callback execution; external callbacks currently run under the pipeline mutex. |
+| Conditional HTTP exporter plugin -> raw RocksDB scan -> JSONL training projection -> temporary file -> HTTP body | The actual endpoint projects records to training JSONL and subsequently buffers file contents for its response. This is distinct from a generic, lossless entity export or the direct cursor APIs. | Raw-value JSON decoding and scan errors/omissions need an explicit source-format/completeness contract. Unchecked stream state can permit partial output with HTTP 200. [EX-SOURCE-1/EX-PUBLISH-2](../exporters/ROADMAP.md) own authoritative decoding, error-versus-EOF and output finalization. |
+| Caller-owned cursor / sequence-tagged vector -> JSONL -> checkpoint or watermark | Streaming uses copied cursor pages and an ordinal checkpoint; incremental export filters a caller-owned vector by sequence. Neither production RocksDB cursor ownership nor automatic CDC wiring was established in the inspected paths. | Checkpoint progress can precede output acknowledgement, resume truncates output, and continued row errors can be overtaken by a later watermark. [EX-CURSOR-3/EX-WATERMARK-4](../exporters/ROADMAP.md) own snapshot identity, acknowledged-prefix progress and restart-safe output without silently skipping failed records. |
+
+The [importer architecture](../importers/ARCHITECTURE.md) and
+[exporter architecture](../exporters/ARCHITECTURE.md) retain source traces
+and activation limits. Keep parsing/mapping with the connector, persistence
+with the actual storage consumer and output acknowledgement with the sink.
+Define retry identity and durable progress at those boundaries rather than
+adding a generic transfer wrapper or inferring persistence from a counter.
+These are source-derived risks; runtime failures, throughput and recovery
+guarantees remain unverified.
+
+#### Replication and shard-read contracts
+
+The entity path's sharding WAL and the separate `ReplicationManager` are
+different providers; neither is RocksDB's own WAL. Local entity commit, log
+append, HTTP delivery, follower apply and distinct-replica acknowledgement
+must remain separate outcomes. Likewise, a shard resolver or compiled router
+does not prove an active listener or an authoritative data read.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| HTTP entity commit -> optional sharding WAL -> shipper -> follower apply | The entity/index commit precedes the separate WAL append. Shipper progress follows HTTP success; the inspected path does not call the coordinator's `recordAcknowledgment`. The primary stores `rel:table:pk`, while the shipped operation carries `table:pk` and the original blob string. | Follower apply writes the shipped key and JSON-dumped value directly, not the primary entity/index representation. Its marker can follow a failed data write and is scoped only by source LSN. Duplicate ACK counting, local-only downgrade and initial apply position also need explicit semantics. [RPL-01/02](../replication/ROADMAP.md) own end-to-end write concern, exact apply identity and failure/restart tests. |
+| Separate replication manager -> durable sequence/term -> listeners / logical slots / stream | Durable append assigns sequence and term, but listener notification passes the original entry; a logical consumer can instead sample the current tail. No production manager construction or `replicate()` caller was found in the inspected source scope, and its stream has no network transport. | Concurrent publication can associate payload and progress with different identities. Bounded in-memory tails, logical slots disconnected from compaction and an async helper that removes work before dispatch do not establish durable replay or delivery. [RPL-03/04](../replication/ROADMAP.md) own immutable publication identity, retained-range recovery and acknowledged delivery. |
+| Conditional gateway / federation -> resolver -> local or remote shard read | Entity routing hashes a UUID; federation can use a separate raw-key FNV resolver that ignores collection. Inspected local router branches return placeholder data rather than reading RocksDB or honoring the requested snapshot. Production startup registration for these routing chains was not established. | Resolver agreement, scoped identity and a real local data consumer are prerequisites, not consequences of a routing API. Hashing lexical range endpoints does not establish conservative shard pruning. [SH-READ-01/02](../sharding/ROADMAP.md) own actual data binding, authoritative ownership/version checks and explicit complete/partial outcomes. |
+| Healthy-shard scatter -> remote/local responses -> federation/gateway merge | The inspected scatter selects healthy shards; failed responses can be logged/skipped while the gateway returns HTTP 200. Federation has its own sorting and aggregation paths rather than one demonstrated global operator contract. | JSON ordering and retaining the first successful aggregate do not establish global query semantics. Sequential future waits do not cancel work, and zero concurrency can stall batch progress. [SH-READ-02/03](../sharding/ROADMAP.md) own completeness, global sort/aggregate/limit meaning, validated configuration and request-wide budgets. |
+
+The [replication architecture](../replication/ARCHITECTURE.md) and
+[sharding architecture](../sharding/ARCHITECTURE.md) retain source traces
+and wiring caveats. The minimal target is an acknowledged operation whose
+identity, representation, committed state and progress remain the same across
+each real producer/consumer boundary. Reuse the actual data owners rather
+than layering a generic distributed facade over disconnected paths.
+DIS-03 cutover and DIS-06/2PC remain separately owned work; this inventory
+neither changes them nor establishes distributed durability, live exposure
+of placeholder paths or measured cluster performance.
+
+#### RAG evidence and scheduled-work contracts
+
+Evidence selected by retrieval is not necessarily evidence used by a model,
+and callback return is not necessarily successful domain work. The following
+chains distinguish those producer/consumer acknowledgements without assuming
+that every optional model, retriever or scheduler is active in production.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| HTTP vector/AQL RAG -> provider candidates -> hydrated records -> generation | Candidates carry namespace/ID, content, score and optional source reference; hydration checks exact storage keys and applicable provenance/version. Conversion to generation context drops exact source reference/revision, while HTTP reports retrieved evidence rather than the subset actually used. | Neither traced HTTP result provides validated citations. Optional cache reuse does not separately bind source revision. [RAG-FUNC-01](../rag/ROADMAP.md) owns identity/version preservation and retrieved-versus-used evidence, coordinated with existing freshness work rather than treating candidate count as grounding evidence. |
+| Direct orchestrator / streaming retriever -> context packing -> model or callback | The orchestrator places documents in both prompt and `RAGContext`; llama preparation can pack them again. Provider score `1 - distance` is thresholded by consumers despite differing indexed metrics or brute-force L2. The streaming helper caps candidates before sorting. | Duplicate context consumes the effective evidence budget; scores are not automatically comparable probabilities. Streaming resets cancellation at start and clears state only on normal return. [RAG-FUNC-02–04](../rag/ROADMAP.md) own single assembly, metric-aware score contracts and exception/cancellation-safe lifecycle. Real backend/model configuration remains unverified. |
+| HTTP task definition -> local scheduler tick/manual call -> AQL/function callback | The host's task scheduler defaults to no definition persistence or result storage. Its task ID names a registry entry, not a versioned execution occurrence. Cron matches the current local minute without an occurrence claim; manual execution is synchronous under a per-ID lock and does not check enabled/running state. | Fast completion can repeat a cron occurrence; deletion/disable need not stop selected work. Non-throwing failed/skipped maintenance JSON can count as scheduler success. [SCHED-LIFE-1/2](../scheduler/ROADMAP.md) own occurrence/mutation policy and domain outcome acknowledgement; the separate query scheduler and async-job facility are not this owner. |
+| CDC trigger / maintenance dispatch -> worker -> effects -> optional result store | CDC progress advances before callback, which acknowledges dispatch rather than completion. Maintenance schedule, job and task IDs are separate; job progress is in memory. Optional result writes follow effects and use task ID plus millisecond timestamp. | CDC bypasses tick admission, and worker cleanup can erase its own still-joinable thread entry. Failed optional state/result writes are not a durable effect acknowledgement; timestamp identity can collide. [SCHED-LIFE-3/4](../scheduler/ROADMAP.md) own worker lifetime/admission and explicit definition/effect/result recovery boundaries. |
+
+The [RAG architecture](../rag/ARCHITECTURE.md) and
+[scheduler architecture](../scheduler/ARCHITECTURE.md) retain source traces
+and activation limits. The minimal target is preserving evidence identity
+through the actual answer, and execution identity through actual domain
+completion, with bounded cancellation/shutdown and explicit partial/failure
+outcomes. Reuse typed provider results and existing owners; do not infer
+grounding from retrieved records, durable job completion from returned JSON
+or exactly-once work from a task registry. No runtime or performance evidence
+is supplied by this inventory.
+
+#### Ingestion progress and process-model contracts
+
+The ingestion manager, direct RAG bridge, process model manager, deployed
+process graph and mining output have separate state owners. A source counter,
+model ID or successful callback does not establish a common committed
+representation across those providers.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Filesystem/Kafka source -> ingestion manager/workflow -> progress/checkpoint | The inspected filesystem/workflow paths count extraction without sink writes, and workflow discards warnings. Kafka extracts records without persisting them; its checkpoint records counts rather than partition offsets. | Checkpoint/close failures are unchecked and manager progress can overwrite an error state. [ING-FLOW-01/02](../ingestion/ROADMAP.md) own extracted-versus-persisted outcomes and source-position acknowledgement tied to the actual storage consumer, not importer callback counts. |
+| Direct RAG ingestion bridge / quarantine retry -> optional writers and adapters | The RAG bridge is separate from manager wiring; collection/text-hash document IDs, chunk IDs and sink keys have different scope. Writers are optional and deployed RAG construction was not established. Pause affects future source snapshots, not active I/O. | A retry can report success without a write or discard a quarantine item before an unchecked rerun. [ING-FLOW-03/04](../ingestion/ROADMAP.md) own explicit sink availability/identity, confirmed retry removal and active-operation cancellation; existing content/index tasks retain their publication ownership. |
+| Process model import -> manager JSON/revisions -> deployed graph -> instance/retrieval | Manager definitions use `proc:def:<id>`; deployed graph, instances and tokens use separate `process:*` `BaseEntity` records. An instance records model ID, not revision. GLOBAL retrieval instead reads JSON at `proc:inst:`; imported `type` differs from KG `node_type`/`edge_type`. | Replacement/archive/undeploy can leave deployed state inconsistent; the full GraphRAG composition is established by fixtures, not a discovered production host registration. [PROC-FLOW-01/02](../process/ROADMAP.md) own model/revision authority, instance mutation and compatible retrieval/community state, not another parallel graph schema. |
+| Process requirements/attachments -> compliance; collection events -> mining -> model handoff | Evidence matching uses node and `metadata.doc_type`. Mining groups string case/activity fields, stable-sorts integer millisecond timestamps and saves definitions under `_process_*`, distinct from manager/deployed forms. | Missing/malformed evidence can appear empty while compliance passes. Mining node/edge writes are unchecked and its saved output is not an established deployed model. [PROC-FLOW-03/04](../process/ROADMAP.md) own unknown/error-versus-compliant outcomes and a checked model handoff; analytics retains registration/extraction-completeness work. |
+
+The [ingestion architecture](../ingestion/ARCHITECTURE.md) and
+[process architecture](../process/ARCHITECTURE.md) retain source traces
+and wiring limits. The minimal target is an explicit acknowledged handoff
+between existing owners: source position to committed records, and model
+revision to deployed graph, instance and analysis. Keep missing evidence
+distinct from compliance and unconfigured sinks distinct from successful
+ingestion. These are source-derived risks, not demonstrated restart,
+concurrency or performance outcomes.
+
+#### Effective configuration and schema-authority contracts
+
+Parsed configuration is not necessarily the active configuration, and a
+schema descriptor is not necessarily a writer-enforced contract. The
+following inventory separates those authorities from the earlier
+HTTP/MCP schema response and cache-consistency comparison.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Configuration input -> validation/resolution -> CDC, policy or ingestion consumer | Resolver precedence, file validation, live CDC state, policy reload and ingestion settings have distinct application paths. The ingestion loader had only test callers in the inspected source scope; registration alone does not establish deployed activation. | Validated-file/application identity, unused policy fields and mtime-based reload need explicit contracts. CDC startup/API updates and ingestion application can have partial effects; YAML numeric representation also differs from consumer expectations. [CFG-EFF-01–04](../config/ROADMAP.md) own validated-content binding, effective settings, failure/restart behavior and checked application, not a promise of universal live reload. |
+| Canonical entity keys -> schema discovery -> HTTP/MCP metadata | Entity PUT writes `rel:users:42`, but discovery takes the prefix before the first colon and samples/counts `rel:*`. Other `doc:`/`vec:` families similarly collapse at their storage-kind prefix. | Logical tables can be merged into storage-kind metadata and index lookup can target `rel` rather than `users`. Successful-deserialization sampling does not bound visited entries, and counts scan the prefix. [META-CONTRACT-01](../metadata/ROADMAP.md) owns keyspace-aware discovery and observable work bounds. |
+| Explicit schema PUT/PATCH/DELETE -> override state -> persistence/restart | Overrides use `config:schema:<table>` JSON; constraints and explicit schema-version snapshots have separate keys. PUT/PATCH are not automatically versioned writer generations. | Persistence logs failures without returning status; PATCH mutates live state before validation and DELETE can acknowledge before durable removal. Restart can restore an override whose deletion was reported successful. [META-CONTRACT-02](../metadata/ROADMAP.md) owns validated, checked publication and relationship/reload consistency. |
+| Descriptors / constraints -> entity writers, indexes and validation endpoints | Custom descriptors can replace discovered records, including declared index/count fields. Actual index authority remains `idxmeta:<table>:<column>` and its own cache; HTTP entity writes do not consult `SchemaManager`/`SchemaConstraints`. MCP `schema_validate` explicitly reports required-field-only validation. | Schema publication does not install indexes, apply defaults or enforce UNIQUE/FK constraints. The optional learning-loop call is not a schema-bound reindex acknowledgement. [META-CONTRACT-03](../metadata/ROADMAP.md) owns descriptor authority and actual write enforcement, preserving explicit differences between descriptive and enforced schema. |
+
+The [configuration architecture](../config/ARCHITECTURE.md) and
+[metadata architecture](../metadata/ARCHITECTURE.md) retain detailed traces
+and activation limits. The minimal target is an observable validated
+configuration generation and an explicit schema authority for each writer
+and reader. Keep rejected changes from becoming active, distinguish durable
+publication from in-memory mutation, and report which declared constraints
+are enforced. Reuse existing owners rather than adding a universal settings
+or schema wrapper. Runtime, restart and performance evidence remains open.
+
+#### Maintenance effects and installed-update contracts
+
+Maintenance completion and update status must describe confirmed provider
+effects, not only handler return or journal transitions. Default registries,
+optional callbacks and direct delta tests are not proof that the corresponding
+operation is installed and active in a deployed host.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Registered compaction/MVCC handler -> storage provider -> job summary | Compaction calls `compactAll`, but the wrapper supplies non-null empty range bounds and discards RocksDB status. Conditional MVCC cleanup shares its store/pin registry and computes an HLC cutoff before scanning versions. | Compaction success proves neither whole-range coverage nor provider success. MVCC GC counts attempted deletions while scan/delete outcomes are unchecked. [MTN-EFFECT-1/2](../maintenance/ROADMAP.md) own checked effect scope, pin-preserving partial outcomes and configurable cancellation/work budgets. |
+| Index-maintenance token / delegated backup verification -> optional provider | Index task names can only notify a policy check; the shown HTTP composition does not inject that manager. Backup verification needs an explicit backup directory and has no handler in the shown server registration. | Tokens and delegated status are not evidence of rebuild/verification. Temporary sub-job summaries do not retain all task evidence in the parent result, and backup checks do not prove restoration. [MTN-EFFECT-3/4](../maintenance/ROADMAP.md) own actual provider binding, correlated operation identity and retained effect evidence, preserving existing index/backup recovery tasks. |
+| Release manifest -> manifest/file records -> downloaded/cache bytes -> staging | Manifest identity includes schema version and per-file platform/architecture, but not typed component/edition identity. Publication writes the manifest before reacquiring the same non-recursive mutex for per-file records. Full apply iterates all files. | Nonempty publication can block after its first write. A valid cache hit elsewhere is not copied into staging, and missing staged files are verification warnings. [ULF-1/2](../updates/ROADMAP.md) own checked manifest publication, target selection and exact staged-byte completeness. |
+| Full-file apply / separate journal / direct delta API -> installed files -> rollback/status | Full apply backs up and renames files individually; the journal is separate and detects rather than reconciles in-flight work. Delta can return success with `files_fallback`, leaving completion to the caller. | Rollback results can be ignored, absent backup files skipped and timestamp types mismatched; coordinated status can report rollback without restoration. [ULF-3/4](../updates/ROADMAP.md) own installed-state reconciliation, explicit partial/fallback completion and crash-safe rollback. Live host activation/restart and production delta callers were not established. |
+
+The [maintenance architecture](../maintenance/ARCHITECTURE.md) and
+[updates architecture](../updates/ARCHITECTURE.md) retain detailed traces
+and build/registration caveats. The minimal target is a typed, scoped provider
+effect whose result is correlated with the job or installed artifact set.
+Do not treat callback return as successful maintenance, journal progress as
+installed bytes, or a rollback label as recovered files. Reuse existing
+storage/update owners rather than adding a generic operations wrapper;
+runtime, recovery and performance evidence remains open.
+
+#### Compute-backend and inference-result contracts
+
+Backend names, requested precision and accepted generation parameters are
+not proof of the operation actually performed. These chains distinguish
+input/output semantics, selected device/model and terminal outcome at the
+real consumer, without claiming representative-hardware or model evidence.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Multi-device vector index -> direct CUDA/HIP or CPU -> neighbor merge | Per-device indexes are constructed without forwarding the device ID later attached to results. Direct index backends bypass the registry; CUDA/HIP produce squared L2 while index CPU search produces L2. Single-query fallback does not follow the configured policy in the same way as batch search. | Device labels and merged distances need actual-execution parity. Outer result row count alone does not prove complete KNN rows; initialization-time shard descriptors can outlive runtime CPU retry. [ACC-DISPATCH-01/02](../acceleration/ROADMAP.md) own device/corpus identity, metric equivalence, partial-result shape and observable bounded dispatch. |
+| Geo bridge / safe-future API -> compute buffers -> values/status | Geo bridge CPU work can retain CUDA attribution and uses FP32 Haversine kilometres or planar degrees. Default ready-future computation uses squared L2 even for cosine and reports requested precision despite FP32 work. | Missing mask entries become false rather than an incomplete-result error, and cancelled partial rows lack an explicit outcome; delegated shape validation and nonempty-null input handling are incomplete. A CUDA wait timeout does not establish device cancellation. [ACC-DISPATCH-03/04](../acceleration/ROADMAP.md) own actual capability/units/precision reporting, checked buffers and completion/lifetime semantics. |
+| Built-in HTTP inference -> singleton manager/plugin -> tokenizer/sampler -> response | The regular wrapper tokenizes prompt without the separate system prompt and does not apply all accepted settings; first-candidate selection does not establish requested stochastic sampling. The separate OpenAI handler's publication through that server remains unverified. | A bridge overwrites non-throwing wrapper failure with success, and HTTP consumers can ignore provider success. Stop versus length completion is not reliably distinguished. [INF-C1/2](../llm/ROADMAP.md) own effective prompt/settings and preserved failure/finish reasons, coordinated with server/plugin owners rather than a new transport facade. |
+| Async inference -> optional dedup -> selected plugin -> callback/future | Optional lookup precedes policy/plugin selection and keys only prompt, model ID and adapter ID, not tenant/system/settings/model generation. Raw-plugin constructors are non-owning. | A timed-out future can leave backend work running; dropping callback tokens does not propagate cancellation/deadline into the copied request. [INF-C3/4](../llm/ROADMAP.md) own request/model-generation identity, in-flight lifetime and acknowledged cancellation, distinct from enhanced-engine cache work. |
+
+The [acceleration architecture](../acceleration/ARCHITECTURE.md) and
+[LLM architecture](../llm/ARCHITECTURE.md) retain source traces, build/plugin
+ownership and registration caveats. The minimal target is a result whose
+metric, precision, model/device generation, completeness and terminal status
+match the actual provider execution. Do not equate fallback with semantic
+parity, a ready future with successful completion or accepted JSON settings
+with effective generation parameters. Reuse typed domain contracts and
+existing backend ownership; runtime/model and performance evidence stays open.
+
+#### Training artifacts and project-state contracts
+
+Training sample selection, optimizer completion, artifact registration and
+runtime activation are separate handoffs. Project definitions, lifecycle,
+document snapshots and collaboration notifications likewise have distinct
+state owners; they are not one demonstrated transactional workspace.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Training pipeline -> selected dataset keys -> trainer/provider samples -> objective | The incremental trainer rereads selected `_key`/`input`/`output` rows in a separate query and loses sample identity/revision. Its character-hash-seeded feature MSE is distinct from native AdaLoRA target-token cross-entropy; quality/drift placeholders do not validate data. | Selection and consumed data can diverge. Native providers also omit part of source identity, and supplied sample weights cancel under the inspected single-sample normalization. [TRN-DATA-01/TRN-OBJECTIVE-02](../training/ROADMAP.md) own immutable dataset identity, exact objective/weight semantics and honest measured-versus-placeholder reporting. |
+| Trainer/checkpoint/export -> version registration -> RAG/model consumer | Incremental registration is process-local and checkpoint loading is a warm start, not established exact resume. Native export/checkpoint metadata omits training identity and later failures can leave files. RAG `runLoRARetraining` selects samples without handing them to a trainer, yet can increment its counter and deploy an existing adapter ID. | A retraining event, version entry or checkpoint file is not proof of new trained weights or activated artifact identity. [TRN-RECOVERY-03](../training/ROADMAP.md) coordinates checked artifact publication, resume and actual consumer acknowledgement, preserving the separate native AdaLoRA publication work. |
+| Project template -> definition objects -> lifecycle state/audit | `project:<id>` and `template_obj:<id>:<type>:<name>` are JSON definitions, not demonstrated collection/index creation. Lifecycle initialization is separate; state at `lifecycle:<id>` precedes its `lifecycle_log:<id>:<ns>` record. Deletion is logical, not a cascade. | Template rollback uses the failed object's type for earlier objects and ignores delete failures. Audit failure is not reported; locking only covers one manager instance. [PRJ-CONTRACT-01/02](../projects/ROADMAP.md) own definition/effect separation, checked compensation and atomic/versioned lifecycle evidence. |
+| Project document keys -> snapshot/restore/diff; collaboration -> grants/feed/callbacks | Snapshots read `doc_proj:<project>:<doc>` into `snap:<uuid>`/`snap_data:<uuid>` without a common storage snapshot. Restore is a per-record overlay. A regular document-manager producer of those source keys was not found. Collaboration grants, notification persistence and manager-local feed are separate effects. | Missing/invalid snapshot content can appear empty; restored state need not equal the snapshot. Grant/revoke/notification failures and restart-local feed require explicit outcomes. [PRJ-CONTRACT-03/04](../projects/ROADMAP.md) own document handoff, consistent snapshot/restore semantics and scoped collaboration publication. |
+
+The [training architecture](../training/ARCHITECTURE.md) and
+[projects architecture](../projects/ARCHITECTURE.md) retain source traces
+and wiring limits. The minimal target is preserving source/revision identity
+through each confirmed effect: sample to artifact to consumer, or project
+command to definition/data/lifecycle. Do not equate synthetic/offline training
+paths with production language-model training, registered versions with
+activation, or persisted project metadata with provisioned domain objects.
+Actual host deployment, recovery and performance evidence remains open.
+
+#### Authenticated-context and observability contracts
+
+Validated token claims, a session record and a deferred requester ID are
+different identity/lifetime contracts. Similarly, a recorded WAL frame,
+completed domain effect and published metric are different observations.
+These distinctions matter at the actual consuming operation, not just at
+the middleware or collector interface.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| HTTP token validation -> middleware identity -> artifact/session consumer | JWT validation has issuer/audience/tenant/roles/scopes/expiry, while the inspected middleware returns user/tenant/groups. Sessions receive user ID without the token's tenant/issuer/expiry context and live in a separate in-memory manager. | Mapping and dotted-token dispatch differ across methods; session idle/absolute expiry is not token expiry and session termination does not itself revoke a JWT. [AUTH-FUNC-01/02](../auth/ROADMAP.md) own scoped subject mapping and explicit session/token lifecycle semantics, without assuming all providers return one equivalent principal. |
+| Separate federation cache / network MCP dispatch -> deferred consumer | Federation token-cache hits precede realm lookup and persist until token expiry; realm removal does not clear them. Production federation-manager composition was not established. Enabled network MCP currently rejects tenant-scoped identities; synchronous dispatch borrows thread-local principal state. | Deferred approval copies requester ID/arguments/handler, not expiry or authority generation. [AUTH-FUNC-03/04](../auth/ROADMAP.md) own generation-bound cache invalidation and requester-versus-approver lifetime at execution, preserving existing transport restrictions rather than expanding exposure. |
+| WAL replay measurement -> metrics collector -> HTTP scrape | WAL metrics count replay frames/bytes, attempt status and elapsed milliseconds through separate best-effort updates; they do not prove downstream apply/commit. Summary quantiles cover a rolling 1,000-value sample and sort during scrape. | Collector locking, signed counter deltas, unannotated resets, default-disabled cardinality limits and fixed build-info version need a coherent exported contract. [OBS-CONTRACT-01](../observability/ROADMAP.md) owns units, scope, attempt-versus-success meaning, reset/snapshot semantics and configurable work/cardinality bounds. |
+| HTTP request span / separate OTLP exporter / query profiler -> diagnostic consumer | HTTP uses `utils::Tracer`; server wiring to `OpenTelemetryTracer` was not found. The separate OTLP path queues spans, retries/evicts and drains on stop. Query profiles are returned as mutable shared pointers; no production query-execution producer or handler registration was established. | Tracer flush does not flush the exporter queue and late spans can enqueue after shutdown. Profile access does not establish immutable concurrent snapshots. [OBS-CONTRACT-02/03](../observability/ROADMAP.md) own actual tracing/exporter binding, loss/flush/shutdown outcomes and producer-backed profile snapshots, not synthetic timing evidence. |
+
+The [auth architecture](../auth/ARCHITECTURE.md) and
+[observability architecture](../observability/ARCHITECTURE.md) retain source
+traces and activation limits. The minimal target is preserving explicit
+identity/expiry and observation semantics through the real consumer, with
+observable invalidation/loss and bounded shutdown. Reuse existing middleware,
+providers and collectors; do not infer a shared principal, complete trace or
+successful data application from similarly named interfaces or counters.
+Runtime, concurrency and performance evidence remains open.
+
 ### Phase 2 — composition and operation contracts
 
 - [ ] Define the selected domain operation's typed input, result/error,

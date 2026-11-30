@@ -47,6 +47,64 @@ stealing, elastic worker scaling, and other explicitly planned features.
 - [ ] Add queue-expiry / cancellation policy for stale scheduler entries where required by upstream consumers (Target: Q1 2027)
 - [ ] Add structured observability/export hooks for scheduler and thread-pool metrics (Target: Q1 2027)
 
+### Execution consumer contract refinements
+
+These are scoped acceptance refinements for the existing query vectorized
+baseline and host-integration work, not new scheduler APIs or a claim that the
+facades are registered on the HTTP path. Coordinate with query/analytics
+owners; preserve their [existing vectorized baseline](../query/ROADMAP.md)
+and do not duplicate generic index-scan or hybrid-prefilter work.
+
+- [ ] **EX-CONTRACT-1 — cross-batch semantics.** Owner: query execution, with
+  analytics operator owner. Files: `src/query/vectorized_execution.cpp`,
+  `include/query/vectorized_execution.h`, `src/analytics/columnar_execution.cpp`,
+  `tests/query/test_query_bounded_execution.cpp`. Invariant: a consumer must
+  not mistake batch-local sorted/aggregate rows for a globally sorted or
+  globally aggregated answer. Input: ordered plan and JSON rows from a bounded
+  source; output: explicitly specified complete result or documented partial
+  batches requiring a consumer merge. Make the smallest compatible change:
+  reject unsupported global interpretations or implement a correct bounded
+  merge with an explicit contract; do not silently relabel partials complete.
+  Acceptance: compare multiple batch sizes, interleaved sort keys, grouped
+  and ungrouped count/sum/avg/distinct including empty input, sort with and
+  without LIMIT, and cancellation between batches; no success containing
+  unlabelled incomplete global results. Include error/limit and concurrent
+  caller lifetime tests without sharing the non-thread-safe engine. Coordinate
+  with query's vectorized regression/baseline task (Target: v2.5.0 Wave 3).
+- [ ] **EX-CONTRACT-2 — schema and conversion stability.** Owner: query
+  execution with analytics column owner. Files: `src/query/vectorized_execution.cpp`,
+  `include/query/vectorized_execution.h`,
+  `tests/query/test_query_bounded_execution.cpp`. Invariant: accepted input
+  meaning and output shape must not change merely because rows move across
+  batch boundaries. Specify supported JSON types, missing versus explicit null,
+  numeric conversions and projection output; select stable schema/coercion or
+  explicitly fail unsupported mixtures rather than silently losing values.
+  Input: heterogeneous JSON objects/non-objects; output: specified JSON rows or
+  an actionable error. Acceptance: vary batch size/order, missing/all-null
+  columns, int/float precision, bool/string/object/array mixtures, selected
+  and empty projections; test malformed/short source batches, cancellation and
+  concurrent independent sources. Specify source and retained-column lifetime
+  and check output remains valid after inputs/batches are destroyed. Integrate
+  with the existing vectorized workload/baseline task, not a generic format
+  layer (Target: v2.5.0 Wave 3).
+- [ ] **EX-CONTRACT-3 — row executor completion and ownership.** Owner: query
+  execution, with the future host-integration owner. Files:
+  `include/query/query_executor.h`, `src/query/query_executor.cpp`,
+  `tests/query/` and the real host call site if one is approved. Invariant:
+  a consumer must distinguish exhaustion from abort, timeout, row limit,
+  callback stop and row-build failure, and must not retain the callback's
+  borrowed row. Input: borrowed plan/context and materialized typed source
+  maps; output: ordered positional rows plus an unambiguous terminal outcome.
+  Refine the existing host-integration contract before adding any caller;
+  clarify or enforce `max_materialise_rows` without an arbitrary new cap.
+  Acceptance: empty and missing columns, timeout from construction, abort
+  before/during iteration, callback false on first/later row, throwing callback
+  and row-build fault, exact row-limit boundary, borrowed lifetime and
+  independent concurrent executors. Specify whether already-delivered rows
+  may be used after each terminal outcome and bound any retry by the host;
+  do not imply callback delivery is a storage snapshot or hard deadline
+  (Target: v3.0.0 Wave 6).
+
 ## v2.5.0 / v3.0.0 Research & Wave Plan
 
 This is a proposed module plan, not an approved release schedule. The version
@@ -162,7 +220,7 @@ range, not a delivery commitment.
 - Work stealing, elasticity, and cancellation increase algorithmic complexity and alter lifecycle/ordering contracts. Prefer the fixed-worker central queue if measured workload gains do not justify those costs.
 - The candidate 10%/5% targets in Wave 4 are proposed decision thresholds, not existing release commitments; confirm or revise them against Wave 1 measurement variance before implementation.
 - The v2.5.0/v3.0.0 release association is inferred from root enhancement governance; dates, exact scope, integration owner, hardware matrix, and API/ABI policy remain unconfirmed.
-- `ai_context/developer_llm_wiki/` has no curated execution-module context in its current index. `WIKI_STATUS.json` was regenerated on 2026-11-18 with one changed source and no added/removed entries; this health signal does not substitute for the missing execution-specific page.
+- `ai_context/developer_llm_wiki/` has no curated execution-module context in its current index. The 2026-11-30 incremental `WIKI_STATUS.json` records 8,122 sources and 4 added, 1,462 removed and 1,057 changed; it describes a historical generator snapshot, not synchronization with the current worktree. It does not substitute for source or an execution-specific page.
 
 ## Implementation Phases
 

@@ -343,21 +343,41 @@ Related issues: #7093, #7167
 - `APIGateway::handleRequest()` receives an HTTP request and a local-handler callback and returns an HTTP response.
 - `APIGateway::Config` controls optional routing/admission features, request limits/timeouts, metrics, and API version checks. Runtime behavior depends on these settings and the dependencies supplied at construction.
 - `AuthMiddleware` exposes configuration for JWT, Kerberos, mTLS, API-key, and token paths. Authorization returns `AuthResult`, including `authorized`, user/tenant context, and a reason.
+- `PUT /entities/{key}` takes its canonical entity key from the URL. An
+  optional JSON body `key` must be a string exactly matching that URL key;
+  mismatch or a non-string value returns HTTP 400 before mutation. `POST
+  /entities` requires a string body key and routes through the same canonical
+  entity write path.
 - `POST /entities/batch` accepts an `operations` array of 1–10,000 entity `put` or `delete` operations. Processed entity/index writes are submitted in one storage batch; invalid or failed operations can be excluded, and geo-index and CDC hooks are best effort. HTTP 200 and `success: true` may still include failed operations. Callers must inspect `total`, `succeeded`, `failed`, and any `errors`. This endpoint does not by itself establish RAID replication or a particular durability mode.
-- **CRUD authorization blocker:** Entity GET/PUT/DELETE, `POST /entities`,
-  `POST /entities/batch`, and `POST /v2/documents` enforce only the handler's
-  read/write scope when authentication is enabled. The handler ignores its
-  action/resource arguments and does not enforce collection grants or bind
-  operations to the verified tenant in `AuthResult`; authentication-disabled
-  operation skips even the scope check. A tenant claim or key format does not
-  provide tenant isolation.
-  `/v2/documents` writes caller-selected `_key`/`key` values directly to raw
-  storage, potentially colliding with other storage namespaces; it does not
-  use the canonical entity/index path. Do not expose these routes to untrusted
-  or mutually isolated users as a tenant/collection security boundary. Restrict
-  access at a trusted deployment boundary and assess all other database access
-  paths separately. The required authorization and migration work is tracked
-  in `src/server/ROADMAP.md`; no runtime protection is added by this notice.
+- **Entity CRUD authorization contract:** Authenticated entity GET/POST/PUT/
+  DELETE and batch operations require the appropriate `data:read` or
+  `data:write` scope, a verified principal tenant matching the database's
+  configured sole tenant, and an explicit exact `PolicyEngine` grant for
+  `collection:<table>` and action `read`, `write`, or `delete`. Empty local
+  policy sets fail closed unless the configured OPA evaluator returns an
+  explicit allow; if OPA is unavailable, native evaluation denies by default.
+  An explicit `*` resource is permitted. Admin identity does not bypass tenant
+  or collection checks. Configure the database
+  owner with `HttpServer::Config::entity_tenant_id` or
+  `THEMIS_ENTITY_TENANT_ID`; static role tokens must carry a server-configured
+  tenant through `THEMIS_TOKEN_ADMIN_TENANT`,
+  `THEMIS_TOKEN_READONLY_TENANT`, `THEMIS_TOKEN_ANALYST_TENANT`, or
+  the existing `THEMIS_TOKEN_RAG_TENANT`.
+  This is a single-tenant-per-database model, not per-record multi-tenant
+  storage isolation. Existing rows are treated as belonging to the configured
+  database tenant; do not share that database with other tenants. Other access
+  paths require separate authorization review before claiming database-wide
+  isolation.
+- Unauthenticated entity CRUD is denied unless
+  `HttpServer::Config::trusted_single_tenant_entity_crud` or
+  `THEMIS_ENTITY_TRUSTED_SINGLE_TENANT=true` explicitly enables trusted
+  single-tenant mode. This mode provides no tenant or collection isolation and
+  is intended only for an isolated local developer database; the supplied
+  `docker-compose.devdb.yml` binds published ports to `127.0.0.1`.
+- Authenticated `POST /v2/documents` is denied until import keys can be mapped
+  to canonical collections and receive the same tenant and policy checks. The
+  unauthenticated trusted-local path remains a raw-key import and must not be
+  exposed as a multi-tenant boundary.
 - `GET /vector/index/config` reports `fallbackPersistenceSupported` alongside
   `hnswEnabled`. The fallback flag describes build/backend availability, not
   guaranteed success: encryption settings, vector fields, storage consistency
@@ -409,6 +429,25 @@ Related issues: #7093, #7167
 - `HttpServer` enables JWT validation when `THEMIS_JWT_JWKS_URL` is set. Both `THEMIS_JWT_EXPECTED_ISSUER` and `THEMIS_JWT_EXPECTED_AUDIENCE` are required; incomplete configuration fails server construction. `THEMIS_JWT_TENANT_CLAIM` optionally selects the signed claim mapped to `AuthResult.tenant_id` (default `tenant_id`). Without the JWKS URL, JWT validation is not enabled by this bootstrap.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
+- The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
+  `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
+  requires `analytics:artifacts:read` for GET and
+  `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
+  authorized token result, and ignores `X-Tenant-ID`. Static admin, readonly
+  and analyst role tokens receive the matching artifact scopes; optional
+  `THEMIS_TOKEN_ADMIN_TENANT`, `THEMIS_TOKEN_READONLY_TENANT` and
+  `THEMIS_TOKEN_ANALYST_TENANT` bind those configured tokens to a tenant.
+  JWT callers use the verified tenant claim. Payloads are buffered under
+  `THEMIS_MAX_BODY_BYTES`; the list cap is
+  `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Responses are
+  `no-store`. List cursors can be reused as URL-encoded query values; malformed
+  escapes, duplicate decoded parameters and cross-tenant cursors return 400.
+  PUT reports a corrupt existing active artifact as 500 and an existing active
+  artifact above the current payload limit as 413 without integrity validation;
+  a different verified payload or a tombstoned identity returns 409.
+  This API stores opaque bytes only and does not validate model
+  formats or enforce per-tenant storage quotas; it does not make artifacts
+  available for inference.
 - Query masking processes serialized JSON object/array result rows as structured
   values before re-serializing them. Masked rows remain valid JSON strings and
   field-based masking applies within them; scalar rows retain their existing form.

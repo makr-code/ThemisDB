@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "storage/base_entity.h"
 #include "utils/serialization.h"
+#include <nlohmann/json.hpp>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 
@@ -151,5 +153,53 @@ TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty) {
     auto empty_binary = BaseEntity::deserialize("empty-binary", encoder.finish());
     EXPECT_TRUE(empty_binary.getAllFields().empty());
     EXPECT_FALSE(empty_binary.hasField("missing"));
+}
+
+TEST(BaseEntityDecodeTest, JsonReadAndMutationPreserveStructuredFields) {
+    const std::string input =
+        " \n" R"({"id":"pump","location":{"type":"Point","coordinates":[10.001,50]},"_labels":["Pump","Critical"],"details":{"limits":[1,2]}})";
+    auto entity = BaseEntity::fromJson("pump", input);
+    ASSERT_EQ(entity.getFieldAsString("id"), "pump");
+    const auto labels = entity.getFieldAsStringArray("_labels");
+    ASSERT_TRUE(labels);
+    EXPECT_EQ(*labels, (std::vector<std::string>{"Pump", "Critical"}));
+    auto copy = entity;
+    const auto original = entity.serialize();
+    EXPECT_EQ(std::string(original.begin(), original.end()), input);
+    const auto originalRestored = BaseEntity::deserialize("pump", original);
+    EXPECT_EQ(nlohmann::json::parse(originalRestored.toJson())["location"]["type"], "Point");
+
+    entity.setField("status", std::string("active"));
+    entity.setField("empty_vector", std::vector<float>{});
+    const auto empty_vector = entity.getFieldAsVector("empty_vector");
+    ASSERT_TRUE(empty_vector);
+    EXPECT_TRUE(empty_vector->empty());
+    const auto document = nlohmann::json::parse(entity.toJson());
+    EXPECT_EQ(document["location"]["coordinates"][0], 10.001);
+    EXPECT_EQ(document["details"]["limits"], nlohmann::json::array({1, 2}));
+    EXPECT_EQ(document["_labels"], nlohmann::json::array({"Pump", "Critical"}));
+    EXPECT_EQ(document["status"], "active");
+    EXPECT_FALSE(nlohmann::json::parse(copy.toJson()).contains("status"));
+    const auto restored = BaseEntity::deserialize("pump", entity.serialize());
+    EXPECT_EQ(nlohmann::json::parse(restored.toJson()), document);
+}
+
+TEST(BaseEntityDecodeTest, RejectsUnrepresentableJsonMutationWithoutDataLoss) {
+    auto entity = BaseEntity::fromJson("pump", R"({"location":{"type":"Point"}})");
+    const auto before = entity.serialize();
+    EXPECT_THROW(entity.setField("payload", std::vector<uint8_t>{1, 2}), std::invalid_argument);
+    EXPECT_THROW(entity.setField("value", std::numeric_limits<double>::infinity()), std::invalid_argument);
+    EXPECT_EQ(entity.serialize(), before);
+    EXPECT_EQ(nlohmann::json::parse(entity.toJson())["location"]["type"], "Point");
+}
+
+TEST(BaseEntityDecodeTest, BinaryFieldOnFlatJsonRemainsReadable) {
+    auto entity = BaseEntity::fromJson("pump", R"({"id":"pump"})");
+    const std::vector<uint8_t> bytes{1, 2, 255};
+    entity.setField("payload", bytes);
+    const auto restored = BaseEntity::deserialize("pump", entity.serialize());
+    const auto payload = restored.getField("payload");
+    ASSERT_TRUE(payload);
+    EXPECT_EQ(std::get<std::vector<uint8_t>>(*payload), bytes);
 }
 } } // namespace themis::storage

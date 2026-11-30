@@ -8,6 +8,7 @@
 #include "index/vector_index.h"
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace themis;
 
@@ -69,6 +70,44 @@ TEST_F(OccTest, GetVersionNonExistentIsZero) {
     mgr_->rollbackTransaction(id);
 }
 
+TEST_F(OccTest, MalformedVersionMarkerDoesNotBecomeZero) {
+    ASSERT_TRUE(db_->put("occ:ver:users:u-corrupt", std::vector<uint8_t>{1, 2, 3}));
+
+    auto id = mgr_->beginTransaction();
+    auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    const auto version = txn->getEntityVersion("users", "u-corrupt");
+    EXPECT_FALSE(version.has_value());
+
+    const auto status = txn->optimisticPut("users", makeEntity("u-corrupt"), 0);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("malformed version marker"), std::string::npos)
+        << status.message;
+
+    mgr_->rollbackTransaction(id);
+    EXPECT_FALSE(db_->get("entity:users:u-corrupt").has_value());
+}
+
+TEST_F(OccTest, OptimisticEraseRejectsMalformedVersionBeforeMutation) {
+    const auto entity = makeEntity("u-corrupt-erase");
+    ASSERT_TRUE(db_->put("entity:users:u-corrupt-erase", entity.serialize()));
+    ASSERT_TRUE(db_->put("occ:ver:users:u-corrupt-erase",
+                         std::vector<uint8_t>{1, 2, 3}));
+
+    auto id = mgr_->beginTransaction();
+    auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    const auto status = txn->optimisticErase("users", "u-corrupt-erase", 1);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("malformed version marker"), std::string::npos)
+        << status.message;
+
+    mgr_->rollbackTransaction(id);
+    EXPECT_TRUE(db_->get("entity:users:u-corrupt-erase").has_value());
+}
+
 TEST_F(OccTest, GetVersionAfterOptimisticPutIsOne) {
     // Insert via optimisticPut with expected_version=0
     auto id1 = mgr_->beginTransaction();
@@ -100,7 +139,9 @@ TEST_F(OccTest, OptimisticPutCreateNewEntity) {
 TEST_F(OccTest, OptimisticPutCreateFailsIfAlreadyExists) {
     // First insert
     auto id1 = mgr_->beginTransaction();
-    mgr_->getTransaction(id1)->optimisticPut("products", makeEntity("p1"), 0);
+    const auto insert_status =
+        mgr_->getTransaction(id1)->optimisticPut("products", makeEntity("p1"), 0);
+    ASSERT_TRUE(insert_status.ok) << insert_status.message;
     mgr_->commitTransaction(id1);
 
     // Second insert with expected_version=0 must fail
@@ -118,7 +159,9 @@ TEST_F(OccTest, OptimisticPutUpdateWithCorrectVersion) {
     // Insert v1
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u99", "Alice"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u99", "Alice"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
     // Update to v2
@@ -142,7 +185,9 @@ TEST_F(OccTest, OptimisticPutUpdateFailsOnVersionConflict) {
     // Insert entity at version 1
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u5"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u5"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
     // Try to update with a stale non-zero expected_version (expected=5, actual=1)
@@ -161,13 +206,17 @@ TEST_F(OccTest, OptimisticPutVersionConflictShowsExpectedAndActual) {
     // Create entity (version 1)
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u10"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u10"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
     // Update it to version 2
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u10", "updated"), 1);
+        const auto update_status =
+            mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u10", "updated"), 1);
+        ASSERT_TRUE(update_status.ok) << update_status.message;
         mgr_->commitTransaction(id);
     }
     // Try with expected=1 (actual is 2)
@@ -186,7 +235,9 @@ TEST_F(OccTest, OptimisticEraseSuccess) {
     // Create entity
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("items", makeEntity("i1"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("items", makeEntity("i1"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
     // Erase with correct version
@@ -218,7 +269,9 @@ TEST_F(OccTest, OptimisticEraseFailsOnVersionConflict) {
     // Create entity (version 1)
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("items", makeEntity("i2"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("items", makeEntity("i2"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
     // Try erase with wrong version (0 instead of 1)
@@ -235,7 +288,9 @@ TEST_F(OccTest, ReadVersionThenOptimisticPutPattern) {
     // Insert initial entity
     {
         auto id = mgr_->beginTransaction();
-        mgr_->getTransaction(id)->optimisticPut("counters", makeEntity("c1", "0"), 0);
+        const auto insert_status =
+            mgr_->getTransaction(id)->optimisticPut("counters", makeEntity("c1", "0"), 0);
+        ASSERT_TRUE(insert_status.ok) << insert_status.message;
         mgr_->commitTransaction(id);
     }
 

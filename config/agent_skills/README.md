@@ -44,11 +44,11 @@ separately by the host:
 The mutation skill only drafts a candidate; it never executes a query or
 grants write permission. Skills do not automatically invoke other skills.
 The Excerpt skill makes the entity method available as explicitly loadable
-guidance, with the package-local resource
-`excerpt-knowledge-entity/references/entity-contract-checklist.md`.
-Its underlying entity contracts are still a design proposal; the package does
-not implement persistence, publish tools, create entity bindings or grant
-execution rights. See the [data-contract design](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
+guidance, with package-local checklist and implemented-contract resources.
+Version-1 library codecs and a bounded in-memory reference check exist, but
+the skill does not expose them as host tools or implement persistence,
+publication, entity bindings or execution rights. See the
+[data-contract design](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
 Some packages name optional reusable guidance dependencies in their
 instructions. These names are advisory text, not machine-validated metadata:
 the host must explicitly load any selected package and handle missing or
@@ -68,9 +68,12 @@ exposed to MCP automatically. To use them, a host application must:
    `/usr/bin/config/agent_skills`); Windows installs and ZIP packages use
    `config/agent_skills` beneath their install/package root.
 2. Construct a `SkillRegistry` and call `refresh()`, handling any error.
+   Include `agent_skills/skill_registry.h` and link `themis_agent_skills`;
+   the public namespace remains `themis::llm`.
 3. Use `list()` and `load(name)`, or explicitly call `registerSkillTools()` on
    its `ToolRegistry` and permit the required skill tools in the active
-   `ModeSpec`. `read_skill_resource` is optional and separately allowlisted.
+   `ModeSpec`. The adapter declaration is in `llm/skill_tool_adapter.h`.
+   `read_skill_resource` is optional and separately allowlisted.
 4. Provide any separate retrieval, query, graph, or time-series tools only when
    configured and authorized for the caller. In particular,
    `asset-impact-analysis` requires a separately registered

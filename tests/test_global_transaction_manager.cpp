@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include "transaction/global_transaction_manager.h"
 #include "sharding/truetime.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -146,6 +147,48 @@ private:
     bool release_commit_ = false;
 };
 
+class BlockingAbortRegionParticipant : public IGlobalRegionParticipant {
+public:
+    explicit BlockingAbortRegionParticipant(bool fail_first = false)
+        : fail_first_(fail_first) {}
+
+    bool prepare(const std::string&, const nlohmann::json&) override { return false; }
+    void commit(const std::string&, int64_t) override { ++commits_; }
+    void abort(const std::string&) override {
+        const int call = ++aborts_;
+        if (fail_first_ && call == 1) {
+            throw std::runtime_error("first abort delivery failed");
+        }
+        std::unique_lock<std::mutex> lock(mutex_);
+        started_ = true;
+        cv_.notify_all();
+        cv_.wait(lock, [this] { return released_; });
+    }
+
+    bool waitForAbortStart(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return cv_.wait_for(lock, timeout, [this] { return started_; });
+    }
+    void releaseAbort() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            released_ = true;
+        }
+        cv_.notify_all();
+    }
+    int abortCount() const { return aborts_.load(); }
+    int commitCount() const { return commits_.load(); }
+
+private:
+    const bool fail_first_;
+    std::atomic<int> aborts_{0};
+    std::atomic<int> commits_{0};
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool started_ = false;
+    bool released_ = false;
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture
 // ─────────────────────────────────────────────────────────────────────────────
@@ -187,6 +230,155 @@ protected:
     std::unique_ptr<GlobalTransactionManager> gtm_;
     std::string wal_directory_;
 };
+
+TEST_F(GlobalTransactionManagerTest, EvictedRealWalHistoryBlocksReadinessRepeatedly) {
+    gtm_.reset();
+    for (const auto type : {WALEntryType::BEGIN_TX, WALEntryType::COMMIT_TX,
+                            WALEntryType::ABORT_TX}) {
+        const auto dir = (std::filesystem::path(wal_directory_) /
+                          std::to_string(static_cast<int>(type))).string();
+        {
+            WALManagerConfig cfg;
+            cfg.wal_directory = dir;
+            cfg.sync_on_write = false;
+            WALManager wal(cfg);
+            WALEntry begin;
+            begin.type = WALEntryType::BEGIN_TX;
+            begin.transaction_id = "old";
+            begin.data = {{"regions", {"region"}}};
+            wal.append(begin);
+            if (type != WALEntryType::BEGIN_TX) {
+                WALEntry decision;
+                decision.type = type;
+                decision.transaction_id = "old";
+                decision.data = {{"decision", type == WALEntryType::COMMIT_TX ? "commit" : "abort"},
+                                 {"commit_timestamp_ns", 1}};
+                wal.append(decision);
+            }
+            WALEntry filler;
+            filler.type = WALEntryType::CHECKPOINT;
+            for (int i = 0; i < 10001; ++i) {
+                wal.append(filler);
+            }
+            ASSERT_TRUE(wal.flushDurable());
+            const auto cached = wal.readRange(wal.getOldestLSN());
+            ASSERT_EQ(cached.size(), 10000u);
+            EXPECT_TRUE(std::none_of(cached.begin(), cached.end(),
+                [](const WALEntry& entry) { return entry.transaction_id == "old"; }));
+        }
+        GlobalTransactionManager::Config cfg;
+        cfg.wal_directory = dir;
+        cfg.sync_wal_writes = false;
+        GlobalTransactionManager recovered("coord", truetime_, cfg);
+        for (int i = 0; i < 2; ++i) {
+            const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
+            EXPECT_TRUE(report.startupBlocked());
+            EXPECT_TRUE(report.recovery_failed);
+        }
+    }
+}
+
+TEST_F(GlobalTransactionManagerTest, CompleteHistorySnapshotTracksAppendsAndTruncation) {
+    gtm_.reset();
+    WALManagerConfig cfg;
+    cfg.wal_directory = wal_directory_;
+    cfg.sync_on_write = false;
+    cfg.max_in_memory_entries = 2;
+    WALManager wal(cfg);
+    WALEntry entry;
+    entry.type = WALEntryType::CHECKPOINT;
+    EXPECT_TRUE(wal.readCompleteHistory().empty());
+    wal.append(entry);
+    EXPECT_EQ(wal.readCompleteHistory().size(), 1u);
+    wal.append(entry);
+    EXPECT_EQ(wal.readCompleteHistory().size(), 2u);
+    wal.append(entry);
+    EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
+    EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
+    wal.truncate(wal.getCurrentLSN());
+    EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
+}
+
+TEST_F(GlobalTransactionManagerTest, NewEntriesCanEvictHistoryAfterSuccessfulRecovery) {
+    gtm_.reset();
+    {
+        WALManagerConfig wal_cfg;
+        wal_cfg.wal_directory = wal_directory_;
+        wal_cfg.sync_on_write = false;
+        WALManager wal(wal_cfg);
+        WALEntry filler;
+        filler.type = WALEntryType::CHECKPOINT;
+        for (int i = 0; i < 9998; ++i) wal.append(filler);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    GlobalTransactionManager::Config cfg;
+    cfg.wal_directory = wal_directory_;
+    cfg.sync_wal_writes = false;
+    gtm_ = std::make_unique<GlobalTransactionManager>("coord", truetime_, cfg);
+    MockRegionParticipant region;
+    gtm_->registerRegion("region", &region);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+    const auto id = gtm_->beginTransaction({"region"});
+    ASSERT_TRUE(gtm_->abort(id));
+    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({gtm_.get()});
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_TRUE(report.recovery_failed);
+}
+
+TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) {
+    gtm_.reset();
+    {
+        WALManagerConfig cfg;
+        cfg.wal_directory = wal_directory_;
+        cfg.sync_on_write = false;
+        cfg.segment_size = 100;
+        WALManager wal(cfg);
+        WALEntry entry;
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.transaction_id = "old";
+        entry.data = {{"regions", {"region"}}};
+        wal.append(entry);
+        for (int i = 0; i < 4; ++i) wal.append(entry);
+        wal.truncate(wal.getCurrentLSN());
+        EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
+    }
+    GlobalTransactionManager::Config cfg;
+    cfg.wal_directory = wal_directory_;
+    GlobalTransactionManager recovered("coord", truetime_, cfg);
+    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_TRUE(report.recovery_failed);
+}
+
+TEST_F(GlobalTransactionManagerTest, IncompletePhysicalTailIsPreservedAcrossOpenAttempts) {
+    gtm_.reset();
+    std::filesystem::path segment;
+    {
+        WALManagerConfig cfg;
+        cfg.wal_directory = wal_directory_;
+        cfg.sync_on_write = false;
+        WALManager wal(cfg);
+        WALEntry entry;
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.transaction_id = "old";
+        entry.data = {{"regions", {"region"}}};
+        wal.append(entry);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    for (const auto& file : std::filesystem::directory_iterator(wal_directory_)) {
+        if (file.path().extension() == ".log") segment = file.path();
+    }
+    ASSERT_FALSE(segment.empty());
+    const auto size = std::filesystem::file_size(segment);
+    ASSERT_GT(size, 1u);
+    std::filesystem::resize_file(segment, size - 1);
+    GlobalTransactionManager::Config cfg;
+    cfg.wal_directory = wal_directory_;
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_THROW((GlobalTransactionManager("coord", truetime_, cfg)), std::runtime_error);
+        EXPECT_EQ(std::filesystem::file_size(segment), size - 1);
+    }
+}
 
 #ifndef _WIN32
 // Reuse WALStorage's existing one-shot fsync failure hook; never leave it armed
@@ -363,14 +555,113 @@ TEST_F(GlobalTransactionManagerTest, Phase2DeliveryDoesNotHoldManagerMutex) {
         state_during_phase2 = state.get();
     }
 
+    auto abort = std::async(std::launch::async, [this, &txn_id] {
+        return gtm_->abort(txn_id);
+    });
+    const bool abort_returned =
+        abort.wait_for(std::chrono::seconds{1}) == std::future_status::ready;
     participant.releaseCommit();
     const auto outcome = commit.get();
+    const bool abort_result = abort.get();
     EXPECT_TRUE(state_query_completed)
         << "Transaction state queries must not wait for participant Phase-2 I/O";
+    EXPECT_TRUE(abort_returned);
+    EXPECT_FALSE(abort_result);
     EXPECT_TRUE(outcome.committed());
     if (state_during_phase2) {
         EXPECT_EQ(*state_during_phase2, GlobalTxnState::COMMIT_DECIDED);
     }
+    EXPECT_FALSE(gtm_->abort(txn_id)); // A completed COMMIT is not an abort.
+}
+
+TEST_F(GlobalTransactionManagerTest, CommitAbortDeliveryHasExclusiveLifecycleOwner) {
+    BlockingAbortRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto id = gtm_->beginTransaction({"region"});
+    auto commit = std::async(std::launch::async, [this, &id] { return gtm_->commit(id); });
+    const bool started = participant.waitForAbortStart(std::chrono::seconds{2});
+    if (!started) {
+        participant.releaseAbort();
+        (void)commit.get();
+        FAIL() << "commit's ABORT delivery did not start";
+    }
+    auto abort = std::async(std::launch::async, [this, &id] { return gtm_->abort(id); });
+    const bool returned = abort.wait_for(std::chrono::seconds{1}) == std::future_status::ready;
+    participant.releaseAbort();
+    const auto outcome = commit.get();
+    const bool abort_result = abort.get();
+    EXPECT_TRUE(returned);
+    EXPECT_FALSE(abort_result);
+    EXPECT_EQ(outcome.result, GlobalTxnResult::ABORTED);
+    EXPECT_EQ(participant.abortCount(), 1);
+    EXPECT_EQ(participant.commitCount(), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, AbortRetryHasExclusiveLifecycleOwner) {
+    BlockingAbortRegionParticipant participant(true);
+    gtm_->registerRegion("region", &participant);
+    const auto id = gtm_->beginTransaction({"region"});
+    ASSERT_EQ(gtm_->commit(id).result, GlobalTxnResult::FAILURE);
+    ASSERT_EQ(participant.abortCount(), 1);
+
+    auto first = std::async(std::launch::async, [this, &id] { return gtm_->abort(id); });
+    const bool started = participant.waitForAbortStart(std::chrono::seconds{2});
+    if (!started) {
+        participant.releaseAbort();
+        (void)first.get();
+        FAIL() << "retry's ABORT delivery did not start";
+    }
+    auto second = std::async(std::launch::async, [this, &id] { return gtm_->abort(id); });
+    auto commit = std::async(std::launch::async, [this, &id] { return gtm_->commit(id); });
+    const bool second_returned =
+        second.wait_for(std::chrono::seconds{1}) == std::future_status::ready;
+    const bool commit_returned =
+        commit.wait_for(std::chrono::seconds{1}) == std::future_status::ready;
+    participant.releaseAbort();
+    const bool first_result = first.get();
+    const bool second_result = second.get();
+    const auto commit_result = commit.get();
+    EXPECT_TRUE(second_returned);
+    EXPECT_TRUE(commit_returned);
+    EXPECT_TRUE(first_result);
+    EXPECT_FALSE(second_result);
+    EXPECT_EQ(commit_result.result, GlobalTxnResult::FAILURE);
+    EXPECT_EQ(participant.abortCount(), 2);
+    EXPECT_EQ(participant.commitCount(), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, ExceptionalPrepareReleasesLifecycleOwnerForAbort) {
+    class Participant : public IGlobalRegionParticipant {
+    public:
+        bool prepare(const std::string&, const nlohmann::json&) override { throw 7; }
+        void commit(const std::string&, int64_t) override { ADD_FAILURE(); }
+        void abort(const std::string&) override { ++aborts; }
+        int aborts = 0;
+    } participant;
+    gtm_->registerRegion("region", &participant);
+    const auto id = gtm_->beginTransaction({"region"});
+    EXPECT_ANY_THROW(gtm_->commit(id));
+    EXPECT_EQ(gtm_->getTransactionState(id), GlobalTxnState::PREPARING);
+    EXPECT_TRUE(gtm_->abort(id));
+    EXPECT_EQ(participant.aborts, 1);
+}
+
+TEST_F(GlobalTransactionManagerTest, ExceptionalAbortDeliveryReleasesLifecycleOwner) {
+    class Participant : public IGlobalRegionParticipant {
+    public:
+        bool prepare(const std::string&, const nlohmann::json&) override { return false; }
+        void commit(const std::string&, int64_t) override { ADD_FAILURE(); }
+        void abort(const std::string&) override {
+            if (++aborts == 1) { throw 7; }
+        }
+        int aborts = 0;
+    } participant;
+    gtm_->registerRegion("region", &participant);
+    const auto id = gtm_->beginTransaction({"region"});
+    EXPECT_ANY_THROW(gtm_->commit(id));
+    EXPECT_EQ(gtm_->getTransactionState(id), GlobalTxnState::ABORT_DECIDED);
+    EXPECT_TRUE(gtm_->abort(id));
+    EXPECT_EQ(participant.aborts, 2);
 }
 
 TEST_F(GlobalTransactionManagerTest, MissingWALDoesNotPrepareParticipants) {
@@ -397,6 +688,61 @@ TEST_F(GlobalTransactionManagerTest, FailedPhase2DoesNotAcknowledgeCommit) {
 
     EXPECT_EQ(outcome.result, GlobalTxnResult::FAILURE);
     EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::COMMIT_DECIDED);
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::COMMITTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_TRUE(unresolved.front().decision_commit);
+}
+
+TEST_F(GlobalTransactionManagerTest, RecoveredUndecidedTransactionDoesNotClaimDurableAbort) {
+    MockRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    gtm_.reset();
+
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().transaction_id, txn_id);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(unresolved.front().decision_recorded);
+    EXPECT_EQ(participant.abortCount(), 0);
+
+    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({gtm_.get()});
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_EQ(report.in_doubt_after, 1u);
+    EXPECT_EQ(participant.abortCount(), 0);
+
+    EXPECT_TRUE(gtm_->abort(txn_id));
+    EXPECT_EQ(participant.abortCount(), 1);
+    EXPECT_TRUE(gtm_->getRecoverableTransactions().empty());
+}
+
+TEST_F(GlobalTransactionManagerTest, RecoveredDurableCommitRemainsReportedWhenDeliveryFails) {
+    CommitFailingRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    EXPECT_EQ(gtm_->commit(txn_id).result, GlobalTxnResult::FAILURE);
+    gtm_.reset();
+
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().transaction_id, txn_id);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::COMMITTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_TRUE(unresolved.front().decision_commit);
 }
 
 TEST_F(GlobalTransactionManagerTest, AsyncWALPersistsDecisionAndCompletionAcrossRestart) {
@@ -555,6 +901,249 @@ TEST_F(GlobalTransactionManagerTest, ValidCommitTimestampSurvivesGlobalWALReplay
     EXPECT_EQ(participant.commitCount(), 1);
 }
 
+TEST_F(GlobalTransactionManagerTest, ConflictingDecisionsRejectGlobalWALReplayBeforeDelivery) {
+    using json = nlohmann::json;
+    struct Entry {
+        WALEntryType type;
+        json data;
+    };
+    const Entry commit{WALEntryType::COMMIT_TX,
+                       {{"decision", "commit"}, {"commit_timestamp_ns", 123}}};
+    const Entry other_commit{WALEntryType::COMMIT_TX,
+                             {{"decision", "commit"}, {"commit_timestamp_ns", 124}}};
+    const Entry abort{WALEntryType::ABORT_TX, {{"decision", "abort"}}};
+    const Entry complete_abort{WALEntryType::ABORT_TX, {{"phase", "complete"}}};
+    const Entry complete_commit{WALEntryType::COMMIT_TX, {{"phase", "complete"}}};
+    const std::vector<std::vector<Entry>> histories = {
+        {commit, abort}, {abort, commit}, {commit, other_commit},
+        {commit, complete_abort}, {abort, complete_commit},
+        {commit, {WALEntryType::COMMIT_TX, {{"phase", "complete"}, {"decision", "abort"}}}},
+        {abort, {WALEntryType::ABORT_TX, {{"phase", "complete"}, {"decision", "commit"}}}},
+        {complete_abort}, {complete_commit}
+    };
+    gtm_.reset();
+    for (size_t i = 0; i < histories.size(); ++i) {
+        SCOPED_TRACE(i);
+        GlobalTransactionManager::Config config;
+        config.wal_directory = (std::filesystem::path(wal_directory_) /
+                                std::to_string(i)).string();
+        {
+            WALManagerConfig wal_config;
+            wal_config.wal_directory = config.wal_directory;
+            WALManager wal(wal_config);
+            WALEntry entry;
+            entry.transaction_id = "txn";
+            entry.type = WALEntryType::BEGIN_TX;
+            entry.data = {{"regions", json::array({"region"})}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            for (const auto& record : histories[i]) {
+                entry.type = record.type;
+                entry.data = record.data;
+                ASSERT_GT(wal.append(entry).offset, 0u);
+            }
+            ASSERT_TRUE(wal.flushDurable());
+        }
+        MockRegionParticipant participant;
+        gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+        gtm_->registerRegion("region", &participant);
+        EXPECT_THROW(gtm_->recoverInDoubtTransactions(), std::runtime_error);
+        EXPECT_EQ(participant.commitCount(), 0);
+        EXPECT_EQ(participant.abortCount(), 0);
+        gtm_.reset();
+    }
+}
+
+TEST_F(GlobalTransactionManagerTest, RepeatedMatchingGlobalCommitDecisionReplays) {
+    gtm_.reset();
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = config.wal_directory;
+        WALManager wal(wal_config);
+        WALEntry entry;
+        entry.transaction_id = "txn";
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.data = {{"regions", nlohmann::json::array({"region"})}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.data = {{"decision", "commit"}, {"commit_timestamp_ns", 123}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    MockRegionParticipant participant;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 1u);
+    EXPECT_EQ(participant.commitCount(), 1);
+    EXPECT_EQ(participant.lastCommitTs(), 123);
+    EXPECT_EQ(participant.abortCount(), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, MissingReplayParticipantsFailClosed) {
+    using json = nlohmann::json;
+    const std::vector<std::optional<json>> begins = {
+        std::nullopt, json::object(), json{{"regions", json::array()}},
+        json{{"regions", "region"}}, json{{"regions", json::array({42})}}
+    };
+    gtm_.reset();
+    for (size_t i = 0; i < begins.size(); ++i) {
+        SCOPED_TRACE(i);
+        GlobalTransactionManager::Config config;
+        config.wal_directory = (std::filesystem::path(wal_directory_) /
+                                std::to_string(i)).string();
+        {
+            WALManagerConfig wal_config;
+            wal_config.wal_directory = config.wal_directory;
+            WALManager wal(wal_config);
+            WALEntry entry;
+            entry.transaction_id = "valid";
+            entry.type = WALEntryType::BEGIN_TX;
+            entry.data = {{"regions", json::array({"region"})}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            entry.type = WALEntryType::COMMIT_TX;
+            entry.data = {{"decision", "commit"}, {"commit_timestamp_ns", 123}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            entry.transaction_id = "txn";
+            if (begins[i]) {
+                entry.type = WALEntryType::BEGIN_TX;
+                entry.data = *begins[i];
+                ASSERT_GT(wal.append(entry).offset, 0u);
+            }
+            entry.type = WALEntryType::COMMIT_TX;
+            entry.data = {{"decision", "commit"}, {"commit_timestamp_ns", 123}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            ASSERT_TRUE(wal.flushDurable());
+        }
+        MockRegionParticipant participant;
+        gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+        gtm_->registerRegion("region", &participant);
+        EXPECT_THROW(gtm_->recoverInDoubtTransactions(), std::runtime_error);
+        EXPECT_EQ(participant.commitCount(), 0);
+        EXPECT_EQ(participant.abortCount(), 0);
+        gtm_.reset();
+    }
+}
+
+TEST_F(GlobalTransactionManagerTest, OrphanedOrUnidentifiedReplayRecordsFailClosed) {
+    using json = nlohmann::json;
+    struct Record {
+        std::string id;
+        WALEntryType type;
+        json data;
+    };
+    const std::vector<Record> records = {
+        {"txn", WALEntryType::ABORT_TX, {{"decision", "abort"}}},
+        {"txn", WALEntryType::COMMIT_TX, {{"phase", "complete"}}},
+        {"txn", WALEntryType::ABORT_TX, {{"phase", "complete"}}},
+        {"", WALEntryType::BEGIN_TX, {{"regions", json::array({"region"})}}},
+        {"", WALEntryType::COMMIT_TX, {{"decision", "commit"}, {"commit_timestamp_ns", 123}}},
+        {"", WALEntryType::ABORT_TX, {{"decision", "abort"}}}
+    };
+    gtm_.reset();
+    for (size_t i = 0; i < records.size(); ++i) {
+        SCOPED_TRACE(i);
+        GlobalTransactionManager::Config config;
+        config.wal_directory = (std::filesystem::path(wal_directory_) /
+                                std::to_string(i)).string();
+        {
+            WALManagerConfig wal_config;
+            wal_config.wal_directory = config.wal_directory;
+            WALManager wal(wal_config);
+            WALEntry entry;
+            entry.transaction_id = records[i].id;
+            entry.type = records[i].type;
+            entry.data = records[i].data;
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            ASSERT_TRUE(wal.flushDurable());
+        }
+        MockRegionParticipant participant;
+        gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+        gtm_->registerRegion("region", &participant);
+        EXPECT_THROW(gtm_->recoverInDoubtTransactions(), std::runtime_error);
+        EXPECT_EQ(participant.commitCount(), 0);
+        EXPECT_EQ(participant.abortCount(), 0);
+        gtm_.reset();
+    }
+}
+
+TEST_F(GlobalTransactionManagerTest, DuplicateBeginDoesNotChangeReplayParticipants) {
+    gtm_.reset();
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = config.wal_directory;
+        WALManager wal(wal_config);
+        WALEntry entry;
+        entry.transaction_id = "txn";
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.data = {{"regions", nlohmann::json::array({"region"})}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.data = {{"decision", "commit"}, {"commit_timestamp_ns", 123}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.data = {{"regions", nlohmann::json::array({"other"})}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    MockRegionParticipant first;
+    MockRegionParticipant other;
+    gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+    gtm_->registerRegion("region", &first);
+    gtm_->registerRegion("other", &other);
+    EXPECT_THROW(gtm_->recoverInDoubtTransactions(), std::runtime_error);
+    EXPECT_EQ(first.commitCount(), 0);
+    EXPECT_EQ(other.commitCount(), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, MalformedDecisionRecordsFailClosedBeforeDelivery) {
+    using json = nlohmann::json;
+    struct Record {
+        WALEntryType type;
+        json data;
+    };
+    const std::vector<Record> invalid = {
+        {WALEntryType::ABORT_TX, json::object()},
+        {WALEntryType::ABORT_TX, {{"decision", "commit"}}},
+        {WALEntryType::ABORT_TX, {{"decision", "abort"}, {"phase", "unknown"}}},
+        {WALEntryType::COMMIT_TX, json::object()},
+        {WALEntryType::COMMIT_TX, {{"decision", "abort"}}},
+        {WALEntryType::COMMIT_TX,
+         {{"decision", "commit"}, {"commit_timestamp_ns", 123}, {"phase", "unknown"}}}
+    };
+    gtm_.reset();
+    for (size_t i = 0; i < invalid.size(); ++i) {
+        SCOPED_TRACE(i);
+        GlobalTransactionManager::Config config;
+        config.wal_directory = (std::filesystem::path(wal_directory_) /
+                                std::to_string(i)).string();
+        {
+            WALManagerConfig wal_config;
+            wal_config.wal_directory = config.wal_directory;
+            WALManager wal(wal_config);
+            WALEntry entry;
+            entry.transaction_id = "txn";
+            entry.type = WALEntryType::BEGIN_TX;
+            entry.data = {{"regions", json::array({"region"})}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            entry.type = invalid[i].type;
+            entry.data = invalid[i].data;
+            ASSERT_GT(wal.append(entry).offset, 0u);
+            ASSERT_TRUE(wal.flushDurable());
+        }
+        MockRegionParticipant participant;
+        gtm_ = std::make_unique<GlobalTransactionManager>("test-coord", truetime_, config);
+        gtm_->registerRegion("region", &participant);
+        EXPECT_THROW(gtm_->recoverInDoubtTransactions(), std::runtime_error);
+        EXPECT_EQ(participant.commitCount(), 0);
+        EXPECT_EQ(participant.abortCount(), 0);
+        gtm_.reset();
+    }
+}
+
 #ifndef _WIN32
 TEST_F(GlobalTransactionManagerTest, AsyncWALBeginFlushFailureDoesNotCreateTransaction) {
     useAsyncWAL();
@@ -582,6 +1171,10 @@ TEST_F(GlobalTransactionManagerTest, AsyncWALDecisionFlushFailureSuppressesPhase
     EXPECT_EQ(participant.commitCount(), 0);
     EXPECT_EQ(participant.abortCount(), 0);
     EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::COMMIT_DECIDED);
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(unresolved.front().decision_recorded);
     EXPECT_EQ(gtm_->getStatistics().at("total_errors"), 1);
     EXPECT_FALSE(gtm_->abort(txn_id)); // Never reverse an uncertain COMMIT.
 }
@@ -592,11 +1185,66 @@ TEST_F(GlobalTransactionManagerTest, AbortFlushFailureDoesNotMarkCompleted) {
     gtm_->registerRegion("region", &participant);
     const auto txn_id = gtm_->beginTransaction({"region"});
 
-    ScopedWALFsyncFailure failure;
-    EXPECT_FALSE(gtm_->abort(txn_id));
-    EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::ACTIVE);
+    {
+        ScopedWALFsyncFailure failure;
+        EXPECT_FALSE(gtm_->abort(txn_id));
+    }
+    EXPECT_EQ(gtm_->getTransactionState(txn_id), GlobalTxnState::ABORT_DECIDED);
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(unresolved.front().decision_recorded);
+    EXPECT_FALSE(gtm_->addOperation(txn_id, "region", {{"key", "value"}}));
+    EXPECT_EQ(gtm_->commit(txn_id).result, GlobalTxnResult::FAILURE);
+    EXPECT_EQ(participant.prepareCount(), 0);
+    EXPECT_EQ(participant.commitCount(), 0);
     EXPECT_EQ(participant.abortCount(), 0);
     EXPECT_EQ(gtm_->getStatistics().at("total_aborts"), 0);
+    EXPECT_TRUE(gtm_->abort(txn_id));
+    EXPECT_EQ(participant.abortCount(), 0); // ACTIVE was never prepared.
+    EXPECT_TRUE(gtm_->getRecoverableTransactions().empty());
+
+    gtm_.reset();
+    GlobalTransactionManager::Config config;
+    config.wal_directory = wal_directory_;
+    config.sync_wal_writes = false;
+    gtm_ = std::make_unique<GlobalTransactionManager>("async-coord", truetime_, config);
+    gtm_->registerRegion("region", &participant);
+    EXPECT_EQ(gtm_->recoverInDoubtTransactions(), 0u);
+    EXPECT_EQ(participant.commitCount(), 0);
+    EXPECT_EQ(participant.abortCount(), 0);
+}
+
+TEST_F(GlobalTransactionManagerTest, AbortDecisionRemainsReportedWhenCompletionFlushFails) {
+    class Participant : public IGlobalRegionParticipant {
+    public:
+        bool prepare(const std::string&, const nlohmann::json&) override { return false; }
+        void commit(const std::string&, int64_t) override {
+            ADD_FAILURE() << "COMMIT must not be delivered";
+        }
+        void abort(const std::string&) override {
+            if (++aborts == 1) {
+                failure = std::make_unique<ScopedWALFsyncFailure>();
+            }
+        }
+        int aborts = 0;
+        std::unique_ptr<ScopedWALFsyncFailure> failure;
+    } participant;
+
+    useAsyncWAL();
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+    EXPECT_EQ(gtm_->commit(txn_id).result, GlobalTxnResult::FAILURE);
+    participant.failure.reset();
+
+    const auto unresolved = gtm_->getRecoverableTransactions();
+    ASSERT_EQ(unresolved.size(), 1u);
+    EXPECT_EQ(unresolved.front().state, RecoverableTwoPhaseState::ABORTING);
+    EXPECT_TRUE(unresolved.front().decision_recorded);
+    EXPECT_FALSE(unresolved.front().decision_commit);
+    EXPECT_TRUE(gtm_->abort(txn_id));
+    EXPECT_EQ(participant.aborts, 2);
+    EXPECT_TRUE(gtm_->getRecoverableTransactions().empty());
 }
 
 #endif

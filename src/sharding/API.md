@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -559,7 +559,7 @@ and compaction remain open.
 
 `CrossShardTransactionCoordinator` delegates only its 2PC path; its lifecycle,
 SSI handling and other protocols remain distinct. With persistence enabled,
-the canonical log lives under `data_dir/two_phase_commit`, separate from
+the canonical log lives under `data_dir/2pc-coordinator-wal`, separate from
 `data_dir/wal`. Configure `participant_endpoint_resolver` with trusted current
 transport/TLS settings for shard identities. For a new endpoint registration,
 a configured resolver supplies the full RPC configuration and its endpoint must
@@ -576,6 +576,18 @@ decision. There is no automatic WAL migration or coordinator API removal.
 Configuration/record additions require rebuilding C++ consumers against matching
 headers; mixed-version binary ABI compatibility is not claimed.
 
+CrossShard recovery reporting merges canonical non-final 2PC records with
+non-final facade records by transaction ID. An ACTIVE facade transaction is
+reported even before canonical BEGIN; facade-only 2PC COMMITTING or ABORTING
+is UNKNOWN, not evidence of a durable decision. A facade-only ACTIVE entry
+does not imply a durable BEGIN or survival across restart. The canonical and facade
+views are collected separately, not as a linearizable snapshot. In particular,
+a non-final facade is conservatively reported even when the canonical record
+has completed and is absent from the canonical non-final list. Reporting may
+therefore temporarily overcount; concurrent transitions can also be missed.
+Callers requiring a stable view must serialize it with lifecycle operations.
+This does not make online recovery safe.
+
 CrossShard supplies its TrueTime/snapshot-aware timestamp policy through
 `commit_timestamp_provider`. A single timestamp is recorded in the existing
 optional `commit_timestamp_ns` decision metadata and reused on recovery.
@@ -590,9 +602,21 @@ older versions are not protected by this guard. In-process tests do not
 establish remote timestamp agreement. A coordinated fail-closed mixed-version
 wire contract and a durable participant apply path remain required. The binary
 WAL encoding is unchanged; this does not make the participant or replication
-logs compatible with coordinator logs. `getTransactionRecord()` exposes a
+logs compatible with coordinator logs. CrossShard's timestamp is in
+nanoseconds, whereas `MVCCStore` uses an HLC encoding with milliseconds and a
+logical counter (`include/storage/hlc.h`). A correct mapping and atomic,
+crash-idempotent storage apply have not been established; the two values must
+not be treated as interchangeable. `getTransactionRecord()` exposes a
 value snapshot for lifecycle/participant status synchronization; it does not
 transfer ownership of internal state.
+
+During a live facade operation, 2PC participant `committed` and `aborted`
+flags reflect the canonical coordinator's actual phase-two acknowledgements,
+including partial delivery; a durable decision alone does not set them. These
+flags are not a separate durable acknowledgement record or a promise to
+reconstruct facade status after restart. Incomplete phase-two delivery or
+completion blocks canonical readiness. Recovery must still be externally
+serialized with lifecycle operations, not run online.
 
 Non-null decision timestamps in Raft decision records and snapshots, and in
 canonical or distributed coordinator decision WAL replay, must be integer

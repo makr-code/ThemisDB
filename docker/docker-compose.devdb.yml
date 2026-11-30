@@ -38,6 +38,8 @@ services:
       THEMIS_EDITION: community
       THEMIS_LOG_LEVEL: ${THEMIS_DEVDB_LOG_LEVEL:-info}
       THEMIS_LLM_ENABLED: "0"
+      # This instance is single-tenant and host-published on loopback only.
+      THEMIS_ENTITY_TRUSTED_SINGLE_TENANT: "1"
     ports:
       - "127.0.0.1:${THEMIS_DEVDB_HTTP_PORT:-28080}:8080"
       - "127.0.0.1:${THEMIS_DEVDB_WIRE_PORT:-28765}:18765"

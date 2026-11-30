@@ -14944,9 +14944,10 @@ function(add_llm_focused_test target_name test_src test_name labels description)
 
     if(target_name STREQUAL "test_llm_skill_registry")
         target_sources(${target_name} PRIVATE
-            ${THEMIS_ROOT_DIR}/src/llm/skill_registry.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_tool_adapter.cpp
             ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp
         )
+        target_link_libraries(${target_name} PRIVATE themis_agent_skills)
     endif()
 
     if(target_name STREQUAL "test_llm_mcp_orchestrator_bridge")

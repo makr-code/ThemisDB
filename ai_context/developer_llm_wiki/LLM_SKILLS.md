@@ -30,10 +30,9 @@ Human_Author: "unknown"
 
 ## Current placement and target modules
 
-The current registry and ToolRegistry adapter live in `src/llm/`; the
-independently buildable `agent_skills` module is a planned extraction, not an
-existing target. `agent_skills` will own package discovery, validation and
-explicit loading. The LLM module retains optional orchestration/ToolRegistry
+The registry core lives in `src/agent_skills/` as `themis_agent_skills` and
+owns package discovery, validation and explicit loading. Its existing
+`themis::llm` namespace is retained. The LLM module retains optional orchestration/ToolRegistry
 adapters. The planned `excerpt` module separately owns knowledge entities and
 evidence; it may store an admitted skill identity/revision reference but must
 not depend on or call the skill registry. The trusted host coordinates both
@@ -42,7 +41,7 @@ and [module-boundary ADR](../../docs/architecture/ADR-excerpt-knowledge-entities
 
 ## Scope and runtime behavior
 
-The current LLM module provides `themis::llm::SkillRegistry`, an opt-in,
+The Agent Skills module provides `themis::llm::SkillRegistry`, an opt-in,
 read-only catalog for portable skill packages. A package is a child directory
 of an explicitly configured root containing a `SKILL.md` with YAML frontmatter.
 `refresh()` validates package metadata and atomically publishes a snapshot;
@@ -161,7 +160,10 @@ edge type, metric, and principal scope; the tool accepts a start asset and
 bounded time-window/depth arguments. Traversal overflow or storage errors fail
 the whole request rather than returning a partial graph. Optional GeoJSON
 radius filtering is also bounded. Graph and TSStore reads are synchronous and
-do not share a snapshot. For host-side delegated execution, register with
+do not share a snapshot. `edges_examined` counts incoming preflight and outgoing
+traversal entries, not unique edges. JSON-backed node serialization and field
+updates preserve nested locations; previously discarded fields are not
+recoverable. For host-side delegated execution, register with
 `registerDelegatedAssetImpactAnalysisTool()` and issue exact `graph.read`
 and `timeseries.read` grants for the bound graph ID and metric. The handler
 meters adjacency entries, node documents, time-series records/chunks, decoded
@@ -173,9 +175,10 @@ or decoding; this is not physical storage-I/O admission. See the
 
 ## Focused coverage
 
-`tests/llm/test_skill_registry.cpp` covers registry validation, snapshot
-behavior, optional tool policy, concurrency, and discovery/loading of the
-shipped packages. With the built-in time series module it also checks the
+`tests/agent_skills/test_skill_registry.cpp` covers registry validation,
+snapshot behavior and concurrency without linking LLM. The separate
+`tests/llm/test_skill_registry.cpp` covers optional tool policy and
+discovery/loading of the shipped packages. With the built-in time series module it also checks the
 native comparison and asset impact tool against RocksDB and TSStore. The CTest
 entry is `test_skill_registry_LlmFocusedTests`.
 `tests/llm/test_ai_orchestrator.cpp` covers delegated ToolRegistry admission,
@@ -184,15 +187,15 @@ of context-free or legacy-handler dispatch. The bounded graph API coverage is
 registered as `test_graph_bounded_bfs_GraphFocusedTests`.
 `tests/llm/test_skill_registry.cpp` also covers delegated asset-impact grants,
 shared candidate/content exhaustion, and metering of compressed TSStore chunks;
-the focused registry target was built successfully during the Excerpt package
-addition. Test execution remains unverified: CMake Tools reported a build-stage
-failure before running the selected CTest entry. The shipped-package case now
-includes discovery/loading of `excerpt-knowledge-entity` and its checklist.
-This focused build does not verify the separate orchestrator or graph targets.
+the CPU-only modular LLM build ran 14 cases with 13 passing before the JSON
+round-trip correction. A post-correction integration rerun is still pending.
+The shipped-package case includes `excerpt-knowledge-entity` and its checklist.
+The focused build does not verify the separate orchestrator or graph targets.
 
 ## Canonical sources
 
-- [`SkillRegistry` API](../../include/llm/skill_registry.h)
+- [`SkillRegistry` API](../../include/agent_skills/skill_registry.h)
+- [Optional LLM tool adapter](../../include/llm/skill_tool_adapter.h)
 - [`SkillDelegationContext` API](../../include/llm/skill_delegation_context.h)
 - [LLM architecture](../../src/llm/ARCHITECTURE.md)
 - [LLM API contract](../api_contracts/llm.md)
@@ -219,5 +222,5 @@ This focused build does not verify the separate orchestrator or graph targets.
 - [Runtime layout definition](../../cmake/packaging/RuntimeLayout.cmake)
 - [Runtime install rules](../../cmake/CMakeLists.txt)
 - [ZIP staging](../../cmake/packaging/CreateZipPackage.cmake)
-- [Registry implementation](../../src/llm/skill_registry.cpp)
+- [Registry implementation](../../src/agent_skills/skill_registry.cpp)
 - [Focused tests](../../tests/llm/test_skill_registry.cpp)

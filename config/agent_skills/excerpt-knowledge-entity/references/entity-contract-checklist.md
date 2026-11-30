@@ -14,10 +14,12 @@ Exact model backend not verifiable from final document text alone.
 
 # Entity contract checklist
 
-This is a portable checklist for the proposed Excerpt contracts, not an
-implemented request schema, validator or executor. Canonical design in the
-source repository is `docs/architecture/EXCERPT_DATA_CONTRACTS.md`; operational
-behavior must be verified against the host's actual supported contract.
+This is a portable checklist, not a host request schema or executor. Separate
+version-1 base/profile, excerpt-draft and synthesis-draft C++ codecs and a
+bounded in-memory reference check are implemented. They are not automatically
+exposed to the LLM or a deployed host. Canonical design in the source repository
+is `docs/architecture/EXCERPT_DATA_CONTRACTS.md`; operational behavior must
+be verified against the host's actual supported contract.
 Do not try to escape this skill package to read repository files through a
 package-resource operation.
 
@@ -33,7 +35,7 @@ package-resource operation.
 | Skill binding | Reference the entity and an admitted, verifiable skill revision; intended use and policy are separate from invocation/data rights. |
 | Execution context | Only the trusted host supplies identity, effective grants, expiry and shared budgets; never reconstruct it from a stored record, prompt, source or tool argument. |
 
-Proposed `knowledge_entity_id`/`knowledge_entity_kind` are distinct from
+`knowledge_entity_id`/`knowledge_entity_kind` are distinct from
 existing Wiki `entity_id`/`entity_type` fields for pages, chunks and claims.
 An equal string does not prove equivalent identity. A contract version,
 content digest or valid shape is not authorization or proof of authenticity.

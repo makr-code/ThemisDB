@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,6 +18,10 @@ Human_Author: "ThemisDB Team"
 **Status:** NOT EXECUTED — this status note is not a drill record and does not satisfy RUN-01.
 
 No current executed restore/failover drill record or authorized RPO/RTO approval was available in the evidence package during this refresh. No production-like drill was run as part of this change. Wave D and RUN-01 must remain open.
+
+The 2026-11-30 documentation update adds a [blank drill record template](../../../docs/production/RUNBOOKS/DRILL_RECORD_TEMPLATE.md) and links it from the operations indexes. This improves the future evidence path only; the template is not an executed record, this update did not run a drill, and the approval/measurement fields below remain unfulfilled.
+
+The 2026-11-30 source review also reconciled the DRP and dedicated restore/failover runbooks against the in-tree [`themisctl` dispatch](../../../tools/themisctl.cpp) and [storage roadmap](../../../src/storage/ROADMAP.md#in-progress). The CLI does not expose backup, restore, or failover subcommands, and staged failure-safe restore remains open. Recovery command examples are therefore explicitly non-executable/unverified, while scenario figures are marked as unapproved proposals. This is documentation correction only; it is not operational review, approval, validation, or drill evidence.
 
 ## Required record before acceptance
 

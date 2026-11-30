@@ -166,15 +166,23 @@ public:
      * @param[in] field_name Input parameter.
         * @return Decoded string array, or std::nullopt when the field is absent
         *         or cannot be interpreted as a string list.
-     * @details Attempts to decode the named field as an ordered list of strings. The following encodings are recognised, in priority order: 1. A JSON array stored as a plain string value, e.g. `["a","b","c"]`. 2. A comma-separated plain string (legacy format, backward-compatible read). Returns `std::nullopt` when the field is absent or cannot be decoded as any string-like type. Returns an empty vector for an empty array or an empty string.
+     * @throws std::runtime_error if the entity blob is malformed.
+     * @details Accepts a native JSON array, a string containing a JSON array,
+     * or a comma-separated string. Non-string array elements are rendered as
+     * JSON text. An empty array or string returns an empty vector.
      */
     std::optional<std::vector<std::string>> getFieldAsStringArray(std::string_view field_name) const;
 
     /**
-     * @brief Set field value (modifies blob) Sets a field in the entity's field map, triggering a blob rebuild for serialization.
-     * @param[in] field_name Input parameter.
-     * @param[in] value Input parameter.
-     * @details Implements fail-closed validation: rejects empty field_name to prevent silent field map corruption. @param field_name Field identifier (non-empty std::string_view required) @param value Value to set for this field @note **Fail-Closed Behavior:** If field_name is empty, this method logs an error and returns without modifying the field cache. This prevents creating corrupt field map entries with empty keys that would propagate through getAllFields() and toJson() calls. @see getAllFields(), toJson() — downstream methods that depend on valid field keys
+     * @brief Set a supported field while preserving unrelated JSON structure.
+     * @param field_name Non-empty field name; an empty name is logged and ignored.
+     * @param value Replacement value. JSON-backed entities require finite
+     *        floating-point values; binary values cannot coexist with structured
+     *        JSON fields in the current representation.
+     * @throws std::runtime_error if the existing non-empty blob is malformed.
+     * @throws std::invalid_argument if a value cannot be represented without
+     *         losing JSON structure. The entity remains unchanged in that case.
+     * @note A binary value on flat JSON converts the entity to binary format.
      */
     void setField(std::string_view field_name, const Value& value);
     
@@ -186,10 +194,14 @@ public:
     
     // ===== Serialization =====
     
-    /// Serialize current fields to binary blob
+    /// @brief Return current serialized bytes without changing their format.
+    /// @return A copy of the current JSON or binary blob, possibly empty.
+    /// @note Serialization does not validate lazily supplied bytes.
     Blob serialize() const;
     
-    /// Serialize to JSON string
+    /// @brief Render an entity as a JSON object, retaining nested JSON values.
+    /// @return JSON object text.
+    /// @throws std::runtime_error if the non-empty entity cannot be decoded.
     std::string toJson() const;
     
     /**
@@ -213,8 +225,8 @@ public:
      * @return Entity retaining the bytes for lazy field access.
      * @throws std::runtime_error on a cache-backed read if non-empty bytes are
      *         malformed.
-     * @note A leading `{` or `[` selects JSON parsing; other non-empty blobs
-     *       use the binary object format.
+     * @note A leading `{` or `[` after JSON whitespace selects JSON parsing;
+     *       other non-empty blobs use the binary object format.
      */
     static BaseEntity deserialize(std::string_view pk, const Blob& blob);
     

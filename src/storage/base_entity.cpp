@@ -14,6 +14,8 @@
 #include "utils/logger.h"
 #include "utils/geo/ewkb.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <sstream>
 #include <limits>
@@ -27,6 +29,19 @@
 #endif
 
 namespace themis {
+
+namespace {
+nlohmann::json parseFullJsonObject(const BaseEntity::Blob& blob) {
+    if (blob.empty()) {
+        return nlohmann::json::object();
+    }
+    auto document = nlohmann::json::parse(blob.begin(), blob.end(), nullptr, false);
+    if (!document.is_object()) {
+        throw std::runtime_error("JSON parse failed: root is not a valid object");
+    }
+    return document;
+}
+} // namespace
 
 // Global simdjson parser (thread-local for thread safety)
 #if THEMIS_HAS_SIMDJSON
@@ -252,6 +267,20 @@ std::optional<std::vector<float>> BaseEntity::getFieldAsVector(std::string_view 
 }
 
 std::optional<std::vector<std::string>> BaseEntity::getFieldAsStringArray(std::string_view field_name) const {
+    if (format_ == Format::JSON) {
+        ensureCache();
+        const auto document = parseFullJsonObject(blob_);
+        const auto it = document.find(std::string(field_name));
+        if (it != document.end() && it->is_array()) {
+            std::vector<std::string> result;
+            result.reserve(it->size());
+            for (const auto& element : *it) {
+                result.push_back(element.is_string()
+                    ? element.get<std::string>() : element.dump());
+            }
+            return result;
+        }
+    }
     auto strOpt = getFieldAsString(field_name);
     if (!strOpt.has_value()) {
         return std::nullopt;
@@ -323,6 +352,44 @@ void BaseEntity::setField(std::string_view field_name, const Value& value) {
     }
     
     ensureCache();
+    if (format_ == Format::JSON) {
+        auto document = parseFullJsonObject(blob_);
+        if (std::holds_alternative<std::vector<uint8_t>>(value)) {
+            const bool hasStructuredFields = std::any_of(
+                document.begin(), document.end(),
+                [](const auto& field) { return field.is_structured(); });
+            if (hasStructuredFields) {
+                throw std::invalid_argument(
+                    "Cannot add a binary field without losing structured JSON fields");
+            }
+        } else {
+            auto& field = document[std::string(field_name)];
+            std::visit([&field](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, std::monostate>) {
+                    field = nullptr;
+                } else if constexpr (std::is_same_v<T, double>) {
+                    if (!std::isfinite(item)) {
+                        throw std::invalid_argument("JSON numbers must be finite");
+                    }
+                    field = item;
+                } else if constexpr (std::is_same_v<T, std::vector<float>>) {
+                    if (!std::all_of(item.begin(), item.end(),
+                                     [](float number) { return std::isfinite(number); })) {
+                        throw std::invalid_argument("JSON numbers must be finite");
+                    }
+                    field = item;
+                } else if constexpr (!std::is_same_v<T, std::vector<uint8_t>>) {
+                    field = item;
+                }
+            }, value);
+            const auto encoded = document.dump();
+            Blob updated(encoded.begin(), encoded.end());
+            blob_ = std::move(updated);
+            invalidateCache();
+            return;
+        }
+    }
     if (field_cache_ && field_cache_.use_count() > 1) {
         field_cache_ = std::make_shared<FieldMap>(*field_cache_);
     }
@@ -455,7 +522,7 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                         vec.push_back(static_cast<float>(dres.value_unsafe()));
                     }
 
-                    if (is_float_vec && !vec.empty()) {
+                    if (is_float_vec) {
                         fields[key_str] = vec;
                     }
                     // Note: nested objects/arrays not fully supported yet
@@ -502,7 +569,7 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                         break;
                     }
                 }
-                if (is_float_vec && !vec.empty()) {
+                if (is_float_vec) {
                     fields[key] = vec;
                 }
             }
@@ -684,17 +751,14 @@ void BaseEntity::rebuildBlob() {
 }
 
 BaseEntity::Blob BaseEntity::serialize() const {
-    if (!cache_valid_ || !field_cache_) {
-        return blob_; // Return as-is
-    }
-    
-    // Rebuild blob from cache if modified
-    const_cast<BaseEntity*>(this)->rebuildBlob();
     return blob_;
 }
 
 std::string BaseEntity::toJson() const {
     ensureCache();
+    if (format_ == Format::JSON) {
+        return parseFullJsonObject(blob_).dump();
+    }
     
     std::ostringstream oss = {};
     oss << "{";
@@ -776,14 +840,12 @@ BaseEntity BaseEntity::deserialize(std::string_view pk, const Blob& blob) {
     // document blobs (JSON/binary); integrity verification is the caller's
     // responsibility (e.g., WAL CRC, RocksDB checksums).  This function is a
     // thin wrapper — false positive.
-    // Heuristik: Erkennen, ob das Blob JSON oder binär ist
     Format fmt = Format::BINARY;
-    if (!blob.empty()) {
-        unsigned char c = blob[0];
-        // Sehr einfache Erkennung: JSON-Objekt/Array beginnt mit '{' oder '['
-        if (c == '{' || c == '[') {
-            fmt = Format::JSON;
-        }
+    const auto first = std::find_if_not(blob.begin(), blob.end(), [](uint8_t c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    });
+    if (first != blob.end() && (*first == '{' || *first == '[')) {
+        fmt = Format::JSON;
     }
     return BaseEntity(pk, blob, fmt);
 }

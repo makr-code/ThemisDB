@@ -17,9 +17,20 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "server/http_server.h"
+#include "server/entity_api_handler.h"
+#include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "storage/rocksdb_wrapper.h"
+#include "storage/key_schema.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
@@ -31,6 +42,44 @@ namespace beast = boost::beast;
 namespace http  = beast::http;
 namespace net   = boost::asio;
 using tcp       = net::ip::tcp;
+
+class ScopedEnvironmentVariable {
+public:
+    ScopedEnvironmentVariable(std::string name, std::string value)
+        : name_(std::move(name)) {
+        if (const char* previous = std::getenv(name_.c_str())) {
+            previous_ = previous;
+        }
+#ifdef _WIN32
+        if (_putenv_s(name_.c_str(), value.c_str()) != 0) {
+            throw std::runtime_error("Failed to set test environment variable");
+        }
+#else
+        if (setenv(name_.c_str(), value.c_str(), 1) != 0) {
+            throw std::runtime_error("Failed to set test environment variable");
+        }
+#endif
+    }
+
+    ~ScopedEnvironmentVariable() {
+#ifdef _WIN32
+        _putenv_s(name_.c_str(), previous_ ? previous_->c_str() : "");
+#else
+        if (previous_) {
+            setenv(name_.c_str(), previous_->c_str(), 1);
+        } else {
+            unsetenv(name_.c_str());
+        }
+#endif
+    }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+
+private:
+    std::string name_;
+    std::optional<std::string> previous_;
+};
 
 // ---------------------------------------------------------------------------
 // Port reserved for this test suite (must not collide with other http tests)
@@ -46,6 +95,7 @@ static const std::string  kDbPath = "data/themis_api_integration_test";
 class ApiIntegrationTest : public ::testing::Test {
 protected:
     virtual bool enableWebSocket() const { return false; }
+    virtual bool trustedSingleTenantCrud() const { return true; }
 
     static bool isRedirectStatus(http::status status) {
         return status == http::status::moved_permanently ||
@@ -76,6 +126,7 @@ protected:
         scfg.host        = kHost;
         scfg.port        = kPort;
         scfg.num_threads = 2;
+        scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
         scfg.enable_websocket = enableWebSocket();
 
         server_ = std::make_unique<themis::server::HttpServer>(
@@ -90,6 +141,37 @@ protected:
         }
         if (storage_) {
           storage_->close();
+        }
+    }
+
+    http::response<http::string_body> postNdjson(const std::string& target,
+                                                 const std::string& body,
+                                                 const std::string& auth = "") {
+        try {
+            net::io_context ioc;
+            tcp::resolver resolver(ioc);
+            beast::tcp_stream stream(ioc);
+            stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+
+            http::request<http::string_body> req{http::verb::post, target, 11};
+            req.set(http::field::host, kHost);
+            req.set(http::field::content_type, "application/x-ndjson");
+            if (!auth.empty()) {
+                req.set(http::field::authorization, auth);
+            }
+            req.body() = body;
+            req.prepare_payload();
+            http::write(stream, req);
+
+            beast::flat_buffer buf;
+            http::response<http::string_body> res;
+            http::read(stream, buf, res);
+            beast::error_code ec;
+            stream.socket().shutdown(tcp::socket::shutdown_both, ec);
+            return res;
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "POST " << target << " failed: " << e.what();
+            return http::response<http::string_body>{http::status::internal_server_error, 11};
         }
     }
 
@@ -172,6 +254,38 @@ protected:
         }
     }
 
+    http::response<http::string_body> put(const std::string& target,
+                                          const json& body,
+                                          const std::string& auth = "") {
+        try {
+            const std::string payload = body.dump();
+            net::io_context ioc;
+            tcp::resolver resolver(ioc);
+            beast::tcp_stream stream(ioc);
+            stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+
+            http::request<http::string_body> req{http::verb::put, target, 11};
+            req.set(http::field::host, kHost);
+            req.set(http::field::content_type, "application/json");
+            if (!auth.empty()) {
+                req.set(http::field::authorization, auth);
+            }
+            req.body() = payload;
+            req.prepare_payload();
+            http::write(stream, req);
+
+            beast::flat_buffer buf;
+            http::response<http::string_body> res;
+            http::read(stream, buf, res);
+            beast::error_code ec;
+            stream.socket().shutdown(tcp::socket::shutdown_both, ec);
+            return res;
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "PUT " << target << " failed: " << e.what();
+            return http::response<http::string_body>{http::status::internal_server_error, 11};
+        }
+    }
+
     http::response<http::string_body> del(const std::string& target,
                                           const std::string& auth = "") {
         try {
@@ -215,6 +329,63 @@ protected:
     std::shared_ptr<themis::GraphIndexManager>       graph_index_;
     std::shared_ptr<themis::VectorIndexManager>      vector_index_;
     std::shared_ptr<themis::TransactionManager>      tx_manager_;
+};
+
+class ApiUnauthenticatedCrudDeniedTest : public ApiIntegrationTest {
+protected:
+    bool trustedSingleTenantCrud() const override { return false; }
+};
+
+class AuthenticatedApiIntegrationTest : public ApiIntegrationTest {
+protected:
+    void SetUp() override {
+        policy_path_ = std::filesystem::temp_directory_path() /
+            ("themis_api_integration_entity_policies_" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             ".json");
+        {
+            std::ofstream policies(policy_path_);
+            ASSERT_TRUE(policies.good());
+            policies << R"([
+                {
+                    "id": "allow-admin-users",
+                    "subjects": ["admin"],
+                    "actions": ["read", "write", "delete"],
+                    "resources": ["collection:users"],
+                    "effect": "allow"
+                }
+            ])";
+            ASSERT_TRUE(policies.good());
+        }
+
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_ADMIN", "crud-admin-token"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_ADMIN_TENANT", "tenant-alpha"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_READONLY", "crud-readonly-token"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_READONLY_TENANT", "tenant-beta"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_ANALYST", "crud-missing-tenant-token"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_ENTITY_TENANT_ID", "tenant-alpha"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_POLICIES_PATH", policy_path_.string()));
+
+        ApiIntegrationTest::SetUp();
+    }
+
+    void TearDown() override {
+        ApiIntegrationTest::TearDown();
+        environment_.clear();
+        std::error_code ec;
+        std::filesystem::remove(policy_path_, ec);
+    }
+
+private:
+    std::filesystem::path policy_path_;
+    std::vector<std::unique_ptr<ScopedEnvironmentVariable>> environment_;
 };
 
 #ifdef THEMIS_ENABLE_WEBSOCKET
@@ -311,6 +482,138 @@ TEST_F(ApiIntegrationTest, EntityCreate_ValidBlob_Returns200) {
     json body;
     ASSERT_NO_THROW(body = json::parse(res.body()));
     EXPECT_TRUE(body.contains("key"));
+}
+
+TEST_F(ApiIntegrationTest, EntityPut_RejectsBodyKeyMismatchBeforeMutation) {
+    const std::string path_key = "users:path_key";
+    const std::string body_key = "users:body_key";
+    const std::string blob = R"({"name":"path-authoritative"})";
+
+    const auto mismatch = put("/entities/" + path_key,
+                              json{{"key", body_key}, {"blob", blob}});
+    EXPECT_EQ(mismatch.result(), http::status::bad_request) << mismatch.body();
+    EXPECT_EQ(get("/entities/" + path_key).result(), http::status::not_found);
+    EXPECT_EQ(get("/entities/" + body_key).result(), http::status::not_found);
+
+    const auto wrong_type = put("/entities/" + path_key,
+                                json{{"key", 42}, {"blob", blob}});
+    EXPECT_EQ(wrong_type.result(), http::status::bad_request) << wrong_type.body();
+    EXPECT_EQ(get("/entities/" + path_key).result(), http::status::not_found);
+
+    const auto matching = put("/entities/" + path_key,
+                              json{{"key", path_key}, {"blob", blob}});
+    ASSERT_EQ(matching.result(), http::status::created) << matching.body();
+    const auto path_only = put("/entities/users:path_only",
+                               json{{"blob", R"({"name":"path-only"})"}});
+    ASSERT_EQ(path_only.result(), http::status::created) << path_only.body();
+    EXPECT_EQ(get("/entities/" + path_key).result(), http::status::ok);
+    EXPECT_EQ(get("/entities/users:path_only").result(), http::status::ok);
+}
+
+TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryRejectsUntrustedUnauthenticatedWrite) {
+    themis::server::EntityApiConfig config;
+    config.tenant_id = "tenant-alpha";
+    config.trusted_single_tenant_mode = false;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> req{http::verb::put, "/entities/users:direct", 11};
+    req.body() = R"({"blob":"{\"name\":\"blocked\"}"})";
+    req.prepare_payload();
+
+    const auto response = handler.handlePut(req);
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("users", "direct")).has_value());
+}
+
+TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryFailsClosedWithoutCollectionPolicy) {
+    auto auth = std::make_shared<themis::AuthMiddleware>();
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "direct-handler-token";
+    token.user_id = "direct-user";
+    token.tenant_id = "tenant-alpha";
+    token.scopes = {"data:write"};
+    auth->addToken(token);
+
+    themis::server::EntityApiConfig config;
+    config.tenant_id = "tenant-alpha";
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, auth, config);
+
+    http::request<http::string_body> req{http::verb::put, "/entities/users:no-policy", 11};
+    req.set(http::field::authorization, "Bearer direct-handler-token");
+    req.body() = R"({"blob":"{\"name\":\"blocked\"}"})";
+    req.prepare_payload();
+
+    const auto response = handler.handlePut(req);
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("users", "no-policy")).has_value());
+}
+
+TEST_F(ApiUnauthenticatedCrudDeniedTest, EntityCrudRequiresExplicitTrustedMode) {
+    const auto response = post(
+        "/entities", json{{"key", "users:unauthenticated"},
+                          {"blob", R"({"name":"blocked"})"}});
+    EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("users", "unauthenticated")).has_value());
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, EntityCrudRequiresTenantAndExactCollectionGrant) {
+    const std::string admin = "Bearer crud-admin-token";
+    const auto created = post(
+        "/entities",
+        json{{"key", "users:authorized"}, {"blob", R"({"name":"allowed"})"}},
+        admin);
+    ASSERT_EQ(created.result(), http::status::created) << created.body();
+    ASSERT_EQ(get("/entities/users:authorized", admin).result(), http::status::ok);
+
+    const auto updated = put(
+        "/entities/users:authorized",
+        json{{"key", "users:authorized"}, {"blob", R"({"name":"updated"})"}},
+        admin);
+    ASSERT_EQ(updated.result(), http::status::created) << updated.body();
+    EXPECT_EQ(del("/entities/users:authorized", admin).result(), http::status::ok);
+
+    const auto ungranted = post(
+        "/entities",
+        json{{"key", "orders:blocked"}, {"blob", R"({"name":"blocked"})"}},
+        admin);
+    EXPECT_EQ(ungranted.result(), http::status::forbidden) << ungranted.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("orders", "blocked")).has_value());
+
+    const auto wrong_tenant = get(
+        "/entities/users:authorized", "Bearer crud-readonly-token");
+    EXPECT_EQ(wrong_tenant.result(), http::status::forbidden) << wrong_tenant.body();
+    const auto missing_tenant = get(
+        "/entities/users:authorized", "Bearer crud-missing-tenant-token");
+    EXPECT_EQ(missing_tenant.result(), http::status::forbidden) << missing_tenant.body();
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation) {
+    const std::string admin = "Bearer crud-admin-token";
+    const json batch = {
+        {"operations", json::array({
+            {{"op", "put"}, {"key", "users:batch-allowed"}, {"blob", R"({"v":1})"}},
+            {{"op", "put"}, {"key", "orders:batch-blocked"}, {"blob", R"({"v":2})"}}
+        })}
+    };
+    const auto batch_response = post("/entities/batch", batch, admin);
+    EXPECT_EQ(batch_response.result(), http::status::forbidden) << batch_response.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("users", "batch-allowed")).has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeRelationalKey("orders", "batch-blocked")).has_value());
+
+    const auto import_response = postNdjson(
+        "/v2/documents", R"({"_key":"raw-import-key","name":"blocked"})" "\n", admin);
+    EXPECT_EQ(import_response.result(), http::status::forbidden) << import_response.body();
+    EXPECT_FALSE(storage_->get("raw-import-key").has_value());
 }
 
 TEST_F(ApiIntegrationTest, EntityCreate_MissingKey_Returns400) {

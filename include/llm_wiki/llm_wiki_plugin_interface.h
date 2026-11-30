@@ -38,9 +38,10 @@
  *
  * ## Thread safety
  *
- * All methods are thread-safe after successful `initialize()`. Concurrent
- * `query()` calls are lock-free (shared-read). Concurrent `ingest()` calls
- * serialize writes through an internal `shared_mutex`.
+ * All methods are thread-safe after successful `initialize()`. Operations are
+ * serialized through the plugin mutex, including queries and workspace
+ * diagnostics, so callers do not need an external lifecycle lock. Methods
+ * invoked before initialization return an empty result or failure status.
  *
  * @version 0.1.0
  * @note Maturity: 🟡 BETA — Phase 1 (API contract); implementation in private plugin

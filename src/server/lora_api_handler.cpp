@@ -712,48 +712,8 @@ http::response<http::string_body> LoRAApiHandler::handleUpdateAdapter(
     if (!orchestrator_) {
         return createErrorResponse(http::status::service_unavailable, "Orchestrator not available");
     }
-    auto& orchestrator = *orchestrator_;
-    
-    try {
-        // Extract additional training data
-        llm::lora::TrainingData training_data;
-        if (body->contains("additional_training_data")) {
-            auto& td = body->at("additional_training_data");
-            if (td.contains("dataset_id")) {
-                training_data.dataset_name = td["dataset_id"];
-            }
-        }
-        
-        // Update adapter through orchestrator (async)
-        std::string job_id = orchestrator.updateAdapter(
-            adapter_id,
-            training_data,
-            true,  // incremental
-            true   // async
-        );
-        
-        // Get current version
-        std::string current_version = orchestrator.getCurrentVersion(adapter_id);
-        
-        // Parse version number and increment
-        std::string new_version = "v1.1";  // Simplified versioning
-        
-        json response_data = {
-            {"adapter_id", adapter_id},
-            {"version", new_version},
-            {"status", "training"},
-            {"job_id", job_id}
-        };
-        
-        return createJsonResponse(response_data);
-        
-    } catch (const std::exception& e) {
-        return createErrorResponse(
-            http::status::internal_server_error,
-            "Failed to update adapter",
-            e.what()
-        );
-    }
+    return createErrorResponse(http::status::service_unavailable,
+                               "Incremental adapter update is unavailable");
 }
 
 /**

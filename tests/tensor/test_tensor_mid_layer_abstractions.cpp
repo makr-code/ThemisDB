@@ -10,6 +10,8 @@
  */
 
 #include <gtest/gtest.h>
+#include <limits>
+#include <string>
 
 #include "tensor/compression_strategy.h"
 #include "tensor/tensor_routing_strategy.h"
@@ -36,7 +38,80 @@ TEST(CompressionStrategyTest, TTDecompositionBasic) {
     auto result = strategy.compress(data, 10, {2, 5}, config);
     EXPECT_TRUE(result.success);
     EXPECT_GT(result.compression_ratio, 0.0f);
-    EXPECT_LE(result.achieved_error, config.tt_epsilon + 0.01f);
+    EXPECT_LE(result.achieved_error, config.tt_epsilon);
+}
+
+TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation) {
+    TTDecompositionStrategy strategy;
+    const std::vector<float> data{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    const std::vector<std::size_t> mode_sizes{2, 5};
+    CompressionConfig config;
+    config.tt_epsilon = 1e-8f;
+    config.max_tt_rank = 1;
+
+    const auto result = strategy.compress(data.data(), data.size(), mode_sizes, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_GT(result.achieved_error, config.tt_epsilon);
+    EXPECT_NE(result.error_message.find("exceeds configured tolerance"),
+              std::string::npos);
+
+    storage::TensorTrainConfig reference_config;
+    reference_config.eps = config.tt_epsilon;
+    reference_config.max_rank = static_cast<std::size_t>(config.max_tt_rank);
+    storage::TensorTrainDecomposer decomposer;
+    const auto reference_stats = decomposer.decompose(data, mode_sizes, reference_config).second;
+    EXPECT_NEAR(result.achieved_error,
+                static_cast<float>(reference_stats.achieved_eps),
+                1e-6f);
+}
+
+TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidEpsilon) {
+    TTDecompositionStrategy strategy;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+    config.tt_epsilon = 0.0f;
+
+    const auto result = strategy.compress(data, 4, {2, 2}, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.error_message, "TT epsilon must be finite and in (0, 1]");
+}
+
+TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput) {
+    TTDecompositionStrategy strategy;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+
+    const auto mismatched_shape = strategy.compress(data, 4, {2, 3}, config);
+    EXPECT_FALSE(mismatched_shape.success);
+    EXPECT_EQ(mismatched_shape.error_message,
+              "TT mode-size product does not match input dimension");
+
+    config.max_tt_rank = -2;
+    const auto invalid_rank = strategy.compress(data, 4, {2, 2}, config);
+    EXPECT_FALSE(invalid_rank.success);
+    EXPECT_EQ(invalid_rank.error_message,
+              "Maximum TT rank must be -1, 0, or a positive value");
+
+    config.max_tt_rank = -1;
+    const float non_finite_data[] = {
+        1.0f, std::numeric_limits<float>::quiet_NaN(), 3.0f, 4.0f
+    };
+    const auto non_finite = strategy.compress(non_finite_data, 4, {2, 2}, config);
+    EXPECT_FALSE(non_finite.success);
+    EXPECT_EQ(non_finite.error_message, "TT input contains non-finite values");
+}
+
+TEST(CompressionStrategyTest, TTDecompositionRejectsModeProductOverflow) {
+    TTDecompositionStrategy strategy;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+    const std::vector<std::size_t> mode_sizes{
+        std::numeric_limits<std::size_t>::max(), 2
+    };
+
+    const auto result = strategy.compress(data, 4, mode_sizes, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.error_message, "TT mode-size product overflows size_t");
 }
 
 TEST(CompressionStrategyTest, TTDecompositionEstimate) {
@@ -48,6 +123,23 @@ TEST(CompressionStrategyTest, TTDecompositionEstimate) {
     float ratio = strategy.estimateRatio(data, 16, config);
     EXPECT_GT(ratio, 1.0f);  // Should estimate compression
     EXPECT_LT(ratio, 100.0f);  // But not extreme
+}
+
+TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics) {
+    TTDecompositionStrategy strategy;
+    storage::TTTrain train;
+    train.mode_sizes = {2, 2, 2};
+    train.cores.resize(3);
+
+    CompressionConfig config;
+    const auto result = strategy.compressTTTrain(train, config);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("does not support TTTrain recompression"),
+              std::string::npos);
+    EXPECT_EQ(result.original_size, 0u);
+    EXPECT_EQ(result.compressed_size, 0u);
+    EXPECT_EQ(result.achieved_rank, 0u);
 }
 
 TEST(CompressionStrategyTest, QuantizationINT8) {

@@ -1,5 +1,19 @@
 # Maintenance Module Roadmap
 
+---
+Author: ThemisDB Contributors
+Created: 2026-11-30
+Last Updated: 2026-11-30
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+---
+
+The Created date is this metadata declaration date, not the original file creation date.
+
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
 <!-- Status: current | validated: 2026-11-07 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · Issue #7434 -->
@@ -138,6 +152,66 @@ the module and exclude work owned by delegated task handlers.
 - **Success metrics:** All listed failure cases have production-path regression coverage; zero conflicting mock-versus-runtime assertions remain undocumented; persistence failure is either represented in the production outcome stream or explicitly documented as an API/log-only failure.
 - **Validation:** Focused maintenance and database-orchestrator CTest targets; test injected failures and restart/reload state against the real `MaintenanceScheduleStore` implementation with a test storage engine.
 
+#### Domain effect acceptance
+
+These are refinements of Waves 1, 3–5 for the concrete consumers in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#domain-effects-at-the-storage-boundary-source-inspection-2026-11-30),
+not a second storage/index recovery backlog. All are proposed, not implemented.
+
+- [ ] **MTN-EFFECT-1 — compaction range and outcome** (Target: v2.5.0).
+  Owners: maintenance/server and storage; files:
+  `include/maintenance/maintenance_task_handler_impls.h`,
+  `src/storage/compaction_manager.cpp`, `src/storage/rocksdb_wrapper.cpp`,
+  `src/server/http_server.cpp`, `tests/database/test_database_maintenance_orchestrator.cpp`.
+  Make the intended default-CF whole-range versus explicitly scoped operation
+  unambiguous and propagate the actual RocksDB status to the consumer; do not
+  claim tenant isolation for a database-wide operation. Integration acceptance:
+  cover non-empty key ranges and injected compaction failure, concurrent
+  foreground load and cancellation during the call; report the actual outcome,
+  never success solely from an open DB. Tie concurrency/I/O and elapsed-time
+  budgets to Wave 5, configurable and observable, without inventing a baseline.
+- [ ] **MTN-EFFECT-2 — checked, bounded MVCC cleanup** (Target: v2.5.0).
+  Owners: maintenance and storage/MVCC; files:
+  `include/maintenance/maintenance_task_handler_impls.h`,
+  `src/storage/mvcc_store.cpp`, `src/server/http_server.cpp`,
+  `tests/database/test_database_maintenance_orchestrator.cpp`.
+  Coordinate with storage's existing GC/recovery work: expose checked scan and
+  delete outcomes to this consumer, distinguish attempted from confirmed
+  deletions, retain latest and pinned-HLC visibility, and declare actual scope
+  and cutoff. Provide configurable, observable work/concurrency budgets; do
+  not silently treat an interrupted scan as complete. Acceptance: injected
+  scan/delete failures, pinned and unpinned versions, concurrent pin/write,
+  cancellation between batches, crash after partial deletion and restart/retry
+  with a changed cutoff; verify reported outcome and no claimed rollback.
+- [ ] **MTN-EFFECT-3 — honest index request and result** (Target: v2.5.0).
+  Owners: maintenance and storage/index; files:
+  `src/maintenance/database_maintenance_orchestrator.cpp`,
+  `src/storage/index_maintenance.cpp`,
+  `tests/database/test_database_maintenance_orchestrator.cpp`. Distinguish a
+  policy-check notification from a completed named operation or consistency
+  check, and preserve provider-owned operation/index identity and eventual
+  status when actually available. Do not duplicate the index provider's
+  rebuild/publication/recovery plan. Acceptance: absent/stopped manager,
+  notification during predicate wait, no qualifying policy work, provider
+  failure, cancellation and restart after acknowledgement; no success evidence
+  asserts a rebuild or consistency check without corresponding provider proof.
+- [ ] **MTN-EFFECT-4 — backup verification consumer identity and evidence**
+  (Target: v3.0.0). Owners: maintenance/server and storage/backup; files:
+  `include/maintenance/i_maintenance_task_handler.h`,
+  `src/maintenance/database_maintenance_orchestrator.cpp`,
+  `src/server/http_server.cpp`, `src/storage/backup_manager.cpp`,
+  `tests/database/test_database_maintenance_orchestrator.cpp`. Specify an
+  explicitly configured host integration carrying the actual backup directory
+  and provider verification outcome, separate from job/schedule and snapshot
+  identities; absence remains explicitly unsupported/skipped. Reuse the
+  backup owner's verification/recovery contract, not a second backup engine.
+  Acceptance: missing/wrong identity, corrupt or missing manifest/data with
+  the provider's actual detection limits visible, provider failure, partial
+  multi-task execution and restart after verification but before outcome
+  publication. Persist or otherwise retain correlated
+  evidence according to Wave 4 policy; no claim that verification alone proves
+  a successful restore.
+
 #### Wave 2 — Establish production performance baselines (P0; 2–4 person-weeks)
 
 - **Goal:** Replace proxy-only release evidence with reproducible measurements of schedule CRUD/list/load and dispatch under contention.
@@ -210,7 +284,9 @@ must follow `VERSIONING.md` and the existing breaking-change process.
 - Distributed lock backend ownership is outside the module's current scope. Fencing requires changes at the backend and protected resource boundary, not only in the maintenance scheduler.
 - Task-handler transactionality, idempotency, and replay guarantees are external to this module and need per-handler contracts.
 - The appropriate audit/history retention period, redaction requirements, and applicable compliance controls are deployment-owner decisions.
-- The Developer LLM Wiki snapshot (`WIKI_STATUS.json`, generated 2026-11-02) predates this review; module implementation, tests, and benchmark artifacts were checked directly and take precedence over that secondary summary.
+- The Developer LLM Wiki snapshot (`WIKI_STATUS.json`, generated 2026-11-30
+  03:02:52 UTC; incremental, 8,122 sources) is not verified against the dirty
+  worktree; module implementation takes precedence over that secondary summary.
 
 ## Program Execution Model — Wave Context
 

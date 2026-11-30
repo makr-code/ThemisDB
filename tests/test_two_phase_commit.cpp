@@ -2361,6 +2361,9 @@ TEST(CrossShardTwoPhaseCommitContractTest, FailedCommitAcknowledgementRemainsUnk
         "inproc://contract-phase-two-failure",
         {"write"}));
     ASSERT_TRUE(coordinator.prepare("txn-cross-2pc-phase-two-failure"));
+    ASSERT_TRUE(coordinator.beginTransaction(
+        "txn-cross-2pc-endpoint-replacement",
+        themisdb::sharding::TransactionProtocol::TWO_PHASE_COMMIT));
 
     EXPECT_FALSE(coordinator.commit("txn-cross-2pc-phase-two-failure"));
     EXPECT_EQ(prepare_calls, 1);
@@ -2369,14 +2372,14 @@ TEST(CrossShardTwoPhaseCommitContractTest, FailedCommitAcknowledgementRemainsUnk
     EXPECT_EQ(coordinator.getTransactionState("txn-cross-2pc-phase-two-failure"),
               themisdb::sharding::TransactionState::UNKNOWN);
 
-    ASSERT_TRUE(coordinator.beginTransaction(
-        "txn-cross-2pc-endpoint-replacement",
-        themisdb::sharding::TransactionProtocol::TWO_PHASE_COMMIT));
     EXPECT_FALSE(coordinator.addParticipant(
         "txn-cross-2pc-endpoint-replacement",
         "shard-a",
         "inproc://replacement-must-wait",
         {"write"}));
+    EXPECT_FALSE(coordinator.beginTransaction(
+        "txn-cross-2pc-blocked",
+        themisdb::sharding::TransactionProtocol::TWO_PHASE_COMMIT));
 }
 
 TEST(CrossShardTwoPhaseCommitContractTest, FailedAbortAcknowledgementRemainsUnknown) {

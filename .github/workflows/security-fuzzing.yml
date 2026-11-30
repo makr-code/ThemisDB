@@ -1,9 +1,8 @@
 ---
 name: "Security: Fuzzing"
 
-# Parser PR smoke tests are deterministic, corpus-driven, and bounded to 5
-# minutes per affected parser. Scheduled/manual runs exercise all parser
-# harnesses.
+# PRs replay the checked-in corpus and fuzz affected parsers for 60 seconds.
+# Scheduled/manual runs retain their existing AFL++ coverage.
 on:
   pull_request:
     branches:
@@ -86,7 +85,7 @@ jobs:
   run-summary:
     name: "Validate: Run Summary"
     if: always()
-    needs: [parser-smoke, afl-fuzz]
+    needs: [parser-smoke, pr-fuzz, afl-fuzz]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -152,7 +151,7 @@ jobs:
           event = os.environ["EVENT_NAME"]
           expected = ["afl-fuzz"]
           if event == "pull_request":
-              expected = ["parser-smoke"]
+              expected = ["parser-smoke", "pr-fuzz"]
           elif event == "workflow_dispatch" and os.environ["INPUT_TARGET"] in {
               "all", "aql_parser", "http_parser",
               "wire_protocol_parser", "postgres_importer",
@@ -303,6 +302,78 @@ jobs:
       artifact_retention_days: '30'
       summary_title: "Validate: Deterministic Parser Fuzz-Smoke"
       timeout_minutes: '45'
+
+  pr-fuzz:
+    name: "Validate: PR AFL++ Parser Fuzz"
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore PR corpus cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .fuzz-cache
+          key: parser-fuzz-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            parser-fuzz-pr-${{ github.event.pull_request.number }}-
+      - name: Install fuzz dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            afl++ cmake ninja-build clang libboost-dev nlohmann-json3-dev \
+            libfmt-dev libspdlog-dev
+          sudo sysctl -w kernel.core_pattern=core
+      - name: Configure and build affected harnesses
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          changed_output="$(git diff --name-only "${BASE_SHA}...$GITHUB_SHA")"
+          mapfile -t changed_files <<< "$changed_output"
+          target_output="$(python3 tools/ci/fuzz_smoke.py --mode targets \
+            --target changed --changed-files "${changed_files[@]}")"
+          [[ -n "$target_output" ]] || {
+            echo "::error::Fuzz path filter matched with no parser target."
+            exit 1
+          }
+          mapfile -t targets <<< "$target_output"
+          harnesses=()
+          for target in "${targets[@]}"; do
+            harnesses+=("${target}_harness")
+          done
+          cmake -S . -B build-fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DENABLE_FUZZING=ON \
+            -DCMAKE_C_COMPILER=afl-clang-lto \
+            -DCMAKE_CXX_COMPILER=afl-clang-lto++ \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake --build build-fuzz --target "${harnesses[@]}" --parallel 4
+      - name: Fuzz affected parsers
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          changed_output="$(git diff --name-only "${BASE_SHA}...$GITHUB_SHA")"
+          mapfile -t changed_files <<< "$changed_output"
+          python3 tools/ci/fuzz_smoke.py --mode afl-pr \
+            --target changed --changed-files "${changed_files[@]}"
+      - name: Save PR corpus cache
+        if: success()
+        uses: actions/cache/save@v5
+        with:
+          path: .fuzz-cache
+          key: parser-fuzz-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload AFL findings
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pr-afl-findings-${{ github.run_number }}
+          path: build-fuzz/afl-findings
+          if-no-files-found: warn
+          retention-days: 30
 
   afl-fuzz:
     if: >-

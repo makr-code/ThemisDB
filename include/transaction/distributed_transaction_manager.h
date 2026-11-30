@@ -364,9 +364,12 @@ public:
      * @brief Re-drive unresolved transactions from the coordinator WAL.
      * @return Number of transactions whose decision delivery and completion record
      *         were both confirmed durable.
+     * @throws std::runtime_error if WAL history is not provably complete.
      * @note Legacy or malformed WAL records without valid participant identities,
      *       missing endpoint resolution, transport failures, and WAL failures stay
      *       unresolved and must keep service readiness false.
+     *       An incomplete physical tail fails construction without truncation.
+     *       Callers must serialize recovery with lifecycle calls and admission.
      */
     size_t recoverInDoubtTransactions() override;
 

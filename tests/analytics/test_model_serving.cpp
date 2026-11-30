@@ -9,7 +9,7 @@
  *  - listModels / modelInfo
  *  - healthMetrics (prediction counters, latency tracking)
  *  - isRegistered
- *  - serializeModel / loadModel (round-trip persistence)
+ *  - serializeModel / loadModel (metadata-only rejection and integrity)
  *  - makeModelKey helper
  *  - Error paths: empty name/version, missing model, full registry,
  *    duplicate registration, oversized batch
@@ -143,6 +143,14 @@ TEST(ModelServingEngine, RegisterAndIsRegistered) {
     EXPECT_FALSE(engine.isRegistered("other", "v1"));
 }
 
+TEST(ModelServingEngine, RejectsUntrainedModelWithoutRegisteringIt) {
+    ModelServingEngine engine;
+    AutoMLModel model;
+    EXPECT_FALSE(model.isTrained());
+    EXPECT_THROW(engine.registerModel("m", "v1", std::move(model)), std::invalid_argument);
+    EXPECT_FALSE(engine.isRegistered("m", "v1"));
+}
+
 TEST(ModelServingEngine, UnregisterReturnsTrueOnSuccess) {
     ModelServingEngine engine;
     engine.registerModel("m", "v1", trainClassifier());
@@ -191,6 +199,33 @@ TEST(ModelServingEngine, MultipleVersionsSameModel) {
     engine.registerModel("m", "v2", trainClassifier());
     EXPECT_TRUE(engine.isRegistered("m", "v1"));
     EXPECT_TRUE(engine.isRegistered("m", "v2"));
+}
+
+TEST(ModelServingEngine, ColonContainingNamesAndVersionsRemainDistinct) {
+    ModelServingEngine engine;
+    engine.registerModel("a:b", "c", trainClassifier());
+    EXPECT_FALSE(engine.isRegistered("a", "b:c"));
+    EXPECT_FALSE(engine.modelInfo("a", "b:c"));
+    EXPECT_FALSE(engine.healthMetrics("a", "b:c"));
+    engine.registerModel("a", "b:c", trainRegressor());
+
+    ASSERT_TRUE(engine.isRegistered("a:b", "c"));
+    ASSERT_TRUE(engine.isRegistered("a", "b:c"));
+    const auto classifier = engine.modelInfo("a:b", "c");
+    const auto regressor = engine.modelInfo("a", "b:c");
+    ASSERT_TRUE(classifier);
+    ASSERT_TRUE(regressor);
+    EXPECT_EQ(classifier->task, AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(regressor->task, AutoMLTask::REGRESSION);
+    const auto label = engine.predict("a:b", "c", makeBinaryData(2).front());
+    EXPECT_TRUE(label == "pos" || label == "neg");
+    EXPECT_NO_THROW((void)std::stod(engine.predict("a", "b:c", makeRegressionData(2).front())));
+
+    EXPECT_TRUE(engine.unregisterModel("a:b", "c"));
+    EXPECT_FALSE(engine.isRegistered("a:b", "c"));
+    EXPECT_TRUE(engine.isRegistered("a", "b:c"));
+    EXPECT_TRUE(engine.modelInfo("a", "b:c"));
+    EXPECT_THROW(engine.predict("a:b", "c", DataPoint{}), std::out_of_range);
 }
 
 // ============================================================================
@@ -443,10 +478,10 @@ TEST(ModelServingEngine, HealthMetricsLatencyDisabled) {
 }
 
 // ============================================================================
-// serializeModel / loadModel (round-trip)
+// serializeModel / loadModel
 // ============================================================================
 
-TEST(ModelServingEngine, SerializeDeserializeRoundTrip) {
+TEST(ModelServingEngine, RejectsMetadataOnlySnapshotWithoutReplacingRegisteredModel) {
     ModelServingEngine engine;
     engine.registerModel("cls", "v1", trainClassifier());
 
@@ -454,26 +489,19 @@ TEST(ModelServingEngine, SerializeDeserializeRoundTrip) {
     EXPECT_FALSE(blob.empty());
 
     ModelServingEngine engine2;
-    engine2.loadModel("cls", "v1", blob);
-    EXPECT_TRUE(engine2.isRegistered("cls", "v1"));
+    EXPECT_THROW(engine2.loadModel("cls", "v1", blob), std::runtime_error);
+    EXPECT_FALSE(engine2.isRegistered("cls", "v1"));
 
-    auto mi = engine2.modelInfo("cls", "v1");
-    ASSERT_TRUE(mi.has_value());
-    EXPECT_EQ(mi->task, AutoMLTask::CLASSIFICATION);
+    DataPoint point;
+    point.set("x1", 0.5);
+    const auto prediction = engine.predict("cls", "v1", point);
+    EXPECT_THROW(engine.loadModel("cls", "v1", blob), std::runtime_error);
+    EXPECT_EQ(engine.predict("cls", "v1", point), prediction);
 }
 
 TEST(ModelServingEngine, SerializeMissingModelThrows) {
     ModelServingEngine engine;
     EXPECT_THROW(engine.serializeModel("no", "v1"), std::out_of_range);
-}
-
-TEST(ModelServingEngine, LoadModelThrowsOnDuplicate) {
-    ModelServingEngine engine;
-    engine.registerModel("cls", "v1", trainClassifier());
-    std::string blob = engine.serializeModel("cls", "v1");
-
-    // Registering again with the same key must fail
-    EXPECT_THROW(engine.loadModel("cls", "v1", blob), std::runtime_error);
 }
 
 TEST(ModelServingEngine, LoadModelWithIntegrityRejectsMismatch) {
@@ -485,14 +513,14 @@ TEST(ModelServingEngine, LoadModelWithIntegrityRejectsMismatch) {
     EXPECT_THROW(engine.loadModel("cls", "v1", blob, std::string(64, '0')), std::runtime_error);
 }
 
-TEST(ModelServingEngine, LoadModelWithIntegrityAcceptsValidHash) {
+TEST(ModelServingEngine, LoadModelWithIntegrityRejectsIncompleteSnapshotEvenWithValidHash) {
     ModelServingEngine source;
     source.registerModel("cls", "v1", trainClassifier());
     std::string blob = source.serializeModel("cls", "v1");
 
     ModelServingEngine engine;
-    ASSERT_NO_THROW(engine.loadModel("cls", "v1", blob, sha256Hex(blob)));
-    EXPECT_TRUE(engine.isRegistered("cls", "v1"));
+    EXPECT_THROW(engine.loadModel("cls", "v1", blob, sha256Hex(blob)), std::runtime_error);
+    EXPECT_FALSE(engine.isRegistered("cls", "v1"));
 }
 
 TEST(ModelServingEngine, LoadModelRequiresHashWhenIntegrityConfigured) {

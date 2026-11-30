@@ -212,6 +212,42 @@ TX-10 (2PC-p99) und TX-11 (Abort-p99); TX-3 liegt knapp unter dem Durchsatzziel.
 Diese Befunde werden nicht durch einen erfolgreichen Teil-Lauf aufgehoben.
 Optionale Hardware-/Modell-Skips sind ebenfalls kein Performance-Nachweis.
 
+### Audit-Export-Gate — 2026-11-30
+
+`bench_audit_export_gates` misst weiterhin 1.000 hash-verkettete Ereignisse
+einschliesslich Sammlung und Dateiexport. Die Sammlung erzeugt Bericht und
+Eintraege jetzt in einem gesperrten Log-Scan; der atomare JSON-Export schreibt
+kompakt ohne Schemaaenderung. Ein fokussierter Lauf bestand mit 11.277,82
+Ereignissen/s, ein unmittelbarer Wiederholungslauf verfehlte das unveraenderte
+10.000/s-Gate mit 6.497,78 Ereignissen/s. Damit ist noch kein reproduzierbarer
+Durchsatz-Pass belegt. Ein weiterer Release-Lauf ergab 5.940,5 Ereignisse/s
+mit 32,068 ms Collection-p99 und 146,067 ms Datei-p99 im Rate-Test; der separate
+Datei-p99 lag bei 25,579 ms. Die Ursache des variablen Datei-Tails ist nicht
+isoliert. Die zwei folgenden fokussierten Release-Läufe bestanden alle Gates
+mit 16.693,13 und 10.983,59 Ereignissen/s; Datei-p99 lag bei 33,555 bzw.
+31,190 ms. Damit ist das Gate aktuell in zwei aufeinanderfolgenden Läufen
+bestanden, fruehere Fehlschlaege belegen jedoch die Empfindlichkeit gegen
+Host-/I/O-Varianz. Die Recovery-Messung deckt einen lokalen Dateipfadfehler ab,
+nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
+[`src/security/PERFORMANCE_EXPECTATIONS.md`](../../src/security/PERFORMANCE_EXPECTATIONS.md).
+
+### Original benchmark remediation rerun - 2026-11-30
+
+- `bench_advanced_patterns` passed in 363,36 s and wrote 138 benchmark cases
+  with finite JSON numbers; no `Infinity`/`NaN` token is present in the current
+  result file.
+- `bench_chaos_stress` passed in 5,86 s and produced finite benchmark values.
+  The previous Windows access-violation was not reproduced in this isolated
+  rerun.
+- `bench_llm_raid_pipeline` completed in 3,11 s. Its model-backed cases were
+  explicitly skipped because no `THEMIS_LLM_MODEL_PATH`/`THEMIS_MODEL_DIR` was
+  configured; this is not a validated GGUF/Q4_0 model-load or inference result
+  and is not evidence that RAID's model path is production-ready.
+- `bench_branch_manager` passed in 43,58 s. Current JSON values include
+  `DeleteBranch/real_time` at 38.746 µs and
+  `MergeBranchesFastForward/real_time` at 55.213 µs, replacing the earlier
+  implausible 5.6e12 ns measurements.
+
 ### Projektstruktur
 
 ```

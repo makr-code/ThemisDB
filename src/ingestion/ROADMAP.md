@@ -1,5 +1,9 @@
 # Ingestion Module Roadmap
 
+**Author:** ThemisDB Contributors
+**Created:** 2026-11-30
+**Status:** review
+
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
 <!-- Status: current planning view; code and evidence checked 2026-11-06 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · RESEARCH.md -->
@@ -9,11 +13,79 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-11-30 (earlier evidence dates retained)
+**Last Updated:** 2026-11-30
 
 > Exact model backend not verifiable from final document text alone.
 
+The Created date records this metadata declaration, not the original file
+creation; earlier evidence dates and planning history remain below.
+
 ## Current Status
+
+### Functional pipeline contracts (proposed refinements)
+
+These are source-review findings, not implemented fixes or runtime results; they
+refine Waves 1, 3–5 and 7–8 below rather than create a separate framework. See
+the [traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-boundaries).
+
+- [ ] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**
+  (Owner: ingestion; files: `ingestion_manager.cpp`,
+  `filesystem_ingester.cpp`, `workflow_engine.cpp`, `ingestion_sinks.cpp`,
+  `include/ingestion/ingestion_manager.h`; Target: proposed v2.5.0, Wave 1).
+  Choose and inject the actual typed sink, explicitly map source/collection,
+  schema, content and stable revision identity, and report a successful item
+  only after the selected sink confirms its declared commit boundary. Cover
+  both connector and workflow routes, not only the latter; missing sink,
+  skipped/empty extraction and validation warning/failure must be distinct.
+  Preserve partial results without asserting cross-sink atomicity. Bound and
+  expose enumeration, bytes, in-flight work and cancellation using configurable
+  budgets. **Acceptance:** actual adapter integration plus empty/invalid input,
+  mid-batch failure, duplicate/revised source, restart/replay, sink unavailable,
+  cancellation and concurrent same-source runs; verify persisted records and
+  outcomes, not just callbacks or counts.
+- [ ] **ING-FLOW-02 — Kafka acknowledged prefix and recovery**
+  (Owner: ingestion, with Kafka and storage owners; files:
+  `kafka_connector.cpp`, `ingestion_manager.cpp`,
+  `include/ingestion/kafka_connector.h`, `include/ingestion/ingestion_manager.h`;
+  Target: proposed v2.5.0, Wave 3). Bind topic/partition/offset and source
+  generation to the actual durable sink result; record and commit only a
+  contiguous per-partition acknowledged prefix. Propagate checkpoint and
+  broker-commit errors; avoid overwriting connector cursor with manager counts.
+  Define explicit replay/idempotency and skipped/poison-message policy; no
+  claim of atomic cross-system commit. **Acceptance:** live broker and real
+  selected sink restart/fault cases before/after sink, checkpoint and offset
+  commit, failed checkpoint, errors/empty payload, partition rebalance and
+  concurrent workers; assert no missing acknowledged records and the
+  documented duplicate behavior. Make poll, in-flight and retry budgets
+  configurable and observable.
+- [ ] **ING-FLOW-03 — Workflow/RAG sink identity and capability**
+  (Owner: ingestion with RAG, document and index owners; files:
+  `ingestion_sinks.cpp`, `entity_assembler.cpp`,
+  `steps/chunk_embed_step.cpp`, `src/rag/rag_ingestion_bridge.cpp`;
+  Target: proposed v3.0.0, Waves 5 and 8). Define collection/tenant scope,
+  stable source identity versus content revision, chunk/profile/embedding
+  version and required sink capabilities before publication. Make missing
+  writers or absent/invalid embeddings visible as unsupported/degraded rather
+  than implying all requested persistence; reconcile the document-adapter
+  header with the actual `source_file_id` key. Coordinate stale revision
+  cleanup with existing content/index lifecycle work, not a second publication
+  implementation. **Acceptance:** real adapters and readback for same content
+  across sources/collections, changed content, workflow versus fallback,
+  no writer/zero chunks/wrong dimensions and partial writes; concurrent retry
+  and restart must expose the actual confirmed effects and scoped keys.
+- [ ] **ING-FLOW-04 — Retry outcome and bounded job lifetime**
+  (Owner: ingestion; files: `ingestion_manager.cpp`,
+  `ingestion_coordinator.cpp`, `include/ingestion/ingestion_manager.h`;
+  Target: proposed v2.5.0, Waves 3–4). Keep a failed item until its actual
+  selected sink/re-ingest confirms success; preserve source, item, payload and
+  destination identity, error severity and per-item outcome. Explicitly
+  reject unsupported retries instead of assuming a write; propagate rerun
+  results. Specify per-run configuration snapshot, same-source concurrency,
+  progress versus committed count, pause/cancel and coordinator-owned manager
+  lifetime. **Acceptance:** missing writer, exhausted retries, failing rerun,
+  concurrent dismiss/retry/reconfigure and pause during I/O, process restart
+  and partial batches; no false success or lost retry record. Specify
+  configurable, observable pending-item/byte, worker, timeout and retry budgets.
 
 ### Provider / consumer follow-up (proposed)
 
@@ -407,6 +479,10 @@ are deployment/owner decisions and must not be inferred from this module alone.
 - runtime behavior depends on connector capability, runtime flags, and workflow configuration.
 - the filesystem workflow path does not currently deliver its result to a sink;
   in-memory coordinator state is not durable restart evidence.
+- The normal filesystem and Kafka paths examined also count extraction rather
+  than sink writes; Kafka offset/checkpoint ordering does not establish
+  at-least-once delivery to a durable sink. Retry may report success without a
+  confirmed write; see ING-FLOW-01/02/04.
 - connector tests and source-declared benchmark thresholds do not establish live
   connector-to-sink capacity or cross-connector parity.
 - zero-valued limits are unlimited for some connectors; production profiles

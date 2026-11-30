@@ -37,7 +37,7 @@ namespace tensor {
 /**
  * @brief Descriptor returned by `AdapterRepository::loadAdapter()`.
  *
- * Contains the TT-format adapter weights and provenance metadata.
+ * Contains the TT-format adapter weights and adapter identity.
  * The `train` field holds the loaded TT-cores ready for injection into a
  * ggml graph.  In the production mmap path the cores will be pinned pages;
  * in the current implementation they are heap-copied.
@@ -68,9 +68,14 @@ struct GgmlCoreDescriptor {
 };
 
 // ============================================================================
-// AdapterMetadata — optional provenance stored alongside the adapter
+// AdapterMetadata — provenance fields currently unsupported by storage
 // ============================================================================
 
+/**
+ * @brief Optional provenance metadata supplied when storing an adapter.
+ * @note The current backend format does not serialize these fields;
+ *       `AdapterRepository::store()` rejects a non-empty value.
+ */
 struct AdapterMetadata {
     std::string author;
     std::string created_at;   ///< ISO-8601 creation timestamp
@@ -161,10 +166,12 @@ public:
      * @param domain         Domain tag (e.g. "legal", "medical", "scientific").
      * @param base_model_id  Identifier for the base model (e.g. "llama3-8b").
      * @param adapter_train  TT-format adapter weights.
-     * @param meta           Optional provenance metadata.
+     * @param meta           Optional provenance metadata. Non-empty metadata is
+     *                       rejected until the backend format stores it.
      *
      * @return true on success; false for invalid identifiers or tensor shape,
-     *         or if serialization or the backend write failed.
+     *         or if serialization or the backend write failed. Non-empty
+     *         metadata is rejected rather than silently discarded.
      * @throws std::runtime_error if the backend cannot read an existing record.
      */
     [[nodiscard]] bool store(const std::string&      domain,
@@ -228,6 +235,7 @@ public:
 
     /**
      * @brief List all (domain, base_model_id) pairs stored for this tenant.
+     * @throws std::runtime_error if the backend contains a malformed adapter key.
      */
     [[nodiscard]] std::vector<std::pair<std::string, std::string>>
         listAdapters() const;
@@ -237,13 +245,17 @@ public:
     /**
      * @brief Wire a TensorFingerprintGraph to this repository.
      *
-     * When set, every `store()` call also registers the adapter fingerprint
-     * in the graph, and every `remove()` call deregisters it.
+     * When set, existing tenant adapters are loaded and replace that tenant's
+     * entries in the graph. Every `store()` call then registers the adapter
+     * fingerprint, and every `remove()` call deregisters it.
      * `findSimilarAdapters()` requires the graph to be set.
      *
      * Thread-safe; may be called at any time after construction.
      *
      * @param graph  Shared fingerprint graph (nullptr disables integration).
+     * @throws std::runtime_error if a persisted adapter cannot be decoded,
+     *         validated, or registered in the graph. On failure the repository
+     *         disables graph integration rather than querying a partial rebuild.
      */
     void setFingerprintGraph(std::shared_ptr<TensorFingerprintGraph> graph);
 
@@ -306,6 +318,9 @@ public:
      * When configured, findSimilarAdapters() exposes the adapter scope to the
      * ANN frontdoor so the retrieval plan can be tracked uniformly alongside
      * other ANN consumers.
+     *
+     * @note Safe to call concurrently with repository reads and writes. Each
+     *       operation uses a shared snapshot of the configured frontdoor.
      */
     void setAnnFrontdoor(std::shared_ptr<index::AnnFrontdoor> frontdoor);
 
@@ -317,9 +332,12 @@ private:
     std::shared_ptr<storage::ITensorStorageBackend> backend_;
     std::string                                     tenant_id_;
 
-    /// Optional fingerprint graph — set via setFingerprintGraph().
-    /// Protected by graph_mutex_ (separate from stats_mutex_ to prevent
-    /// lock-order inversions; graph reads must never hold stats_mutex_).
+    /// Serializes backend mutations and graph rehydration for this repository.
+    mutable std::mutex mutation_mutex_;
+
+    /// Optional graph and ANN frontdoor. Protected by graph_mutex_ (separate
+    /// from stats_mutex_ to prevent lock-order inversions; graph reads must
+    /// never hold stats_mutex_).
     mutable std::shared_mutex               graph_mutex_;
     std::shared_ptr<TensorFingerprintGraph> fingerprint_graph_;
     std::shared_ptr<index::AnnFrontdoor>    ann_frontdoor_;

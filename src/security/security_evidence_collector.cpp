@@ -215,8 +215,10 @@ AuditLogExport SecurityEvidenceCollector::collectAuditLog(
         return result;
     }
 
-    // Generate a compliance report for the time window.
-    auto report = audit_logger_->generateComplianceReport(from, to);
+    // Collect the report and matching records from one consistent log scan.
+    auto compliance_export =
+        audit_logger_->generateComplianceReportWithEntries(from, to);
+    const auto& report = compliance_export.report;
 
     result.total_events          = report.total_events;
     result.security_events       = report.security_events + report.authentication_events;
@@ -224,14 +226,8 @@ AuditLogExport SecurityEvidenceCollector::collectAuditLog(
     result.key_management_events = report.key_management_events;
     result.chain_intact          = report.chain_intact;
 
-    // Enumerate and copy raw entries within the time window.
-    utils::AuditLogger::SearchQuery q;
-    q.from = from;
-    q.to   = to;
-    auto entries = audit_logger_->searchEntries(q);
-
-    result.entries.reserve(entries.size());
-    for (auto& e : entries) {
+    result.entries.reserve(compliance_export.entries.size());
+    for (auto& e : compliance_export.entries) {
         result.entries.push_back(std::move(e.record));
     }
 
@@ -502,7 +498,7 @@ bool SecurityEvidenceCollector::exportToFile(const SecurityEvidenceBundle& bundl
                 THEMIS_ERROR("SecurityEvidenceCollector: failed to open tmp file: {}", tmp_path);
                 return false;
             }
-            out << bundle.toJson().dump(2);
+            out << bundle.toJson().dump();
             out.flush();
             if (!out.good()) {
                 THEMIS_ERROR("SecurityEvidenceCollector: write error to: {}", tmp_path);

@@ -1348,6 +1348,37 @@ TEST_F(WALStorageTest, IncompleteTail_IsTruncatedBeforeAppend) {
     EXPECT_EQ(recovered[1].key, "after-recovery");
 }
 
+TEST_F(WALStorageTest, RejectIncompleteTailPreservesEvidenceInBothRecoveryModes) {
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value());
+        ASSERT_TRUE((*wal)->appendPut("before-crash", "durable").has_value());
+    }
+    const std::string path = dir_ + "/" + WALStorage::segmentName(1);
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::app);
+        ASSERT_TRUE(f.is_open());
+        const char partial_header[] = {0x34, 0x12, static_cast<char>(0xAB)};
+        f.write(partial_header, sizeof(partial_header));
+        ASSERT_TRUE(f.good());
+    }
+    const auto size = fs::file_size(path);
+    for (const auto mode : {WALStorage::RecoveryMode::Strict,
+                            WALStorage::RecoveryMode::SkipCorrupted}) {
+        auto cfg = config();
+        cfg.recovery_mode = mode;
+        cfg.reject_incomplete_tail = true;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            WALStorage::RecoveryResult result;
+            auto wal = WALStorage::open(cfg, nullptr, &result);
+            EXPECT_FALSE(wal.has_value());
+            EXPECT_EQ(result.status, WALStorage::RecoveryStatus::Failed);
+            EXPECT_TRUE(fs::exists(path));
+            EXPECT_EQ(fs::file_size(path), size);
+        }
+    }
+}
+
 TEST_F(WALStorageTest, RecoveryTimeout_FailsClosed) {
     {
         auto wal = WALStorage::open(config());
