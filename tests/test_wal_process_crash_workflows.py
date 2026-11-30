@@ -36,7 +36,7 @@ def sanitizer_selection(mode, *paths):
 
 
 class WALCrashWorkflowTests(unittest.TestCase):
-    def test_pr_storage_gate_stays_release_critical_and_stress_runs_nightly(self):
+    def test_pr_storage_gate_runs_sanitizer_and_nightly_stress(self):
         document = workflow("gate-pr-core.yml")
         trigger = document.get("on", document.get(True))["pull_request"]
         self.assertIn("develop", trigger["branches"])
@@ -48,10 +48,19 @@ class WALCrashWorkflowTests(unittest.TestCase):
 
         sanitizer = workflow("build-sanitizer-nightly.yml")
         sanitizer_events = sanitizer.get("on", sanitizer.get(True))
-        self.assertNotIn("pull_request", sanitizer_events)
+        self.assertIn("pull_request", sanitizer_events)
+        sanitizer_pr = sanitizer_events["pull_request"]
+        self.assertIn("develop", sanitizer_pr["branches"])
+        self.assertIn("src/storage/**", sanitizer_pr["paths"])
+        self.assertIn("include/storage/**", sanitizer_pr["paths"])
+        self.assertIn("tests/storage/**", sanitizer_pr["paths"])
         settings = sanitizer["jobs"]["sanitizer-build"]["with"]
         self.assertIn("--iterations 1000", settings["validation_command"])
         self.assertTrue(sanitizer_events["schedule"])
+        self.assertIn(
+            "build-sanitizer/test-results/wal-process-crash.json",
+            settings["artifact_paths_secondary"],
+        )
 
         cmake = (ROOT / "tests" / "storage" / "CMakeLists.txt").read_text()
         self.assertIn("NAME WALProcessUnobservedAppendTests", cmake)
@@ -107,7 +116,12 @@ class WALCrashWorkflowTests(unittest.TestCase):
                       settings["artifact_paths_secondary"])
 
     def test_sanitizer_build_disables_recovery_for_both_modes(self):
-        settings = workflow("build-sanitizer-nightly.yml")["jobs"]["sanitizer-build"]["with"]
+        document = workflow("build-sanitizer-nightly.yml")
+        for job_name in ("sanitizer-build", "tsan-build"):
+            setup = document["jobs"][job_name]["with"]["setup_command"]
+            self.assertIn("spirv-headers", setup)
+
+        settings = document["jobs"]["sanitizer-build"]["with"]
         configure = settings["configure_command"]
         self.assertIn(
             'SAN_FLAGS="-fsanitize=address -fno-sanitize-recover=all -fno-omit-frame-pointer"',

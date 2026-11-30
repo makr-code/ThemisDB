@@ -173,7 +173,7 @@ jobs:
           pkg-config librocksdb-dev libgtest-dev libgmock-dev \
           libbenchmark-dev libssl-dev zlib1g-dev libzstd-dev libfmt-dev \
           libspdlog-dev nlohmann-json3-dev libtbb-dev libyaml-cpp-dev \
-          libmimalloc-dev libcurl4-openssl-dev libvulkan-dev glslc \
+          libmimalloc-dev libcurl4-openssl-dev libvulkan-dev glslc spirv-headers \
           libcpp-httplib-dev libboost-dev libboost-system-dev \
           libboost-filesystem-dev libgrpc++-dev libprotobuf-dev \
           protobuf-compiler-grpc libpugixml-dev
@@ -290,7 +290,7 @@ jobs:
           libgtest-dev libgmock-dev libbenchmark-dev libssl-dev \
           zlib1g-dev libzstd-dev libfmt-dev libspdlog-dev \
           nlohmann-json3-dev libtbb-dev libyaml-cpp-dev libmimalloc-dev \
-          libcurl4-openssl-dev libvulkan-dev glslc libboost-dev \
+          libcurl4-openssl-dev libvulkan-dev glslc spirv-headers libboost-dev \
           libboost-system-dev libboost-filesystem-dev libgrpc++-dev \
           libprotobuf-dev protobuf-compiler-grpc libpugixml-dev
       build_directory: build-tsan

@@ -163,9 +163,13 @@ verified without the external setup and a maintainer's explicit approval.
   `include/storage/` und am Python-Harness. Der PR-Pfad nutzt die zentrale
   Release-Critical-Suite; CMake-Registrierungs- und WAL-Berichtsverträge laufen
   zusätzlich als schnelle Python-Checks im Preflight.
-- `build-sanitizer-nightly.yml` führt ausschließlich nach Zeitplan oder manuell
-  das ACK-Grenzen-Szenario mit 1.000 Iterationen vor den bisherigen CTests aus.
-  Ein Fehler stoppt die Validierung.
+- `build-sanitizer-nightly.yml` führt bei passenden Storage-PR-Änderungen
+  Linux-ASan/UBSan aus; der Pfadfilter wählt beide WAL-Crash-Szenarien mit je
+  1.000 Iterationen sowie die Tail-Grenzkampagne. Zeitplan und manueller Start
+  wählen alle konfigurierten Module; der Nightly-/manuelle Pfad führt zusätzlich
+  TSan für Transaction, Sharding und LLM aus. Ein Fehler stoppt die Validierung.
+  Beide Linux-Sanitizer-Setups installieren `spirv-headers`, das die
+  Vulkan-Konfiguration benötigt.
   Beide Sanitizer-Modi setzen fuer C und C++ `-fno-sanitize-recover=all`,
   damit insbesondere UBSan-Befunde nicht mit erfolgreichem Exit weiterlaufen.
   Dies aendert die Sanitizer-Build-Lane, nicht regulaere Produktionsbuilds.
@@ -183,8 +187,8 @@ verified without the external setup and a maintainer's explicit approval.
 - Lokale Workflow-Vertragstests und Lint sind kein erfolgreicher Linux-/
   Sanitizer-CI-Nachweis. Erst veröffentlichte Läufe belegen diese Verdrahtung.
   Abbrüche innerhalb laufender Appends/fsyncs sind nicht abgedeckt.
-- Der Nightly-Sanitizer führt zusätzlich `unobserved-append` mit 1.000 Iterationen
-  aus und lädt `wal-unobserved-append.json` separat hoch: ein weiterer Append
+- Der Storage-Sanitizer-Lauf führt zusätzlich `unobserved-append` mit 1.000
+  Iterationen aus und lädt `wal-unobserved-append.json` separat hoch: ein weiterer Append
   wird freigegeben, sein ACK nicht abgewartet. Replay darf genau diesen
   vollständig persistierten Eintrag zusätzlich enthalten; fehlende ACKs sind
   kein Rollback-Beweis. Ein gezielter Syscall-Abbruch ist weiter offen.
