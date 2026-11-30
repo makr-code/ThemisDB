@@ -20,15 +20,19 @@
 #include "timeseries/timeseries_metrics.h"
 #include "timeseries/tsstore.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
 #include <benchmark/benchmark.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -42,33 +46,73 @@ namespace fs = std::filesystem;
 
 class AdaptiveFlushFixture : public benchmark::Fixture {
 public:
-    void SetUp(const ::benchmark::State& state) override {
-        // In multi-threaded Google Benchmark fixtures, SetUp is called once per
-        // thread on the *same* fixture instance concurrently.  Only thread 0
-        // initialises shared state; all other threads wait until it is ready.
-        if (state.thread_index() != 0) {
-            // Spin-wait until thread 0 has finished SetUp.
+    void SetUp(::benchmark::State& state) override {
+        if (state.thread_index() == 0) {
+            try {
+                directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                    fs::temp_directory_path(), "bench_adaptive_flush");
+                setupBuffer();
+            } catch (const std::exception& error) {
+                setup_error_ = std::string("AdaptiveFlushFixture setup failed: ") + error.what();
+            }
+            setup_done_.store(true, std::memory_order_release);
+        } else {
             while (!setup_done_.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
+        }
+        if (!setup_error_.empty()) {
+            state.SkipWithError(setup_error_);
+        }
+    }
+
+    void TearDown(::benchmark::State& state) override {
+        // Do not wait here: an early SkipWithError can leave another thread
+        // waiting at Google Benchmark's iteration barrier until this thread exits.
+        if (teardown_count_.fetch_add(1, std::memory_order_acq_rel) + 1 != state.threads()) {
             return;
         }
-        auto ns = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-        db_path_ = "/tmp/bench_adaptive_flush_" + std::to_string(ns);
-
-        if (fs::exists(db_path_)) {
-          fs::remove_all(db_path_);
+        if (buffer_) {
+            buffer_->stop();
         }
+        buffer_.reset();
+        metrics_.reset();
+        tsstore_.reset();
+        if (db_) {
+            db_->close();
+        }
+        db_.reset();
+        if (directory_) {
+            std::error_code error;
+            if (!directory_->cleanup(error)) {
+                const std::string message = "AdaptiveFlushFixture: cleanup failed for " +
+                    directory_->path().string() + ": " + error.message();
+                if (!state.skipped()) {
+                    state.SkipWithError(message);
+                } else {
+                    std::fprintf(stderr, "%s\n", message.c_str());
+                }
+            }
+            directory_.reset();
+        }
+        setup_error_.clear();
+        teardown_count_.store(0, std::memory_order_relaxed);
+        setup_done_.store(false, std::memory_order_release);
+    }
+
+private:
+    void setupBuffer() {
+        const auto db_path = directory_->path().string();
 
         RocksDBWrapper::Config db_cfg;
-        db_cfg.db_path              = db_path_;
+        db_cfg.db_path              = db_path;
         db_cfg.memtable_size_mb     = 256;
         db_cfg.block_cache_size_mb  = 512;
         db_cfg.enable_blobdb        = false;
 
         db_ = std::make_unique<RocksDBWrapper>(db_cfg);
         if (!db_->open()) {
-            throw std::runtime_error("AdaptiveFlushFixture: failed to open RocksDB at " + db_path_);
+            throw std::runtime_error("AdaptiveFlushFixture: failed to open RocksDB at " + db_path);
         }
 
         tsstore_ = std::make_unique<TSStore>(db_->getRawDB());
@@ -91,27 +135,6 @@ public:
 
         buffer_ = std::make_unique<TSAutoBuffer>(tsstore_.get(), buf_cfg);
         buffer_->start();
-        setup_done_.store(true, std::memory_order_release);
-    }
-
-    void TearDown(const ::benchmark::State& state) override {
-        if (state.thread_index() != 0) {
-          return;
-        }
-        if (buffer_) {
-          buffer_->stop();
-        }
-        buffer_.reset();
-        tsstore_.reset();
-        if (db_) {
-          db_->close();
-        }
-        db_.reset();
-        std::error_code ec = {};
-        if (fs::exists(db_path_)) {
-          fs::remove_all(db_path_, ec);
-        }
-        setup_done_.store(false, std::memory_order_release);
     }
 
 protected:
@@ -128,9 +151,12 @@ protected:
     }
 
     std::atomic<bool>               setup_done_{false};
-    std::string                     db_path_;
+    std::atomic<int>                teardown_count_{0};
+    std::string                     setup_error_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<TSStore>        tsstore_;
+    std::unique_ptr<TimeSeriesMetrics> metrics_;
     std::unique_ptr<TSAutoBuffer>   buffer_;
 };
 
@@ -142,6 +168,7 @@ protected:
 // ============================================================================
 
 BENCHMARK_DEFINE_F(AdaptiveFlushFixture, SingleThreaded)(benchmark::State& state) {
+    if (state.skipped()) return;
     const std::string metric = "cpu_usage";
     const std::string entity = "server_0";
 
@@ -187,6 +214,7 @@ BENCHMARK_REGISTER_F(AdaptiveFlushFixture, SingleThreaded)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(AdaptiveFlushFixture, MultiThreaded)(benchmark::State& state) {
+    if (state.skipped()) return;
     const int    tid    = state.thread_index();
     const std::string metric = "sensor";
     const std::string entity = "node_" + std::to_string(tid);
@@ -234,6 +262,7 @@ BENCHMARK_REGISTER_F(AdaptiveFlushFixture, MultiThreaded)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(AdaptiveFlushFixture, P99Latency)(benchmark::State& state) {
+    if (state.skipped()) return;
     const std::string metric = "latency_probe";
     const std::string entity = "probe_0";
 
@@ -296,6 +325,7 @@ BENCHMARK_REGISTER_F(AdaptiveFlushFixture, P99Latency)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(AdaptiveFlushFixture, BatchWatermark)(benchmark::State& state) {
+    if (state.skipped()) return;
     const int    batch_sz = static_cast<int>(state.range(0));
     const std::string metric  = "bulk";
     const std::string entity  = "loader";
@@ -394,15 +424,19 @@ BENCHMARK(BM_FlushController_Standalone)
 // ============================================================================
 
 BENCHMARK_DEFINE_F(AdaptiveFlushFixture, StatsExposure)(benchmark::State& state) {
+    if (state.skipped()) return;
     const std::string metric = "stats_probe";
     const std::string entity = "probe";
 
-    TimeSeriesMetrics tsmetrics;
+    metrics_ = std::make_unique<TimeSeriesMetrics>();
+    auto& tsmetrics = *metrics_;
 
-    // Wire metrics into buffer config
+    // Reconfigure only after the flush thread has stopped; metrics outlive it.
+    buffer_->stop();
     TSAutoBufferConfig updated_cfg = buffer_->getConfig();
     updated_cfg.metrics            = &tsmetrics;
     buffer_->setConfig(updated_cfg);
+    buffer_->start();
 
     std::mt19937                          rng(11);
     std::uniform_real_distribution<double> val_dist(0.0, 100.0);

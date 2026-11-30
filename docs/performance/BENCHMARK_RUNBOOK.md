@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-02"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Human_Author: "ThemisDB Team"
 
 **Version:** 2.0.0  
 **Status:** ✅ Produktionsreif  
-**Letzte Aktualisierung:** 2026-11-29<br>
+**Letzte Aktualisierung:** 2026-11-30<br>
 **Sprache:** Deutsch
 
 > **Zentrale Referenz** für alle Benchmark- und Performance-Tests in ThemisDB
@@ -66,6 +66,30 @@ laufwerkswurzel-relative `/tmp/...`-Pfade. Ein eigenes `TEMP`-Verzeichnis
 allein isoliert diese `/tmp/...`-Pfade nicht. Vor einem Volltest muessen alle
 betroffenen Pfade auf exklusive Besitzverhaeltnisse geprueft und isoliert
 werden; ein Lauf mit ausgeschlossenen Faellen ist kein Volltest.
+
+Die isolierten WAL-Stress-, Lock-Contention-, Core- und Hotspots-Fixtures
+verwenden das System-Temp-Verzeichnis statt `C:\tmp`. Fuer vergleichbare
+I/O-Messungen muss `TEMP` auf demselben Datentraeger wie bei der
+Referenzmessung liegen. Auch `bench_query` verwendet fuer jeden Datensatz
+ein exklusives Temp-Verzeichnis; vorhandene `data/themis_bench_query_*`
+werden nicht geloescht. `bench_index_rebuild` reserviert ein eigenes
+Verzeichnis im Arbeitsverzeichnis und laesst `bench_rebuild_db` unangetastet.
+PageRank-, Graph-Traversal- und Auth-Blacklist-Fixtures verwenden ebenfalls
+exklusiv reservierte Datenbankverzeichnisse; vorhandene feste relative Pfade
+werden nicht geloescht.
+`W8C/DCH02_TempDirIsolation_zero_collision` reserviert zehn Verzeichnisse
+parallel mit demselben Praefix; die gemessene Zeit umfasst auch den Threadstart.
+Die Werte sind daher nicht mit der frueheren sequenziellen Messung vergleichbar.
+`VectorIndexBench/InsertPlaintext` initialisiert den 384D-Index und prueft
+Eintraege auf Erfolg. Fruehere Werte massen nicht initialisierte, fehlgeschlagene
+Inserts und sind keine gueltige Performance-Baseline.
+Die Vektorfaelle in `bench_comprehensive` pruefen Initialisierung und Ergebnisse;
+bei aktivem HNSW melden sie mehr als 1.000 eindeutige Vektoren derzeit als
+Fehler, da der Index beim Einfuegen seine Kapazitaet nicht verlaesslich meldet.
+`BatchUpdate_MultiField_5K` misst gepruefte einzelne Storage-Puts statt
+fehlgeschlagener Vektor-Inserts; fruehere Werte sind nicht vergleichbar.
+Die Cross-Functional-Plugin-Discovery-, Query- und Info-Cache-Faelle pruefen
+die erwartete Anzahl entdeckter Manifeste; sie messen keine Plugin-Ausfuehrung.
 
 Der Benchmark-Preset `vscode-windows-benchmark-smokes` verwendet
 `build-msvc-windows-bench` und fuehrt die registrierten Benchmark-Tests seriell aus.

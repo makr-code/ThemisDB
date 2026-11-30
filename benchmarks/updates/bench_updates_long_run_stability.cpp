@@ -22,10 +22,10 @@ namespace benchmark {
 
 class StubHotReloadEngine : public HotReloadEngine {
 public:
-    StubHotReloadEngine()
+    explicit StubHotReloadEngine(const std::filesystem::path& directory)
         : HotReloadEngine(std::shared_ptr<ManifestDatabase>{},
                           std::shared_ptr<utils::UpdateChecker>{},
-                          HotReloadEngine::Config{}) {}
+                          benchmarkConfig(directory)) {}
 
     ReloadResult applyHotReload(const std::string& version,
                                 bool /*verify_only*/ = false) override {
@@ -39,6 +39,14 @@ public:
     bool rollback(const std::string& /*rollback_id*/) override {
         return true;
     }
+
+private:
+    static HotReloadEngine::Config benchmarkConfig(const std::filesystem::path& directory) {
+        HotReloadEngine::Config config;
+        config.download_directory = directory.string();
+        config.backup_directory = directory.string();
+        return config;
+    }
 };
 
 static void LongRunStability_MixedUpdateWorkload(::benchmark::State& state) {
@@ -49,7 +57,7 @@ static void LongRunStability_MixedUpdateWorkload(::benchmark::State& state) {
         const auto before = std::chrono::steady_clock::now();
 
         TenantUpdateScheduler scheduler;
-        StubHotReloadEngine engine;
+        StubHotReloadEngine engine(directory.path());
         DeltaUpdateEngine delta_engine{".", download_dir};
 
         const std::string tenant = "tenant-bench";
@@ -71,7 +79,7 @@ static void LongRunStability_MixedUpdateWorkload(::benchmark::State& state) {
         const auto delta = delta_engine.findDelta("1.4.0", "1.5.0");
 
         auto cfg = CanaryConfig::withDefaultStages(version, tenant);
-        CanaryRollout rollout(std::make_shared<StubHotReloadEngine>(), cfg);
+        CanaryRollout rollout(std::make_shared<StubHotReloadEngine>(directory.path()), cfg);
         const auto rollout_result = rollout.applyIfIncluded();
         if (rollout_result.success) {
             rollout.reportSuccess();
@@ -93,6 +101,7 @@ static void LongRunStability_MixedUpdateWorkload(::benchmark::State& state) {
     }
 
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
+    state.SetLabel("stubbed hot reload; not real update execution");
 }
 
 BENCHMARK(LongRunStability_MixedUpdateWorkload)

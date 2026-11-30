@@ -5,7 +5,10 @@
 #include <filesystem>
 #include <random>
 #include <chrono>
+#include <stdexcept>
+#include <system_error>
 
+#include "benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -16,6 +19,29 @@
 using namespace themis;
 using namespace themis::acceleration;
 
+namespace {
+
+std::filesystem::path coreBenchmarkDirectoryRoot() {
+    return std::filesystem::temp_directory_path() / "themisdb_benchmarks" / "core";
+}
+
+void cleanupBenchmarkDirectory(
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory>& directory) {
+    if (!directory) {
+        return;
+    }
+
+    const auto path = directory->path().string();
+    std::error_code error;
+    if (!directory->cleanup(error)) {
+        throw std::runtime_error("Failed to clean owned benchmark directory '" + path +
+                                 "': " + error.message());
+    }
+    directory.reset();
+}
+
+} // namespace
+
 // ============================================================================
 // VECTOR INDEX BENCHMARKS
 // ============================================================================
@@ -23,23 +49,24 @@ using namespace themis::acceleration;
 class VectorIndexBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = "C:\\tmp\\bench_vi_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        db_.reset();
+        cleanupBenchmarkDirectory(benchmark_directory_);
+        benchmark_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            coreBenchmarkDirectoryRoot(), "bench_vi");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = benchmark_directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
-    if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
+        if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
     }
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        cleanupBenchmarkDirectory(benchmark_directory_);
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> benchmark_directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     
     std::vector<float> genVec(size_t dim) {
@@ -55,13 +82,22 @@ protected:
 
 BENCHMARK_F(VectorIndexBench, InsertPlaintext)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    const auto init = vim.init("bench_vi", 384);
+    if (!init.ok) {
+        state.SkipWithError(init.message);
+        return;
+    }
     
     for (auto _ : state) {
         for (int i = 0; i < 100; ++i) {
             BaseEntity e("vec_" + std::to_string(i), BaseEntity::FieldMap{
                 {"embedding", genVec(384)}
             });
-            vim.addEntity(e);
+            const auto status = vim.addEntity(e);
+            if (!status.ok) {
+                state.SkipWithError(status.message);
+                return;
+            }
         }
     }
     state.SetItemsProcessed(state.iterations() * 100);
@@ -135,6 +171,12 @@ BENCHMARK(SIMDDistanceThroughput_PERFD3);
 class SecondaryIndexBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
+        sim_.reset();
+        db_.reset();
+        cleanupBenchmarkDirectory(benchmark_directory_);
+        benchmark_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            coreBenchmarkDirectoryRoot(), "bench_si");
+
             // BENCHMARK CONFIG NOTES (2025-12-28):
             // These benchmarks measure different layers of Themis' write stack:
             // 1. RawWriteOnly: Pure RocksDB batch writes (~1.09M ops/s)
@@ -150,12 +192,8 @@ public:
             // per CPU count (e.g., 8/4/2 for 16-core systems).
             // See benchmarks/BENCHMARK_ANALYSIS.md for full analysis.
     
-        db_path_ = "C:\\tmp\\bench_si_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
-        
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = benchmark_directory_->path().string();
         // Lean microbench config: minimize noise, disable durability
         cfg.disable_wal_for_benchmark = true;    // bypass WAL fsync cost in microbenchmarks
         cfg.memtable_size_mb = 512;              // larger write buffer to reduce flushes
@@ -178,11 +216,11 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         sim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        cleanupBenchmarkDirectory(benchmark_directory_);
     }
 
 protected:
-    std::string db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> benchmark_directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
 };
@@ -295,12 +333,13 @@ public:
     static constexpr size_t kNumEntities = 1000;
 
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = "C:\\tmp\\bench_qe_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        db_.reset();
+        cleanupBenchmarkDirectory(benchmark_directory_);
+        benchmark_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            coreBenchmarkDirectoryRoot(), "bench_qe");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = benchmark_directory_->path().string();
         cfg.block_cache_size_mb = 64;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
@@ -327,11 +366,11 @@ public:
 
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        cleanupBenchmarkDirectory(benchmark_directory_);
     }
 
 protected:
-    std::string db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> benchmark_directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::vector<std::string> keys_;
 };
@@ -376,12 +415,14 @@ BENCHMARK_F(QueryEngineBench, PointLookupWithDeserialize)(benchmark::State& stat
 class GraphIndexBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = "C:\\tmp\\bench_gi_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        gim_.reset();
+        db_.reset();
+        cleanupBenchmarkDirectory(benchmark_directory_);
+        benchmark_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            coreBenchmarkDirectoryRoot(), "bench_gi");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = benchmark_directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         gim_ = std::make_unique<GraphIndexManager>(*db_);
@@ -390,11 +431,11 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         gim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        cleanupBenchmarkDirectory(benchmark_directory_);
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> benchmark_directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> gim_;
 };
@@ -420,23 +461,24 @@ BENCHMARK_F(GraphIndexBench, AddEdges)(benchmark::State& state) {
 class TimeseriesBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = "C:\\tmp\\bench_ts_" + std::to_string(reinterpret_cast<uintptr_t>(this));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        db_.reset();
+        cleanupBenchmarkDirectory(benchmark_directory_);
+        benchmark_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            coreBenchmarkDirectoryRoot(), "bench_ts");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = benchmark_directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
     if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
     }
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        cleanupBenchmarkDirectory(benchmark_directory_);
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> benchmark_directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 

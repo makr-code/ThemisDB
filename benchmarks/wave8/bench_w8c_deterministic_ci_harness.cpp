@@ -34,11 +34,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <filesystem>
+#include <latch>
 #include <memory>
 #include <numeric>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "storage/base_entity.h"
@@ -232,8 +235,9 @@ BENCHMARK_REGISTER_F(CIHarnessFixture, DCH01_SeedReproducibility)
 /**
  * @brief DCH-02: Temp-dir isolation — each fixture gets a unique path.
  *
- * Reserves kIsolationRuns directories concurrently and verifies that no two
- * owned paths collide. Directory reservation is included in the measurement.
+ * Starts kIsolationRuns workers together to reserve directories with the same
+ * prefix and verifies that no two owned paths collide. Thread launch and directory
+ * reservation are included in the measurement.
  * Emits `path_collision_count`; must be 0 for the gate to pass.
  */
 BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
@@ -242,15 +246,47 @@ BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
     for (auto _ : state) {
         state.PauseTiming();
         std::vector<std::string> paths;
-        std::vector<std::unique_ptr<ScopedBenchmarkDirectory>> directories;
+        std::vector<std::unique_ptr<ScopedBenchmarkDirectory>> directories(kIsolationRuns);
+        std::vector<std::exception_ptr> errors(kIsolationRuns);
+        std::latch start(1);
+        std::vector<std::jthread> workers;
         paths.reserve(kIsolationRuns);
-        directories.reserve(kIsolationRuns);
+        workers.reserve(kIsolationRuns);
         state.ResumeTiming();
 
+        try {
+            for (int i = 0; i < kIsolationRuns; ++i) {
+                workers.emplace_back([&, i] {
+                    start.wait();
+                    try {
+                        directories[i] = std::make_unique<ScopedBenchmarkDirectory>(
+                            fs::temp_directory_path(), "w8c_iso");
+                    } catch (...) {
+                        errors[i] = std::current_exception();
+                    }
+                });
+            }
+        } catch (const std::exception& error) {
+            start.count_down();
+            state.SkipWithError(error.what());
+            return;
+        }
+        start.count_down();
+        for (auto& worker : workers) {
+            worker.join();
+        }
         for (int i = 0; i < kIsolationRuns; ++i) {
-            directories.push_back(std::make_unique<ScopedBenchmarkDirectory>(
-                fs::temp_directory_path(), "w8c_iso_" + std::to_string(i)));
-            paths.push_back(directories.back()->path().string());
+            if (errors[i]) {
+                try {
+                    std::rethrow_exception(errors[i]);
+                } catch (const std::exception& error) {
+                    state.SkipWithError(error.what());
+                } catch (...) {
+                    state.SkipWithError("W8C: unknown temporary-directory reservation error");
+                }
+                return;
+            }
+            paths.push_back(directories[i]->path().string());
         }
 
         state.PauseTiming();

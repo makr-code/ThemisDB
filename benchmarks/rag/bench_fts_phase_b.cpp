@@ -10,6 +10,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../benchmark_cleanup.h"
 #include "query/fts_executor.h"
 
 #include <algorithm>
@@ -23,14 +24,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#ifdef _WIN32
-  #include <windows.h>
-  #define GET_PID() static_cast<int>(GetCurrentProcessId())
-#else
-  #include <unistd.h>
-  #define GET_PID() ::getpid()
-#endif
 
 namespace themis::query::fts {
 namespace {
@@ -46,12 +39,6 @@ int warmupQueriesPerIteration(std::size_t document_count) {
 
 int measuredQueriesPerIteration(std::size_t document_count) {
   return document_count >= 100000U ? 5 : 12;
-}
-
-std::filesystem::path makeBenchIndexPath(std::size_t document_count) {
-  const auto base = std::filesystem::temp_directory_path();
-  return base / ("themis_fts_phase_b_bench_" + std::to_string(GET_PID()) + "_" +
-                 std::to_string(document_count));
 }
 
 double percentileMs(std::vector<double> samples, double percentile) {
@@ -108,15 +95,12 @@ class FtsBenchmarkCorpus {
 
   ~FtsBenchmarkCorpus() {
     executor_.reset();
-    std::filesystem::remove_all(index_path_);
   }
 
  private:
   explicit FtsBenchmarkCorpus(std::size_t document_count)
-      : index_path_(makeBenchIndexPath(document_count)) {
-    std::filesystem::remove_all(index_path_);
-    std::filesystem::create_directories(index_path_);
-    executor_ = std::make_unique<FtsExecutor>(index_path_.string());
+      : directory_(std::filesystem::temp_directory_path(), "themis_fts_phase_b_bench") {
+    executor_ = std::make_unique<FtsExecutor>(directory_.path().string());
 
     IndexUpdateBatch batch;
     batch.additions.reserve(document_count);
@@ -139,7 +123,7 @@ class FtsBenchmarkCorpus {
     }
   }
 
-  std::filesystem::path index_path_;
+  themis::bench::ScopedBenchmarkDirectory directory_;
   std::unique_ptr<FtsExecutor> executor_;
 };
 

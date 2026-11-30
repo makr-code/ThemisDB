@@ -35,13 +35,10 @@ namespace fs = std::filesystem;
 
 class TemporaryTrainingDatabase {
 public:
-    TemporaryTrainingDatabase() {
-        const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = fs::temp_directory_path() / ("themis_lora_data_paths_" + std::to_string(timestamp));
-        fs::create_directories(path_);
-
+    TemporaryTrainingDatabase()
+        : directory_(fs::temp_directory_path(), "themis_lora_data_paths") {
         themis::RocksDBWrapper::Config config;
-        config.db_path = (path_ / "db").string();
+        config.db_path = (directory_.path() / "db").string();
         config.create_if_missing = true;
         db_ = std::make_shared<themis::RocksDBWrapper>(config);
         if (!db_->open()) {
@@ -58,8 +55,6 @@ public:
             db_->close();
             db_.reset();
         }
-        std::error_code error;
-        fs::remove_all(path_, error);
     }
 
     TemporaryTrainingDatabase(const TemporaryTrainingDatabase&) = delete;
@@ -98,11 +93,20 @@ public:
     }
 
 private:
-    fs::path path_;
+    themis::bench::ScopedBenchmarkDirectory directory_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> indexes_;
     std::unique_ptr<themis::query::QueryEngine> query_engine_;
 };
+
+std::unique_ptr<TemporaryTrainingDatabase> makeTrainingDatabase(benchmark::State& state) {
+    try {
+        return std::make_unique<TemporaryTrainingDatabase>();
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return nullptr;
+    }
+}
 
 nlohmann::json makeJsonDataset(size_t count) {
     auto dataset = nlohmann::json::array();
@@ -342,7 +346,9 @@ BENCHMARK(BM_LoRATrainFromPreparedBatch)->UseRealTime()->Iterations(1);
 
 static void BM_LoRADataPath_TrainingDataIteratorAql(benchmark::State& state) {
     const size_t sample_count = static_cast<size_t>(state.range(0));
-    TemporaryTrainingDatabase database;
+    auto database_owner = makeTrainingDatabase(state);
+    if (!database_owner) return;
+    auto& database = *database_owner;
     database.seedTrainingSamples("iterator_samples", sample_count);
 
     themis::exporters::JSONLLLMConfig exporter_config;
@@ -394,7 +400,9 @@ BENCHMARK(BM_LoRADataPath_TrainingDataIteratorAql)->UseRealTime()->Arg(128)->Arg
 
 static void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State& state) {
     const size_t sample_count = static_cast<size_t>(state.range(0));
-    TemporaryTrainingDatabase database;
+    auto database_owner = makeTrainingDatabase(state);
+    if (!database_owner) return;
+    auto& database = *database_owner;
     database.seedTrainingSamples("incremental_samples", sample_count);
 
     themis::training::IncrementalTrainingConfig config;
@@ -441,7 +449,9 @@ static void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State& state
 BENCHMARK(BM_LoRADataPath_IncrementalTrainerCollection)->UseRealTime()->Arg(32)->Arg(128);
 
 static void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State& state) {
-    TemporaryTrainingDatabase database;
+    auto database_owner = makeTrainingDatabase(state);
+    if (!database_owner) return;
+    auto& database = *database_owner;
     database.seedLegalDocuments(8);
     size_t iteration = 0;
     double total_db_read_ms = 0.0;
@@ -513,23 +523,19 @@ static void BM_LoRADataPath_TrainBatchWithModel(benchmark::State& state) {
     THEMIS_BENCH_SKIP_IF_ARTIFACT_MISSING(
         state, themis::bench::resolveModelPath(), "base GGUF model");
 
-    struct ScopedCheckpointDirectory {
-        fs::path path = fs::temp_directory_path() /
-            ("themis_lora_train_batch_" + std::to_string(
-                std::chrono::steady_clock::now().time_since_epoch().count()));
-
-        ScopedCheckpointDirectory() { fs::create_directories(path); }
-        ~ScopedCheckpointDirectory() {
-            std::error_code error;
-            fs::remove_all(path, error);
-        }
-    } checkpoint_directory;
+    std::optional<themis::bench::ScopedBenchmarkDirectory> checkpoint_directory;
+    try {
+        checkpoint_directory.emplace(fs::temp_directory_path(), "themis_lora_train_batch");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
 
     const auto model_path = themis::bench::resolveModelPath();
     themis::llm::lora::LoRATrainingService::Config config;
     config.base_model_path = model_path;
     config.enable_checkpointing = true;
-    config.checkpoint_dir = checkpoint_directory.path.string();
+    config.checkpoint_dir = checkpoint_directory->path().string();
     themis::llm::lora::LoRATrainingService service(config);
 
     std::vector<themis::llm::lora::TrainingData> datasets;

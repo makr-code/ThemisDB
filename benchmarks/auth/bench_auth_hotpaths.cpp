@@ -52,6 +52,7 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 
 #include "auth/token_blacklist.h"
 #include "auth/session_manager.h"
@@ -67,6 +68,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -332,16 +334,14 @@ BENCHMARK(BM_AHP05_SessionValidate)
  */
 class DistributedBlacklistFixture : public benchmark::Fixture {
 public:
-    fs::path db_path;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::unique_ptr<DistributedTokenBlacklist> bl;
 
     void SetUp(const ::benchmark::State &) override {
-        db_path = fs::temp_directory_path()
-                  / ("themis_bench_ahp_"
-                     + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        fs::create_directories(db_path);
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "themis_bench_ahp");
         DistributedBlacklistConfig cfg;
-        cfg.db_path                = db_path.string();
+        cfg.db_path                = directory->path().string();
         cfg.enable_cluster_sync    = false;
         cfg.purge_interval_seconds = 3600;
         cfg.sync_interval_seconds  = 3600;
@@ -351,7 +351,10 @@ public:
 
     void TearDown(const ::benchmark::State &) override {
         bl.reset();
-        fs::remove_all(db_path);
+        std::error_code error;
+        if (!directory->cleanup(error)) {
+            throw std::runtime_error("Auth benchmark DB cleanup failed: " + error.message());
+        }
     }
 };
 

@@ -21,15 +21,19 @@
 #include <limits>
 #include <chrono>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 
 using namespace themis;
 
-// Helper to create unique temp directory names
-static std::string getUniqueTempPath(const std::string& base_name) {
-    auto timestamp = std::chrono::system_clock::now().time_since_epoch().count();
-    return base_name + "_" + std::to_string(timestamp);
+static bool cleanupDirectory(benchmark::State& state, bench::ScopedBenchmarkDirectory& directory) {
+    std::error_code error;
+    if (!directory.cleanup(error)) {
+        state.SkipWithError(("Benchmark directory cleanup failed: " + error.message()).c_str());
+        return false;
+    }
+    return true;
 }
 
 // ============================================================================
@@ -65,12 +69,10 @@ public:
 // ============================================================================
 
 static void BM_ReadFromEmptyDatabase(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_empty_read");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_empty_read");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -89,22 +91,18 @@ static void BM_ReadFromEmptyDatabase(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_ReadFromEmptyDatabase)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_FirstInsertToEmptyDatabase(benchmark::State& state) {
-    DeterministicRNG rng(42);
-
     for (auto _ : state) {
         state.PauseTiming();
-        auto db_path = std::filesystem::temp_directory_path() / ("bench_first_insert_" + std::to_string(rng.next()));
-        std::filesystem::remove_all(db_path);
-        std::filesystem::create_directories(db_path);
+        bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_first_insert");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path.string();
+        cfg.db_path = directory.path().string();
         cfg.disable_wal_for_benchmark = true;
 
         RocksDBWrapper db(cfg);
@@ -122,7 +120,9 @@ static void BM_FirstInsertToEmptyDatabase(benchmark::State& state) {
 
         state.PauseTiming();
         db.close();
-        std::filesystem::remove_all(db_path);
+        if (!cleanupDirectory(state, directory)) {
+            return;
+        }
         state.ResumeTiming();
     }
 
@@ -139,12 +139,10 @@ BENCHMARK(BM_FirstInsertToEmptyDatabase)
 // ============================================================================
 
 static void BM_SingleElementDatabase(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_single_elem");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_single_elem");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -166,7 +164,7 @@ static void BM_SingleElementDatabase(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_SingleElementDatabase)
     ->Unit(benchmark::kMicrosecond);
@@ -176,12 +174,10 @@ BENCHMARK(BM_SingleElementDatabase)
 // ============================================================================
 
 static void BM_MinMaxIntegerValues(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_minmax");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_minmax");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -203,18 +199,16 @@ static void BM_MinMaxIntegerValues(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_MinMaxIntegerValues)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_EmptyStringValues(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_empty_str");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_empty_str");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -235,7 +229,7 @@ static void BM_EmptyStringValues(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_EmptyStringValues)
     ->Unit(benchmark::kMicrosecond);
@@ -245,12 +239,10 @@ BENCHMARK(BM_EmptyStringValues)
 // ============================================================================
 
 static void BM_VeryShortKeys(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_short_keys");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_short_keys");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -270,18 +262,16 @@ static void BM_VeryShortKeys(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_VeryShortKeys)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_VeryLongKeys(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_long_keys");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_long_keys");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -302,18 +292,16 @@ static void BM_VeryLongKeys(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_VeryLongKeys)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_MaximumValueSize(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_max_value");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_max_value");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
     cfg.memtable_size_mb = 512; // Need larger memtable for huge values
 
@@ -338,7 +326,7 @@ static void BM_MaximumValueSize(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * huge_size);
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_MaximumValueSize)
     ->Unit(benchmark::kMillisecond)
@@ -349,12 +337,10 @@ BENCHMARK(BM_MaximumValueSize)
 // ============================================================================
 
 static void BM_DuplicateKeyWrites(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_dup_keys");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_dup_keys");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -377,7 +363,7 @@ static void BM_DuplicateKeyWrites(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_DuplicateKeyWrites)
     ->Unit(benchmark::kMicrosecond);
@@ -387,12 +373,10 @@ BENCHMARK(BM_DuplicateKeyWrites)
 // ============================================================================
 
 static void BM_SpecialCharacterKeys(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_special_keys");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_special_keys");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -425,7 +409,7 @@ static void BM_SpecialCharacterKeys(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_SpecialCharacterKeys)
     ->Unit(benchmark::kMicrosecond);
@@ -435,12 +419,10 @@ BENCHMARK(BM_SpecialCharacterKeys)
 // ============================================================================
 
 static void BM_RapidSuccessiveWrites(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_rapid_writes");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_rapid_writes");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -464,18 +446,16 @@ static void BM_RapidSuccessiveWrites(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations() * rapid_count);
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_RapidSuccessiveWrites)
     ->Unit(benchmark::kMillisecond);
 
 static void BM_RapidSuccessiveReads(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_rapid_reads");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_rapid_reads");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -503,7 +483,7 @@ static void BM_RapidSuccessiveReads(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations() * rapid_count);
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_RapidSuccessiveReads)
     ->Unit(benchmark::kMillisecond);
@@ -513,12 +493,10 @@ BENCHMARK(BM_RapidSuccessiveReads)
 // ============================================================================
 
 static void BM_AlternatingWriteRead(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_alternating");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_alternating");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -547,7 +525,7 @@ static void BM_AlternatingWriteRead(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations() * 2); // Count both write and read
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_AlternatingWriteRead)
     ->Unit(benchmark::kMicrosecond);
@@ -557,12 +535,10 @@ BENCHMARK(BM_AlternatingWriteRead)
 // ============================================================================
 
 static void BM_ZeroValues(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_zero");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_zero");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -583,18 +559,16 @@ static void BM_ZeroValues(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_ZeroValues)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_NegativeValues(benchmark::State& state) {
-    auto db_path = std::filesystem::temp_directory_path() / getUniqueTempPath("bench_negative");
-    std::filesystem::remove_all(db_path);
-    std::filesystem::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(std::filesystem::temp_directory_path(), "bench_negative");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path.string();
+    cfg.db_path = directory.path().string();
     cfg.disable_wal_for_benchmark = true;
 
     RocksDBWrapper db(cfg);
@@ -615,7 +589,7 @@ static void BM_NegativeValues(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    std::filesystem::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 BENCHMARK(BM_NegativeValues)
     ->Unit(benchmark::kMicrosecond);

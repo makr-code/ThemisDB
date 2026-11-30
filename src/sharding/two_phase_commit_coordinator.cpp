@@ -116,7 +116,8 @@ public:
         std::function<std::optional<int64_t>(const std::string&)> timestamp,
         bool require_timestamp)
         : delegate_(std::move(delegate)), client_(rpc), timestamp_(std::move(timestamp)),
-          require_timestamp_(require_timestamp) {
+          require_timestamp_(require_timestamp),
+          in_process_endpoint_(isTestEndpoint(rpc.endpoint)) {
         if (isTestEndpoint(rpc.endpoint) && handler) {
             client_.setInProcessResponseHandler(handler);
         }
@@ -129,6 +130,11 @@ public:
     bool onCommit(const std::string& id) override {
         const auto timestamp = timestamp_(id);
         if (timestamp) {
+            if (!in_process_endpoint_) {
+                THEMIS_ERROR("2PC COMMIT {} cannot be sent: shard gRPC does not carry "
+                             "the durable decision timestamp", id);
+                return false;
+            }
             return *timestamp > 0 && client_.commit(id, *timestamp);
         }
         return !require_timestamp_ && delegate_->onCommit(id);
@@ -138,8 +144,12 @@ public:
         const std::string& coordinator_id) override {
         const auto timestamp = timestamp_(id);
         if (timestamp) {
-            return *timestamp > 0 &&
-                   client_.commit(id, *timestamp, coordinator_id);
+            if (!in_process_endpoint_) {
+                THEMIS_ERROR("2PC COMMIT {} cannot be sent: shard gRPC does not carry "
+                             "the durable decision timestamp", id);
+                return false;
+            }
+            return *timestamp > 0 && client_.commit(id, *timestamp, coordinator_id);
         }
         return !require_timestamp_ &&
                delegate_->onCommitFromCoordinator(id, coordinator_id);
@@ -157,6 +167,7 @@ private:
     ShardRPCClient client_;
     std::function<std::optional<int64_t>(const std::string&)> timestamp_;
     bool require_timestamp_;
+    bool in_process_endpoint_;
 };
 
 class PhaseTimeoutParticipantAdapter final : public ShardRPCServer::RequestHandler {

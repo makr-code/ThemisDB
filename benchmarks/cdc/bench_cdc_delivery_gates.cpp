@@ -52,6 +52,7 @@
 #include "cdc/delivery_tracker.h"
 #include "cdc/icdc_replay_controller.h"
 #include "storage/rocksdb_wrapper.h"
+#include "../benchmark_cleanup.h"
 
 #include <atomic>
 #include <filesystem>
@@ -80,19 +81,18 @@ static constexpr int kRepetitions = 5;
 class CdcDeliveryGateFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& /*state*/) override {
-        db_path_ = fs::temp_directory_path()
-                 / ("bench_cdc_dlvgates_" + std::to_string(
-                        std::atomic_fetch_add(&instance_counter_, 1)));
-        if (fs::exists(db_path_)) {
-          fs::remove_all(db_path_);
-        }
+        resetFixture();
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "bench_cdc_dlvgates");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path             = db_path_.string();
+        cfg.db_path             = directory_->path().string();
         cfg.memtable_size_mb    = 64;
         cfg.block_cache_size_mb = 128;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
-        db_->open();
+        if (!db_->open()) {
+            throw std::runtime_error("CDC delivery benchmark database failed to open");
+        }
 
         auto* raw = db_->getDB();
 
@@ -103,12 +103,23 @@ public:
     }
 
     void TearDown(const ::benchmark::State& /*state*/) override {
+        resetFixture();
+    }
+
+    void resetFixture() {
         manager_.reset();
         changefeed_.reset();
-        db_->close();
+        if (db_) {
+            db_->close();
+        }
         db_.reset();
-        if (fs::exists(db_path_)) {
-          fs::remove_all(db_path_);
+        if (directory_) {
+            std::error_code error;
+            if (!directory_->cleanup(error)) {
+                throw std::runtime_error("CDC delivery benchmark cleanup failed: " +
+                                         error.message());
+            }
+            directory_.reset();
         }
     }
 
@@ -140,16 +151,12 @@ public:
     }
 
 protected:
-    fs::path                              db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper>       db_;
     std::unique_ptr<Changefeed>           changefeed_;
     std::unique_ptr<ConsumerGroupManager> manager_;
 
-private:
-    static std::atomic<int> instance_counter_;
 };
-
-std::atomic<int> CdcDeliveryGateFixture::instance_counter_{0};
 
 // ============================================================================
 // CDG-01  GATE-CDC-01: DeliveryTracker trackDelivery (10-event batch)

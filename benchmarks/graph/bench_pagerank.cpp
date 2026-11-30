@@ -20,12 +20,9 @@ using namespace themis;
 class PageRankBenchmarkFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Clean up any existing test database
-        test_db_path_ = "./data/bench_pagerank_tmp";
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear PageRank benchmark DB: " + cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_pagerank");
+        test_db_path_ = directory_->path().string();
         
         // Create RocksDB wrapper
         RocksDBWrapper::Config config;
@@ -58,9 +55,9 @@ public:
         
         // Clean up test database
         std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            std::fprintf(stderr, "PageRank benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
+        if (!directory_->cleanup(cleanup_error)) {
+            throw std::runtime_error("PageRank benchmark DB cleanup failed: " +
+                                     cleanup_error.message());
         }
     }
     
@@ -112,6 +109,7 @@ public:
     
 protected:
     std::string test_db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> graph_mgr_;
     std::unique_ptr<GraphAnalytics> analytics_;
@@ -192,10 +190,9 @@ BENCHMARK_REGISTER_F(PageRankBenchmarkFixture, PageRankConvergence)
 
 static void BM_PageRankDampingFactors(benchmark::State& state) {
     // Setup
-    std::string test_db_path = "./data/bench_pagerank_damping_tmp";
-    if (std::filesystem::exists(test_db_path)) {
-        std::filesystem::remove_all(test_db_path);
-    }
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_pagerank_damping");
+    const std::string test_db_path = directory.path().string();
     
     RocksDBWrapper::Config config;
     config.db_path = test_db_path;
@@ -249,8 +246,10 @@ static void BM_PageRankDampingFactors(benchmark::State& state) {
     db->close();
     db.reset();
     
-    if (std::filesystem::exists(test_db_path)) {
-        std::filesystem::remove_all(test_db_path);
+    std::error_code cleanup_error;
+    if (!directory.cleanup(cleanup_error)) {
+        state.SkipWithError(("PageRank damping DB cleanup failed: " +
+                             cleanup_error.message()).c_str());
     }
     
     state.SetItemsProcessed(state.iterations());

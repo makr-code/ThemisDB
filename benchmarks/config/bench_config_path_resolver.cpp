@@ -5,10 +5,13 @@
 
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
+#include "bench_config_working_directory.h"
 #include <benchmark/benchmark.h>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -25,23 +28,24 @@ namespace fs = std::filesystem;
 static void writeFile(const fs::path& p, const char* content = "key: value\n") {
     fs::create_directories(p.parent_path());
     std::ofstream f(p);
+    if (!f) {
+        throw std::runtime_error("Cannot create benchmark file: " + p.string());
+    }
     f << content;
+    f.close();
+    if (!f) {
+        throw std::runtime_error("Cannot write benchmark file: " + p.string());
+    }
 }
 
 struct ConcurrentCacheFile {
+    themis::bench::ScopedBenchmarkDirectory directory;
     fs::path path;
 
-    ConcurrentCacheFile() {
-        const auto unique_id = static_cast<unsigned long long>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        path = fs::temp_directory_path() /
-               ("themisdb_config_cache_concurrent_" + std::to_string(unique_id) + ".yaml");
+    ConcurrentCacheFile()
+        : directory(fs::temp_directory_path(), "themisdb_config_cache_concurrent"),
+          path(directory.path() / "cache.yaml") {
         writeFile(path);
-    }
-
-    ~ConcurrentCacheFile() {
-        std::error_code cleanup_error;
-        fs::remove(path, cleanup_error);
     }
 };
 
@@ -71,12 +75,9 @@ static const fs::path& concurrentCacheFilePath() {
 class ConfigPathResolverBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const benchmark::State& /*state*/) override {
-        original_cwd_ = fs::current_path();
-
-        temp_root_ = fs::temp_directory_path() /
-                     ("themisdb_bench_" + std::to_string(
-                          std::chrono::steady_clock::now().time_since_epoch().count()));
-        fs::create_directories(temp_root_);
+        working_directory_ = std::make_unique<detail::ScopedBenchmarkWorkingDirectory>(
+            fs::temp_directory_path(), "themisdb_bench");
+        temp_root_ = working_directory_->path();
 
         // New mapped path: both legacy key and new location exist
         writeFile(temp_root_ / "config" / "lora_training_config.yaml");
@@ -88,7 +89,7 @@ public:
         // Unmapped path: absolute path that has no PATH_MAPPING entry
         writeFile(temp_root_ / "config" / "unmapped_bench.yaml");
 
-        fs::current_path(temp_root_);
+        working_directory_->enter();
 
         ConfigPathResolver::resetMetrics();
         ConfigPathResolver::clearCache();
@@ -102,14 +103,17 @@ public:
     }
 
     void TearDown(const benchmark::State& /*state*/) override {
-        fs::current_path(original_cwd_);
-        fs::remove_all(temp_root_);
+        if (working_directory_) {
+            working_directory_->restore();
+            working_directory_->cleanup();
+            working_directory_.reset();
+        }
         ConfigPathResolver::clearCache();
         ConfigPathResolver::resetMetrics();
     }
 
 protected:
-    fs::path    original_cwd_;
+    std::unique_ptr<detail::ScopedBenchmarkWorkingDirectory> working_directory_;
     fs::path    temp_root_;
     std::string mapped_key_;     ///< key that is in PATH_MAPPING and has a file on disk
     std::string unmapped_abs_;   ///< absolute path to a file with no PATH_MAPPING entry

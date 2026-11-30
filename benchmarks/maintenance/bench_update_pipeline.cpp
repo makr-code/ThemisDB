@@ -155,8 +155,10 @@ public:
 
     void TearDown(const ::benchmark::State& /*state*/) override {
         engine_.reset();
-        if (std::filesystem::exists(work_dir_)) {
-            std::filesystem::remove_all(work_dir_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Failed to clean up delta benchmark directory: " +
+                                     error.message());
         }
         directory_.reset();
     }

@@ -6,6 +6,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include <filesystem>
 #include <chrono>
 #include <random>
@@ -22,15 +23,9 @@ using namespace themis;
 class GraphTraversalBenchmarkFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Unique path under the OS temp directory prevents collisions between
-        // concurrent or repeated benchmark runs.
-        const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-        test_db_path_ = (std::filesystem::temp_directory_path() /
-                         ("themis_bench_graph_traversal_" + std::to_string(ts)))
-                            .string();
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_graph_traversal");
+        test_db_path_ = directory_->path().string();
         
         // Create RocksDB wrapper
         RocksDBWrapper::Config config;
@@ -61,8 +56,10 @@ public:
         db_.reset();
         
         // Clean up test database
-        if (std::filesystem::exists(test_db_path_)) {
-            std::filesystem::remove_all(test_db_path_);
+        std::error_code cleanup_error;
+        if (!directory_->cleanup(cleanup_error)) {
+            throw std::runtime_error("Graph traversal benchmark DB cleanup failed: " +
+                                     cleanup_error.message());
         }
     }
     
@@ -104,6 +101,7 @@ public:
     
 protected:
     std::string test_db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> graph_mgr_;
     std::unique_ptr<GraphAnalytics> analytics_;

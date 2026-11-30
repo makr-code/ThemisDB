@@ -48,6 +48,7 @@
 #include <benchmark/benchmark.h>
 #include "maintenance/maintenance_api_contract.h"
 #include "maintenance/maintenance_health_report.h"
+#include "../benchmark_cleanup.h"
 
 #include <cstdint>
 #include <chrono>
@@ -247,14 +248,10 @@ static std::string make_mtn06_schedule_json(int idx) {
 static void BM_MTN06_PersistReloadRoundTrip(benchmark::State& state) {
     static constexpr int kScheduleCount = 10;
     namespace fs = std::filesystem;
-    const fs::path tmp_dir = fs::temp_directory_path();
+    ScopedBenchmarkDirectory directory(fs::temp_directory_path(), "mtn06_bench");
+    const fs::path tmp_file = directory.path() / "schedules.json";
 
     for (auto _ : state) {
-        state.PauseTiming();
-        const fs::path tmp_file = tmp_dir / ("mtn06_bench_" +
-            std::to_string(reinterpret_cast<uintptr_t>(&state)) + ".json");
-        state.ResumeTiming();
-
         // Persist: build and write all 10 schedule JSON strings to temp file.
         {
             std::ofstream ofs(tmp_file, std::ios::out | std::ios::trunc);
@@ -263,19 +260,39 @@ static void BM_MTN06_PersistReloadRoundTrip(benchmark::State& state) {
                 arr.push_back(nlohmann::json::parse(make_mtn06_schedule_json(i)));
             }
             ofs << arr.dump();
+            ofs.close();
+            if (!ofs) {
+                state.SkipWithError("Failed to write schedule benchmark file");
+                return;
+            }
         }
 
         // Reload: read and parse.
         {
             std::ifstream ifs(tmp_file);
+            if (!ifs) {
+                state.SkipWithError("Failed to read schedule benchmark file");
+                return;
+            }
             std::string content((std::istreambuf_iterator<char>(ifs)),
                                  std::istreambuf_iterator<char>());
-            auto arr = nlohmann::json::parse(content);
+            auto arr = nlohmann::json::parse(content, nullptr, false);
+            if (ifs.bad() || !arr.is_array() || arr.size() != kScheduleCount) {
+                state.SkipWithError("Invalid schedule benchmark file");
+                return;
+            }
             benchmark::DoNotOptimize(arr.size());
         }
 
         state.PauseTiming();
-        fs::remove(tmp_file);
+        std::error_code error;
+        const bool removed = fs::remove(tmp_file, error);
+        if (error || !removed) {
+            const auto message = error ? "Failed to remove schedule benchmark file: " + error.message()
+                                       : "Schedule benchmark file disappeared before cleanup";
+            state.SkipWithError(message);
+            return;
+        }
         state.ResumeTiming();
     }
     state.SetLabel("GATE-MTN-06: p99 target <= 2 ms; not measured");

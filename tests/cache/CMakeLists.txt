@@ -1,5 +1,22 @@
 # cache module tests
 
+add_executable(module_cache_test_embedding_cache_focused
+    "${THEMIS_ROOT_DIR}/tests/test_embedding_cache.cpp")
+target_include_directories(module_cache_test_embedding_cache_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src)
+target_link_libraries(module_cache_test_embedding_cache_focused PRIVATE
+    GTest::gtest GTest::gtest_main themis_core)
+target_compile_definitions(module_cache_test_embedding_cache_focused PRIVATE THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE cache
+    NAME test_embedding_cache_cache_FocusedTests
+    TARGET module_cache_test_embedding_cache_focused
+    TIER unit
+    TIMEOUT 120
+    LABELS cache
+)
+
 file(GLOB CACHE_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )

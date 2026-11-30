@@ -17,10 +17,13 @@
 #endif
 #include "plugins/plugin_manager.h"
 #include "observability/metrics_collector.h"
+#include "../benchmark_cleanup.h"
 #include <nlohmann/json.hpp>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <stdexcept>
 
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
 using namespace themis::voice;
@@ -35,16 +38,33 @@ namespace fs = std::filesystem;
 // ============================================================================
 
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
-VoiceAssistant::Config createVoiceConfig() {
+VoiceAssistant::Config createVoiceConfig(const fs::path& directory) {
     VoiceAssistant::Config config;
-    config.stt_model_path = "/tmp/bench_stt";
-    config.tts_model_path = "/tmp/bench_tts";
-    config.llm_model_path = "/tmp/bench_llm";
-    config.storage_path = "/tmp/bench_voice_storage";
+    config.stt_model_path = (directory / "bench_stt").string();
+    config.tts_model_path = (directory / "bench_tts").string();
+    config.llm_model_path = (directory / "bench_llm").string();
+    config.storage_path = (directory / "bench_voice_storage").string();
     config.enable_revision_control = true;
     return config;
 }
 #endif
+
+template <typename Workload>
+static void withBenchmarkDirectory(::benchmark::State& state, Workload&& workload) {
+    themis::bench::ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), "themis_cross_functional");
+    // Destroy every workload resource before attempting directory cleanup.
+    workload(directory.path());
+
+    std::error_code error;
+    if (!directory.cleanup(error)) {
+        std::fprintf(stderr, "Cross-functional benchmark cleanup failed for %s: %s\n",
+                     directory.path().string().c_str(), error.message().c_str());
+        if (!state.skipped()) {
+            state.SkipWithError(std::string("Benchmark directory cleanup failed: ") + error.message());
+        }
+    }
+}
 
 std::vector<uint8_t> generateMockAudio(size_t size) {
     std::vector<uint8_t> audio(size);
@@ -67,6 +87,9 @@ void createPluginManifest(const std::string& dir, const std::string& name, Plugi
     std::ofstream file(path);
     file << manifest.dump(2);
     file.close();
+    if (!file) {
+        throw std::runtime_error("Cannot write benchmark plugin manifest: " + path);
+    }
 }
 
 // ============================================================================
@@ -75,7 +98,8 @@ void createPluginManifest(const std::string& dir, const std::string& name, Plugi
 
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
 static void BM_VoiceCommandWithMetrics(::benchmark::State& state) {
-    auto config = createVoiceConfig();
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    auto config = createVoiceConfig(directory);
     VoiceAssistant assistant(config);
     auto& metrics = MetricsCollector::getInstance();
     
@@ -100,11 +124,13 @@ static void BM_VoiceCommandWithMetrics(::benchmark::State& state) {
     }
     
     state.SetItemsProcessed(state.iterations());
+    });
 }
 BENCHMARK(BM_VoiceCommandWithMetrics);
 
 static void BM_PhoneCallProcessingWithFullMetrics(::benchmark::State& state) {
-    auto config = createVoiceConfig();
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    auto config = createVoiceConfig(directory);
     VoiceAssistant assistant(config);
     auto& metrics = MetricsCollector::getInstance();
     
@@ -137,6 +163,7 @@ static void BM_PhoneCallProcessingWithFullMetrics(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * audio_size);
+    });
 }
 BENCHMARK(BM_PhoneCallProcessingWithFullMetrics)
     ->Arg(10)    // 10 KB
@@ -144,7 +171,8 @@ BENCHMARK(BM_PhoneCallProcessingWithFullMetrics)
     ->Arg(1024); // 1 MB
 
 static void BM_MeetingProtocolWithMetrics(::benchmark::State& state) {
-    auto config = createVoiceConfig();
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    auto config = createVoiceConfig(directory);
     VoiceAssistant assistant(config);
     auto& metrics = MetricsCollector::getInstance();
     
@@ -176,6 +204,7 @@ static void BM_MeetingProtocolWithMetrics(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * audio_size);
+    });
 }
 BENCHMARK(BM_MeetingProtocolWithMetrics)
     ->Arg(100)   // 100 KB - 5 min meeting
@@ -183,7 +212,8 @@ BENCHMARK(BM_MeetingProtocolWithMetrics)
     ->Arg(2048); // 2 MB - 100 min meeting
 
 static void BM_AudioConversionWithMetrics(::benchmark::State& state) {
-    auto config = createVoiceConfig();
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    auto config = createVoiceConfig(directory);
     VoiceAssistant assistant(config);
     auto& metrics = MetricsCollector::getInstance();
     
@@ -212,6 +242,7 @@ static void BM_AudioConversionWithMetrics(::benchmark::State& state) {
     
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * audio_size);
+    });
 }
 BENCHMARK(BM_AudioConversionWithMetrics)
     ->Arg(10)
@@ -224,9 +255,9 @@ BENCHMARK(BM_AudioConversionWithMetrics)
 // ============================================================================
 
 static void BM_PluginDiscoveryWithMetrics(::benchmark::State& state) {
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
     const int num_plugins = state.range(0);
-    std::string plugin_dir = "/tmp/bench_plugins_" + std::to_string(state.iterations());
-    fs::create_directories(plugin_dir);
+    const std::string plugin_dir = directory.string();
     
     // Create plugin manifests
     for (int i = 0; i < num_plugins; i++) {
@@ -250,6 +281,10 @@ static void BM_PluginDiscoveryWithMetrics(::benchmark::State& state) {
             break;
         }
         size_t count = *scan_result;
+        if (count != static_cast<size_t>(num_plugins)) {
+            state.SkipWithError("Plugin discovery returned an unexpected manifest count");
+            break;
+        }
         
         auto duration_ms = std::chrono::duration<double, std::milli>(end - start).count();
         metrics.recordQuery("plugin_discovery", duration_ms, count);
@@ -258,8 +293,8 @@ static void BM_PluginDiscoveryWithMetrics(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(count);
     }
     
-    fs::remove_all(plugin_dir);
     state.SetItemsProcessed(state.iterations() * num_plugins);
+    });
 }
 BENCHMARK(BM_PluginDiscoveryWithMetrics)
     ->Arg(10)
@@ -267,8 +302,8 @@ BENCHMARK(BM_PluginDiscoveryWithMetrics)
     ->Arg(100);
 
 static void BM_PluginQueryWithMetrics(::benchmark::State& state) {
-    std::string plugin_dir = "/tmp/bench_plugin_query";
-    fs::create_directories(plugin_dir);
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    const std::string plugin_dir = directory.string();
     
     // Create mixed plugin types
     for (int i = 0; i < 50; i++) {
@@ -280,7 +315,10 @@ static void BM_PluginQueryWithMetrics(::benchmark::State& state) {
     auto scan_result = manager.scanPluginDirectory(plugin_dir);
     if (!scan_result) {
         state.SkipWithError("scanPluginDirectory failed");
-        fs::remove_all(plugin_dir);
+        return;
+    }
+    if (*scan_result != 50) {
+        state.SkipWithError("Plugin query setup discovered an unexpected manifest count");
         return;
     }
     
@@ -321,14 +359,14 @@ static void BM_PluginQueryWithMetrics(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(all_plugins);
     }
     
-    fs::remove_all(plugin_dir);
     state.SetItemsProcessed(state.iterations() * 5); // 1 full scan + 4 type queries
+    });
 }
 BENCHMARK(BM_PluginQueryWithMetrics);
 
 static void BM_PluginInfoCacheWithMetrics(::benchmark::State& state) {
-    std::string plugin_dir = "/tmp/bench_plugin_cache";
-    fs::create_directories(plugin_dir);
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    const std::string plugin_dir = directory.string();
     
     const int num_plugins = 20;
     for (int i = 0; i < num_plugins; i++) {
@@ -339,7 +377,10 @@ static void BM_PluginInfoCacheWithMetrics(::benchmark::State& state) {
     auto scan_result = manager.scanPluginDirectory(plugin_dir);
     if (!scan_result) {
         state.SkipWithError("scanPluginDirectory failed");
-        fs::remove_all(plugin_dir);
+        return;
+    }
+    if (*scan_result != static_cast<size_t>(num_plugins)) {
+        state.SkipWithError("Plugin cache setup discovered an unexpected manifest count");
         return;
     }
     auto manifests = manager.listPlugins();
@@ -374,8 +415,8 @@ static void BM_PluginInfoCacheWithMetrics(::benchmark::State& state) {
         }
     }
     
-    fs::remove_all(plugin_dir);
     state.SetItemsProcessed(state.iterations() * num_plugins * 3);
+    });
 }
 BENCHMARK(BM_PluginInfoCacheWithMetrics);
 
@@ -385,7 +426,8 @@ BENCHMARK(BM_PluginInfoCacheWithMetrics);
 
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
 static void BM_CompleteVoiceWorkflowWithMetrics(::benchmark::State& state) {
-    auto config = createVoiceConfig();
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    auto config = createVoiceConfig(directory);
     VoiceAssistant assistant(config);
     auto& metrics = MetricsCollector::getInstance();
     
@@ -433,13 +475,14 @@ static void BM_CompleteVoiceWorkflowWithMetrics(::benchmark::State& state) {
     }
     
     state.SetItemsProcessed(state.iterations());
+    });
 }
 BENCHMARK(BM_CompleteVoiceWorkflowWithMetrics);
 #endif
 
 static void BM_CompletePluginWorkflowWithMetrics(::benchmark::State& state) {
-    std::string plugin_dir = "/tmp/bench_plugin_workflow";
-    fs::create_directories(plugin_dir);
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
+    const std::string plugin_dir = directory.string();
     
     for (int i = 0; i < 30; i++) {
         PluginType type = static_cast<PluginType>(i % 4);
@@ -506,19 +549,21 @@ static void BM_CompletePluginWorkflowWithMetrics(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(total_ms);
     }
     
-    fs::remove_all(plugin_dir);
     state.SetItemsProcessed(state.iterations());
+    });
 }
 BENCHMARK(BM_CompletePluginWorkflowWithMetrics);
 
 static void BM_ConcurrentMultiComponentWorkload(::benchmark::State& state) {
+    withBenchmarkDirectory(state, [&](const fs::path& directory) {
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
-    auto voice_config = createVoiceConfig();
+    auto voice_config = createVoiceConfig(directory);
     VoiceAssistant assistant(voice_config);
 #endif
     
-    std::string plugin_dir = "/tmp/bench_concurrent";
-    fs::create_directories(plugin_dir);
+    const auto plugin_path = directory / "plugins";
+    fs::create_directory(plugin_path);
+    const std::string plugin_dir = plugin_path.string();
     for (int i = 0; i < 20; i++) {
         createPluginManifest(plugin_dir, "concurrent" + std::to_string(i), PluginType::COMPUTE_BACKEND);
     }
@@ -527,7 +572,6 @@ static void BM_ConcurrentMultiComponentWorkload(::benchmark::State& state) {
     auto scan_result = plugin_manager.scanPluginDirectory(plugin_dir);
     if (!scan_result) {
         state.SkipWithError("scanPluginDirectory failed");
-        fs::remove_all(plugin_dir);
         return;
     }
     
@@ -568,8 +612,8 @@ static void BM_ConcurrentMultiComponentWorkload(::benchmark::State& state) {
         ::benchmark::DoNotOptimize(export_data);
     }
     
-    fs::remove_all(plugin_dir);
     state.SetItemsProcessed(state.iterations());
+    });
 }
 BENCHMARK(BM_ConcurrentMultiComponentWorkload);
 

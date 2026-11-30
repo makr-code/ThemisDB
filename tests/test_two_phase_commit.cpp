@@ -37,6 +37,9 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#if defined(THEMIS_ENABLE_GRPC) && __has_include("shard_rpc.grpc.pb.h")
+#include <boost/asio.hpp>
+#endif
 
 using namespace themis::sharding;
 
@@ -2653,6 +2656,222 @@ TEST(ShardRPCClientAdapterTest, InProcessHandlerRejectsRemoteEndpoint) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Coordinator: registerParticipantByEndpoint
 // ─────────────────────────────────────────────────────────────────────────────
+
+#if defined(THEMIS_ENABLE_GRPC) && __has_include("shard_rpc.grpc.pb.h")
+class CountingParticipantHandler final : public ShardRPCServer::RequestHandler {
+public:
+    explicit CountingParticipantHandler(TwoPhaseCommitParticipant& participant)
+        : participant_(participant) {}
+
+    bool onPrepare(const std::string& id, const std::string& coordinator,
+                   const std::string& payload) override {
+        return participant_.onPrepare(id, coordinator, payload);
+    }
+    bool onCommit(const std::string& id) override {
+        ++commit_calls;
+        return participant_.onCommit(id);
+    }
+    bool onCommitFromCoordinator(const std::string& id,
+                                 const std::string& coordinator) override {
+        ++commit_calls;
+        return participant_.onCommitFromCoordinator(id, coordinator);
+    }
+    bool onAbort(const std::string& id) override {
+        return participant_.onAbort(id);
+    }
+    bool onAbortFromCoordinator(const std::string& id,
+                                const std::string& coordinator) override {
+        return participant_.onAbortFromCoordinator(id, coordinator);
+    }
+    ShardRPCServer::HealthInfo onHealthCheck() override {
+        return participant_.onHealthCheck();
+    }
+
+    std::atomic<int> commit_calls{0};
+private:
+    TwoPhaseCommitParticipant& participant_;
+};
+
+class TwoPhaseCommitEndpointMtlsTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const auto root = log_.logPath().parent_path();
+        const auto server_pem =
+            themis::tests::generateSelfSignedPemMaterial("A100", "localhost", {"localhost"});
+        const auto client_pem =
+            themis::tests::generateSelfSignedPemMaterial("A101", "coord-mtls");
+        const auto write = [&root](const std::string& name, const std::string& data) {
+            const auto path = root / name;
+            std::ofstream out(path, std::ios::binary);
+            out << data;
+            if (!out) {
+                throw std::runtime_error("could not write temporary TLS material");
+            }
+            return path.string();
+        };
+        const auto server_cert = write("server-cert.pem", server_pem.certificate_pem);
+        const auto server_key = write("server-key.pem", server_pem.private_key_pem);
+        const auto client_cert = write("client-cert.pem", client_pem.certificate_pem);
+        const auto client_key = write("client-key.pem", client_pem.private_key_pem);
+
+        boost::asio::io_context io;
+        boost::asio::ip::tcp::acceptor acceptor(io);
+        acceptor.open(boost::asio::ip::tcp::v4());
+        acceptor.bind({boost::asio::ip::address_v4::loopback(), 0});
+        const auto port = acceptor.local_endpoint().port();
+        acceptor.close();
+
+        TwoPhaseCommitParticipant::Config participant_config;
+        participant_config.wal_directory = (root / "participant").string();
+        participant_config.fencing_manager = testFencingManager("shard-mtls");
+        participant_ = std::make_unique<TwoPhaseCommitParticipant>(
+            "shard-mtls", participant_config, testValidateAndLock,
+            [this](const std::string&, const nlohmann::json&, int64_t) {
+                ++apply_calls_;
+                return true;
+            }, testReleaseLocks);
+
+        ShardRPCServer::Config server_config;
+        server_config.listen_address = "127.0.0.1:" + std::to_string(port);
+        server_config.tls_cert_path = server_cert;
+        server_config.tls_key_path = server_key;
+        server_config.tls_ca_cert_path = client_cert;
+        server_config.coordinator_identity_bindings = {
+            {"x509_common_name", "coord-mtls", "coord-mtls"}
+        };
+        handler_ = std::make_unique<CountingParticipantHandler>(*participant_);
+        server_ = std::make_unique<ShardRPCServer>(server_config);
+        server_->setRequestHandler(handler_.get());
+        ASSERT_TRUE(server_->start());
+
+        rpc_.endpoint = "localhost:" + std::to_string(port);
+        rpc_.timeout_ms = 3000;
+        rpc_.max_retries = 1;
+        rpc_.tls_cert_path = client_cert;
+        rpc_.tls_key_path = client_key;
+        rpc_.tls_ca_cert_path = server_cert;
+    }
+
+    TwoPhaseCommitCoordinator::Config config() const {
+        TwoPhaseCommitCoordinator::Config result;
+        result.wal_directory = (log_.logPath().parent_path() / "coordinator").string();
+        result.fencing_token_provider = testTokenProvider("coord-mtls");
+        result.participant_endpoint_resolver =
+            [rpc = rpc_](const std::string&) { return std::optional{rpc}; };
+        return result;
+    }
+
+    TemporaryTransactionLog log_{"themis-2pc-endpoint-mtls"};
+    std::atomic<int> apply_calls_{0};
+    std::unique_ptr<TwoPhaseCommitParticipant> participant_;
+    std::unique_ptr<CountingParticipantHandler> handler_;
+    std::unique_ptr<ShardRPCServer> server_;
+    ShardRPCClient::Config rpc_;
+};
+
+TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampedDurableCommitRemainsPendingAcrossRecovery) {
+    themisdb::sharding::RaftConsensus::Config raft_config;
+    raft_config.raft_config.node_id = "coord-mtls";
+    raft_config.raft_config.cluster_members = {"coord-mtls"};
+    raft_config.raft_config.persistence_path =
+        (log_.logPath().parent_path() / "raft.journal").string();
+    raft_config.enable_partition_detection = false;
+    auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
+    raft->getRaftState().becomeCandidate();
+    raft->getRaftState().becomeLeader();
+    auto store = std::make_shared<RaftTwoPhaseCommitDecisionStore>(raft, "decision-group");
+    auto cfg = config();
+    cfg.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
+    cfg.decision_writer = store->writer();
+    cfg.decision_lookup = store->lookup();
+    const auto ops = nlohmann::json::array({{{"key", "mtls-key"}}});
+    {
+        TwoPhaseCommitCoordinator coordinator("coord-mtls", cfg);
+        coordinator.registerParticipantByEndpoint("shard-mtls", rpc_);
+        const auto outcome = coordinator.commit("timestamped", {{"shard-mtls", ops}});
+        ASSERT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+        const auto decision = store->lookup()("coord-mtls", "timestamped");
+        ASSERT_TRUE(decision.has_value());
+        EXPECT_TRUE(decision->commit);
+        EXPECT_EQ(decision->commit_timestamp_ns, 123456789);
+        EXPECT_EQ(coordinator.getTransactionState("timestamped"),
+                  CoordinatorTxnState::COMMIT_DECIDED);
+        EXPECT_FALSE(coordinator.isReady());
+        EXPECT_EQ(participant_->getTransactionState("timestamped"),
+                  ParticipantTxnState::PREPARED);
+        EXPECT_EQ(handler_->commit_calls.load(), 0);
+        EXPECT_EQ(apply_calls_.load(), 0);
+    }
+    cfg.decision_writer = {};
+    cfg.decision_lookup = {};
+    store.reset();
+    raft.reset();
+    raft = std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
+    raft->getRaftState().becomeCandidate();
+    raft->getRaftState().becomeLeader();
+    store = std::make_shared<RaftTwoPhaseCommitDecisionStore>(raft, "decision-group");
+    cfg.decision_writer = store->writer();
+    cfg.decision_lookup = store->lookup();
+    cfg.commit_timestamp_provider = {};
+    const auto persisted = store->lookup()("coord-mtls", "timestamped");
+    ASSERT_TRUE(persisted.has_value());
+    EXPECT_TRUE(persisted->commit);
+    EXPECT_EQ(persisted->commit_timestamp_ns, 123456789);
+    TwoPhaseCommitCoordinator recovered("coord-mtls", cfg);
+    EXPECT_EQ(recovered.recoverInDoubtTransactions(), 0u);
+    EXPECT_EQ(recovered.getTransactionState("timestamped"),
+              CoordinatorTxnState::COMMIT_DECIDED);
+    EXPECT_FALSE(recovered.isReady());
+    EXPECT_EQ(participant_->getTransactionState("timestamped"),
+              ParticipantTxnState::PREPARED);
+    EXPECT_EQ(handler_->commit_calls.load(), 0);
+    EXPECT_EQ(apply_calls_.load(), 0);
+}
+
+TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampFreeDecisionKeepsExistingGrpcRoute) {
+    TwoPhaseCommitCoordinator coordinator("coord-mtls", config());
+    coordinator.registerParticipantByEndpoint("shard-mtls", rpc_);
+    const auto outcome = coordinator.commit(
+        "untimestamped", {{"shard-mtls", nlohmann::json::array()}});
+    EXPECT_TRUE(outcome.committed()) << outcome.reason;
+    EXPECT_EQ(participant_->getTransactionState("untimestamped"),
+              ParticipantTxnState::COMMITTED);
+    EXPECT_EQ(handler_->commit_calls.load(), 1);
+    EXPECT_EQ(apply_calls_.load(), 1);
+}
+#endif
+
+TEST(TwoPhaseCommitCoordinatorEndpointTest, TimestampedInProcessEndpointStillReceivesTimestamp) {
+    TemporaryTransactionLog log("2pc-timestamp-inproc");
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.fencing_token_provider = testTokenProvider("coord-inproc");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
+    std::optional<int64_t> observed;
+    config.in_process_response_handler =
+        [&observed](std::string method, nlohmann::json params) -> nlohmann::json {
+        if (method == "prepare") {
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        if (method == "commit") {
+            observed = params.at("commit_timestamp").get<int64_t>();
+            return {{"status", "committed"}};
+        }
+        return {{"status", "aborted"}};
+    };
+    TwoPhaseCommitCoordinator coordinator("coord-inproc", config);
+    ShardRPCClient::Config rpc;
+    rpc.endpoint = "inproc://timestamp-test";
+    coordinator.registerParticipantByEndpoint("shard-inproc", rpc);
+    const auto outcome = coordinator.commit(
+        "timestamp-inproc", {{"shard-inproc", nlohmann::json::array()}});
+    EXPECT_TRUE(outcome.committed()) << outcome.reason;
+    EXPECT_EQ(observed, 123456789);
+}
 
 TEST(TwoPhaseCommitCoordinatorEndpointTest, RegisterByEndpointIncreasesCount) {
     TwoPhaseCommitCoordinator::Config cfg;

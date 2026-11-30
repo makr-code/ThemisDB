@@ -574,11 +574,21 @@ headers; mixed-version binary ABI compatibility is not claimed.
 
 CrossShard supplies its TrueTime/snapshot-aware timestamp policy through
 `commit_timestamp_provider`. A single timestamp is recorded in the existing
-optional `commit_timestamp_ns` decision metadata and reused for all endpoint
-participants and recovery retries. The binary WAL encoding is unchanged; this
-does not make the participant or replication logs compatible with coordinator
-logs. `getTransactionRecord()` exposes a value snapshot for lifecycle/participant
-status synchronization; it does not transfer ownership of internal state.
+optional `commit_timestamp_ns` decision metadata and reused on recovery.
+The current gRPC `CommitRequest` does not carry that timestamp, and
+`TwoPhaseCommitParticipant` can assign its own timestamp for apply. To avoid
+silently discarding it, the canonical coordinator's endpoint adapter now
+rejects timestamped COMMITs to remote endpoints before sending the RPC; a
+durable COMMIT remains in doubt and blocks readiness. This intentionally reduces
+availability. Timestamp-free decisions and explicit in-process test endpoints
+retain their existing routes. Directly registered handlers, direct clients and
+older versions are not protected by this guard. In-process tests do not
+establish remote timestamp agreement. A coordinated fail-closed mixed-version
+wire contract and a durable participant apply path remain required. The binary
+WAL encoding is unchanged; this does not make the participant or replication
+logs compatible with coordinator logs. `getTransactionRecord()` exposes a
+value snapshot for lifecycle/participant status synchronization; it does not
+transfer ownership of internal state.
 
 The lower-level `TwoPhaseCommitCoordinator::Config` accepts an optional
 `decision_writer`/`decision_lookup` pair, which must be installed together.

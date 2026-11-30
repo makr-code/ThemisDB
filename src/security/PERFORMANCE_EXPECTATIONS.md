@@ -67,6 +67,11 @@ an auto-registered target from the security subdirectory.
   measured 6.822 ms; this variance does not establish a stable pass or isolate
   the outlier's cause. File-export and recovery benchmark directories are now
   uniquely owned; failed exports invalidate the case.
+- Each audit benchmark invocation writes its gate manifest to an exclusively
+  created `benchmarks/wave9/audit_export_*/audit_export_gate_manifest.json`
+  directory relative to its working directory and prints the absolute path.
+  Existing manifests, including the historical fixed-path baseline, are not
+  overwritten. A manifest write failure makes the process fail.
 - `bench_audit_export_gates.cpp` now seeds 1,000 real, hash-chained audit
   records, verifies the collected count and chain, and checks a written file
   against its collected audit contents. Latency and rate include collection
@@ -99,8 +104,11 @@ an auto-registered target from the security subdirectory.
   A subsequent CTest under shared-host build activity measured 839.7 events/s,
   680.847 ms batch-latency p99 and 1,190.58 ms file-latency p99; all three
   gates failed.
-- The recovery case still uses an empty logger and does not induce a
-  disconnection; its retry timing is not evidence of recovery from failure.
+- The previous recovery case used an empty logger and did not induce a
+  disconnection; its retry timing was not evidence of recovery from failure.
+  Until a real disconnect-and-recovery scenario is implemented, the case fails
+  explicitly and its manifest gate has `passed: false` and `actual_value: null`.
+  This intentionally prevents the audit benchmark from passing as a whole.
 - Erwartungswerte gelten als erfüllt, wenn die zugeordneten Benchmarks im Release-Profil reproduzierbar laufen und die Zielwerte erreichen.
 - Bei `proxy`/`not_measurable`-Ziel-IDs ist ein dedizierter Messpfad als Folgeaufgabe zu tracken; bis dahin gilt das dokumentierte Proxy-Ziel.
 

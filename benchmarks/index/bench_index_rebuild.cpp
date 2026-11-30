@@ -1,4 +1,5 @@
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
@@ -25,20 +26,16 @@ namespace {
         return dist(rng);
     }
 
-    void cleanupTestDB(const std::string& path) {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
-    }
 }
 
 class RebuildFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = "bench_rebuild_db";
-        cleanupTestDB(db_path_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::current_path(), "bench_rebuild_db");
 
         themis::RocksDBWrapper::Config config;
-        config.db_path = db_path_;
+        config.db_path = directory_->path().string();
         config.compression_default = "lz4";
         config.compression_bottommost = "zstd";
         config.block_cache_size_mb = 512;
@@ -84,12 +81,16 @@ public:
         if (state.thread_index() == 0) {
             secondary_.reset();
             db_.reset();
-            cleanupTestDB(db_path_);
+            std::error_code error;
+            if (!directory_->cleanup(error)) {
+                throw std::runtime_error("Index rebuild benchmark cleanup failed: " +
+                                         error.message());
+            }
         }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;
 };

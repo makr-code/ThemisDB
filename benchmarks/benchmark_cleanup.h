@@ -11,6 +11,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace themis::bench {
 
@@ -68,6 +69,16 @@ public:
         }
         path_.clear();
         return true;
+    }
+
+    /**
+     * @brief Relinquish cleanup ownership when an output directory must persist.
+     * @return The owned path, or an empty path if ownership was already released.
+     * @note The caller becomes responsible for the directory. This operation is
+     * not thread-safe with other operations on the same guard.
+     */
+    [[nodiscard]] std::filesystem::path release() noexcept {
+        return std::exchange(path_, {});
     }
 
     ~ScopedBenchmarkDirectory() {

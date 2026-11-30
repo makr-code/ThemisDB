@@ -8,6 +8,7 @@
 #include <cmath>
 #include <algorithm>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -55,39 +56,79 @@ std::string randStr(size_t len) {
 // SIMPLE VECTOR OPERATIONS - Small Dimensions, Fast Operations
 // ============================================================================
 
+namespace {
+[[nodiscard]] bool checkVectorStatus(benchmark::State& state,
+                                     const VectorIndexManager::Status& status,
+                                     const char* operation) {
+    if (!status.ok) {
+        state.SkipWithError((std::string(operation) + ": " + status.message).c_str());
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool checkVectorInsert(benchmark::State& state, VectorIndexManager& vim,
+                                     const VectorIndexManager::Status& status) {
+    if (!checkVectorStatus(state, status, "addEntity")) {
+        return false;
+    }
+    // HNSW currently allocates 1000 slots and addEntity suppresses insertion exceptions.
+    if (vim.isHnswEnabled() && vim.getVectorCount() > 1000) {
+        state.SkipWithError("HNSW capacity exceeded; addEntity may silently omit vectors");
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool checkVectorSearch(benchmark::State& state,
+                                     const VectorIndexManager::Status& status,
+                                     size_t result_count, size_t expected_count) {
+    if (!checkVectorStatus(state, status, "searchKnn")) {
+        return false;
+    }
+    if (result_count != expected_count) {
+        state.SkipWithError("searchKnn returned an unexpected number of results");
+        return false;
+    }
+    return true;
+}
+}
+
 class SimpleVectorBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_simple_vec_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_simple_vec");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
     if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
     }
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
 // Small dimension vectors (e.g., RGB color space)
 BENCHMARK_F(SimpleVectorBench, Insert_RGB_Vectors)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("color", 3), "init")) return;
     for (auto _ : state) {
         for (int i = 0; i < 1000; ++i) {
             BaseEntity e("rgb_" + std::to_string(i), BaseEntity::FieldMap{
                 {"color", genVec(3)}
             });
-            vim.addEntity(e);
+            if (!checkVectorInsert(state, vim, vim.addEntity(e, "color"))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 1000);
@@ -95,16 +136,18 @@ BENCHMARK_F(SimpleVectorBench, Insert_RGB_Vectors)(benchmark::State& state) {
 
 BENCHMARK_F(SimpleVectorBench, Search_RGB_KNN_Top10)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("color", 3), "init")) return;
     for (int i = 0; i < 2000; ++i) {
         BaseEntity e("rgb_" + std::to_string(i), BaseEntity::FieldMap{
             {"color", genVec(3)}
         });
-        vim.addEntity(e);
+        if (!checkVectorInsert(state, vim, vim.addEntity(e, "color"))) return;
     }
     
     for (auto _ : state) {
         auto q = genVec(3);
-        auto results = vim.searchKnn(q, 10);
+        auto [status, results] = vim.searchKnn(q, 10);
+        if (!checkVectorSearch(state, status, results.size(), 10)) return;
         benchmark::DoNotOptimize(results);
     }
     state.SetItemsProcessed(state.iterations() * 10);
@@ -113,12 +156,13 @@ BENCHMARK_F(SimpleVectorBench, Search_RGB_KNN_Top10)(benchmark::State& state) {
 // Medium dimension vectors (typical embeddings)
 BENCHMARK_F(SimpleVectorBench, Insert_384D_Embeddings)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 384), "init")) return;
     for (auto _ : state) {
         for (int i = 0; i < 100; ++i) {
             BaseEntity e("emb_" + std::to_string(i), BaseEntity::FieldMap{
                 {"embedding", genVec(384)}
             });
-            vim.addEntity(e);
+            if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 100);
@@ -131,30 +175,32 @@ BENCHMARK_F(SimpleVectorBench, Insert_384D_Embeddings)(benchmark::State& state) 
 class ComplexVectorBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_complex_vec_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_complex_vec");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
     if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
     }
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
 // High-dimensional vectors (LLM embeddings, e.g., 1536D from OpenAI)
 BENCHMARK_F(ComplexVectorBench, BatchInsert_1536D_LLMVectors)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 1536), "init")) return;
     for (auto _ : state) {
         for (int i = 0; i < 50; ++i) {
             BaseEntity e("llm_" + std::to_string(i), BaseEntity::FieldMap{
@@ -162,7 +208,7 @@ BENCHMARK_F(ComplexVectorBench, BatchInsert_1536D_LLMVectors)(benchmark::State& 
                 {"text", "Document content for vector " + std::to_string(i)},
                 {"metadata", "extra fields"}
             });
-            vim.addEntity(e);
+            if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 50);
@@ -171,20 +217,22 @@ BENCHMARK_F(ComplexVectorBench, BatchInsert_1536D_LLMVectors)(benchmark::State& 
 // Very high-dimensional (e.g., 4096D)
 BENCHMARK_F(ComplexVectorBench, Search_4096D_TopK_Batch)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 4096), "init")) return;
     
     // Populate with 5000 vectors
     for (int i = 0; i < 5000; ++i) {
         BaseEntity e("hvec_" + std::to_string(i), BaseEntity::FieldMap{
             {"embedding", genVec(4096)}
         });
-        vim.addEntity(e);
+        if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
     }
     
     for (auto _ : state) {
         // Batch of 100 queries
         for (int q = 0; q < 100; ++q) {
             auto query = genVec(4096);
-            auto results = vim.searchKnn(query, 100); // Top-100
+            auto [status, results] = vim.searchKnn(query, 100); // Top-100
+            if (!checkVectorSearch(state, status, results.size(), 100)) return;
             benchmark::DoNotOptimize(results);
         }
     }
@@ -198,30 +246,32 @@ BENCHMARK_F(ComplexVectorBench, Search_4096D_TopK_Batch)(benchmark::State& state
 class LLMInferencingBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_llm_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_llm");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
     if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
     }
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
 // Simulate embedding generation + storage (e.g., text → vector)
 BENCHMARK_F(LLMInferencingBench, EmbeddingGeneration_Store)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 1536), "init")) return;
     int doc_id = 0;
     
     for (auto _ : state) {
@@ -235,14 +285,15 @@ BENCHMARK_F(LLMInferencingBench, EmbeddingGeneration_Store)(benchmark::State& st
             {"timestamp", static_cast<int64_t>(std::chrono::system_clock::now().time_since_epoch().count())},
             {"source", "benchmark"}
         });
-        vim.addEntity(doc);
+        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
     }
     state.SetItemsProcessed(state.iterations());
 }
 
-// Simulate RAG (Retrieval-Augmented Generation): search + context retrieval
+// RAG-style vector search only; no document retrieval or model inference.
 BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 1536), "init")) return;
     
     // Populate with 50000 embeddings
     for (int i = 0; i < 50000; ++i) {
@@ -252,7 +303,7 @@ BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark::State& st
             {"chunk_id", static_cast<int64_t>(i % 1000)},
             {"source_doc", std::to_string(i / 100)}
         });
-        vim.addEntity(doc);
+        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
     }
     
     for (auto _ : state) {
@@ -260,7 +311,8 @@ BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark::State& st
         auto query_embedding = genVec(1536);
         
         // Search for top-50 relevant documents
-        auto results = vim.searchKnn(query_embedding, 50);
+        auto [status, results] = vim.searchKnn(query_embedding, 50);
+        if (!checkVectorSearch(state, status, results.size(), 50)) return;
         benchmark::DoNotOptimize(results);
     }
     state.SetItemsProcessed(state.iterations() * 50);
@@ -269,13 +321,14 @@ BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark::State& st
 // Simulate multi-query expansion
 BENCHMARK_F(LLMInferencingBench, MultiQueryExpansion_5Queries)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
+    if (!checkVectorStatus(state, vim.init("embedding", 1536), "init")) return;
     
-    // Populate with 10000 embeddings
+    // Populate with 2000 embeddings
     for (int i = 0; i < 2000; ++i) {
         BaseEntity doc("mqe_" + std::to_string(i), BaseEntity::FieldMap{
             {"embedding", genVec(1536)}
         });
-        vim.addEntity(doc);
+        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
     }
     
     for (auto _ : state) {
@@ -283,6 +336,7 @@ BENCHMARK_F(LLMInferencingBench, MultiQueryExpansion_5Queries)(benchmark::State&
         for (int q = 0; q < 5; ++q) {
             auto query = genVec(1536);
             auto [status, results] = vim.searchKnn(query, 20);
+            if (!checkVectorSearch(state, status, results.size(), 20)) return;
             benchmark::DoNotOptimize(results);
         }
     }
@@ -296,13 +350,11 @@ BENCHMARK_F(LLMInferencingBench, MultiQueryExpansion_5Queries)(benchmark::State&
 class AQLQueryBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_aql_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_aql");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         idx_mgr_ = std::make_unique<SecondaryIndexManager>(*db_);
@@ -314,11 +366,14 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         idx_mgr_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> idx_mgr_;
 };
@@ -369,13 +424,11 @@ BENCHMARK_F(AQLQueryBench, ComplexSelect_MultipleConditions)(benchmark::State& s
 class AQLJoinBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_aql_join_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_aql_join");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         gim_ = std::make_unique<GraphIndexManager>(*db_);
@@ -387,11 +440,14 @@ public:
         sim_.reset();
         gim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> gim_;
     std::unique_ptr<SecondaryIndexManager> sim_;
@@ -435,13 +491,11 @@ BENCHMARK_F(AQLJoinBench, JoinUsers_Posts)(benchmark::State& state) {
 class BinaryOperationsBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_binary_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_binary");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         // PERF-D5: enable streaming blob write path for large-blob benchmarks.
         cfg.enable_blob_streaming = true;
         cfg.blob_streaming_threshold_bytes = 65536;   // 64 KB
@@ -455,11 +509,14 @@ public:
     
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
@@ -526,13 +583,11 @@ BENCHMARK_F(BinaryOperationsBench, RetrieveBlobsBatch_100x100KB)(benchmark::Stat
 class GraphOperationsBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_graph_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_graph");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         gim_ = std::make_unique<GraphIndexManager>(*db_);
@@ -541,11 +596,14 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         gim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<GraphIndexManager> gim_;
 };
@@ -616,13 +674,11 @@ BENCHMARK_F(GraphOperationsBench, GraphTraversal_BFS_Depth3)(benchmark::State& s
 class SecondaryIndexBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_si_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_si");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         sim_ = std::make_unique<SecondaryIndexManager>(*db_);
@@ -631,11 +687,14 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         sim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> sim_;
 };
@@ -722,13 +781,11 @@ BENCHMARK_F(SecondaryIndexBench, CompositeIndexLookup)(benchmark::State& state) 
 class BatchOperationsBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_batch_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_batch");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         vim_ = std::make_unique<VectorIndexManager>(*db_);
@@ -737,17 +794,21 @@ public:
     void TearDown(const ::benchmark::State& state) override {
         vim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<VectorIndexManager> vim_;
 };
 
 // Batch vector insert with metadata
 BENCHMARK_F(BatchOperationsBench, BatchInsert_10K_WithMetadata)(benchmark::State& state) {
+    if (!checkVectorStatus(state, vim_->init("embedding", 384), "init")) return;
     for (auto _ : state) {
         for (int i = 0; i < 2000; ++i) {
             BaseEntity e("batch_" + std::to_string(i), BaseEntity::FieldMap{
@@ -757,22 +818,25 @@ BENCHMARK_F(BatchOperationsBench, BatchInsert_10K_WithMetadata)(benchmark::State
                 {"timestamp", static_cast<int64_t>(std::chrono::system_clock::now().time_since_epoch().count() + i)},
                 {"tags", std::vector<float>{1.0f, 0.5f, 0.25f}}
             });
-            vim_->addEntity(e);
+            if (!checkVectorInsert(state, *vim_, vim_->addEntity(e))) return;
         }
     }
-    state.SetItemsProcessed(state.iterations() * 10000);
+    state.SetItemsProcessed(state.iterations() * 2000);
 }
 
-// Batch multi-field updates
+// 5,000 individual multi-field storage updates per iteration, not a WriteBatch.
+// Historical timings did not measure successful updates: addEntity rejected these scalar-only entities.
 BENCHMARK_F(BatchOperationsBench, BatchUpdate_MultiField_5K)(benchmark::State& state) {
-    // Populate first
     for (int i = 0; i < 50000; ++i) {
         BaseEntity e("upd_" + std::to_string(i), BaseEntity::FieldMap{
             {"value1", static_cast<int64_t>(i)},
             {"value2", static_cast<double>(i * 0.5)},
             {"value3", randStr(50)}
         });
-        vim_->addEntity(e);
+        if (!db_->put("batch_update:" + e.getPrimaryKey(), e.serialize())) {
+            state.SkipWithError("BatchUpdate setup put failed");
+            return;
+        }
     }
     
     for (auto _ : state) {
@@ -783,7 +847,10 @@ BENCHMARK_F(BatchOperationsBench, BatchUpdate_MultiField_5K)(benchmark::State& s
                 {"value3", randStr(50)},
                 {"updated_at", static_cast<int64_t>(std::chrono::system_clock::now().time_since_epoch().count())}
             });
-            vim_->addEntity(updated);
+            if (!db_->put("batch_update:" + updated.getPrimaryKey(), updated.serialize())) {
+                state.SkipWithError("BatchUpdate update put failed");
+                return;
+            }
         }
     }
     state.SetItemsProcessed(state.iterations() * 5000);
@@ -796,13 +863,11 @@ BENCHMARK_F(BatchOperationsBench, BatchUpdate_MultiField_5K)(benchmark::State& s
 class StressTestBench : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        auto tmp = std::filesystem::temp_directory_path();
-        db_path_ = (tmp / ("bench_stress_" + std::to_string(reinterpret_cast<uintptr_t>(this)))).string();
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_stress");
         
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_;
+        cfg.db_path = directory_->path().string();
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         if (!db_->open()) { throw std::runtime_error("Failed to open RocksDB in benchmark"); }
         vim_ = std::make_unique<VectorIndexManager>(*db_);
@@ -814,11 +879,14 @@ public:
         sim_.reset();
         vim_.reset();
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Benchmark directory cleanup failed: " + error.message());
+        }
     }
 
 protected:
-    std::string db_path_ = {};
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<VectorIndexManager> vim_;
     std::unique_ptr<SecondaryIndexManager> sim_;

@@ -7,6 +7,7 @@
 #include <random>
 #include <chrono>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
@@ -37,8 +38,11 @@ private:
     int threads_;
 };
 
-std::string uniquePath(const std::string& name) {
-    return "C:\\tmp\\" + name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+void cleanupDirectory(benchmark::State& state, bench::ScopedBenchmarkDirectory& directory) {
+    std::error_code error;
+    if (!directory.cleanup(error)) {
+        state.SkipWithError(("Benchmark directory cleanup failed: " + error.message()).c_str());
+    }
 }
 
 std::string makeValue(size_t bytes) {
@@ -47,12 +51,11 @@ std::string makeValue(size_t bytes) {
 
 void runRawWriteBench(benchmark::State& state, bool wal_on, bool high_parallel) {
     const int threads = static_cast<int>(state.range(0));
-    const std::string db_path = uniquePath(high_parallel ? "bench_hot_raw_hp" : "bench_hot_raw");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), high_parallel ? "bench_hot_raw_hp" : "bench_hot_raw");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = wal_on;
     cfg.disable_wal_for_benchmark = !wal_on;
     cfg.enable_high_parallel_tuning = high_parallel;
@@ -79,17 +82,16 @@ void runRawWriteBench(benchmark::State& state, bool wal_on, bool high_parallel) 
 
     state.SetItemsProcessed(state.iterations() * threads * 64);
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runMixedRWBench(benchmark::State& state, bool high_parallel) {
     const int threads = static_cast<int>(state.range(0));
-    const std::string db_path = uniquePath(high_parallel ? "bench_hot_mixed_hp" : "bench_hot_mixed");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), high_parallel ? "bench_hot_mixed_hp" : "bench_hot_mixed");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.enable_high_parallel_tuning = high_parallel;
@@ -118,17 +120,16 @@ void runMixedRWBench(benchmark::State& state, bool high_parallel) {
 
     state.SetItemsProcessed(state.iterations() * threads * 32 * 2); // put + get
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runSecondaryIndexBench(benchmark::State& state, bool high_parallel) {
     const int threads = static_cast<int>(state.range(0));
-    const std::string db_path = uniquePath(high_parallel ? "bench_hot_sec_hp" : "bench_hot_sec");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), high_parallel ? "bench_hot_sec_hp" : "bench_hot_sec");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.enable_high_parallel_tuning = high_parallel;
@@ -139,38 +140,38 @@ void runSecondaryIndexBench(benchmark::State& state, bool high_parallel) {
         return;
     }
 
-    SecondaryIndexManager sim(db);
-    sim.createIndex("sec_hot", "id");
+    {
+        SecondaryIndexManager sim(db);
+        sim.createIndex("sec_hot", "id");
 
-    std::atomic<int64_t> counter{0};
-    const std::string value = makeValue(96);
+        std::atomic<int64_t> counter{0};
+        const std::string value = makeValue(96);
 
-    for (auto _ : state) {
-        ParallelExecutor exec(threads);
-        exec.run([&](int) {
-            for (int i = 0; i < 24; ++i) {
-                int64_t id = counter.fetch_add(1, std::memory_order_relaxed);
-                BaseEntity e("sk" + std::to_string(id), BaseEntity::FieldMap{
-                    {"data", value},
-                    {"value", static_cast<double>(id)}
-                });
-                sim.put("sec_hot", e);
-            }
-        });
+        for (auto _ : state) {
+            ParallelExecutor exec(threads);
+            exec.run([&](int) {
+                for (int i = 0; i < 24; ++i) {
+                    int64_t id = counter.fetch_add(1, std::memory_order_relaxed);
+                    BaseEntity e("sk" + std::to_string(id), BaseEntity::FieldMap{
+                        {"data", value},
+                        {"value", static_cast<double>(id)}
+                    });
+                    sim.put("sec_hot", e);
+                }
+            });
+        }
+
+        state.SetItemsProcessed(state.iterations() * threads * 24);
     }
-
-    state.SetItemsProcessed(state.iterations() * threads * 24);
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runStorageInsertBench(benchmark::State& state) {
-    const std::string db_path = uniquePath("bench_crud_ins");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(fs::temp_directory_path(), "bench_crud_ins");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.enable_high_parallel_tuning = false;
@@ -193,17 +194,15 @@ void runStorageInsertBench(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(256 + 16));
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runStorageReadBench(benchmark::State& state) {
     constexpr int kPrefill = 10000;
-    const std::string db_path = uniquePath("bench_crud_read");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(fs::temp_directory_path(), "bench_crud_read");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = false;
     cfg.disable_wal_for_benchmark = true;
     cfg.enable_high_parallel_tuning = false;
@@ -230,17 +229,15 @@ void runStorageReadBench(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runStorageUpdateBench(benchmark::State& state) {
     constexpr int kNumKeys = 1000;
-    const std::string db_path = uniquePath("bench_crud_upd");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(fs::temp_directory_path(), "bench_crud_upd");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.enable_high_parallel_tuning = false;
@@ -268,17 +265,16 @@ void runStorageUpdateBench(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(256 + 16));
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runSustainedWriteBench(benchmark::State& state, bool high_parallel) {
     const int threads = static_cast<int>(state.range(0));
-    const std::string db_path = uniquePath(high_parallel ? "bench_sust_hp" : "bench_sust");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(
+        fs::temp_directory_path(), high_parallel ? "bench_sust_hp" : "bench_sust");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.enable_high_parallel_tuning = high_parallel;
@@ -306,17 +302,15 @@ void runSustainedWriteBench(benchmark::State& state, bool high_parallel) {
     state.SetItemsProcessed(state.iterations() * threads * 128);
     state.SetBytesProcessed(state.iterations() * threads * 128 * static_cast<int64_t>(256 + 16));
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 void runPointReadP99Bench(benchmark::State& state) {
     constexpr int kPrefill = 50000;
-    const std::string db_path = uniquePath("bench_p99");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    bench::ScopedBenchmarkDirectory directory(fs::temp_directory_path(), "bench_p99");
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory.path().string();
     cfg.enable_wal = false;
     cfg.disable_wal_for_benchmark = true;
     cfg.enable_high_parallel_tuning = false;
@@ -357,7 +351,7 @@ void runPointReadP99Bench(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     db.close();
-    fs::remove_all(db_path);
+    cleanupDirectory(state, directory);
 }
 
 } // namespace

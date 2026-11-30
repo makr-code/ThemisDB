@@ -670,6 +670,78 @@ TEST_F(CrossShardTransactionCoordinatorTest, PrepareSelectedAbortClearsSsiFootpr
     EXPECT_TRUE(coordinator->validateCrossShardSSI("ssi-reader").empty());
 }
 
+TEST_F(CrossShardTransactionCoordinatorTest, ExplicitCanonicalAbortClearsSsiFootprint) {
+    config_.in_process_rpc_response_handler =
+        [](std::string method, nlohmann::json) -> nlohmann::json {
+        EXPECT_EQ(method, "abort");
+        return {{"status", "aborted"}};
+    };
+    auto coordinator = createCoordinator();
+    for (const auto& id : {"ssi-aborted", "ssi-reader"}) {
+        ASSERT_TRUE(coordinator->beginTransaction(
+            id, TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SERIALIZABLE));
+    }
+    ASSERT_TRUE(coordinator->addParticipant(
+        "ssi-aborted", "shard-1", "inproc://ssi-explicit-abort", {"WRITE"}));
+    coordinator->registerShardReadSet("ssi-reader", "shard-1", {{"shard-1", "key", ""}});
+    coordinator->registerShardWriteSet("ssi-aborted", "shard-1", {"key"});
+    ASSERT_FALSE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+    ASSERT_TRUE(coordinator->abort("ssi-aborted"));
+    EXPECT_EQ(coordinator->getTransactionState("ssi-aborted"), TransactionState::ABORTED);
+    EXPECT_TRUE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, FailedSsiConflictAbortRetainsFootprint) {
+    config_.in_process_rpc_response_handler =
+        [](std::string method, nlohmann::json) -> nlohmann::json {
+        if (method == "prepare") {
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        EXPECT_EQ(method, "abort");
+        return {{"status", "rejected"}};
+    };
+    auto coordinator = createCoordinator();
+    for (const auto& id : {"ssi-writer", "ssi-reader", "ssi-other"}) {
+        ASSERT_TRUE(coordinator->beginTransaction(
+            id, TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SERIALIZABLE));
+    }
+    ASSERT_TRUE(coordinator->addParticipant(
+        "ssi-writer", "shard-1", "inproc://ssi-unresolved-abort", {"WRITE"}));
+    coordinator->registerShardReadSet("ssi-writer", "shard-1", {{"shard-1", "other", ""}});
+    coordinator->registerShardWriteSet("ssi-other", "shard-1", {"other"});
+    coordinator->registerShardReadSet("ssi-reader", "shard-1", {{"shard-1", "key", ""}});
+    coordinator->registerShardWriteSet("ssi-writer", "shard-1", {"key"});
+    ASSERT_FALSE(coordinator->validateCrossShardSSI("ssi-writer").empty());
+    ASSERT_FALSE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+    EXPECT_FALSE(coordinator->prepare("ssi-writer"));
+    EXPECT_EQ(coordinator->getTransactionState("ssi-writer"), TransactionState::UNKNOWN);
+    EXPECT_FALSE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, ConfirmedSsiConflictAbortClearsFootprint) {
+    config_.in_process_rpc_response_handler =
+        [](std::string method, nlohmann::json) -> nlohmann::json {
+        if (method == "prepare") {
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        EXPECT_EQ(method, "abort");
+        return {{"status", "aborted"}};
+    };
+    auto coordinator = createCoordinator();
+    for (const auto& id : {"ssi-writer", "ssi-reader"}) {
+        ASSERT_TRUE(coordinator->beginTransaction(
+            id, TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SERIALIZABLE));
+    }
+    ASSERT_TRUE(coordinator->addParticipant(
+        "ssi-writer", "shard-1", "inproc://ssi-confirmed-abort", {"WRITE"}));
+    coordinator->registerShardReadSet("ssi-reader", "shard-1", {{"shard-1", "key", ""}});
+    coordinator->registerShardWriteSet("ssi-writer", "shard-1", {"key"});
+    ASSERT_FALSE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+    EXPECT_FALSE(coordinator->prepare("ssi-writer"));
+    EXPECT_EQ(coordinator->getTransactionState("ssi-writer"), TransactionState::ABORTED);
+    EXPECT_TRUE(coordinator->validateCrossShardSSI("ssi-reader").empty());
+}
+
 TEST_F(CrossShardTransactionCoordinatorTest, RecoveryOnlyEndpointReusesRecordedTimestamp) {
     themis::sharding::TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = (directory_ / "recovery-only-timestamp").string();

@@ -20,12 +20,15 @@
 #include "config/config_file_watcher.h"
 #include "config/config_path_resolver.h"
 #include "config/config_schema_validator.h"
+#include "bench_config_working_directory.h"
 
 #include <benchmark/benchmark.h>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 namespace themis {
 namespace config {
@@ -48,18 +51,22 @@ static constexpr std::uint32_t kCfgCanonicalSeed = 42;
 class ConfigResolveHotPathFixture : public benchmark::Fixture {
 public:
     void SetUp(const benchmark::State& /*state*/) override {
-        original_cwd_ = fs::current_path();
-        temp_root_ = fs::temp_directory_path() / 
-                    ("themisdb_gate_cfg_01_" + 
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        fs::create_directories(temp_root_);
-        fs::current_path(temp_root_);
+        working_directory_ = std::make_unique<detail::ScopedBenchmarkWorkingDirectory>(
+            fs::temp_directory_path(), "themisdb_gate_cfg_01");
+        working_directory_->enter();
+        temp_root_ = working_directory_->path();
 
         // Create test config files
         fs::create_directories(temp_root_ / "config");
         std::ofstream f(temp_root_ / "config" / "test.yaml");
+        if (!f) {
+            throw std::runtime_error("Cannot create config benchmark file");
+        }
         f << "test: value\n";
         f.close();
+        if (!f) {
+            throw std::runtime_error("Cannot write config benchmark file");
+        }
 
         ConfigPathResolver::clearCache();
         ConfigPathResolver::setCachingEnabled(true);
@@ -70,13 +77,16 @@ public:
     }
 
     void TearDown(const benchmark::State& /*state*/) override {
-        fs::current_path(original_cwd_);
-        fs::remove_all(temp_root_);
+        if (working_directory_) {
+            working_directory_->restore();
+            working_directory_->cleanup();
+            working_directory_.reset();
+        }
         ConfigPathResolver::clearCache();
     }
 
 protected:
-    fs::path original_cwd_;
+    std::unique_ptr<detail::ScopedBenchmarkWorkingDirectory> working_directory_;
     fs::path temp_root_;
     std::string test_path_ = {};
 };

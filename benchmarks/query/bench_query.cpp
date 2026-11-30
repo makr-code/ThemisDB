@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../benchmark_cleanup.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
@@ -30,6 +31,7 @@ using PredicateEq = q::PredicateEq;
 
 namespace {
 struct BenchEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::shared_ptr<RocksDBWrapper> storage;
     std::shared_ptr<SecondaryIndexManager> secIdx;
     bool ready = false;
@@ -52,21 +54,23 @@ struct BenchEnv {
             return true;
         }
         try {
-            const std::string db_path = std::string("data/themis_bench_query_") + std::to_string(N);
             // SecondaryIndexManager borrows the storage wrapper's RocksDB handle.
             // Destroy the borrower before releasing the owning wrapper on dataset reinit.
+            ready = false;
             secIdx.reset();
             storage.reset();
-            if (std::filesystem::exists(db_path)) {
+            if (directory) {
                 std::error_code cleanup_error;
-                std::filesystem::remove_all(db_path, cleanup_error);
-                if (cleanup_error) {
+                if (!directory->cleanup(cleanup_error)) {
                     state.SkipWithError(("Failed to clear query benchmark DB: " +
                                          cleanup_error.message()).c_str());
                     return false;
                 }
+                directory.reset();
             }
-            RocksDBWrapper::Config cfg; cfg.db_path = db_path; cfg.memtable_size_mb = 128; cfg.block_cache_size_mb = 256;
+            directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                std::filesystem::temp_directory_path(), "themis_bench_query");
+            RocksDBWrapper::Config cfg; cfg.db_path = directory->path().string(); cfg.memtable_size_mb = 128; cfg.block_cache_size_mb = 256;
             storage = std::make_shared<RocksDBWrapper>(cfg);
             if (!storage->open()) {
                 state.SkipWithError("Failed to open RocksDB for benchmark");

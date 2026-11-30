@@ -17,13 +17,16 @@
  */
 
 #include "config/config_migration_scanner_impl.h"
+#include "../benchmark_cleanup.h"
 
 #include <benchmark/benchmark.h>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace themis {
@@ -39,7 +42,16 @@ namespace fs = std::filesystem;
 static void writeFile(const fs::path& p, const std::string& content) {
     fs::create_directories(p.parent_path());
     std::ofstream f(p);
+    if (!f) {
+        throw std::runtime_error("Cannot create migration scanner benchmark file: " +
+                                 p.string());
+    }
     f << content;
+    f.close();
+    if (!f) {
+        throw std::runtime_error("Cannot write migration scanner benchmark file: " +
+                                 p.string());
+    }
 }
 
 // ============================================================================
@@ -49,12 +61,9 @@ static void writeFile(const fs::path& p, const std::string& content) {
 class MigrationScannerBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const benchmark::State& /*state*/) override {
-        temp_root_ = fs::temp_directory_path() /
-                     ("themisdb_scanner_bench_" +
-                      std::to_string(std::chrono::steady_clock::now()
-                                         .time_since_epoch()
-                                         .count()));
-        fs::create_directories(temp_root_);
+        temp_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "themisdb_scanner_bench");
+        temp_root_ = temp_directory_->path();
 
         // One file with no legacy references (common case)
         no_match_file_ = temp_root_ / "no_match.yaml";
@@ -68,11 +77,18 @@ public:
     }
 
     void TearDown(const benchmark::State& /*state*/) override {
-        std::error_code ec = {};
-        fs::remove_all(temp_root_, ec);  // best-effort cleanup
+        if (temp_directory_) {
+            std::error_code error;
+            if (!temp_directory_->cleanup(error)) {
+                throw std::runtime_error("Cannot clean migration scanner benchmark directory: " +
+                                         error.message());
+            }
+            temp_directory_.reset();
+        }
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> temp_directory_;
     fs::path temp_root_;
     fs::path no_match_file_;
     fs::path with_match_file_;
@@ -88,13 +104,7 @@ protected:
 // the scanner's inner loop is exercised in a realistic ratio.
 // ============================================================================
 
-static fs::path buildFileTree(int num_files) {
-    fs::path root =
-        fs::temp_directory_path() /
-        ("themisdb_scanner_tree_" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-         "_" + std::to_string(num_files));
-
+static void buildFileTree(const fs::path& root, int num_files) {
     const std::vector<std::string> scannable_exts = {
         ".yaml", ".yml", ".json", ".toml", ".ini", ".env"};
     const std::string non_scannable_ext = ".txt";
@@ -116,7 +126,6 @@ static fs::path buildFileTree(int num_files) {
 
         writeFile(p, content);
     }
-    return root;
 }
 
 // ============================================================================
@@ -185,7 +194,10 @@ BENCHMARK_REGISTER_F(MigrationScannerBenchFixture, ScanSingleFile_WithMatch)
 
 static void BM_ScanTree_1K(benchmark::State& state) {
     static const int kFiles = 1000;
-    fs::path root = buildFileTree(kFiles);
+    themis::bench::ScopedBenchmarkDirectory tree_directory(
+        fs::temp_directory_path(), "themisdb_scanner_tree_1k");
+    const fs::path& root = tree_directory.path();
+    buildFileTree(root, kFiles);
 
     for (auto _ : state) {
         std::vector<cms::ScanMatch> all_matches = {};
@@ -206,7 +218,10 @@ static void BM_ScanTree_1K(benchmark::State& state) {
     state.SetLabel("1K files; expect < 0.5 s");
 
     std::error_code ec = {};
-    fs::remove_all(root, ec);
+    if (!tree_directory.cleanup(ec)) {
+        throw std::runtime_error("Cannot clean 1K migration scanner benchmark tree: " +
+                                 ec.message());
+    }
 }
 BENCHMARK(BM_ScanTree_1K)->Unit(benchmark::kMillisecond)->Iterations(1);
 
@@ -216,7 +231,10 @@ BENCHMARK(BM_ScanTree_1K)->Unit(benchmark::kMillisecond)->Iterations(1);
 
 static void BM_ScanTree_10K(benchmark::State& state) {
     static const int kFiles = 10000;
-    fs::path root = buildFileTree(kFiles);
+    themis::bench::ScopedBenchmarkDirectory tree_directory(
+        fs::temp_directory_path(), "themisdb_scanner_tree_10k");
+    const fs::path& root = tree_directory.path();
+    buildFileTree(root, kFiles);
 
     for (auto _ : state) {
         std::vector<cms::ScanMatch> all_matches = {};
@@ -239,7 +257,10 @@ static void BM_ScanTree_10K(benchmark::State& state) {
     state.SetLabel("10K files; target < 5 s");
 
     std::error_code ec = {};
-    fs::remove_all(root, ec);
+    if (!tree_directory.cleanup(ec)) {
+        throw std::runtime_error("Cannot clean 10K migration scanner benchmark tree: " +
+                                 ec.message());
+    }
 }
 // Single iteration: we're measuring wall-clock throughput for 10K files,
 // not a tight loop.  MinTime(5.0) would defeat the purpose; instead we run

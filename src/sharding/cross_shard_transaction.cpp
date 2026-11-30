@@ -1158,6 +1158,7 @@ bool CrossShardTransactionCoordinator::prepareImpl(const std::string& transactio
     }
     }
 
+    bool canonical_prepare_aborted = false;
     {
         std::unique_lock<std::timed_mutex> tx_lock(transactions_mutex_);
         auto it = transactions_.find(transaction_id);
@@ -1170,6 +1171,7 @@ bool CrossShardTransactionCoordinator::prepareImpl(const std::string& transactio
                            themis::sharding::TwoPhaseCommitCoordinator::AdapterPrepareResult::ABORTED) {
                 it->second.state = TransactionState::ABORTED;
                 it->second.end_time = std::chrono::system_clock::now();
+                canonical_prepare_aborted = true;
             } else if (protocol == TransactionProtocol::TWO_PHASE_COMMIT &&
                        canonical_has_no_record) {
                 it->second.state = TransactionState::ACTIVE;
@@ -1180,6 +1182,10 @@ bool CrossShardTransactionCoordinator::prepareImpl(const std::string& transactio
                 it->second.state = TransactionState::ACTIVE;
             }
         }
+    }
+
+    if (canonical_prepare_aborted) {
+        ssi_manager_.clearTransaction(transaction_id);
     }
 
     if (all_prepared) {
@@ -1197,9 +1203,8 @@ bool CrossShardTransactionCoordinator::prepareImpl(const std::string& transactio
             spdlog::warn(
                 "Transaction {} aborted due to cross-shard SSI conflict: {}",
                 transaction_id, conflicts.front().message);
-            // Abort the transaction and clean up SSI bookkeeping.
+            // abortImpl clears SSI only after a confirmed terminal abort.
             abortImpl(transaction_id);
-            ssi_manager_.clearTransaction(transaction_id);
             return false;
         }
     }
@@ -1439,6 +1444,9 @@ bool CrossShardTransactionCoordinator::abortImpl(const std::string& transaction_
             clearDistributedWaitEdgesLocked(transaction_id);
         }
         lock.unlock();
+        if (all_aborted) {
+            ssi_manager_.clearTransaction(transaction_id);
+        }
         if (consensus_ && all_aborted) {
             static_cast<void>(consensus_->propose("ABORT_TRANSACTION", {
                 {"transaction_id", transaction_id},

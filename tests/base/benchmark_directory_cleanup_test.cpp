@@ -37,3 +37,18 @@ TEST(BenchmarkDirectoryCleanup, DestructorRemovesOwnedDirectory) {
     }
     EXPECT_FALSE(fs::exists(owned));
 }
+
+TEST(BenchmarkDirectoryCleanup, ReleasePreservesDirectoryAndTransfersOwnership) {
+    namespace fs = std::filesystem;
+    themis::bench::ScopedBenchmarkDirectory root(fs::temp_directory_path(), "cleanup_test");
+    fs::path released;
+    {
+        themis::bench::ScopedBenchmarkDirectory child(root.path(), "child");
+        const auto original = child.path();
+        released = child.release();
+        EXPECT_EQ(released, original);
+        EXPECT_TRUE(child.path().empty());
+        EXPECT_TRUE(child.release().empty());
+    }
+    EXPECT_TRUE(fs::is_directory(released));
+}

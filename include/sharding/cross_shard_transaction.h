@@ -539,6 +539,8 @@ public:
      *
      * Returns an empty vector when no conflict is found.  A non-empty result
      * means the transaction must be aborted.
+     * SSI bookkeeping is retained if an abort remains unresolved and is
+     * cleared once the coordinator confirms a terminal abort.
      *
      * Thread-safe.
      *

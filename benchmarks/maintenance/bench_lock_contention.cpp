@@ -1,11 +1,15 @@
 #include <benchmark/benchmark.h>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 #include <thread>
 #include <atomic>
 #include <stdexcept>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 
 namespace fs = std::filesystem;
@@ -13,20 +17,21 @@ using namespace themis;
 
 namespace {
 
-std::string uniquePath(const std::string& name) {
-    return "C:\\tmp\\" + name + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-}
-
 void runContentionBench(benchmark::State& state, bool overlapping_keys) {
     const int threads = static_cast<int>(state.range(0));
     const int key_domain = overlapping_keys ? 16 : threads * 64; // small domain causes lock contention
 
-    const std::string db_path = uniquePath(overlapping_keys ? "bench_lock_overlap" : "bench_lock_disjoint");
-    fs::remove_all(db_path);
-    fs::create_directories(db_path);
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), overlapping_keys ? "bench_lock_overlap" : "bench_lock_disjoint");
+    } catch (const std::exception& error) {
+        state.SkipWithError(std::string("Cannot create lock benchmark directory: ") + error.what());
+        return;
+    }
 
     RocksDBWrapper::Config cfg;
-    cfg.db_path = db_path;
+    cfg.db_path = directory->path().string();
     cfg.enable_wal = true;
     cfg.disable_wal_for_benchmark = false;
     cfg.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
@@ -100,7 +105,15 @@ void runContentionBench(benchmark::State& state, bool overlapping_keys) {
     state.SetItemsProcessed(state.iterations() * threads * 64);
     state.counters["transaction_retries"] = static_cast<double>(retries.load());
     db.close();
-    fs::remove_all(db_path);
+    std::error_code error;
+    if (!directory->cleanup(error)) {
+        const auto message = "Failed to clean lock benchmark directory: " + error.message();
+        if (!state.skipped()) {
+            state.SkipWithError(message);
+        } else {
+            std::fprintf(stderr, "%s\n", message.c_str());
+        }
+    }
 }
 
 } // namespace

@@ -961,6 +961,56 @@ waitForRaftReadyMarker(const fs::path& path, std::chrono::milliseconds timeout) 
     return std::nullopt;
 }
 
+[[nodiscard]] std::optional<std::pair<std::uint64_t, std::uint64_t>>
+waitForAnyRaftReadyMarker(const std::vector<fs::path>& paths,
+                          std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        for (const auto& path : paths) {
+            if (const auto marker = readRaftReadyMarker(path)) {
+                return marker;
+            }
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    return std::nullopt;
+}
+
+TEST(RaftPeerGrpc, ObservesEitherLeaderMarkerThroughoutSharedDeadline) {
+    const FixtureDirectory root;
+    const auto first = root.path / "first.ready";
+    const auto second = root.path / "second.ready";
+    std::thread publisher([&] {
+        std::this_thread::sleep_for(150ms);
+        std::ofstream marker(first);
+        marker << 5 << '\n' << 1 << '\n';
+    });
+    const auto observed = waitForAnyRaftReadyMarker({first, second}, 1s);
+    publisher.join();
+    ASSERT_TRUE(observed.has_value());
+    EXPECT_EQ(observed->first, 5u);
+    EXPECT_EQ(observed->second, 1u);
+}
+
+TEST(RaftPeerGrpc, LeaderMarkerPollingHandlesSecondMarkerAndTimeout) {
+    const FixtureDirectory root;
+    const auto first = root.path / "first.ready";
+    const auto second = root.path / "second.ready";
+    {
+        std::ofstream marker(first);
+        marker << "5\n";
+    }
+    EXPECT_FALSE(waitForAnyRaftReadyMarker({first, second}, 30ms).has_value());
+    {
+        std::ofstream marker(second);
+        marker << "6\n2\n";
+    }
+    const auto observed = waitForAnyRaftReadyMarker({first, second}, 1s);
+    ASSERT_TRUE(observed.has_value());
+    EXPECT_EQ(observed->first, 6u);
+    EXPECT_EQ(observed->second, 2u);
+}
+
 [[nodiscard]] bool waitForRaftCommitIndex(
     const std::vector<fs::path>& paths, std::uint64_t expected_commit_index,
     std::chrono::milliseconds timeout) {
@@ -2239,8 +2289,16 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
     RaftPeerProcess follower3;
     const auto address2 = follower2.start(root.path, "node2", members, {}, {}, true);
     const auto address3 = follower3.start(root.path, "node3", members, {}, {}, true);
-    ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"));
-    ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"));
+    ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"))
+        << "node2 endpoint " << address2 << ": "
+        << follower2.unexpectedExit().value_or("process running")
+        << "; node3 endpoint " << address3 << ": "
+        << follower3.unexpectedExit().value_or("process running");
+    ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"))
+        << "node3 endpoint " << address3 << ": "
+        << follower3.unexpectedExit().value_or("process running")
+        << "; node2 endpoint " << address2 << ": "
+        << follower2.unexpectedExit().value_or("process running");
     ASSERT_TRUE(waitForDbWatermarks(root.path, follower2, follower3, genesis, 5s));
 
     std::uint64_t committed_index = 0;
@@ -2398,14 +2456,10 @@ TEST(RaftPeerGrpc, LeaderProcessCrashAndRestartPreservesJournalCommit) {
     fs::remove(node2_ready, error);
     fs::remove(node3_ready, error);
 
-    const auto node2_election =
-        waitForRaftReadyMarker(node2_ready, 10s);
-    const auto node3_election =
-        waitForRaftReadyMarker(node3_ready, 10s);
-    ASSERT_TRUE(node2_election.has_value() || node3_election.has_value())
-        << "a follower did not elect after leader SIGKILL";
     const auto elected_marker =
-        node2_election.has_value() ? node2_election : node3_election;
+        waitForAnyRaftReadyMarker({node2_ready, node3_ready}, 20s);
+    ASSERT_TRUE(elected_marker.has_value())
+        << "a follower did not elect after leader SIGKILL";
     EXPECT_GT(elected_marker->first, initial_leader_marker->first)
         << "new follower leader did not advance beyond the crashed leader term";
     EXPECT_GE(elected_marker->second, initial_leader_marker->second)

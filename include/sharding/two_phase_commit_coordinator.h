@@ -273,6 +273,12 @@ public:
      * @note Re-registering a shard updates its endpoint for new transactions.
      *       Recovery rejects an endpoint that conflicts with an already
      *       registered participant for an unresolved transaction.
+     *       A decision with a timestamp cannot be delivered over the current
+     *       shard gRPC protocol, which has no timestamp field: phase two remains
+     *       in-doubt and blocks readiness. Timestamp-free decisions retain the
+     *       existing route. Explicit in-process test endpoints retain timestamp
+     *       delivery. Directly registered handlers and older clients are not
+     *       protected by this endpoint guard.
      */
     void registerParticipantByEndpoint(
         const std::string&           shard_id,

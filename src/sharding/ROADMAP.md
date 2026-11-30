@@ -164,6 +164,19 @@ check does not establish durable shard ownership or a database-generation mappin
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.
+The CrossShard coordinator persists its configured commit timestamp and passes
+it to the endpoint adapter, but the current gRPC `CommitRequest` omits it and
+the participant can generate its own apply timestamp. The adapter now rejects
+timestamped remote COMMITs before RPC, leaving the durable decision in doubt
+and blocking readiness; this intentionally reduces availability. Direct
+clients, directly registered handlers and older versions are not protected.
+The single-timestamp guarantee is not established across gRPC or recovery.
+A safe mixed-version, fail-closed wire contract and durable participant
+application remain open; the decision store currently also permits COMMIT
+without a timestamp. Source inspection found no production participant apply
+wiring in this repository, but cannot rule out external consumers. Focused
+tests cover real mTLS, a single-voter durable decision and same-process
+coordinator/Raft/store reconstruction, not process crashes or production apply.
 The Linux `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
 test combines mTLS, separate process-local DBs and journals, a quorum-committed
 PUT, quorum loss and startup replay. A bounded test-only IPC reports each live
@@ -236,9 +249,42 @@ Earlier intermittent failures remain unresolved.
 In a subsequent three-repeat run, the CRUD, 2PC, persistence and DB
 state-machine CTests each passed three times. The transport CTest failed on
 its second repetition because no follower election marker appeared after the
-leader was killed; its remaining repetition was not run. The cause remains
-under investigation; a shorter election-timeout experiment did not fix the
-failure and was reverted.
+leader was killed; its remaining repetition was not run. Investigation found
+one test-observation race: a follower could write its marker after its
+individual wait ended while the test waited only on the other follower. The
+test now polls both markers over the original combined 20-second budget.
+Separate instrumented failures showed both survivors remaining candidates with
+only self-votes, so the marker correction does not establish election
+stability. A separate controlled durable-vote probe showed that a blocked
+first peer delays the serial vote RPC to a reachable peer and the next
+election attempt; whether this caused the observed split votes is not yet
+established. A later instrumented mTLS failure instead showed both self-votes
+finishing persistence after approximately 13.8 seconds and within four
+microseconds of one another, before both peers rejected the other candidate;
+RPCs to the killed peer took approximately three milliseconds. A successful
+comparison had journal fsyncs up to 1.89 seconds and recovered after two split
+votes. These observations identify correlated storage delays in that
+environment, not their cause or a general production timing bound. A subsequent
+syscall trace observed correlated 0.63-0.73 second journal-file fsyncs and a
+1.30 second fsync on a separate file on the same WSL2 ext4 device. This does
+not isolate ext4, virtual-device or host storage. The election timeout is
+reset after self-vote persistence, but the state mutex remains held during
+that persistence, delaying incoming vote handling.
+In an uninstrumented diagnostic build the corrected crash test
+passed 19 of 20 repetitions; the failure occurred before SIGKILL while waiting
+for the initial elect-and-commit marker, with its cause undetermined. The
+transport CTest passed three repetitions. The CRUD CTest failed once at node2
+mTLS readiness before passing three retry repetitions; that failure also
+remains undiagnosed. A subsequent uninstrumented direct CRUD run passed 20
+repetitions; the test now includes peer endpoints and process exit status in
+initial mTLS readiness failure messages to aid diagnosis. These results are
+not a production release gate. A shorter election-timeout experiment did not
+fix the failure and was reverted.
+On 2026-11-30, the same diagnostic root-CMake build passed the registered 2PC
+and CRUD CTests, but transport failed in
+`ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix` with an
+unhandled Raft RPC deadline. The failing RPC and cause remain under
+investigation; this run does not establish transport stability.
 An isolated Windows shutdown probe observed `stop()` and destruction returning
 while controlled Raft callbacks remained blocked past the join deadline.
 The probe did not execute a use-after-free. Safe worker lifetime, cancellation

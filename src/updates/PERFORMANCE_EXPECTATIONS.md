@@ -33,6 +33,11 @@ reproduced and are not carried forward as active gates.
 | [`bench_updates_long_run_stability.cpp`](../../benchmarks/updates/bench_updates_long_run_stability.cpp) | `LongRunStability_MixedUpdateWorkload`; reports operation outcomes and `latency_ms` |
 | [`bench_updates_cluster_stress_q4.cpp`](../../benchmarks/updates/bench_updates_cluster_stress_q4.cpp) | `BM_EdgeCaseHandler_Detect_IDLE`, `BM_StateMachine_Transition_Rate`, `BM_EdgeCaseHandler_Concurrent_4Threads`, `BM_RollbackStats_Tracking`; registered separately in [`benchmarks/CMakeLists.txt`](../../benchmarks/CMakeLists.txt) with a CTest smoke entry |
 
+`LongRunStability_MixedUpdateWorkload` runs 50 iterations with a stubbed
+hot-reload engine; it does not apply or roll back real updates and is not
+evidence of long-duration production stability. Its temporary engine paths
+are confined to the benchmark-owned directory.
+
 The cluster-stress target is not listed in the module-local CMake file; the
 repository-level CMake file registers it conditionally when benchmarks are
 enabled. The source comments declare the following candidate expectations:

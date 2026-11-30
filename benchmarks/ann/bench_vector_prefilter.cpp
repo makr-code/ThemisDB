@@ -11,6 +11,8 @@
 // run queries with and without prefilter enabled.
 
 #include <benchmark/benchmark.h>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <random>
 #include <filesystem>
@@ -38,8 +40,9 @@ std::vector<float> randVec(int dim, std::mt19937& rng) {
     // Normalize for COSINE
     float s=0.f; for(float x: v) s+=x*x; s = std::sqrt(std::max(s,1e-12f));
     for(float& x: v) {
-      x/=s; return v;
+      x/=s;
     }
+    return v;
 }
 
 struct PrefilterEnv {

@@ -5,9 +5,9 @@
  * Measures and validates that audit export operations meet production requirements:
  *   - Export rate: ≥10,000 events/sec (p99)
  *   - Export latency: ≤500ms per 1000-event batch (p99)
- *   - Recovery time after disconnect: ≤2s (p99)
+ *   - Recovery time after disconnect: ≤2s (p99), currently unmeasured
  *
- * Gate manifest written to: benchmarks/wave9/audit_export_gate_manifest.json
+ * Gate manifests are written to a unique directory under benchmarks/wave9.
  */
 
 #include <benchmark/benchmark.h>
@@ -24,7 +24,6 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 using namespace themis;
@@ -114,6 +113,7 @@ struct GateManifest {
         std::string metric = {};
         double target_value = 0.0;
         double actual_value = 0.0;
+        bool measured = true;
         std::string unit = {};
         bool passed = false;
 
@@ -122,7 +122,7 @@ struct GateManifest {
             j["name"] = name;
             j["metric"] = metric;
             j["target_value"] = target_value;
-            j["actual_value"] = actual_value;
+            j["actual_value"] = measured ? nlohmann::json(actual_value) : nlohmann::json(nullptr);
             j["unit"] = unit;
             j["passed"] = passed;
             return j;
@@ -152,10 +152,12 @@ struct GateManifest {
         return j;
     }
 
-    void writeToFile(const std::string& path) const {
-        fs::create_directories(fs::path(path).parent_path());
-        std::ofstream out(path);
+    void writeToFile(const fs::path& path) const {
+        std::ofstream out;
+        out.exceptions(std::ios::failbit | std::ios::badbit);
+        out.open(path);
         out << toJson().dump(2);
+        out.close();
     }
 };
 
@@ -451,67 +453,15 @@ BENCHMARK(BenchmarkFileExportThroughput)
 // ============================================================================
 
 void BenchmarkRecoveryTime(benchmark::State& state) {
-    auto provider = make_provider();
-    auto rbac = make_rbac();
-
-    SecurityEvidenceCollector::Config cfg;
-    cfg.retention_period = std::chrono::hours(365 * 24);
-
-    SecurityEvidenceCollector collector(cfg, provider, rbac.get(), nullptr);
-
-    auto from = std::chrono::system_clock::now() - std::chrono::hours(1);
-    auto to = std::chrono::system_clock::now();
-
-    themis::bench::ScopedBenchmarkDirectory tmp_dir(
-        fs::temp_directory_path(), "bench_recovery_time");
-
-    std::vector<uint64_t> recovery_times;
-
-    int file_count = 0;
-    for (auto _ : state) {
-        auto bundle = collector.collect(from, to);
-        std::string path = (tmp_dir.path() / ("export_" + std::to_string(file_count++) + ".json")).string();
-
-        // Simulate disconnect by attempting export with retry
-        auto start = std::chrono::high_resolution_clock::now();
-
-        bool success = false;
-        for (int attempt = 0; attempt < 10 && !success; ++attempt) {
-            success = collector.exportToFile(bundle, path);
-            if (!success) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        }
-
-        auto end = std::chrono::high_resolution_clock::now();
-
-        if (!success) {
-            failCase(state, "Audit benchmark recovery export failed after retries");
-            return;
-        }
-        uint64_t recovery_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-        recovery_times.push_back(recovery_ms);
-    }
-
-    if (!recovery_times.empty()) {
-        std::sort(recovery_times.begin(), recovery_times.end());
-
-        size_t p99_idx = static_cast<size_t>(recovery_times.size() * 0.99);
-        uint64_t p99 = recovery_times[p99_idx];
-
-        state.counters["recovery_time_p99_ms"] = static_cast<double>(p99);
-
-        GateManifest::Gate gate;
-        gate.name = "audit_export_recovery_time_p99";
-        gate.metric = "recovery_time_p99_ms";
-        gate.target_value = 2000.0;
-        gate.actual_value = static_cast<double>(p99);
-        gate.unit = "ms";
-        gate.passed = (p99 <= 2000);
-
-        g_gate_manifest.addGate(gate);
-    }
-
+    GateManifest::Gate gate;
+    gate.name = "audit_export_recovery_time_p99";
+    gate.metric = "recovery_time_p99_ms";
+    gate.target_value = 2000.0;
+    gate.measured = false;
+    gate.unit = "ms";
+    gate.passed = false;
+    g_gate_manifest.addGate(gate);
+    failCase(state, "Audit disconnect recovery is not measured by the local file exporter");
 }
 
 BENCHMARK(BenchmarkRecoveryTime)
@@ -571,24 +521,33 @@ int main(int argc, char* argv[]) {
 
     benchmark::RunSpecifiedBenchmarks();
 
-    // Write gate manifest to file
-    std::string manifest_path = "benchmarks/wave9/audit_export_gate_manifest.json";
-
-    // Create directory if it doesn't exist
-    fs::create_directories(fs::path(manifest_path).parent_path());
-
-    g_gate_manifest.writeToFile(manifest_path);
+    fs::path manifest_path;
+    try {
+        themis::bench::ScopedBenchmarkDirectory output_dir(
+            fs::absolute(fs::path("benchmarks") / "wave9"), "audit_export");
+        manifest_path = output_dir.path() / "audit_export_gate_manifest.json";
+        g_gate_manifest.writeToFile(manifest_path);
+        const auto retained = output_dir.release();
+        (void)retained;
+    } catch (const std::exception& error) {
+        std::cerr << "Failed to write audit gate manifest: " << error.what() << std::endl;
+        return 1;
+    }
 
     // Print summary
     std::cerr << "\n=== Audit Export Performance Gates ===" << std::endl;
-    std::cerr << "Gate Manifest: " << fs::absolute(manifest_path) << std::endl;
+    std::cerr << "Gate Manifest: " << manifest_path << std::endl;
 
     // Print all gates
     for (const auto& gate : g_gate_manifest.gates) {
         std::string status = gate.passed ? "PASS" : "FAIL";
-        std::cerr << "[" << status << "] " << gate.name << ": "
-                  << gate.actual_value << " " << gate.unit
-                  << " (target: " << gate.target_value << " " << gate.unit << ")" << std::endl;
+        std::cerr << "[" << status << "] " << gate.name << ": ";
+        if (gate.measured) {
+            std::cerr << gate.actual_value << " " << gate.unit;
+        } else {
+            std::cerr << "not measured";
+        }
+        std::cerr << " (target: " << gate.target_value << " " << gate.unit << ")" << std::endl;
     }
 
     // Check overall pass/fail
