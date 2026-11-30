@@ -157,7 +157,12 @@ def selected_modules(paths: list[str], *, all_targets: bool = False) -> list[str
     modules = list(MODULE_TARGETS) if all_targets else affected_modules(paths)
     if not modules and any(
         path.replace("\\", "/").removeprefix("./")
-        == ".github/workflows/build-sanitizer-nightly.yml"
+        in {
+            ".github/workflows/build-sanitizer-nightly.yml",
+            ".github/workflows/reusable-cmake-build.yml",
+            "tools/ci/sanitizer_targets.py",
+            "tools/tests/test_sanitizer_targets.py",
+        }
         for path in paths
     ):
         modules = ["wire_protocol"]

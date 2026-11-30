@@ -3,7 +3,7 @@
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
 > Last Updated: 2026-11-30
-> Update Note: PR CI now runs one release-critical build and one final-runtime gate; sanitizer and Wave B transaction campaigns run on schedule or manually.
+> Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Status: active
 > Total Workflows: 105 (verified 2026-11-28)
 > AI_Used: true
@@ -87,6 +87,17 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 - Branch-protection requirements remain unchanged: the release-critical check
   and all-path file-size check stay required. This repository workflow change
   does not alter live branch-protection settings.
+
+### Core-module sanitizer PR lane (2026-11-30)
+
+- `build-sanitizer-nightly.yml` now runs ASan+UBSan for changed storage,
+  transaction, network, query, and auth paths on `develop` and `community` PRs.
+  The existing changed-file selector builds only affected focused targets; the
+  PR run is limited to 45 minutes.
+- The scheduled/manual ASan+UBSan suite and TSan suite for transaction,
+  sharding, and LLM are unchanged. GitHub execution, artifact retention, and
+  required branch-protection status remain to be verified; this entry is not
+  execution or merge-protection evidence.
 
 ### Build-Cache-Aktualisierung (2026-11-23)
 
