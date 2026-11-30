@@ -980,9 +980,9 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Testverzeichnissen. Keine dieser Gruppen gilt pauschal als freigegebener Ausschluss; Profil-Ausnahmen und
     historische Guards (teils mit fehlenden Quellen) sind einzeln zu bewerten. Der explizite Prüfstatus des
     Inventars kennzeichnet unbelegte Registrierungen, ersetzt diese Einzelprüfung aber nicht.
-  - Dokumentationslücke: Die Developer-LLM-Wiki enthält keinen kuratierten TST-03-/Testregistrierungs-Kontext.
-    Bis zur Aufnahme über den Wiki-Sync bleiben `tools/ci/check_test_registration.py` und dieser Audit die
-    maßgeblichen Implementierungs- und Evidenzquellen.
+  - [x] 2026-11-30: Kuratierter TST-03-Kontext ist in
+    `ai_context/developer_llm_wiki/BUILD_TEST_CI_AND_OPERATIONS.md` ergänzt. Die Einzel-Disposition der außerhalb
+    der geprüften Profilunion liegenden Quellen und erfolgreiche Linux-PR-Evidenz bleiben davon unberührt offen.
 - [ ] **P0 · OPS-07 – Fuzz-Smoke auf PRs** (Target: M1 · 2027-01-31) – 5 min je Parser-Fuzzer (AQL, HTTP, Wire-Protokoll, Importer)
   bei Änderungen in den jeweiligen Pfaden; Korpus-Pflege in `security-fuzzing.yml`.
 - [ ] **P1 · TST-01 – Skip-/Assert-Budget** (Target: v2.5.0 M1 · 2027-03-31) – Baseline v1: 2.871 `GTEST_SKIP`, 976
