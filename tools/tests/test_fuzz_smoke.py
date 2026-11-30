@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
@@ -17,6 +18,77 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class FuzzSmokeScopeTests(unittest.TestCase):
+    def test_pr_afl_workflow_uses_scoped_cache_and_gates_summary(self):
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/security-fuzzing.yml").read_text(),
+            Loader=yaml.BaseLoader,
+        )
+        jobs = workflow["jobs"]
+        self.assertIn("pr-fuzz", jobs["run-summary"]["needs"])
+        self.assertIn('expected = ["parser-smoke", "pr-fuzz"]',
+                      jobs["run-summary"]["steps"][2]["run"])
+        job = jobs["pr-fuzz"]
+        self.assertEqual(job["if"], "github.event_name == 'pull_request'")
+        steps = job["steps"]
+        restore = next(s for s in steps if s.get("uses") == "actions/cache/restore@v5")
+        save = next(s for s in steps if s.get("uses") == "actions/cache/save@v5")
+        self.assertIn("github.event.pull_request.number", restore["with"]["restore-keys"])
+        self.assertEqual(save["if"], "success()")
+        self.assertEqual(restore["with"]["key"], save["with"]["key"])
+        commands = "\n".join(s.get("run", "") for s in steps)
+        self.assertIn("--mode targets", commands)
+        self.assertIn("--mode afl-pr", commands)
+        self.assertIn("afl-clang-lto++", commands)
+        self.assertIn("-fsanitize=address,undefined", commands)
+
+    def test_pr_afl_success_failure_and_cache_boundaries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "fuzz/corpus/aql"
+            corpus.mkdir(parents=True)
+            for name in fuzz_smoke.REQUIRED_SEEDS["aql_parser"]:
+                (corpus / name).write_bytes(b"seed-" + name.encode())
+            binary = root / "build-fuzz/fuzz/bin/aql_parser_harness"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("test harness")
+            cache = root / "cache"
+            (cache / "aql_parser").mkdir(parents=True)
+            (cache / "aql_parser" / "old").write_bytes(b"cached")
+
+            def execute(command, **kwargs):
+                self.assertEqual(command[command.index("-V") + 1], "60")
+                self.assertEqual(command[command.index("-G") + 1], "65536")
+                self.assertEqual(kwargs["timeout"], 100)
+                inputs = Path(command[command.index("-i") + 1])
+                self.assertIn(b"cached", [p.read_bytes() for p in inputs.iterdir()])
+                output = Path(command[command.index("-o") + 1]) / "default"
+                (output / "queue").mkdir(parents=True)
+                (output / "queue" / "id:000001").write_bytes(b"new")
+                (output / "fuzzer_stats").write_text(
+                    "start_time : 100\nlast_update : 160\nexecs_done : 42\n"
+                )
+                if outcome == "crash":
+                    (output / "crashes").mkdir()
+                    (output / "crashes" / "id:000001").write_bytes(b"crash")
+                if outcome == "short":
+                    (output / "fuzzer_stats").write_text(
+                        "start_time : 100\nlast_update : 101\nexecs_done : 42\n"
+                    )
+                return SimpleNamespace(returncode=1 if outcome == "error" else 0)
+
+            with patch.object(fuzz_smoke, "ROOT", root), \
+                 patch.object(fuzz_smoke.subprocess, "run", side_effect=execute):
+                for outcome in ("crash", "short", "error"):
+                    with self.subTest(outcome=outcome):
+                        self.assertEqual(fuzz_smoke.run_afl_smoke(["aql_parser"], cache), 1)
+                        self.assertEqual(list((cache / "aql_parser").iterdir()),
+                                         [cache / "aql_parser" / "old"])
+                outcome = "success"
+                self.assertEqual(fuzz_smoke.run_afl_smoke(["aql_parser"], cache), 0)
+                self.assertIn(b"new", [p.read_bytes() for p in (cache / "aql_parser").iterdir()])
+                (corpus / "seed_select.aql").unlink()
+                self.assertEqual(fuzz_smoke.run_afl_smoke(["aql_parser"], cache), 1)
+
     def test_pr_workflows_filter_canonical_branches(self):
         branches = (
             "develop",
@@ -26,10 +98,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
             "military",
             "minimal",
         )
-        for name in (
-            ".github/workflows/build-sanitizer-nightly.yml",
-            ".github/workflows/security-fuzzing.yml",
-        ):
+        for name in (".github/workflows/security-fuzzing.yml",):
             workflow = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn(
                 "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
@@ -70,10 +139,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(affected_targets([path]), expected)
-        for workflow_path in (
-            ".github/workflows/build-sanitizer-nightly.yml",
-            ".github/workflows/security-fuzzing.yml",
-        ):
+        for workflow_path in (".github/workflows/security-fuzzing.yml",):
             with self.subTest(workflow=workflow_path):
                 workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
                 self.assertIn("- 'CMakeLists.txt'", workflow)
@@ -200,11 +266,11 @@ class FuzzSmokeScopeTests(unittest.TestCase):
                 "PASS aql_parser/seed_traversal_depth_overflow.aql", results
             )
 
-    def test_sanitizer_lane_has_narrow_pr_scope_and_tsan_targets(self):
+    def test_sanitizer_nightly_lane_and_tsan_targets(self):
         workflow = (ROOT / ".github/workflows/build-sanitizer-nightly.yml").read_text(encoding="utf-8")
-        self.assertIn("  pull_request:", workflow)
-        self.assertIn("- 'src/storage/**'", workflow)
-        self.assertIn("- 'include/sharding/**'", workflow)
+        self.assertIn("  schedule:", workflow)
+        self.assertIn("  workflow_dispatch:", workflow)
+        self.assertNotIn("  pull_request:", workflow)
         self.assertIn("enable_sccache_gha: false", workflow)
         self.assertEqual(workflow.count("-DTHEMIS_ENABLE_COMPILER_CACHE=OFF"), 2)
         self.assertEqual(
@@ -213,22 +279,6 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         self.assertIn("CMAKE_BUILD_TYPE=Debug", workflow)
         self.assertIn("tools/ci/sanitizer_targets.py", workflow)
         self.assertIn('SAN_FLAGS="-fsanitize=address,undefined', workflow)
-        for module in ("storage", "transaction", "query", "aql", "server", "auth", "network", "sharding"):
-            self.assertIn(f"- 'src/{module}/**'", workflow)
-            self.assertIn(f"- 'include/{module}/**'", workflow)
-            self.assertIn(f"- 'tests/{module}/**'", workflow)
-        root_module_tests = (
-            "tests/test_transaction_auditor.cpp",
-            "tests/test_shard_router_focused.cpp",
-            "tests/test_query_engine.cpp",
-            "tests/test_themis_wire_protocol_server.cpp",
-        )
-        for path in root_module_tests:
-            with self.subTest(path=path):
-                self.assertIn(f"- '{path}'", workflow)
-                self.assertTrue((ROOT / path).is_file())
-        self.assertNotIn("- 'tests/test_*.cpp'", workflow)
-        self.assertNotIn("- 'src/graph/**'", workflow)
         for target in (
             "module_storage_test_storage_contract_hardening_focused_focused",
             "test_query_engine_focused",
