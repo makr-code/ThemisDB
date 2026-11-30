@@ -11,7 +11,6 @@
 #ifdef THEMIS_STO07_HAS_ROCKSDB
 #include <rocksdb/db.h>
 #include <rocksdb/options.h>
-#include <rocksdb/write_batch.h>
 #endif
 
 namespace {

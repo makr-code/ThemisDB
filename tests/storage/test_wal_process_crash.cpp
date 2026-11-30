@@ -309,6 +309,7 @@ protected:
 
         std::unique_ptr<rocksdb::Iterator> iterator(
             db->NewIterator(rocksdb::ReadOptions{}));
+        ASSERT_NE(iterator, nullptr);
         size_t entry_count = 0;
         for (iterator->SeekToFirst(); iterator->Valid(); iterator->Next()) {
             ++entry_count;
@@ -366,6 +367,7 @@ TEST_F(WalProcessCrashTest, AcknowledgedWritesSurviveKillAfterCheckpoint) {
 #ifdef THEMIS_STO07_HAS_ROCKSDB
 TEST_F(WalProcessCrashTest, SynchronousRocksDbWritesSurviveProcessKill) {
     const auto db_directory = (fs::path(directory_) / "rocksdb").string();
+    fs::create_directories(directory_);
     WalCrashWorker worker;
     std::string error;
     ASSERT_TRUE(worker.start(db_directory, error, "rocksdb")) << error;
