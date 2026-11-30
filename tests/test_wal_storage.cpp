@@ -222,8 +222,8 @@ TEST_F(WALStorageTest, SegmentSizeQueryFailurePreservesExistingWal) {
 
     std::ifstream input(segment_path, std::ios::binary);
     ASSERT_TRUE(input.good());
-    const std::vector<char> original_bytes(
-        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    const std::vector<char> original_bytes{
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     input.close();
     ASSERT_FALSE(original_bytes.empty());
 
@@ -242,8 +242,8 @@ TEST_F(WALStorageTest, SegmentSizeQueryFailurePreservesExistingWal) {
 
     std::ifstream verify(segment_path, std::ios::binary);
     ASSERT_TRUE(verify.good());
-    const std::vector<char> preserved_bytes(
-        std::istreambuf_iterator<char>(verify), std::istreambuf_iterator<char>());
+    const std::vector<char> preserved_bytes{
+        std::istreambuf_iterator<char>(verify), std::istreambuf_iterator<char>()};
     EXPECT_EQ(preserved_bytes, original_bytes);
 }
 
@@ -1248,8 +1248,8 @@ TEST_F(WALStorageTest, LegacyFramesRemainReadableAndNewAppendsAreVersioned) {
     wal->reset();
 
     std::ifstream input(segment_path, std::ios::binary);
-    const std::vector<uint8_t> mixed_segment(
-        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    const std::vector<uint8_t> mixed_segment{
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     ASSERT_GT(mixed_segment.size(), legacy.size());
     EXPECT_TRUE(std::equal(legacy.begin(), legacy.end(), mixed_segment.begin()));
     ASSERT_GE(mixed_segment.size(), legacy.size() + 4);
@@ -1297,8 +1297,8 @@ TEST_F(WALStorageTest,
               std::string::npos);
 
     std::ifstream input(segment_path, std::ios::binary);
-    const std::vector<uint8_t> preserved(
-        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    const std::vector<uint8_t> preserved{
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     EXPECT_EQ(preserved, legacy);
 }
 
