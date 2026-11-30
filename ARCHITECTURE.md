@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-11-30T13:53:10.801009+00:00`
+> Generated: `2026-11-30T21:28:18.804784+00:00`
 
 ## Statistics
 
@@ -12,12 +12,12 @@
 | Total relationships | 47 |
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
-| Modules with API contracts | 5 |
+| Modules with API contracts | 6 |
 | Documentation sources scanned | 1262 |
-| LLM Wiki source files | 8122 |
+| LLM Wiki source files | 8126 |
 | LLM Wiki module/API entries | 80 |
-| LLM Wiki generated | `2026-11-30T03:02:52+00:00` |
-| ai_working artifacts | 37 |
+| LLM Wiki generated | `2026-11-30T19:03:26+00:00` |
+| ai_working artifacts | 38 |
 
 ## Module Architecture Diagram
 
@@ -355,9 +355,9 @@ Isolated modules (no incoming/outgoing dependency): 30
 ## Knowledge Sources
 
 ### Developer LLM Wiki
-- Generated at: `2026-11-30T03:02:52+00:00`
-- Source hash: `70c6afe2919ea77e8b43456716b956ddcfecc3a94389634acec27f5bd24195fa`
-- Source file count: 8122
+- Generated at: `2026-11-30T19:03:26+00:00`
+- Source hash: `f43b03e1aeb42553caf10edc1fb363110df0016cdf72496feae22f5764f5955f`
+- Source file count: 8126
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -371,12 +371,12 @@ JSON analysis artifacts: 8
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `fd329442e64618bd` |
+| `ARCHITECTURE.md` | `aca101268e3e3ca4` |
 | `FUTURE_ENHANCEMENTS.md` | `d9f033e9da09b940` |
-| `ROADMAP.md` | `4759a97bdfd4c8a3` |
+| `ROADMAP.md` | `d707b3dfce19528a` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `bf42dba44a39f8cb` |
-| `ai_context/api_contracts/` | `121b7f44e371e561` |
-| `ai_context/developer_llm_wiki/` | `63eafbadf2ab1bd6` |
-| `ai_working/` | `63b4b0007981f917` |
-| `docs/` | `6c943fb9670b972c` |
+| `ai_context/api_contracts/` | `9e73054f2323fb6d` |
+| `ai_context/developer_llm_wiki/` | `ba71aa49a6715e78` |
+| `ai_working/` | `6390884c49345afd` |
+| `docs/` | `eb5a0a4421b7fd81` |
