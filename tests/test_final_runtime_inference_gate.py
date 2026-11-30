@@ -78,8 +78,11 @@ class FinalRuntimeInferenceGateConfigurationTests(unittest.TestCase):
         cmake = (REPO_ROOT / "tests" / "llm" / "CMakeLists.txt").read_text(
             encoding="utf-8"
         )
+        inference_target_block = cmake.split(
+            "macro(_add_llm_inference_ci_target _stem _labels _timeout_s)", 1
+        )[1]
         self.assertEqual(
-            1, cmake.count("${THEMIS_ROOT_DIR}/src/llm/embedded_llm.cpp")
+            1, inference_target_block.count("${THEMIS_ROOT_DIR}/src/llm/embedded_llm.cpp")
         )
         self.assertRegex(
             cmake,

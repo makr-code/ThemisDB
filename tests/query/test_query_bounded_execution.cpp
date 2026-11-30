@@ -65,6 +65,58 @@ TEST(VectorizedBoundedExecution, SortedLimitReturnsGlobalTopK) {
     EXPECT_EQ(engine.lastStats().rows_in, rows.size());
 }
 
+TEST(VectorizedBoundedExecution, SortedLimitZeroDoesNotRequestRows) {
+    size_t source_calls = 0;
+    const VectorizedExecutionEngine::RowBatchSource source =
+        [&source_calls](size_t, size_t count) {
+            ++source_calls;
+            return std::vector<json>(count, json{{"id", 1}});
+        };
+    VectorizedExecutionEngine engine;
+    VectorizedQueryPlan plan;
+    plan.addSort({VectorizedSortKey{"id", true}}).setLimit(0);
+
+    auto result = engine.execute(100, source, plan);
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_TRUE(result->empty());
+    EXPECT_EQ(source_calls, 0u);
+}
+
+TEST(VectorizedBoundedExecution, SortedTopKPreservesStableTiesAcrossBatches) {
+    const std::vector<json> rows = {
+        {{"score", 2}, {"label", "a"}},
+        {{"score", 1}, {"label", "b"}},
+        {{"score", 1}, {"label", "c"}},
+        {{"score", 0}, {"label", "d"}},
+        {{"score", 1}, {"label", "e"}},
+        {{"score", 3}, {"label", "f"}},
+        {{"score", 0}, {"label", "g"}},
+        {{"score", 2}, {"label", "h"}},
+    };
+    const VectorizedExecutionEngine::RowBatchSource source =
+        [&rows](size_t offset, size_t count) {
+            return std::vector<json>(
+                rows.begin() + static_cast<std::ptrdiff_t>(offset),
+                rows.begin() + static_cast<std::ptrdiff_t>(offset + count));
+        };
+    VectorizedExecutionEngine::Config config;
+    config.batch_size = 2;
+    VectorizedExecutionEngine engine(config);
+    VectorizedQueryPlan plan;
+    plan.addSort({VectorizedSortKey{"score", true}}).setLimit(4);
+
+    auto result = engine.execute(rows.size(), source, plan);
+
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_EQ(result->size(), 4u);
+    EXPECT_EQ((*result)[0]["label"], "d");
+    EXPECT_EQ((*result)[1]["label"], "g");
+    EXPECT_EQ((*result)[2]["label"], "b");
+    EXPECT_EQ((*result)[3]["label"], "c");
+    EXPECT_EQ(engine.lastStats().rows_in, rows.size());
+}
+
 TEST(VectorizedBoundedExecution, SortedTopKMatchesNullOrdering) {
     const std::vector<json> rows = {
         {{"id", nullptr}},

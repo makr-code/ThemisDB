@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-11-30T09:25:41.847736+00:00`
+> Generated: `2026-11-30T13:53:10.801009+00:00`
 
 ## Statistics
 
@@ -13,11 +13,11 @@
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
 | Modules with API contracts | 5 |
-| Documentation sources scanned | 1260 |
+| Documentation sources scanned | 1262 |
 | LLM Wiki source files | 8122 |
 | LLM Wiki module/API entries | 80 |
 | LLM Wiki generated | `2026-11-30T03:02:52+00:00` |
-| ai_working artifacts | 36 |
+| ai_working artifacts | 37 |
 
 ## Module Architecture Diagram
 
@@ -365,18 +365,18 @@ Wave/batch reports: 3
 JSON analysis artifacts: 8
 
 ### Documentation Sources
-1260 documentation files scanned from `docs/` and repository root governance files.
+1262 documentation files scanned from `docs/` and repository root governance files.
 
 ## Source Hashes
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `0c2f9d205b365a96` |
+| `ARCHITECTURE.md` | `fd329442e64618bd` |
 | `FUTURE_ENHANCEMENTS.md` | `d9f033e9da09b940` |
-| `ROADMAP.md` | `e73cd3e4d71be3df` |
+| `ROADMAP.md` | `4759a97bdfd4c8a3` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `bf42dba44a39f8cb` |
-| `ai_context/api_contracts/` | `81072c2a76a37341` |
-| `ai_context/developer_llm_wiki/` | `08a503d07af69fb5` |
-| `ai_working/` | `4f19a0e91cdc4e02` |
-| `docs/` | `ddb84b98510a0ec8` |
+| `ai_context/api_contracts/` | `121b7f44e371e561` |
+| `ai_context/developer_llm_wiki/` | `63eafbadf2ab1bd6` |
+| `ai_working/` | `63b4b0007981f917` |
+| `docs/` | `6c943fb9670b972c` |

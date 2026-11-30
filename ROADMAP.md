@@ -40,6 +40,7 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 ## Canonical Status Authority
 
 - `ROADMAP.md` is the single source of truth for release-readiness, GA status, blocker status, and implementation posture in active workflow documentation.
+- The current root release pair is `VERSION=2.4.0` and `RELEASE_TYPE=alpha`; `stable` is the canonical release type for GA. The alpha lane is not GA or production-ready.
 - `ai_context/` contains active operational context for AI agents and engineering coordination; it is explanatory and must remain aligned to the root roadmap rather than redefining the project status.
 - `ai_working/` contains historical execution snapshots and evidence records. These files are explicitly non-normative and must not be used as the basis for current GA or launch claims unless explicitly promoted by root governance documents.
 - Canonical read order for active status: `ROADMAP.md` -> module `src/<module>/ROADMAP.md` -> current governance/release docs -> `ai_context/` operational summaries -> `ai_working/` historical evidence.
@@ -730,9 +731,9 @@ production baselines.
 - [x] Include `research/` and `research/papers/` in each root documentation sync and update the root Soll-Ist comparison for research-backed roadmap claims (Target: 2026-08-04, ✅ COMPLETE 2026-08-03)
 - [x] Create research backbone matrix `research/implementation_influence/by_module.md` with Soll-Ist (Target-Current) analysis for 6+ modules (Target: 2026-08-04, ✅ COMPLETE 2026-08-01)
 - [x] Complete Doxygen 100% coverage audit on public C++ APIs and deliver `docs/DOXYGEN_COVERAGE_REPORT.md` (Target: 2026-08-04, ✅ COMPLETE 2026-08-01)
-- [x] Finalize `docs/governance/GA_PROMOTION_SIGN_OFF.md` with all Sections 1-8 evidence linked for v2.4.0-rc1 GA path (Target: 2026-08-11, Sections 1-8 ✅ COMPLETE 2026-08-01; Section 9 awaiting human sign-off — only remaining GA blocker)
+- [x] Finalize `docs/governance/GA_PROMOTION_SIGN_OFF.md` with all Sections 1-8 evidence linked for v2.4.0-rc1 GA path (Target: 2026-08-11; Sections 1-8 were recorded complete historically; Section 9 awaits human sign-off, while current release evidence/gates remain open)
 - [x] Create `FINAL_GA_READINESS_CHECKLIST.md` with comprehensive go/no-go gates across all phases (Target: 2026-08-11, ✅ COMPLETE 2026-08-01)
-- [~] Promote release work from `develop` into canonical release lanes only after all system gates are proven, not just module-local gates (Target: release cut, blocked by Section 9 human sign-off only)
+- [~] Promote release work from `develop` into canonical release lanes only after all system gates are proven, not just module-local gates (Target: release cut; blocked pending current system-gate evidence and Section 9 human sign-off)
 - [x] Complete public API, failure-behaviour, and operational-limit documentation before GA sign-off — LLM module 100% Doxygen @file coverage (190 files); `docs/architecture/transaction_coordinators.md` complete; `docs/DOXYGEN_COVERAGE_REPORT.md` confirms 99.8% header coverage; `docs/sharding/SHARDING_P6_SIGN_OFF.md` complete (Target: 2026-08-18, ✅ COMPLETE 2026-08-04)
 
 ## Execution Batches (GA Hardening)
@@ -748,9 +749,9 @@ production baselines.
 - [~] **Batch C — Wave 8 + Chaos + Sanitizer/Pentest** (Target: 2026-09; current Wave C evidence remains open)
   - [x] Wave 8 (`w8a/w8b/w8c`) and chaos/SLA/security (`w9a/w9b/w9c`) suites are wired into the `release_critical` workflow target build.
   - [~] Historical sanitizer and quarterly pentest bundles exist, but the sanitizer bundle is v1.9.0 and the Q3 pentest workflow output is simulated only; neither establishes current Wave C closure. PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions.
-- [~] **Batch D — Final GA Readiness** (Target: 2026-10, technical gates D-1..D-10 PASS 2026-08-04; D-11 human sign-off OPEN)
+- [~] **Batch D — Final GA Readiness** (Target: 2026-10; D-1..D-10 PASS was a historical report dated 2026-08-04, not current release evidence; current full-suite evidence is unavailable and D-11 human sign-off remains OPEN)
   - [x] Operations/SLA/chaos runbook-linked test suites are now part of the release-critical execution chain.
-  - [x] Final governance sign-off document created at `docs/governance/GA_PROMOTION_SIGN_OFF.md`; Sections 1-8 complete; Section 9 (human sign-off) is the only remaining GA blocker.
+  - [x] Final governance sign-off document created at `docs/governance/GA_PROMOTION_SIGN_OFF.md`; Sections 1-8 were recorded complete historically; Section 9 remains open, and current release evidence/gates must be revalidated before promotion.
 - [x] **Content Batch 5 — GA Documentation & Quality Gates** (Target: 2026-08, ✅ COMPLETE 2026-08-24)
   - [x] CMT-7504-04: Linkset validation framework evidenced; full CI automation deferred to Wave-D (non-blocking)
   - [x] CMT-7505-03/04: 27 test files registered; gap-to-test coverage correlation framework complete; execution evidence in `src/content/CMT-7505-TEST_COVERAGE_CORRELATION.md`
@@ -859,7 +860,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 ## 🎯 Q3 2026 Milestone — ~83 % (Hybrid-Retrieval + CUDA-Kernels + Transaction-Härtung)
 
 **Target:** End of September 2026  
-**Current baseline:** ~75 % (Phase 1-6 technical gates PASS, GA human sign-off pending)  
+**Historical Q3 baseline:** ~75 % was recorded for Phase 1-6 on the 2026-08 roadmap snapshot; it is not current release evidence. Current release status and open gates are defined in the canonical status section above.
 **Delta deliverables driving +3 pp:** EPIC #5423 Phases 4-5, CUDA kernel production-readiness, Transaction Phase 2+3 build-verified, Graph 3.3 API contract.
 
 ### 1. Hybrid-Retrieval — EPIC #5423 Phase 4–5
@@ -1065,7 +1066,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 > Full plan: `ai_working/NEXT_PHASE_30_60_90_BACKLOG.md`. Tracks below are the canonical execution order.
 
 **Track 0 — GA Promotion Gate** (🔴 Prerequisite — human action)
-- [x] All 9 technical gates PASS; Gate D-11 (human governance sign-off `docs/governance/GA_PROMOTION_SIGN_OFF.md §9`) is the only remaining blocker
+- [x] Historical reports recorded 9 technical gates PASS; current full-suite evidence is unavailable (EVD-01), current release gates remain open, and D-11 sign-off is pending.
 - [ ] Gate D-8 final: confirm CHANGELOG `[Unreleased]` → `[2.4.0]` and VERSIONING updated (Target: on sign-off)
 - [ ] `develop → community` merge and GA tag creation (Target: on human approval)
 - [~] Build-reproducibility blockers tracked as DEF-01 (confirmed deferred, not blocking GA)

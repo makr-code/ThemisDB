@@ -129,12 +129,10 @@ jobs:
         id: gate_logic
         env:
           AUDIT_JSON: ${{ steps.audit.outputs.report_json }}
-          REPORT_ONLY: ${{ inputs.report_only || false }}
         run: |
           set -euo pipefail
           python3 << 'GATE_SCRIPT'
           import json
-          import sys
           import os
           
           # Release-critical modules requiring 100% coverage
@@ -146,7 +144,6 @@ jobs:
           
           audit_json_str = os.environ.get('AUDIT_JSON', '{}')
           audit = json.loads(audit_json_str)
-          report_only = os.environ.get('REPORT_ONLY', 'false').lower() == 'true'
           
           # Extract summary and targets_by_module from audit output
           summary = audit.get('summary', {})
@@ -245,9 +242,7 @@ jobs:
           with open("/tmp/gate_report.json", "w") as f:
               json.dump(report, f, indent=2)
           
-          # The decision job owns gate failure so report-only can remain successful;
-          # parse/audit errors above still fail this step.
-          sys.exit(0 if gate_status == "PASS" or report_only else 1)
+          # Keep this job as a report producer; the decision job owns gate failure.
           GATE_SCRIPT
 
       - name: Save gate report
@@ -292,12 +287,27 @@ jobs:
       - name: Parse gate status
         id: decision
         env:
+          AUDIT_RESULT: ${{ needs.audit_benchmarks.result }}
           GATE_STATUS: ${{ needs.audit_benchmarks.outputs.gate_status }}
           REPORT_ONLY: ${{ inputs.report_only || false }}
         run: |
           set -euo pipefail
+          audit_result="${AUDIT_RESULT:-UNKNOWN}"
+          if [ "$audit_result" != "success" ]; then
+              echo "::error::Benchmark audit job did not succeed (result=$audit_result)"
+              exit 1
+          fi
+
           status="${GATE_STATUS:-UNKNOWN}"
           report_only="${REPORT_ONLY}"
+
+          case "$status" in
+              PASS|WARN|FAIL) ;;
+              *)
+                  echo "::error::Benchmark gate produced no valid decision (status=$status)"
+                  exit 1
+                  ;;
+          esac
           
           if [ "$report_only" = "true" ]; then
               echo "Report-only mode: gate will not block release"
@@ -325,6 +335,7 @@ jobs:
           
           echo "gate_result=${status}" >> "$GITHUB_OUTPUT"
           echo "exit_code=${exit_code}" >> "$GITHUB_OUTPUT"
+          exit "$exit_code"
 
       - name: Create release readiness tracking issue
         if: always() && needs.audit_benchmarks.outputs.gate_status == 'FAIL' && inputs.report_only != true
@@ -372,7 +383,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
       - name: Comment on release issue with gate result
-        if: github.event_name == 'push' && contains(github.ref, 'refs/tags/') && inputs.report_only != true
+        if: always() && github.event_name == 'push' && contains(github.ref, 'refs/tags/') && inputs.report_only != true
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
         with:
           script: |
@@ -464,3 +475,19 @@ jobs:
           
           For details, see [workflow run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
           EOF
+
+      - name: Propagate release gate failures to summary check
+        if: always()
+        env:
+          AUDIT_RESULT: ${{ needs.audit_benchmarks.result }}
+          DECISION_RESULT: ${{ needs.release_gate_decision.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$AUDIT_RESULT" != "success" ]]; then
+            echo "::error::Benchmark audit required check failed (result=$AUDIT_RESULT)"
+            exit 1
+          fi
+          if [[ "$DECISION_RESULT" != "success" ]]; then
+            echo "::error::Release readiness decision required check failed (result=$DECISION_RESULT)"
+            exit 1
+          fi

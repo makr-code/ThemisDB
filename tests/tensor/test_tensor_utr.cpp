@@ -21,12 +21,12 @@
  * UTR-15  fromTabular: rejects empty rows
  * UTR-16  HyperIndexTensor::contract: pinned contraction returns positive count
  * UTR-17  fromDocument: injected EmbedFn is called; result still valid
- * UTR-18  fromDocument: clearEmbedFn reverts to FNV-1a fallback
+ * UTR-18  fromDocument: lexical fallback requires explicit opt-in after clearEmbedFn
  * UTR-19  fromDocument: EmbedFn returning wrong size throws runtime_error
  * UTR-20  fromImage: injected ImageEmbedFn is called; result still valid
  * UTR-21  fromImage: clearImageEmbedFn reverts to raw-pixel fallback
  * UTR-22  fromDocument: registered ITextEncoder is called and produces valid HTTrain
- * UTR-23  fromDocument: clearTextEncoder reverts to built-in lexical encoder
+ * UTR-23  fromDocument: lexical fallback requires explicit opt-in after clearTextEncoder
  * UTR-24  fromDocument: ITextEncoder wrong size throws runtime_error (fail-closed)
  * UTR-25  fromDocument: unavailable ITextEncoder falls back to EmbedFn bridge
  * UTR-26  fromImage: registered IImageEncoder is called and produces valid TTTrain
@@ -389,6 +389,7 @@ TEST(UTRConverter, FromDocumentReturnValidHTTrain) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim    = 16;
     cfg.max_segments = 8;
+    cfg.allow_lexical_fallback = true;
     const auto ht = themis::tensor::UTRConverter::fromDocument(
         doc, themis::tensor::DocumentStructureHint::PARAGRAPHS, cfg);
     EXPECT_NE(ht.root, nullptr);
@@ -408,6 +409,7 @@ TEST(UTRConverter, FromDocumentParagraphVsSentenceProduceDifferentShapes) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim    = 16;
     cfg.max_segments = 16;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht_para = themis::tensor::UTRConverter::fromDocument(
         doc, themis::tensor::DocumentStructureHint::PARAGRAPHS, cfg);
@@ -424,6 +426,7 @@ TEST(UTRConverter, FromDocumentLexicalEmbeddingChangesAcrossTopics) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim = 32;
     cfg.max_segments = 8;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht_a = themis::tensor::UTRConverter::fromDocument(
         "Database transaction commit durability rollback",
@@ -724,10 +727,12 @@ TEST(UTRConverter, EmbedFnBridgeIsCalledFromDocument) {
 
     EXPECT_TRUE(fn_called);
     EXPECT_NE(ht.root, nullptr);
+    EXPECT_EQ(ht.embedding_quality, "custom");
+    EXPECT_FALSE(ht.degraded);
 }
 
-// UTR-18: clearEmbedFn reverts to FNV-1a fallback (both produce valid HTTrain)
-TEST(UTRConverter, ClearEmbedFnRevertsToFnv1aFallback) {
+// UTR-18: lexical fallback remains available after clearEmbedFn when explicitly enabled
+TEST(UTRConverter, ClearEmbedFnAllowsExplicitLexicalFallback) {
     using namespace themis::tensor;
 
     UTRConverter::setEmbedFn(
@@ -739,6 +744,7 @@ TEST(UTRConverter, ClearEmbedFnRevertsToFnv1aFallback) {
     // After clearing, the built-in fallback must still work
     UTRConfig cfg;
     cfg.embed_dim = 16;
+    cfg.allow_lexical_fallback = true;
     const auto ht = UTRConverter::fromDocument("Fallback paragraph.", {}, cfg);
     EXPECT_NE(ht.root, nullptr);
 
@@ -952,8 +958,8 @@ TEST(UTRConverter, TextEncoderBridgeIsCalledFromDocument) {
     EXPECT_NE(ht.root, nullptr);
 }
 
-// UTR-23: clearTextEncoder reverts to built-in lexical encoder
-TEST(UTRConverter, ClearTextEncoderRevertsToLexicalFallback) {
+// UTR-23: lexical fallback requires explicit opt-in after clearTextEncoder
+TEST(UTRConverter, ClearTextEncoderAllowsExplicitLexicalFallback) {
     using namespace themis::tensor;
 
     UTRConverter::setTextEncoder(std::make_shared<ConstTextEncoder>(1.0f));
@@ -963,6 +969,7 @@ TEST(UTRConverter, ClearTextEncoderRevertsToLexicalFallback) {
 
     UTRConfig cfg;
     cfg.embed_dim = 16;
+    cfg.allow_lexical_fallback = true;
     const auto ht = UTRConverter::fromDocument("Fallback paragraph.", {}, cfg);
     EXPECT_NE(ht.root, nullptr);
 }
@@ -1063,6 +1070,7 @@ TEST(UTRConverter, LexicalEncoderProducesNonZeroEmbedding) {
     UTRConfig cfg;
     cfg.embed_dim    = 32;
     cfg.max_segments = 4;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht = UTRConverter::fromDocument(
         "Machine learning models learn from data.\n\n"
@@ -1112,6 +1120,7 @@ TEST(UTRConverter, LexicalFallbackMetadataSurvivesSerialization) {
     UTRConfig cfg;
     cfg.embed_dim = 8;
     cfg.max_rank = 2;
+    cfg.allow_lexical_fallback = true;
     const auto encoded = UTRConverter::fromDocument(
         "First paragraph.\n\nSecond paragraph.",
         DocumentStructureHint::PARAGRAPHS, cfg);
@@ -1159,14 +1168,26 @@ TEST(UTRConverter, RequiredEmbeddingProviderRejectsMissingProvider) {
         std::runtime_error);
 }
 
+TEST(UTRConverter, MissingEmbeddingProviderRejectsByDefault) {
+    using namespace themis::tensor;
+    UTRConverter::clearTextEncoder();
+    UTRConverter::clearEmbedFn();
+
+    EXPECT_THROW(
+        static_cast<void>(UTRConverter::fromDocument("Provider is required by default.")),
+        std::runtime_error);
+}
+
 TEST(UTRConverter, ProductionModeRejectsMissingEmbeddingProvider) {
     using namespace themis::tensor;
     UTRConverter::clearTextEncoder();
     UTRConverter::clearEmbedFn();
     ScopedEnvironment production_mode("THEMIS_PRODUCTION_MODE", "1");
     ScopedEnvironment environment("THEMIS_ENVIRONMENT", "test");
+    UTRConfig cfg;
+    cfg.allow_lexical_fallback = true;
 
     EXPECT_THROW(
-        static_cast<void>(UTRConverter::fromDocument("Production must fail closed.")),
+        static_cast<void>(UTRConverter::fromDocument("Production must fail closed.", {}, cfg)),
         std::runtime_error);
 }

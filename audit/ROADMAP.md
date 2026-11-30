@@ -115,7 +115,7 @@ The work-package issue state is administrative tracking, not a gate result. The 
 | M0 · 2026-11-20 | Wave AB gap inventory and G2/G3/G4: [#7814](https://github.com/makr-code/ThemisDB/issues/7814) | [`wave_ab_gap_closure_manifest.json`](evidence/waves/manifests/wave_ab_gap_closure_manifest.json) remains `open`, with G1–G4 `in_progress`. The 2026-11-09 [marker inventory](MARKER_LOCATIONS_2026-11-09.md) and [classification](MARKER_GAP_CLASSIFICATION_2026-11-09.md) are dated snapshots; candidate review and validator evidence remain necessary. |
 | M0 · 2026-11-20 | Full-run evidence, fail-closed exceptions, and CI-04: [#7819](https://github.com/makr-code/ThemisDB/issues/7819) | EVD-01, OPS-01/CI-03, and CI-04 remain open in WS6 until Linux and Windows full-run JUnit artifacts, the owned/dated exception inventory, and positive/negative `pull_request_target` guard evidence are linked. The required artifact scope and retention are specified in the WS6 items below. |
 | M0 · 2026-11-20 | Wave C C3/C4 evidence: [#7812](https://github.com/makr-code/ThemisDB/issues/7812), with [#7813](https://github.com/makr-code/ThemisDB/issues/7813), [#7816](https://github.com/makr-code/ThemisDB/issues/7816), and [#7817](https://github.com/makr-code/ThemisDB/issues/7817) | [`security_wave_c_closure_manifest.json`](evidence/waves/manifests/security_wave_c_closure_manifest.json) is dated 2026-10-01 and remains `open` (C3 `pending`, C4 `in_progress`). The Q3 bundle still lists PENTEST-Q3-001/002/003/004 as open; #7813's implementation reference is not executed remediation evidence, #7816's triage closure does not dispose of Q3-003/004, and #7817 remains open for BSI C5 traceability. Keep C4 open pending current evidence and authorized sign-off. |
-| v2.5.0 M1 · 2027-03-31 | PR sanitizer and parser fuzz gates: [#7821](https://github.com/makr-code/ThemisDB/issues/7821) | OPS-06/07 remain acceptance gates in WS6. Verify bounded runs, failure propagation, tested commit, and retained run evidence; the older sanitizer bundle is not current Wave C proof. |
+| v2.5.0 M1 · 2027-03-31 | PR sanitizer and parser fuzz gates: [#7821](https://github.com/makr-code/ThemisDB/issues/7821) | OPS-06/07 remain acceptance gates in WS6. As of 2026-11-30, the sanitizer workflow is configured for path-filtered ASan+UBSan PR runs on storage, transaction, network, query, and auth; the full ASan+UBSan suite and TSan transaction/sharding/LLM suite remain scheduled/manual. PR run [46432991448](https://github.com/makr-code/ThemisDB/actions/runs/46432991448), for commit `ceb454c98cedf2d8047b1149eeeadb0297ab2b3d`, ended `action_required` with zero jobs. This confirms trigger matching only; sanitizer execution, retained artifacts, and required-status evidence remain unavailable. Verify bounded runs, failure propagation, tested commit, and retained run evidence; the older sanitizer bundle is not current Wave C proof. |
 | v2.5.0 M1 · 2027-03-31; v3.0.0 M3 coverage sign-off | Test-quality inventory and aggregate coverage: [#7820](https://github.com/makr-code/ThemisDB/issues/7820) | [`TEST_QUALITY_INVENTORY.md`](TEST_QUALITY_INVENTORY.md) and [`test_quality_baseline_v1.json`](test_quality_baseline_v1.json) are a 2026-11-09 static baseline from commit `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`; coverage is unavailable. Module behavior stays with the linked module owners, and M3 coverage gates remain open. |
 | v2.5.0 M1 · 2027-01-31 | Generated/oversized artifact inventory and file-size gate: [#7822](https://github.com/makr-code/ThemisDB/issues/7822) | HYG-01 remains open in WS10. Refresh the tracked-file inventory and attach before/after and positive/negative gate evidence; historical audit counts do not establish current cleanup. |
 | v2.5.0 M1 NetworkPolicy; v3.0.0 M2 HA · 2027-06-30 | Production Helm profile: [#7823](https://github.com/makr-code/ThemisDB/issues/7823); monitoring remains [#7532](https://github.com/makr-code/ThemisDB/issues/7532) | OPS-08/09 require rendered-profile validation, including NetworkPolicy allowlists for M1 and ≥3 replicas, PDB, anti-affinity, and topology spread for M2. OPS-16 ServiceMonitor/alert evidence remains owned by #7532; verify rendered manifests and runtime checks before release promotion. |
@@ -495,19 +495,29 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 
 ### WS4 – Query Resource Limits
 
-- [ ] **P0 · QRY-01 – LIMIT-Pushdown und Speicherbudget** (Target: M1 · 2027-02-28)
-  - `src/query/vectorized_execution.cpp:274-277`: `LIMIT`/`TOP-K` beendet die Pipeline frühzeitig (Early Termination);
-    Speicherbudget je Query (`query.max_memory_bytes`, Default konfigurierbar) mit Abbruchfehler `QueryMemoryLimitExceeded`.
-  - Fehlerfälle: Budget überschritten, `LIMIT` mit `SORT` (Top-K-Heap statt Vollsortierung), Abbruch durch Client.
-  - Tests: `LIMIT 10` über 10 Mio. Zeilen; Budget-Überschreitung liefert definierten Fehler, kein OOM.
-  - Performance: Peak-Speicher und Latenz von `LIMIT 10` unabhängig von Tabellengröße (10 Mio. Zeilen ≤ 2× des
-    Werts bei 100.000 Zeilen); Baseline vorher messen.
+- [~] **P0 · QRY-01 – LIMIT-Pushdown und Speicherbudget** (Target: M1 · 2027-02-28)
+  - Implemented in the vectorized facade: the pull-source path batches input and stops row-preserving unsorted
+    `LIMIT` once enough rows survive; the `execute(rows, ...)` overload still receives caller-materialized input.
+  - A final `SORT + LIMIT` retains global top K with a bounded heap. Aggregates and sorts consume their full source
+    input. `Config::max_memory_bytes` defaults to 512 MiB and returns a typed error when its estimated executor
+    working set exceeds the cap; returned batches are estimated, while caller-owned input and callback-private
+    temporary allocations are excluded.
+  - Focused coverage is in `tests/query/test_query_bounded_execution.cpp`; `benchmarks/query/bench_query_limit_scaling.cpp`
+    uses synthetic pull-source rows at 100,000 and 10,000,000 available rows.
+  - Remaining gate: verify production storage-scan integration and capture representative storage-backed
+    peak-memory/latency evidence against the 100,000 vs. 10,000,000-row target. The synthetic benchmark does not
+    establish that evidence.
 - [ ] **P1 · QRY-02 – Zahlen-Parsing ohne Exceptions** (Target: M1) – `src/aql/aql_query_validator.cpp:261-262`:
   `std::from_chars` mit Bereichsprüfung → Validierungsfehler (HTTP 400); Fuzz-Seed mit überlangen Zahlen.
 - [ ] **P1 · QRY-07 – Search-Timeouts erzwingen** (Target: M1) – Deadline/Cancellation durch alle Search-Pfade
   (`src/search/ROADMAP.md:266-284`); Test mit künstlich langsamer Teilsuche.
-- [ ] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `src/tensor/utr_converter.cpp:294-306`: Ergebnis trägt
-  `degraded=lexical_fallback`; Konfiguration `semantic.require_embedding_provider=true` lässt die Anfrage fehlschlagen.
+- [~] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `UTRConverter::fromDocument()` verlangt standardmäßig einen Provider;
+  lexikalischer Fallback erfordert `UTRConfig::allow_lexical_fallback=true`, liefert `degraded=true` und
+  `degradation_reason=lexical_fallback`, und bleibt im Produktionsmodus gesperrt. Regressionstests:
+  `tests/tensor/test_tensor_utr.cpp` (`MissingEmbeddingProviderRejectsByDefault`,
+  `LexicalFallbackMetadataSurvivesSerialization`, `ProductionModeRejectsMissingEmbeddingProvider`);
+  lokaler CTest-Nachweis wegen fehlendem RocksDB/`fmt` noch ausstehend. Das generierte
+  `src/tensor/DOXYGEN.md` konnte mangels Doxygen-Binary nicht aktualisiert werden.
 - [ ] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: Ausführungsmodus
   (`gpu|cpu_fallback`) im Ergebnis und in Metriken.
 - [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
@@ -557,6 +567,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     `wiki-pr-gate.yml:83` entfernen; verbleibende Ausnahmen nur über Allowlist mit Begründung und Ablaufdatum.
   - Guard-Check: fail-open lint tracks gate workflows and their local reusable dependencies; unclassified or stale tolerances fail.
   - [x] 2026-11-19: Der Guard verfolgt lokale reusable-Aufrufe transitiv und klassifiziert die dort vorhandenen Toleranzen exakt; aktivierte `*_continue_on_error`-Inputs in Gate-Aufrufen werden erfasst.
+  - [x] 2026-11-30: Die Benchmark-Release-Entscheidung lehnt fehlgeschlagene Audit-Jobs und unbekannte Gate-Status ab; der Summary-Required-Check propagiert Audit- und Entscheidungsfehler. Regressionstests führen die tatsächlichen Workflow-Shellschritte für PASS/WARN/FAIL/UNKNOWN und Report-only aus (`python3 -m unittest tools.tests.test_release_benchmark_gate_fail_closed -v`).
   - [ ] Gesamtstatus bleibt offen bis die betroffenen Workflow-Gates nachweislich laufen und Maintainer-Freigabe vorliegt; fehlende Plattform-Artefakte gelten nicht als PASS.
 - [ ] **P0 · OPS-06 – Sanitizer auf PRs** (Target: M1 · 2026-12-31) – ASan+UBSan-Lane für geänderte Kernmodule
   (`storage`, `transaction`, `query`, `aql`, `server`, `auth`, `network`, `sharding`); Laufzeitbudget ≤ 45 min;
@@ -988,9 +999,13 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS7 – Kubernetes & Packaging
 
-- [ ] **P0 · OPS-09 – HA-Profil im Helm-Chart** (Target: M2 · 2027-06-30) – `values-production.yaml` mit
-  `replicaCount ≥ 3` (Cluster-Modus), PodDisruptionBudget-Template (`minAvailable`), Pod-Anti-Affinity,
-  Topology-Spread; `helm lint` + `kubeconform` + kind-Smoke-Test in CI.
+- [~] **P0 · OPS-09 – HA-Profil im Helm-Chart** (Target: M2 · 2027-06-30) – Produktionsprofil,
+  PDB, Anti-Affinity, Topology-Spread und NetworkPolicy sind in
+  `helm/themisdb/values-production.yaml` und `helm/themisdb/templates/` umgesetzt. Helm-Lint,
+  gerenderte Profil-/Policy-Regressionen und Kind-Admission-Smoke-Test sind im Chart-Workflow
+  registriert. Offen bleiben der explizite `kubeconform`-CI-Schritt sowie Nachweise im Zielcluster
+  für mindestens drei Ready-Replikas, CNI-/Peer-Ingress-Verhalten, persistente Volumes,
+  Datenkonsistenz und Failover; der Kind-Smoke-Test belegt diese Laufzeiteigenschaften nicht.
 - [ ] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) – `helm/themisdb/values.yaml:241`.
 - [ ] **P1 · OPS-16 – ServiceMonitor und PrometheusRule** (Target: M1) – Produktionsprofil mit Alerts für
   WAL-Recovery-Status, Replikationsverzug, In-Doubt-Transaktionen, Readiness, Speicherbudget-Abbrüche.
@@ -1010,10 +1025,9 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS9 – Documentation Truth
 
-- [ ] **P0 · DOC-02 – Ein kanonischer Release-Status** (Target: M0 · 2026-11-20)
-  - `CHANGELOG.md:66-72`, `:382-386`, `SECURITY.md:26-27`, `RELEASE_STRATEGY.md:79` an `RELEASE_TYPE=alpha` angleichen
-    („GA“/„production-ready“ nur als Ziel kennzeichnen).
-  - CI-Check: Begriffe „GA Release“/„production-ready“ in Root-Dokumenten nur, wenn `RELEASE_TYPE=ga`.
+- [P] **P0 · DOC-02 – Ein kanonischer Release-Status** (Abgleich in PR; unabhängige Prüfung ausstehend)
+  - `CHANGELOG.md`, `SECURITY.md`, `RELEASE_STRATEGY.md` und dieses Statusboard folgen dem Root-Status `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; die Changelog-/Support-Claims kennzeichnen GA und Production-Readiness als nicht erreicht.
+  - Der CI-Guard verbietet positive GA-/Production-Readiness-Claims für Nicht-GA-Lanes. `stable` ist laut `RELEASE_STRATEGY.md` der kanonische `RELEASE_TYPE` für GA; `ga` ist kein gültiger Kanal. EVD-01 bleibt offen, daher wird kein GA-Status behauptet.
 - [x] **P0 · Storage-README source-synchronisieren** (erledigt 2026-11-02) – `src/storage/README.md` beschreibt die
   aktuellen WAL-Recovery- und Streaming-Ingest-Verträge; STO-01 bleibt partiell und die Evidence-Gates offen.
 - [ ] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (Target: M0) – `ROADMAP.md:47-53`.
@@ -1161,7 +1175,7 @@ Bis zur Umsetzung der jeweiligen Items gilt für Betrieb und Evaluierung:
   mit aktivem gRPC und bestand (52/52); Linux-/Release-Verifikation bleibt bis zum M1-Gate ausstehend.
 - **gRPC-Admin-Listener immer Plaintext** ([DIS-02](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-02)) – nur auf Loopback/isoliertem Netz betreiben.
 - **SEC-01 lokal fail-closed umgesetzt, Release-Evidenz offen:** Update-Manifeste benötigen einen konfigurierten Verifier, eine gültige Signatur und ein system-verankertes Zertifikat mit erlaubtem Issuer. Ohne passende Trust-Store-Konfiguration schlagen Updates fehl; Linux-/Release-Verifikation steht aus ([SEC-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#sec-01)).
-- **`LIMIT` ohne Early Termination** ([QRY-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#qry-01)) – große Scans mit kleinem Limit sind speicherintensiv.
+- **QRY-01 storage/performance evidence remains open** ([QRY-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#qry-01)): the vectorized pull-source facade now early-terminates row-preserving `LIMIT`, uses a bounded top-K heap for final `SORT + LIMIT`, and enforces an estimated executor-memory cap. Returned source batches are estimated; caller-materialized input and callback-private temporary allocations are excluded. Production storage-scan integration and representative-hardware performance evidence remain unverified.
 - **AI/LLM ist Preview:** Real-Model-Tests überwiegend übersprungen ([AI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-03)).
 - **Keine gültige aktuelle Test-Evidenz** ([EVD-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#evd-01)).
 - **Grenzen dieses Plans:** Er basiert auf statischer Analyse ohne neuen Build/CTest-Lauf; 🔎-markierte Findings sind
