@@ -129,12 +129,10 @@ jobs:
         id: gate_logic
         env:
           AUDIT_JSON: ${{ steps.audit.outputs.report_json }}
-          REPORT_ONLY: ${{ inputs.report_only || false }}
         run: |
           set -euo pipefail
           python3 << 'GATE_SCRIPT'
           import json
-          import sys
           import os
           
           # Release-critical modules requiring 100% coverage

@@ -79,7 +79,7 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
             REPORT_ONLY="true",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no valid decision", result.stderr)
+        self.assertIn("no valid decision", result.stdout + result.stderr)
 
     def test_failed_audit_cannot_be_hidden_by_report_only(self) -> None:
         result = self._run_script(
@@ -89,7 +89,7 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
             REPORT_ONLY="true",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("audit job did not succeed", result.stderr)
+        self.assertIn("audit job did not succeed", result.stdout + result.stderr)
 
     def test_required_summary_check_propagates_upstream_failures(self) -> None:
         passed = self._run_script(
