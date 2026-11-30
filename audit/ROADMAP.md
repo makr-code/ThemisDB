@@ -567,6 +567,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     `wiki-pr-gate.yml:83` entfernen; verbleibende Ausnahmen nur über Allowlist mit Begründung und Ablaufdatum.
   - Guard-Check: fail-open lint tracks gate workflows and their local reusable dependencies; unclassified or stale tolerances fail.
   - [x] 2026-11-19: Der Guard verfolgt lokale reusable-Aufrufe transitiv und klassifiziert die dort vorhandenen Toleranzen exakt; aktivierte `*_continue_on_error`-Inputs in Gate-Aufrufen werden erfasst.
+  - [x] 2026-11-30: Die Benchmark-Release-Entscheidung lehnt fehlgeschlagene Audit-Jobs und unbekannte Gate-Status ab; der Summary-Required-Check propagiert Audit- und Entscheidungsfehler. Regressionstests führen die tatsächlichen Workflow-Shellschritte für PASS/WARN/FAIL/UNKNOWN und Report-only aus (`python3 -m unittest tools.tests.test_release_benchmark_gate_fail_closed -v`).
   - [ ] Gesamtstatus bleibt offen bis die betroffenen Workflow-Gates nachweislich laufen und Maintainer-Freigabe vorliegt; fehlende Plattform-Artefakte gelten nicht als PASS.
 - [ ] **P0 · OPS-06 – Sanitizer auf PRs** (Target: M1 · 2026-12-31) – ASan+UBSan-Lane für geänderte Kernmodule
   (`storage`, `transaction`, `query`, `aql`, `server`, `auth`, `network`, `sharding`); Laufzeitbudget ≤ 45 min;
