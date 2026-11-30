@@ -8,6 +8,8 @@
  */
 
 #include <gtest/gtest.h>
+#include "core/production_mode.h"
+#include "security/transport_security_checker.h"
 #include "sharding/shard_rpc_client.h"
 #include "sharding/shard_rpc_server.h"
 
@@ -105,6 +107,96 @@ TEST(ShardMtlsEnforcement, ProductionMode_MtlsDisabled_ThrowsOnStart) {
         << "Production mode with mTLS disabled must not start an insecure listener";
 #else
     GTEST_SKIP() << "gRPC not available — skipping start() test";
+#endif
+}
+
+TEST(ShardMtlsEnforcement, AcceptedProductionModeValues_EnableShardRpcGuards) {
+    struct ProductionModeCase {
+        const char* variable;
+        const char* value;
+    };
+    const ProductionModeCase accepted_values[] = {
+        {"THEMIS_PRODUCTION_MODE", "1"},
+        {"THEMIS_PRODUCTION_MODE", "TRUE"},
+        {"THEMIS_PRODUCTION_MODE", "Yes"},
+        {"THEMIS_PRODUCTION_MODE", "On"},
+        {"THEMIS_PRODUCTION_MODE", "Production"},
+        {"THEMIS_ENVIRONMENT", "PRODUCTION"},
+        {"THEMIS_ENVIRONMENT", "Prod"},
+    };
+
+    for (const auto& test_case : accepted_values) {
+        const bool from_production_mode =
+            std::string(test_case.variable) == "THEMIS_PRODUCTION_MODE";
+        ScopedEnv production_mode("THEMIS_PRODUCTION_MODE",
+                                  from_production_mode ? test_case.value : "false");
+        ScopedEnv environment("THEMIS_ENVIRONMENT",
+                              from_production_mode ? "development" : test_case.value);
+
+        ASSERT_TRUE(themis::core::ProductionMode::isEnabled())
+            << test_case.variable << "=" << test_case.value;
+        EXPECT_TRUE(themis::security::TransportSecurityChecker::isProductionMode())
+            << test_case.variable << "=" << test_case.value;
+        const char* argv[] = {"themis_server"};
+        EXPECT_FALSE(themis::security::TransportSecurityChecker::validateProductionSafety(
+            false, "Wire Protocol", 1, argv))
+            << test_case.variable << "=" << test_case.value
+            << " must not permit insecure production transport";
+
+        ShardRPCClient::Config client_config;
+        client_config.endpoint = "127.0.0.1:1";
+        client_config.enable_mtls = false;
+        client_config.allow_insecure = true;
+        EXPECT_THROW(
+            {
+                ShardRPCClient client(client_config);
+            },
+            std::runtime_error)
+            << test_case.variable << "=" << test_case.value
+            << " must not allow an insecure shard client";
+
+#if THEMIS_TEST_HAS_SHARD_GRPC
+        ShardRPCServer::Config server_config;
+        server_config.enable_mtls = false;
+        server_config.listen_address = "127.0.0.1:0";
+        ShardRPCServer server(server_config);
+        EXPECT_FALSE(server.start())
+            << test_case.variable << "=" << test_case.value
+            << " must not start a plaintext shard listener";
+#endif
+    }
+}
+
+TEST(ShardMtlsEnforcement, UnknownProductionModeValueCannotSelectPlaintext) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "preprod");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", "development");
+    EXPECT_THROW(themis::core::ProductionMode::isEnabled(), std::runtime_error);
+    EXPECT_THROW(
+        themis::security::TransportSecurityChecker::isProductionMode(),
+        std::runtime_error);
+    const char* argv[] = {"themis_server"};
+    EXPECT_THROW(
+        themis::security::TransportSecurityChecker::validateProductionSafety(
+            false, "Wire Protocol", 1, argv),
+        std::runtime_error);
+
+    ShardRPCClient::Config client_config;
+    client_config.endpoint = "127.0.0.1:1";
+    client_config.enable_mtls = false;
+    client_config.allow_insecure = true;
+    EXPECT_THROW(
+        {
+            ShardRPCClient client(client_config);
+        },
+        std::runtime_error);
+
+#if THEMIS_TEST_HAS_SHARD_GRPC
+    ShardRPCServer::Config config;
+    config.enable_mtls = false;
+    config.listen_address = "127.0.0.1:0";
+    ShardRPCServer server(config);
+    EXPECT_FALSE(server.start())
+        << "An unrecognized mode must not allow a plaintext shard listener";
 #endif
 }
 
