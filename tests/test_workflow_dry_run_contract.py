@@ -66,6 +66,13 @@ def evaluate_sarif_upload_condition(
 
 
 class WorkflowDryRunContractTests(unittest.TestCase):
+    def test_mainline_full_suite_runs_for_each_develop_push(self) -> None:
+        triggers = load_workflow("build-mainline.yml").get(
+            True, load_workflow("build-mainline.yml").get("on", {})
+        )
+        self.assertIn("push", triggers)
+        self.assertEqual(triggers["push"]["branches"], ["develop"])
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",
