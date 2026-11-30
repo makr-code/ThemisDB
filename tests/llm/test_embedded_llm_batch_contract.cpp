@@ -8,6 +8,8 @@
 #include "llm/embedded_llm.h"
 
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace themis { namespace llm { 
@@ -25,6 +27,11 @@ float l2Norm(const std::vector<float>& values) {
 
 TEST(EmbeddedLLMBatchContract, ReturnsOneEmbeddingPerInputText) {
     EmbeddedLLM llm;
+    llm.setEmbedFn([](const std::string& text) {
+        return text.empty()
+            ? std::vector<float>{}
+            : std::vector<float>{1.0f, static_cast<float>(text.size())};
+    });
     const std::vector<std::string> texts = {"alpha", "beta", "", "alpha beta"};
 
     const auto batch_embeddings = llm.embedBatch(texts);
@@ -32,9 +39,13 @@ TEST(EmbeddedLLMBatchContract, ReturnsOneEmbeddingPerInputText) {
     ASSERT_EQ(batch_embeddings.size(), texts.size());
     for (std::size_t index = 0; index < texts.size(); ++index) {
         const auto single_embedding = llm.embed(texts[index]);
-        ASSERT_FALSE(batch_embeddings[index].empty());
         EXPECT_EQ(batch_embeddings[index], single_embedding);
-        EXPECT_NEAR(l2Norm(batch_embeddings[index]), 1.0f, 1e-4f);
+        if (texts[index].empty()) {
+            EXPECT_TRUE(batch_embeddings[index].empty());
+        } else {
+            ASSERT_FALSE(batch_embeddings[index].empty());
+            EXPECT_NEAR(l2Norm(batch_embeddings[index]), 1.0f, 1e-4f);
+        }
     }
 }
 
@@ -42,6 +53,19 @@ TEST(EmbeddedLLMBatchContract, HandlesEmptyBatch) {
     EmbeddedLLM llm;
 
     EXPECT_TRUE(llm.embedBatch({}).empty());
+}
+
+TEST(EmbeddedLLMBatchContract, RejectsInvalidBackendOutput) {
+    EmbeddedLLM llm;
+    const std::vector<std::vector<float>> invalid_vectors{
+        {}, {0.0f, 0.0f}, {1.0f, std::numeric_limits<float>::quiet_NaN()},
+        {std::numeric_limits<float>::infinity()}};
+    for (std::size_t i = 0; i < invalid_vectors.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto& invalid = invalid_vectors[i];
+        llm.setEmbedFn([&invalid](const std::string&) { return invalid; });
+        EXPECT_THROW((void)llm.embed("text"), std::runtime_error);
+    }
 }
 
 TEST(EmbeddedLLMBatchContract, ReportsCorrectBackendMetadataWhenNoCallback) {

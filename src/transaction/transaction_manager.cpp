@@ -1426,7 +1426,7 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::stri
  * @param[in] entity Input parameter.
  * @param[in] vectorField Input parameter.
  * @return Return value.
- * @details Calls: isActive(), Status::Error(), isTimedOut(), getPrimaryKey(), makeNamespacedKey(), checkSerializableWriteConflict(), empty(), serialize().
+ * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::addVector(const BaseEntity& entity, std::string_view vectorField) {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
@@ -1439,40 +1439,9 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
       return Status::Error("addVector: transaction is read-only");
     }
     
-    std::string pk = entity.getPrimaryKey();
-
-    // Store vector entity in MVCC transaction
-    std::string vector_key = makeNamespacedKey("vector:" + pk);
-
-    // SSI: check for predicate conflict before writing
-    auto conflict_msg = checkSerializableWriteConflict(vector_key);
-    if (!conflict_msg.empty()) {
-      return Status::Error(conflict_msg);
-    }
-
-    auto serialized = entity.serialize();
-    if (!mvcc_txn_->put(vector_key, serialized)) {
-        return Status::Error("addVector: MVCC conflict detected");
-    }
-    
-    // Update vector index using MVCC transaction
-    auto st = vecIdx_.addEntity(entity, *mvcc_txn_, vectorField);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-
-    // Register SAGA compensating action AFTER both writes succeeded so that
-    // a failed addVector (e.g. MVCC conflict) does not leave a spurious step
-    // in the SAGA queue.
-    saga_->addStep("vectorAdd:" + pk, [this, pk]() {
-        auto status = vecIdx_.removeByPk(pk);
-        if (!status.ok) {
-            THEMIS_WARN("SAGA: Vector remove compensation failed for '{}': {}", pk, status.message);
-        }
-    });
-
-    trackWrite(vector_key, "put");
-    return Status::OK();
+    (void)entity;
+    (void)vectorField;
+    return Status::Error("addVector: external vector writes require commit-aware publication");
 }
 
 /**
@@ -1480,7 +1449,7 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
  * @param[in] entity Input parameter.
  * @param[in] vectorField Input parameter.
  * @return Return value.
- * @details Calls: isActive(), Status::Error(), isTimedOut(), getPrimaryKey(), makeNamespacedKey(), checkSerializableWriteConflict(), empty(), get().
+ * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::updateVector(const BaseEntity& entity, std::string_view vectorField) {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
@@ -1493,61 +1462,16 @@ TransactionManager::Status TransactionManager::Transaction::updateVector(const B
       return Status::Error("updateVector: transaction is read-only");
     }
     
-    // Capture old vector BEFORE the write.  If we read after the put(), the MVCC
-    // read-your-own-writes buffer would return the new value instead of the original.
-    std::string pk = entity.getPrimaryKey();
-    std::string vector_key = makeNamespacedKey("vector:" + pk);
-
-    // SSI: check for predicate conflict before writing
-    auto conflict_msg = checkSerializableWriteConflict(vector_key);
-    if (!conflict_msg.empty()) {
-      return Status::Error(conflict_msg);
-    }
-
-    auto old_data = mvcc_txn_->get(vector_key);
-
-    // Update vector entity in MVCC transaction
-    auto serialized = entity.serialize();
-    if (!mvcc_txn_->put(vector_key, serialized)) {
-        return Status::Error("updateVector: MVCC conflict detected");
-    }
-    
-    // Update vector index using MVCC transaction
-    auto st = vecIdx_.updateEntity(entity, *mvcc_txn_, vectorField);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-
-    // Register SAGA compensating action AFTER both writes succeeded so that
-    // a failed updateVector (e.g. MVCC conflict) does not leave a spurious step
-    // in the SAGA queue.
-    if (old_data) {
-        // Old vector exists: capture for restoration
-        auto old_entity = BaseEntity::deserialize(pk, *old_data);
-        saga_->addStep("vectorUpdate:" + pk, [this, old_entity = std::move(old_entity), vectorField = std::string(vectorField)]() {
-            THEMIS_DEBUG("SAGA: Restoring old vector for '{}'", old_entity.getPrimaryKey());
-            auto status = vecIdx_.updateEntity(old_entity, vectorField);
-            if (!status.ok) {
-                THEMIS_WARN("SAGA: Vector restore failed for '{}': {}", old_entity.getPrimaryKey(), status.message);
-            }
-        });
-    } else {
-        // No old vector: this is effectively an insert, compensate with remove
-        saga_->addStep("vectorUpdate:" + pk, [this, pk]() {
-            THEMIS_DEBUG("SAGA: Removing newly added vector for '{}'", pk);
-            vecIdx_.removeByPk(pk);
-        });
-    }
-
-    trackWrite(vector_key, "put");
-    return Status::OK();
+    (void)entity;
+    (void)vectorField;
+    return Status::Error("updateVector: external vector writes require commit-aware publication");
 }
 
 /**
  * @brief Remove Vector.
  * @param[in] pk Input parameter.
  * @return Return value.
- * @details Calls: isActive(), Status::Error(), isTimedOut(), pk_str(), makeNamespacedKey(), checkSerializableWriteConflict(), empty(), get().
+ * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::removeVector(std::string_view pk) {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
@@ -1560,54 +1484,8 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
       return Status::Error("removeVector: transaction is read-only");
     }
     
-    // Capture old vector BEFORE the delete.  If we read after del(), the MVCC
-    // read-your-own-writes buffer would return nothing instead of the original value.
-    std::string pk_str(pk);
-    std::string vector_key = makeNamespacedKey("vector:" + pk_str);
-
-    // SSI: check for predicate conflict before writing
-    auto conflict_msg = checkSerializableWriteConflict(vector_key);
-    if (!conflict_msg.empty()) {
-      return Status::Error(conflict_msg);
-    }
-
-    auto old_data = mvcc_txn_->get(vector_key);
-
-    // Delete vector entity from MVCC transaction
-    if (!mvcc_txn_->del(vector_key)) {
-        return Status::Error("removeVector: MVCC conflict detected");
-    }
-    
-    // Update vector index using MVCC transaction
-    auto st = vecIdx_.removeByPk(pk, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-
-    // Register SAGA compensating action AFTER both writes succeeded so that
-    // a failed removeVector (e.g. MVCC conflict) does not leave a spurious step
-    // in the SAGA queue.  Without this guard, a failed del() would queue a
-    // restore step that calls addEntity() on a vector that was never deleted,
-    // potentially inserting a duplicate index entry.
-    if (old_data) {
-        // Old vector exists: capture for restoration
-        auto old_entity = BaseEntity::deserialize(pk_str, *old_data);
-        saga_->addStep("vectorRemove:" + pk_str, [this, old_entity = std::move(old_entity)]() {
-            THEMIS_DEBUG("SAGA: Restoring removed vector for '{}'", old_entity.getPrimaryKey());
-            auto status = vecIdx_.addEntity(old_entity, "embedding");
-            if (!status.ok) {
-                THEMIS_WARN("SAGA: Vector restoration failed for '{}': {}", old_entity.getPrimaryKey(), status.message);
-            }
-        });
-    } else {
-        // No old vector: nothing to compensate
-        saga_->addStep("vectorRemove:" + pk_str, [pk_str]() {
-            THEMIS_DEBUG("SAGA: Vector remove compensation skipped (no old data) for '{}'", pk_str);
-        });
-    }
-
-    trackWrite(vector_key, "delete");
-    return Status::OK();
+    (void)pk;
+    return Status::Error("removeVector: external vector writes require commit-aware publication");
 }
 
 // ---------------------------------------------------------------------------

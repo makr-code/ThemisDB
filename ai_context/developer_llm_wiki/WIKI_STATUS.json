@@ -121,5 +121,6 @@
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "3a20b07df8e5c96cdae38d929ec0f1a1a1b817c43d2105ced04d373f2dae8654"
+  "manifest_sha256": "3a20b07df8e5c96cdae38d929ec0f1a1a1b817c43d2105ced04d373f2dae8654",
+  "snapshot_note": "Historical incremental generator snapshot; not a synchronization of the merged worktree. See WIKI_DELTA_REPORT.md."
 }

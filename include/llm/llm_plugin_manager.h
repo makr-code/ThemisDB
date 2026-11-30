@@ -149,6 +149,17 @@ public:
     std::vector<float> embed(const std::string& text);
 
     /**
+     * @brief Embed using the default plugin with a content-derived model identity.
+     * @param text Non-empty input, at most 1 MiB.
+     * @return The vector and identity of the model and extraction algorithm.
+     * @throws std::invalid_argument if the input is empty or too large.
+     * @throws InferenceAdmissionRejected when the managed inference limit is reached.
+     * @throws std::runtime_error if an identifiable embedding backend is unavailable.
+     * @note Currently requires the llama.cpp plugin and an immutable model file.
+     */
+    IdentifiedEmbedding embedIdentified(const std::string& text);
+
+    /**
      * @brief Convenience wrappers for model management
      * @param[in] model_id Identifier of the model.
      * @param[in] path Input parameter.

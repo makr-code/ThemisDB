@@ -11,6 +11,10 @@ Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
 Canonical_References:
+  - "include/storage/base_entity.h"
+  - "src/storage/base_entity.cpp"
+  - "tests/base/test_base_entity_focused.cpp"
+  - "tests/test_base_entity.cpp"
   - "include/storage/storage_api_contract.h"
   - "include/storage/storage_engine.h"
   - "include/themis/base/interfaces/storage_interface.h"
@@ -62,6 +66,13 @@ not proof of system-wide behavior.
 The storage tree contains several distinct APIs; do not assume they form one
 transaction or durability path:
 
+- `BaseEntity` lazily decodes field maps from binary or JSON blobs. An empty
+  blob and valid empty object are valid empty entities; malformed non-empty
+  blobs cause cache-backed operations to throw `std::runtime_error`. After a
+  parse failure, operations keep reporting the failure until `setBlob()` or
+  `clear()` invalidates it. The focused cases live in
+  [`tests/test_base_entity.cpp`](../../tests/test_base_entity.cpp); source or
+  registration is not execution evidence.
 - [`StorageEngine`](../../include/storage/storage_engine.h) implements
   `IStorageEngine` and exposes `open`/`close`, `put`, `get`, `del`, and callback
   scans. The methods use `Result`; a missing key is an error result, not an
@@ -98,6 +109,13 @@ Use the [storage module README](../../src/storage/README.md),
 [header index](../../include/storage/README.md) to navigate component
 ownership. For the declared API surface and conformance gaps, see the
 [storage API contract summary](../api_contracts/storage.md).
+
+`RocksDBWrapper` owns a `TransactionDB`; `open()` rejects `read_only=true`
+before closing an existing DB or accessing its paths. It does not offer
+read-only access, and the flag does not protect mutating maintenance methods
+such as restore. Optional NVMe capability detection during construction can
+also create a temporary probe file. Callers must use a separate appropriate
+read-only interface.
 
 ## Contract declaration versus evidence
 

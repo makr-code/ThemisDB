@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-27"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -49,6 +49,65 @@ and failure semantics are defined by each public header and implementation.
 | ANN routing | Backend selection and routing metadata in `AnnFrontdoor` |
 | Backend selection | Build/runtime-dependent capabilities and configured fallback |
 | Lifecycle | Manager-specific reindex, migration, and persistence behavior |
+
+### Graph storage boundary
+
+`GraphIndexManager::boundedBfs` checks all visible incoming entries in the
+selected graph against their outgoing counterparts, then checks each examined
+outgoing adjacency, its edge document and matching incoming adjacency in one
+snapshot. The graph-wide incoming scan consumes the same bounded work budget
+as traversal; it may reject queries whose reachable subgraph is small. At depth
+zero it does not scan. This detects a missing outgoing entry if its incoming
+entry is visible; it cannot detect an edge with both entries missing or prove
+ownership. This is limited
+to that traversal: graph-index and property-graph delimiter-based keys can
+collide, and other readers, PropertyGraph writers and temporal paths remain
+unprotected.
+
+PropertyGraph direct and batch edge writes reject empty required edge
+identifiers/endpoints and colon-bearing graph, edge, endpoint or optional type
+components. `deleteEdge` verifies the stored identity and endpoints and refuses
+ambiguous components before enqueuing deletions. Node cascade deletion rejects
+colon-bearing caller graph/node IDs and empty or colon-bearing adjacency
+suffixes. These guards prevent new or directly addressed ambiguous keys from
+being acted on, but they do not prove ownership of single-component legacy
+keys, repair existing data, or fence concurrent, raw-storage or old-binary
+writers.
+
+PropertyGraph type and typed-outgoing queries retain the complete edge-ID
+suffix after the requested prefix, including colons, and read index and
+document from one snapshot. A type query errors if a matching ID/type document
+lacks endpoints; a typed-outgoing query errors if a matching ID/source
+document lacks a target or disagrees with the adjacency value, even if its
+type differs from the filter. Iterator failures also return errors; no partial
+results are returned. Candidates with a different ID, type or source may be
+prefix aliases and are not classified as corruption. This does not establish
+ownership, discover missing keys, or prove completeness when keys collide.
+The private `graph:v2:` codec is a candidate only, not a reserved namespace,
+on-disk version, migration, or recovery protocol. A live cutover requires an
+approved, coordinated version/ownership and recovery contract, existing-data
+and namespace assessment, and conversion of all direct consumers. Snapshot
+consistency does not establish that ambiguous existing data is safe.
+
+As an interim data-preservation guard, GraphIndex edge add (direct, batch and
+transaction) rejects colons in the edge ID and endpoints. Delete rejects
+colon-containing IDs or stored endpoints and missing/empty endpoints before
+enqueuing deletion, including when a caller subsequently commits the batch or
+transaction. Before staging, every add overload also reads the committed edge
+document and rejects it if it cannot be decoded or verified, has missing or
+inconsistent identity/endpoints, contains colon-bearing key components, or
+marks either endpoint encrypted. This closes the sequential overwrite of an
+ambiguous same-ID legacy document through these manager add paths. The
+preflight is not atomic with the later write and does not inspect writes already
+staged in a caller-owned batch or transaction. It does not prove ownership,
+protect against concurrent, PropertyGraph or raw writers, old binaries, or
+pre-existing corruption, and does not make graph traversal complete. Existing
+ambiguous records need authoritative recovery, not an inferred repair. Do not
+enable graph E2E on this basis.
+Cutover must cover direct storage consumers and temporal paths, fence old
+binaries, and use validated authoritative data and a crash-safe recovery
+protocol; neither a marker ignored by old binaries nor legacy key parsing
+provides that protection.
 
 ## Failure Semantics
 

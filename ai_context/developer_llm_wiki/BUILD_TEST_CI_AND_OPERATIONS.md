@@ -17,6 +17,9 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
+Inventory hashes below are historical snapshot values, not verified hashes of
+the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
+
 ## Windows benchmark measurement and execution boundary
 
 - `themis_benchmarks_all_eligible` builds benchmark executables without the
@@ -305,6 +308,14 @@ Status: Active
 - On the corresponding downstream issue, use the standalone command `/publish-winget`, `/publish-docker`, `/publish-linux`, or `/publish-windows` (the `/approve-` and `@publish-` forms also work). Then approve the protected environment and monitor the separate downstream workflow. Hold, pause, reject, cancel, and rollback commands do not dispatch. An approval comment or wrapper summary confirms neither downstream success nor publication.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
+## Isolated local Gemma 4 DevDB
+
+- The local Gemma 4 GGUF is copied once into an isolated Docker model volume by [`scripts/start-devdb-gemma4.ps1`](../../scripts/start-devdb-gemma4.ps1), which resolves the already-installed Ollama model, validates its GGUF header and SHA-256, and never downloads it. [`docker/docker-compose.devdb-gemma4.yml`](../../docker/docker-compose.devdb-gemma4.yml) mounts that volume read-only.
+- The canonical llama.cpp source is the develop-pinned `makr-code/llama.cpp` fork gitlink, which includes Gemma 4 architecture support. LLM builds require that submodule initialized at the gitlink before building. The filtered Docker context cannot verify Git identity, so verify the checkout before packaging. A new merged build and Gemma inference remain unverified. See [`cmake/LlamaCppSubmodule.cmake`](../../cmake/LlamaCppSubmodule.cmake).
+- The pinned llama.cpp adapter API replaces a context's full LoRA list; `MultiLoRAManager` rebuilds that list on apply/remove to preserve other adapters attached to the same context.
+- The Gemma 4 service uses its own container, loopback ports, and persistent data volume. It does not replace or share data with the standard DevDB, the existing LLM DevDB, or the traceability pilot.
+- Copilot access requires an explicit local MCP configuration; no workspace registration is supplied. The standalone adapter exposes mutation tools and OCC does not reliably prevent lost updates; coordinate writers and never commit credentials. See the [adapter safety guidance](../../tools/themisdb-devdb-mcp/README.md). End-to-end Copilot inference remains unverified; health/readiness alone does not establish that the model loaded.
+- TinyLlama remains the pinned model for distribution and fast CI/smoke tests; it is not the local Gemma 4 DevDB model.
 ## .github/workflows/benchmark-gate.yml
 - Kategorie: build_test_ci
 - Hash: `c9eef9353efbb853`

@@ -89,6 +89,9 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   - Complete canonical entity/index access and trusted caller authorization, eliminate client-controlled policy bypasses, and validate graph, search, RAG, schema, and LLM results against real backends.
   - Implement and test the selected MCP protocol revision, cancellation, production transports, startup wiring, authentication, and client interoperability before exposing an endpoint.
   - Require focused and end-to-end positive, negative, concurrency, and security tests; the Windows release diagnostic tests are not a full clean build or production sign-off.
+- [~] DevDB Phase-1b: add an immutable startup full-scan entry budget to the shared AQL handler (Target: Q4 2026)
+  - Default zero remains unlimited; request input must not increase the configured budget.
+  - Verify handler and real dispatch where available; document execution paths outside the single-FOR fallback and outstanding protocol evidence.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.

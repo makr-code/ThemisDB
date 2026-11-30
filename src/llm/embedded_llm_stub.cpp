@@ -10,6 +10,7 @@
 
 
 #include "llm/embedded_llm.h"
+#include "llm/embedding_finite.h"
 #include "llm/prompt_safety_utils.h"
 
 #include <algorithm>
@@ -94,38 +95,6 @@ std::string buildFallbackCompletion(const std::string& prompt, int max_tokens) {
     }
 
     return response;
-}
-
-/**
- * @brief Build Fallback Embedding.
- * @param[in] text Input parameter.
- * @return Return value.
- * @details Calls: embedding(), empty(), size(), std::sqrt().
- */
-std::vector<float> buildFallbackEmbedding(const std::string& text) {
-    constexpr std::size_t kEmbeddingDim = 64;
-    std::vector<float> embedding(kEmbeddingDim, 0.0f);
-    if (text.empty()) {
-        embedding[0] = 1.0f;
-        return embedding;
-    }
-
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const auto bucket = (static_cast<unsigned char>(text[i]) + i) % kEmbeddingDim;
-        embedding[bucket] += 1.0f + static_cast<float>((i % 7) + 1) * 0.05f;
-    }
-
-    float norm = 0.0f;
-    for (float value : embedding) {
-        norm += value * value;
-    }
-    norm = std::sqrt(norm);
-    if (norm > 0.0f) {
-        for (float& value : embedding) {
-            value /= norm;
-        }
-    }
-    return embedding;
 }
 
 } // namespace
@@ -233,42 +202,36 @@ std::string EmbeddedLLM::chatSimple(
  * @details Calls: lock(), embed_fn_(), empty(), spdlog::warn(), what(), cache_lock(), find(), end().
  */
 std::vector<float> EmbeddedLLM::embed(const std::string& text) {
+    if (text.empty()) {
+        return {};
+    }
+
+    EmbedFn embed_fn;
     {
         std::lock_guard<std::mutex> lock(callback_mutex_);
-        if (embed_fn_) {
-            try {
-                auto result = embed_fn_(text);
-                if (!result.empty()) {
-                    return result;
-                }
-            } catch (const std::exception& e) {
-                spdlog::warn("EmbeddedLLM embed bridge callback failed: {}", e.what());
-            } catch (...) {
-                // Identify the exception type via rethrow so the log is actionable.
-                try { throw; }
-                catch (const std::exception& nested) {
-                    spdlog::warn("EmbeddedLLM embed bridge callback threw (nested): {}",
-                                 nested.what());
-                } catch (...) {
-                    spdlog::warn("EmbeddedLLM embed bridge callback threw a non-std exception; "
-                                 "falling back to deterministic embedding");
-                }
-            }
-        }
+        embed_fn = embed_fn_;
+    }
+    if (!embed_fn) {
+        throw std::runtime_error("Embedding model backend is unavailable in this build");
     }
 
-    {
-        std::lock_guard<std::mutex> cache_lock(cache_mutex_);
-        auto it = embedding_cache_.find(text);
-        if (it != embedding_cache_.end()) {
-            return it->second;
-        }
+    auto embedding = embed_fn(text);
+    if (embedding.empty()) {
+        throw std::runtime_error("Embedding backend returned an empty vector");
     }
-
-    auto embedding = buildFallbackEmbedding(text);
-    {
-        std::lock_guard<std::mutex> cache_lock(cache_mutex_);
-        embedding_cache_[text] = embedding;
+    double norm_squared = 0.0;
+    for (const float value : embedding) {
+        if (!detail::embeddingFinite(value)) {
+            throw std::runtime_error("Embedding backend returned a non-finite value");
+        }
+        norm_squared += static_cast<double>(value) * value;
+    }
+    const double norm = std::sqrt(norm_squared);
+    if (!detail::embeddingFinite(norm) || norm <= 0.0) {
+        throw std::runtime_error("Embedding backend returned a zero or invalid vector");
+    }
+    for (float& value : embedding) {
+        value = static_cast<float>(value / norm);
     }
     return embedding;
 }

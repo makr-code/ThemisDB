@@ -1,0 +1,13 @@
+include("${CMAKE_CURRENT_LIST_DIR}/ValidateWindowsZip.cmake")
+
+if(NOT CPACK_PACKAGE_FILES)
+    message(FATAL_ERROR "CPack did not provide the generated Windows package files")
+endif()
+foreach(_package IN LISTS CPACK_PACKAGE_FILES)
+    if(NOT EXISTS "${_package}")
+        message(FATAL_ERROR "CPack generated package is missing: ${_package}")
+    endif()
+    if(_package MATCHES "\\.[zZ][iI][pP]$")
+        themis_validate_windows_zip("${_package}")
+    endif()
+endforeach()

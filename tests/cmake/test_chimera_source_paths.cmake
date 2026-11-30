@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.23)
+
+get_filename_component(_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include("${_root}/cmake/ChimeraAdapters.cmake")
+
+foreach(_source IN LISTS THEMIS_CHIMERA_SOURCES)
+    if(IS_ABSOLUTE "${_source}")
+        message(FATAL_ERROR "Chimera source must survive source normalization: ${_source}")
+    endif()
+    foreach(_directory IN ITEMS cmake tests)
+        get_filename_component(_resolved "${_source}" ABSOLUTE BASE_DIR "${_root}/${_directory}")
+        if(NOT EXISTS "${_resolved}")
+            message(FATAL_ERROR "Chimera source not found from ${_directory}: ${_resolved}")
+        endif()
+    endforeach()
+endforeach()

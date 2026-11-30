@@ -613,11 +613,15 @@ RefreshStats ScheduledGraphEdgeRefreshEngine::runRefreshCycle() {
         stats.edges_removed = to_remove.size();
         stats.edges_added   = to_add.size();
     } else {
-        spdlog::error("[ScheduledEdgeRefresh] cycle {} – batch commit failed", cycle);
+        stats.batch_failed = true;
+        spdlog::error("[ScheduledEdgeRefresh] cycle {} – batch not applied", cycle);
     }
 
     // Post-refresh average relevance (for retained edges only).
-    std::unordered_set<std::string> removed_set(to_remove.begin(), to_remove.end());
+    std::unordered_set<std::string> removed_set;
+    if (ok) {
+        removed_set.insert(to_remove.begin(), to_remove.end());
+    }
     double post_avg   = 0.0;
     uint64_t retained = 0;
     for (const auto &s : scores) {
@@ -928,6 +932,9 @@ ScheduledGraphEdgeRefreshEngine::discoverCandidateEdges(const std::vector<BaseEn
 bool ScheduledGraphEdgeRefreshEngine::applyBatch(
     const std::vector<std::string> &edge_ids_to_remove,
     const std::vector<std::tuple<std::string, std::string, float>> &edges_to_add, uint64_t cycle_number) {
+    if (edge_ids_to_remove.empty() && edges_to_add.empty()) {
+        return true;
+    }
     auto batch = graph_mgr_.createWriteBatch();
     if (!batch) {
         spdlog::error("[ScheduledEdgeRefresh] failed to create write batch");
@@ -935,13 +942,16 @@ bool ScheduledGraphEdgeRefreshEngine::applyBatch(
     }
 
     const auto now = std::chrono::system_clock::now();
+    std::vector<RefreshAuditEntry> pending_audit;
+    pending_audit.reserve(edge_ids_to_remove.size() + edges_to_add.size());
 
     // ── Removals ────────────────────────────────────────────────────────────
     for (const auto &edge_id : edge_ids_to_remove) {
         auto st = graph_mgr_.deleteEdge(edge_id, *batch);
         if (!st.ok) {
             spdlog::warn("[ScheduledEdgeRefresh] deleteEdge({}) failed: {}", edge_id, st.message);
-            // Continue: try to remove the remaining edges.
+            batch->rollback();
+            return false;
         }
 
         RefreshAuditEntry entry;
@@ -949,7 +959,7 @@ bool ScheduledGraphEdgeRefreshEngine::applyBatch(
         entry.edge_id      = edge_id;
         entry.timestamp    = now;
         entry.cycle_number = cycle_number;
-        appendAudit(std::move(entry));
+        pending_audit.push_back(std::move(entry));
     }
 
     // ── Additions ───────────────────────────────────────────────────────────
@@ -985,7 +995,8 @@ bool ScheduledGraphEdgeRefreshEngine::applyBatch(
         auto st = graph_mgr_.addEdge(edge, *batch);
         if (!st.ok) {
             spdlog::warn("[ScheduledEdgeRefresh] addEdge({}) failed: {}", new_id, st.message);
-            continue;
+            batch->rollback();
+            return false;
         }
 
         added_records.push_back({new_id, from, to, sim});
@@ -998,13 +1009,17 @@ bool ScheduledGraphEdgeRefreshEngine::applyBatch(
         entry.relevance_score = sim;
         entry.timestamp       = now;
         entry.cycle_number    = cycle_number;
-        appendAudit(std::move(entry));
+        pending_audit.push_back(std::move(entry));
     }
 
     // ── Commit ──────────────────────────────────────────────────────────────
     if (!batch->commit()) {
         spdlog::error("[ScheduledEdgeRefresh] batch commit failed in cycle {}", cycle_number);
         return false;
+    }
+
+    for (auto &entry : pending_audit) {
+        appendAudit(std::move(entry));
     }
 
     // ── CEP event emission (only after a successful commit) ─────────────────

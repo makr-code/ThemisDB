@@ -83,3 +83,9 @@ tools/wix311/
 tools/wix311/**
 tools/copilot-ollama-router/node_modules/
 tools/copilot-ollama-router/node_modules/**
+tools/themisdb-devdb-vscode/node_modules/
+tools/themisdb-devdb-vscode/node_modules/**
+
+# Local DevDB deployment configuration is mounted at runtime, not built in.
+docker/docker-compose.devdb-llm.yml
+docker/config/devdb-llm.json

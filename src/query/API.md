@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-29"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,6 +28,28 @@ This page is for callers and maintainers integrating the AQL parser and query ex
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
 - `ParserScopeContext` registers collections, tracks scopes, and exposes `validateCollectionAccess()` as `Result<bool>`.
 - `QueryEngine` exposes typed `Result<T>` execution methods for query forms including traversal, conjunction/disjunction, joins, grouping, and vector/geospatial operations. Consult the declaration for the exact method and result type.
+- In the request-aware `executeAndKeysWithFallback` full-scan paths, an observed cancellation remains an error without partial keys even if the cancellation probe subsequently clears, including when `stop_reason` is omitted. Polling is cooperative and does not impose a scan-work bound.
+- Both request-aware and non-request `executeAndKeysWithFallback` and
+  `executeAndEntitiesWithFallback` full scans return
+  `ERR_STORAGE_TRANSACTION_FAILED` without partial results on checked
+  prefix-iterator failure. For request-aware scans, an observed stop retains its
+  cancellation or deadline reason; a scan error alone leaves the reason `None`.
+  Other scan paths and subsequent entity point reads do not gain this guarantee.
+- Non-request fallback full scans reject incomplete parallel morsel execution
+  with `ERR_QUERY_EXECUTION_FAILED` and no partial results, including when a
+  watchdog or an inherited task-group cancellation skips work. Empty completed
+  morsels remain valid no-match results; already-running work is not interrupted.
+- `RequestContext::withFullScanEntryLimit(n)` opts into a per-full-scan limit:
+  zero adds no limit; child/derived contexts cannot relax a nonzero limit.
+  Request-aware `QueryEngine` fallback full scans count every matching-prefix
+  entry before deserialization and filtering, including rejected or malformed
+  entries. Exactly `n` processed entries are permitted; a further entry produces
+  `ERR_QUERY_RESOURCE_EXHAUSTED` without keys or entities. Observed cancellation
+  keeps its stop reason, and iterator errors remain storage errors. Checking for
+  another entry can perform I/O; index planning, indexed and non-request paths,
+  entity hydration, elapsed time, memory, and other query work are not bounded.
+  `RequestContext` layout changed; rebuild dependent binaries together.
+- `QueryResourceGuard` counts attempted rows and caller-reported row-byte estimates. Its counters saturate on `size_t` overflow; timeout takes precedence over row-count and byte-limit violations. The byte limit is not a measurement of actual or peak heap usage, and the guard only bounds work when callers check it before materializing each row.
 - Process-mining functions are evaluated in AQL `LET` expressions with a query-local `ProcessMining` engine when the `QueryEngine` has a RocksDB backend. Collection-reading functions use the query's collection-access policy; an unavailable engine, denied collection, or mining failure returns an explicit function error rather than a placeholder result.
 
 ## Caller obligations and failure handling
@@ -61,3 +83,24 @@ these paths.
 Use `tests/query/test_aql_parser_service.cpp` and the focused test closest to the changed executor. Test targets are registered under `tests/query/CMakeLists.txt`.
 
 See `IMPLEMENTATION.md` for source locations and `MODULE_GUIDE.md` for maintainer workflow.
+
+## Join execution contract
+
+- `QueryEngine::executeJoin(...)` has a request-aware overload accepting
+  `RequestContext` and an optional `StopReason` output.
+- Hash-build, hash-probe and nested-loop joins poll the request context and
+  discard all accumulated join rows on cancellation or deadline expiry.
+- Build/probe prefix scans use checked iterator APIs. Iterator or database
+  failures return storage errors and cannot become a successful partial join.
+- CTE joins and expression/sort phases remain subject to their existing
+  implementation limits; this does not establish a global join-row, join-byte,
+  hydration or peak-memory bound.
+
+## Subquery request contract
+
+- `SubqueryEvaluator` accepts an optional `RequestContext` and `StopReason`
+  output for scalar, array/correlated, `IN`, and `EXISTS` subqueries.
+- Deadline/cancellation stops return subquery-specific errors and preserve the
+  observed stop reason; they do not return a successful empty or partial array.
+- Subqueries use request-aware entity fallback and join execution when available.
+  This does not establish a global subquery row, byte or peak-memory limit.

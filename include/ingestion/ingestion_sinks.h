@@ -120,6 +120,7 @@ public:
 
     /**
      * @brief Returns the number of vectors currently indexed.
+     * @throws std::runtime_error if the backing vector cache is inconsistent.
      */
     virtual std::size_t vectorCount() const = 0;
 
@@ -393,6 +394,9 @@ public:
                            std::string vector_field = "embedding");
 
     Result<void> writeVectors(const std::vector<VectorRecord>& records) override;
+    /// @brief Returns the vector manager's current count.
+    /// @return Number of vectors represented by the manager.
+    /// @throws std::runtime_error if its cache is inconsistent.
     std::size_t vectorCount() const override;
     const VectorRecord* findByChunkId(const std::string& chunk_id) const override;
 

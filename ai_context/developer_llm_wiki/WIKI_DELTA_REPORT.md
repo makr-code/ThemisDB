@@ -17,7 +17,64 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
-## Summary
+## Retained snapshot and merge history
+
+The retained `SOURCE_MANIFEST.json` and `WIKI_STATUS.json` describe the
+2026-11-30 03:02:52 UTC incremental generator snapshot, not this merged
+worktree. The SHA-256 of the retained manifest bytes is
+`3a20b07df8e5c96cdae38d929ec0f1a1a1b817c43d2105ced04d373f2dae8654`.
+The 2026-11-30 summary and lists below are that generator's historical delta;
+the large counts are inventory differences, not proof of actual deletions or
+semantic changes. This merge did not run a generator refresh.
+
+## Earlier merge baseline: 2026-11-28
+
+The other upstream full-sync snapshot reported 9,580 sources and zero added,
+removed or changed entries. The merge did not run a generator refresh. Its
+inventory is historical and does not establish current worktree consistency.
+In that earlier merge, its manifest was retained as the historical baseline:
+its original checksum covered CRLF bytes and the status checksum was adjusted
+to the LF Git blob without regenerating the inventory. That manifest is not
+the one retained in this merge. Reconcile metadata and manually curated pages
+before any lossless full refresh.
+
+## Read-only follow-up: 2026-11-29
+
+The earlier report included a 2026-11-27 generator delta, preserved separately
+below. An incremental source-inventory comparison against the then-retained
+manifest observed 0 added, 0 removed and 14 changed paths at
+approximately 11:26 UTC. An earlier comparison observed 12 changes: the
+worktree can change during the scan. These are hash differences, not proof of
+semantic drift or of a full wiki review. The later manual Graph correction is
+not included in this pre-edit list:
+
+- `.github/workflows/release-build-matrix.yml`
+- `ai_context/api_contracts/storage.md`
+- `ai_context/developer_llm_wiki/STORAGE.md`
+- `include/index/graph_index.h`
+- `include/index/property_graph.h`
+- `include/index/vector_index.h`
+- `include/query/query_engine.h`
+- `include/query/query_resource_limits.h`
+- `include/query/request_context.h`
+- `include/server/http_server.h`
+- `include/server/query_api_handler.h`
+- `include/storage/rocksdb_wrapper.h`
+- `src/server/ROADMAP.md`
+- `src/storage/ROADMAP.md`
+
+The incremental scan excludes most `src/**/*.cpp`, tests and non-README/
+ROADMAP/FUTURE module documents; it is not a complete source or semantic
+audit. These observations do not describe the current retained manifest or
+merged worktree. A full synchronization is pending review against canonical
+module/API sources, `ROADMAP.md`, and `DOCUMENTATION_GOVERNANCE.md`.
+Do not run write-back over manual changes without a lossless merge: the
+generator replaces its output files, and its normal read-only mode does not
+run output validation. Follow-up milestone: `DOC-WEEKLY-2026-W48`.
+Follow-up provenance: AI_Used: true; AI_Models: unknown; AI_Contributor:
+GitHub Copilot; Human_Review: false.
+
+## 2026-11-30 incremental snapshot summary
 
 - Added: 4
 - Removed: 1462
@@ -437,3 +494,23 @@ Status: Active
 - include/cache/result_cache.h
 - include/cache/semantic_cache.h
 - ... truncated (857 more)
+
+## 2026-11-27 historical generator delta
+
+- Added: 0
+- Removed: 0
+- Changed: 11
+
+Changed paths:
+
+- ai_context/developer_llm_wiki/GRAPH.md
+- ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md
+- include/content/content_manager.h
+- include/index/approximate_radius_search.h
+- include/index/graph_index.h
+- include/index/property_graph.h
+- include/index/vector_index.h
+- include/ingestion/ingestion_sinks.h
+- include/server/vector_api_handler.h
+- scripts/ai-dev-llm-wiki-sync.py
+- src/index/ROADMAP.md

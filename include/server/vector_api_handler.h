@@ -57,10 +57,12 @@ public:
      * are not supported. `use_cursor` enables pagination with an offset `cursor`.
      * @return HTTP 200 with `results`, `k`, and `count`, or cursor-mode `items`,
      * `batch_size`, `has_more`, and optional `next_cursor`. HTTP 400 for invalid
-     * input, including null, scalar, array, or nonempty object `filter` values;
+     * input, including a supplied `model_id` or null, scalar, array, or
+     * nonempty object `filter` values;
      * authorization/policy errors and index failures retain their error responses.
      * @note Omitting `filter` or supplying `{}` performs the same unfiltered
-     * search, including on subsequent cursor pages.
+     * search, including on subsequent cursor pages. Without `model_id`, model
+     * identity is not checked either.
      */
     http::response<http::string_body> handleSearch(const http::request<http::string_body>& req);
 
@@ -84,9 +86,15 @@ public:
         const ::themis::query::RequestContext& request);
 
     /**
-     * @brief Handle Batch Insert.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Insert vectors with no model-identity guarantee.
+     * @param[in] req Borrowed request; `model_id` is unsupported at request,
+     * item and item `fields` levels.
+     * @return HTTP 400 when `model_id` is present; HTTP 500 on metadata
+     * encryption or manager batch failure. Individual invalid items are
+     * counted as errors; accepted items are committed together.
+     * @note Encryption schema/read/key failures occur before the batch write.
+     * A post-commit publication failure may still leave the writes durable and
+     * invalidates the manager. Other managers and raw writers are not fenced.
      */
     http::response<http::string_body> handleBatchInsert(const http::request<http::string_body>& req);
 

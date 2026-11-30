@@ -274,6 +274,14 @@ public:
                store("tenant-b-doc", "tenant-b secret", "tenant-b");
     }
 
+    bool storeQueryMaskEvidence() {
+        themis::BaseEntity entity("record1");
+        entity.setField("id", "record1");
+        entity.setField("email", "alice@example.com");
+        entity.setField("url", "https://github.com/makr-code/ThemisDB/issues/123");
+        return secondary_index_->put("masktest", entity).ok;
+    }
+
     void stop() {
         if (server_) {
             server_->stop();
@@ -347,6 +355,32 @@ http::response<http::string_body> postRagRequest(
     return response;
 }
 
+http::response<http::string_body> postJsonRequest(
+    const std::string& body, bool authenticated,
+    const std::string& path = "/api/v1/llm/embed") {
+    net::io_context ioc;
+    tcp::resolver resolver(ioc);
+    beast::tcp_stream stream(ioc);
+    stream.connect(resolver.resolve("127.0.0.1",
+                                    std::to_string(RagPolicyHttpFixture::kPort)));
+    http::request<http::string_body> request{http::verb::post, path, 11};
+    request.set(http::field::host, "127.0.0.1");
+    request.set(http::field::content_type, "application/json");
+    if (authenticated) {
+        request.set(http::field::authorization,
+                    std::string("Bearer ") + RagPolicyHttpFixture::kToken);
+    }
+    request.body() = body;
+    request.prepare_payload();
+    http::write(stream, request);
+    beast::flat_buffer buffer;
+    http::response<http::string_body> response;
+    http::read(stream, buffer, response);
+    beast::error_code error;
+    stream.socket().shutdown(tcp::socket::shutdown_both, error);
+    return response;
+}
+
 PolicyEngine::Policy collectionPolicy(bool allow) {
     PolicyEngine::Policy policy;
     policy.id = "rag-collection";
@@ -364,6 +398,41 @@ TEST(RagCollectionPolicyTest, ExistingAuthorizationKeepsEmptyPolicyDefaultAllow)
 
     EXPECT_TRUE(decision.allowed);
     EXPECT_EQ(decision.reason, "no_policies_default_allow");
+}
+
+TEST(RagCollectionPolicyHttpTest, EmbeddingRequiresAuthorizationAndValidInput) {
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(std::nullopt));
+    EXPECT_EQ(postJsonRequest("not-json", false).result(),
+              http::status::unauthorized);
+    for (const auto& body : {"not-json", "{}", R"({"text":""})",
+                             R"({"text":123})",
+                             R"({"text":"test","model":"other"})"}) {
+        EXPECT_EQ(postJsonRequest(body, true).result(), http::status::bad_request);
+    }
+}
+
+TEST(RagCollectionPolicyHttpTest, AqlMaskedEntitiesRemainValidJson) {
+    const auto schema_dir = std::filesystem::path(__FILE__).parent_path()
+                                .parent_path().parent_path() / "config" / "schemas";
+    ASSERT_TRUE(std::filesystem::exists(schema_dir / "aql_request.json"));
+    ScopedEnv schema_env("THEMIS_SCHEMA_DIR", schema_dir.string());
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(std::nullopt));
+    ASSERT_TRUE(fixture.storeQueryMaskEvidence());
+    const auto response = postJsonRequest(
+        R"({"query":"FOR d IN masktest RETURN d","allow_full_scan":true})",
+        true, "/query/aql");
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    const auto body = nlohmann::json::parse(response.body());
+    ASSERT_EQ(body.at("result").size(), 1);
+    ASSERT_TRUE(body.at("result")[0].is_string());
+    const auto entity = nlohmann::json::parse(body.at("result")[0].get<std::string>(),
+                                               nullptr, false);
+    ASSERT_TRUE(entity.is_object());
+    EXPECT_EQ(entity.at("id"), "record1");
+    EXPECT_NE(entity.at("email"), "alice@example.com");
+    EXPECT_TRUE(entity.contains("url"));
 }
 
 TEST(RagCollectionPolicyTest, StrictAuthorizationDeniesWhenPolicySetIsEmpty) {

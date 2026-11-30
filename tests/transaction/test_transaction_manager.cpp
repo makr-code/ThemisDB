@@ -2,6 +2,7 @@
 #include "transaction/transaction_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
@@ -61,6 +62,42 @@ protected:
 };
 
 // ===== Basic Transaction Tests =====
+
+TEST_F(TransactionManagerTest, RejectedVectorOperationsDoNotStageEntityMutations) {
+    ASSERT_TRUE(vector_index_->init("documents", 3).ok);
+    BaseEntity original("existing");
+    original.setField("embedding", std::vector<float>{1.0f, 2.0f, 3.0f});
+    const auto original_bytes = original.serialize();
+    const auto existing_key = KeySchema::makeVectorKey("documents", "existing");
+    const auto new_key = KeySchema::makeVectorKey("documents", "new");
+    ASSERT_TRUE(db_->put(existing_key, original_bytes));
+
+    BaseEntity replacement("existing");
+    replacement.setField("embedding", std::vector<float>{4.0f, 5.0f, 6.0f});
+    BaseEntity added("new");
+    added.setField("embedding", std::vector<float>{7.0f, 8.0f, 9.0f});
+    for (int operation = 0; operation < 3; ++operation) {
+        SCOPED_TRACE(operation);
+        auto id = tx_manager_->beginTransaction();
+        auto txn = tx_manager_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        const auto other_key = "other" + std::to_string(operation);
+        BaseEntity unrelated(other_key);
+        unrelated.setField("name", std::string("preserved"));
+        ASSERT_TRUE(txn->putEntity("users", unrelated).ok);
+        const auto status = operation == 0 ? txn->addVector(added)
+                          : operation == 1 ? txn->updateVector(replacement)
+                                           : txn->removeVector("existing");
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("commit-aware"), std::string::npos);
+        ASSERT_TRUE(tx_manager_->commitTransaction(id).ok);
+        EXPECT_FALSE(db_->get(new_key).has_value());
+        const auto actual = db_->get(existing_key);
+        ASSERT_TRUE(actual);
+        EXPECT_EQ(*actual, original_bytes);
+        EXPECT_TRUE(db_->get("entity:users:" + other_key).has_value());
+    }
+}
 
 TEST_F(TransactionManagerTest, BeginTransaction) {
     auto txn_id = tx_manager_->beginTransaction();
@@ -481,38 +518,20 @@ TEST_F(TransactionManagerTest, AutoRollbackOnDestruction) {
 // ===== Vector Index Transaction Tests =====
 
 TEST_F(TransactionManagerTest, VectorAddTransaction) {
-    // Initialize vector index
-    vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE);
-    
+    ASSERT_TRUE(vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE).ok);
     auto txn_id = tx_manager_->beginTransaction();
     auto txn = tx_manager_->getTransaction(txn_id);
     ASSERT_NE(txn, nullptr);
-    
-    // Create entity with embedding
     BaseEntity entity("doc1");
-    entity.setField("title", std::string("Test Document"));
-    std::vector<float> embedding = {0.1f, 0.2f, 0.3f};
-    entity.setField("embedding", embedding);
-    
-    // Add vector via transaction
-    EXPECT_TRUE(txn->addVector(entity, "embedding").ok);
-    
-    // Commit
-    EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    
-    // Verify vector exists via search
-    std::vector<float> query = {0.1f, 0.2f, 0.3f};
-    auto [search_status, results] = vector_index_->searchKnn(query, 1);
-    EXPECT_TRUE(search_status.ok);
-    EXPECT_EQ(results.size(), 1);
-    if (!results.empty()) {
-        EXPECT_EQ(results[0].pk, "doc1");
-    }
+    entity.setField("embedding", std::vector<float>{0.1f, 0.2f, 0.3f});
+    EXPECT_FALSE(txn->addVector(entity).ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+    EXPECT_FALSE(db_->get(KeySchema::makeVectorKey("documents", "doc1")));
+    EXPECT_FALSE(vector_index_->getVectorByPk("doc1"));
 }
 
 TEST_F(TransactionManagerTest, VectorRollbackTransaction) {
-    // Initialize vector index
-    vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE);
+    ASSERT_TRUE(vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE).ok);
     
     auto txn_id = tx_manager_->beginTransaction();
     auto txn = tx_manager_->getTransaction(txn_id);
@@ -524,29 +543,30 @@ TEST_F(TransactionManagerTest, VectorRollbackTransaction) {
     std::vector<float> embedding = {0.4f, 0.5f, 0.6f};
     entity.setField("embedding", embedding);
     
-    // Add vector via transaction
-    EXPECT_TRUE(txn->addVector(entity, "embedding").ok);
+    EXPECT_FALSE(txn->addVector(entity, "embedding").ok);
     
     // Rollback
     tx_manager_->rollbackTransaction(txn_id);
     
-    // Verify vector does NOT exist (RocksDB should be clean)
-    // Note: In-memory cache may still have it (known limitation)
-    std::string key = "documents:" + std::string("doc2");
+    const auto key = KeySchema::makeVectorKey("documents", "doc2");
     auto value = db_->get(key);
     EXPECT_FALSE(value.has_value());
+    EXPECT_FALSE(vector_index_->getVectorByPk("doc2"));
 }
 
 TEST_F(TransactionManagerTest, VectorUpdateTransaction) {
     // Initialize vector index
-    vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE);
+    ASSERT_TRUE(vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE).ok);
     
     // First add a vector (outside transaction for setup)
     BaseEntity entity1("doc3");
     entity1.setField("title", std::string("Original"));
     std::vector<float> embedding1 = {0.1f, 0.1f, 0.1f};
     entity1.setField("embedding", embedding1);
-    vector_index_->addEntity(entity1, "embedding");
+    ASSERT_TRUE(vector_index_->addEntity(entity1, "embedding").ok);
+    const auto key = KeySchema::makeVectorKey("documents", "doc3");
+    const auto original = db_->get(key);
+    ASSERT_TRUE(original);
     
     // Update via transaction
     auto txn_id = tx_manager_->beginTransaction();
@@ -558,44 +578,35 @@ TEST_F(TransactionManagerTest, VectorUpdateTransaction) {
     std::vector<float> embedding2 = {0.9f, 0.9f, 0.9f};
     entity2.setField("embedding", embedding2);
     
-    EXPECT_TRUE(txn->updateVector(entity2, "embedding").ok);
-    EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    
-    // Verify updated vector via search
-    std::vector<float> query = {1.0f, 1.0f, 1.0f};
-    auto [search_status, results] = vector_index_->searchKnn(query, 1);
-    EXPECT_TRUE(search_status.ok);
-    EXPECT_EQ(results.size(), 1);
-    if (!results.empty()) {
-        EXPECT_EQ(results[0].pk, "doc3");
-        // Should be closer to updated embedding
-        EXPECT_LT(results[0].distance, 0.2f);  // Cosine distance should be small
-    }
+    EXPECT_FALSE(txn->updateVector(entity2, "embedding").ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+    EXPECT_EQ(db_->get(key), original);
+    EXPECT_EQ(vector_index_->getVectorByPk("doc3"), embedding1);
 }
 
 TEST_F(TransactionManagerTest, VectorRemoveTransaction) {
     // Initialize vector index
-    vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE);
+    ASSERT_TRUE(vector_index_->init("documents", 3, VectorIndexManager::Metric::COSINE).ok);
     
     // Add a vector (outside transaction for setup)
     BaseEntity entity("doc4");
     entity.setField("title", std::string("To Delete"));
     std::vector<float> embedding = {0.7f, 0.8f, 0.9f};
     entity.setField("embedding", embedding);
-    vector_index_->addEntity(entity, "embedding");
+    ASSERT_TRUE(vector_index_->addEntity(entity, "embedding").ok);
+    const auto key = KeySchema::makeVectorKey("documents", "doc4");
+    const auto original = db_->get(key);
+    ASSERT_TRUE(original);
     
     // Remove via transaction
     auto txn_id = tx_manager_->beginTransaction();
     auto txn = tx_manager_->getTransaction(txn_id);
     ASSERT_NE(txn, nullptr);
     
-    EXPECT_TRUE(txn->removeVector("doc4").ok);
-    EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    
-    // Verify vector removed from RocksDB
-    std::string key = "documents:" + std::string("doc4");
-    auto value = db_->get(key);
-    EXPECT_FALSE(value.has_value());
+    EXPECT_FALSE(txn->removeVector("doc4").ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+    EXPECT_EQ(db_->get(key), original);
+    EXPECT_EQ(vector_index_->getVectorByPk("doc4"), embedding);
 }
 
 // ===== Transaction Explain Tests =====

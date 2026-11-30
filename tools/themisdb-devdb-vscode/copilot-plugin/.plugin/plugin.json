@@ -1,0 +1,6 @@
+{
+  "name": "themisdb-evidence",
+  "version": "0.1.0",
+  "description": "A bounded, in-memory traceability evidence canvas.",
+  "extensions": "extensions/"
+}

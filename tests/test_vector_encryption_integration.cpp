@@ -93,7 +93,7 @@ TEST_F(VectorEncryptionIntegrationTest, Phase1_VectorEncryptionOnly) {
     }
     
     // Flush pending encrypted writes
-    vim.flushEncryptedWrites();
+    ASSERT_NO_THROW(vim.flushEncryptedWrites());
     
     // Verify encrypted storage
     auto stored = db_->get("documents:doc0");
@@ -108,7 +108,7 @@ TEST_F(VectorEncryptionIntegrationTest, Phase1_VectorEncryptionOnly) {
     auto [search_status, results] = vim.searchKnn(query, 10);
     ASSERT_TRUE(search_status.ok);
     ASSERT_EQ(results.size(), 10);
-    EXPECT_EQ(results[0].pk, "doc50"); // Closest match
+    EXPECT_EQ(results[0].pk, "doc99"); // Highest cosine similarity
 }
 
 // Test 2: Phase 2 Only - HNSW Index Encryption

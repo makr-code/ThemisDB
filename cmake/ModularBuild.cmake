@@ -89,6 +89,7 @@ if(THEMIS_BUILD_MODULAR)
     set(THEMIS_MODULES_UNITY_ALLOWLIST "network;query;sharding;geo;content;timeseries;security;transaction;ingestion;llm;llm_ext" CACHE STRING
         "Semicolon-separated module names for Unity Build (or ALL)")
 
+
     # llm_ext existed as a linker-symbol-count mitigation. With the current
     # Unity strategy enabled, keep the LLM module monolithic to avoid
     # split-related symbol ownership/link regressions.
@@ -1599,6 +1600,9 @@ set(THEMIS_TRAINING_SOURCES
     ../src/rag/continuous_learning_orchestrator.cpp
 )
 
+# AdaLoRATrainingPipeline is a llama.cpp/GGML/GGUF implementation. Keep it
+# out of builds with LLM support disabled instead of compiling an unavailable
+# llama.cpp API into the training module.
 if(THEMIS_ENABLE_LLM)
     list(APPEND THEMIS_TRAINING_SOURCES
         ../src/training/adalora_training_pipeline.cpp
@@ -1613,6 +1617,8 @@ if(NOT THEMIS_ENABLE_LLM)
         ../src/llm/model_loader.cpp
         ../src/llm/model_downloader.cpp
         ../src/llm/llama_wrapper.cpp
+        ../src/llama_cpp/llama_cpp_plugin.cpp
+        ../src/llm/llm_plugin_manager.cpp
         ../src/llm/llama_lora_adapter.cpp
         ../src/llm/llama_grammar_adapter.cpp
         ../src/llm/llamacpp_inference_engine.cpp
@@ -2875,7 +2881,7 @@ function(themis_build_modular)
                         if(TARGET protobuf::libupb)
                             list(APPEND _sharding_absl_links protobuf::libupb)
                         endif()
-                        list(APPEND _sharding_absl_links "${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-windows/lib/abseil_dll.lib")
+                        list(APPEND _sharding_absl_links "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/abseil_dll.lib")
                         target_link_libraries(themis_sharding PRIVATE ${_sharding_absl_links})
                     endif()
                 endif()
@@ -3254,6 +3260,18 @@ function(themis_build_modular)
         themis_base
         themis_storage
     )
+    if(THEMIS_MODULE_GRAPH)
+        list(APPEND _themis_ingestion_deps themis_graph)
+    endif()
+    if(THEMIS_MODULE_TRANSACTION)
+        list(APPEND _themis_ingestion_deps themis_transaction)
+    endif()
+    if(TARGET themis_security)
+        list(APPEND _themis_ingestion_deps themis_security)
+    endif()
+    if(TARGET themis_governance)
+        list(APPEND _themis_ingestion_deps themis_governance)
+    endif()
     if(THEMIS_MODULE_LLM)
         list(APPEND _themis_ingestion_deps themis_llm)
         if(THEMIS_MODULE_LLM_SPLIT)

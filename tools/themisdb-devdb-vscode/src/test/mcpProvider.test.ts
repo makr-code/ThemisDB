@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import Module from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+
+test("MCP is explicitly enabled, scoped to user origin, and invalidated on configuration change", async (t) => {
+  const commands = new Map<string, () => Promise<void>>();
+  const contextValues = new Map<string, unknown>();
+  const errors: string[] = [];
+  const information: string[] = [];
+  let choice: string | undefined;
+  let origin = "http://127.0.0.1:28091";
+  let configChanged: ((event: { affectsConfiguration(key: string): boolean }) => void) | undefined;
+  let provider: { provideMcpServerDefinitions(): Array<{ args: string[]; env: Record<string, unknown> }> } | undefined;
+  let codeqlProvider: typeof provider;
+  let selected: Array<Array<{ scheme: string; fsPath: string }> | undefined> = [];
+  let delayedSelection: Promise<Array<{ scheme: string; fsPath: string }> | undefined> | undefined;
+  let delayedWarning: Promise<string | undefined> | undefined;
+  let warningDetail = "";
+  let secretReads = 0;
+  let modelInputs: Array<string | undefined> = [];
+  let modelProgressCalls = 0;
+  const vscode = {
+    ProgressLocation: { Notification: 1 },
+    EventEmitter: class {
+      event() {}
+      fire() {}
+      dispose() {}
+    },
+    McpStdioServerDefinition: class {
+      constructor(public label: string, public command: string, public args: string[], public env: object) {}
+    },
+    lm: {
+      registerMcpServerDefinitionProvider(id: string, value: typeof provider) {
+        if (id === "themisdbDevdbReadOnly") provider = value;
+        else if (id === "themisdbDevdbCodeql") codeqlProvider = value;
+        else assert.fail(`Unexpected provider ${id}`);
+        return { dispose() {} };
+      }
+    },
+    commands: {
+      registerCommand(name: string, handler: () => Promise<void>) {
+        commands.set(name, handler);
+        return { dispose() {} };
+      },
+      async executeCommand(_command: string, key: string, value: unknown) { contextValues.set(key, value); }
+    },
+    workspace: {
+      onDidChangeConfiguration(callback: typeof configChanged) { configChanged = callback; return { dispose() {} }; },
+      getConfiguration() {
+        return {
+          inspect(key: string) {
+            return key === "baseUrl"
+              ? { globalValue: origin, workspaceValue: "http://127.0.0.1:9999" }
+              : { globalValue: 2000, workspaceValue: 9999 };
+          }
+        };
+      }
+    },
+    window: {
+      createOutputChannel() { return { dispose() {} }; },
+      async showWarningMessage(_message: string, options?: { detail?: string }) {
+        warningDetail = options?.detail ?? "";
+        return delayedWarning ?? choice;
+      },
+      async showOpenDialog() { return delayedSelection ?? selected.shift(); },
+      async showInputBox() { return modelInputs.shift(); },
+      async withProgress(_options: unknown, task: (progress: { report(): void }, token: { isCancellationRequested: boolean; onCancellationRequested(): { dispose(): void } }) => Promise<void>) {
+        modelProgressCalls++;
+        await task({ report() {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) });
+      },
+      async showErrorMessage(message: string) { errors.push(message); },
+      async showInformationMessage(message: string) { information.push(message); }
+    }
+  };
+  const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
+  const previous = loader._load;
+  loader._load = function (request, parent, isMain) {
+    return request === "vscode" ? vscode : previous.call(this, request, parent, isMain);
+  };
+  try {
+    const extension = require("../extension") as typeof import("../extension");
+    extension.activate({
+      subscriptions: [], extensionPath: resolve(__dirname, "../.."),
+      secrets: { async get() { secretReads++; return "secret"; } }
+    } as unknown as import("vscode").ExtensionContext);
+    const download = commands.get("themisdbDevdb.downloadModel");
+    assert.ok(download);
+    modelInputs = ["https://huggingface.co/example/model/resolve/main/model.gguf", "model.gguf", "a".repeat(64), "1"];
+    selected = [[{ scheme: "file", fsPath: resolve(__dirname, "../..") }]];
+    choice = undefined;
+    await download();
+    assert.equal(modelProgressCalls, 0);
+    assert.match(warningDetail, /Source: https:\/\/huggingface\.co/);
+    assert.match(warningDetail, /Destination: .*model\.gguf/);
+    assert.match(warningDetail, /not installed into or loaded by ThemisDB/);
+    assert.equal(secretReads, 0);
+    const pull = commands.get("themisdbDevdb.pullOllamaModel");
+    assert.ok(pull);
+    modelInputs = ["qwen:7b", "11434"];
+    await pull();
+    assert.equal(modelProgressCalls, 0);
+    assert.match(warningDetail, /127\.0\.0\.1:11434\/api\/pull/);
+    assert.match(warningDetail, /existing store managed by that Ollama service/);
+    assert.match(warningDetail, /cannot enforce a size limit/);
+    assert.match(warningDetail, /No GGUF export or ThemisDB integration/);
+    modelInputs = ["https://evil"];
+    await pull();
+    assert.equal(modelProgressCalls, 0);
+    assert.match(errors.at(-1) ?? "", /Invalid Ollama model/);
+    modelInputs = [undefined];
+    await pull();
+    assert.equal(modelProgressCalls, 0);
+    const ollama = require("../ollamaPull") as typeof import("../ollamaPull");
+    const previousPull = ollama.pullOllamaModel;
+    let pulled: { model: string; port: string } | undefined;
+    try {
+      ollama.pullOllamaModel = async (options) => { pulled = options; };
+      modelInputs = ["qwen:7b", "11434"];
+      choice = "Pull model";
+      await pull();
+      assert.equal(modelProgressCalls, 1);
+      assert.equal(pulled?.model, "qwen:7b");
+      assert.equal(pulled?.port, "11434");
+      assert.match(information.at(-1) ?? "", /not independently verified/);
+    } finally {
+      ollama.pullOllamaModel = previousPull;
+      choice = undefined;
+    }
+    assert.ok(provider);
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    const enablePlugin = commands.get("themisdbDevdb.enableAgentPlugin");
+    const disablePlugin = commands.get("themisdbDevdb.disableAgentPlugin");
+    assert.ok(enablePlugin && disablePlugin);
+    await enablePlugin();
+    assert.match(warningDetail, /may enable the plugin in Copilot immediately/);
+    assert.equal(contextValues.get("themisdbDevdb.agentPluginEnabled"), false);
+    choice = "Make plugin available";
+    await enablePlugin();
+    assert.equal(contextValues.get("themisdbDevdb.agentPluginEnabled"), true);
+    assert.match(information.at(-1) ?? "", /may be enabled in Copilot/);
+    await disablePlugin();
+    assert.equal(contextValues.get("themisdbDevdb.agentPluginEnabled"), false);
+    let approvePlugin: ((value: string | undefined) => void) | undefined;
+    delayedWarning = new Promise((resolve) => { approvePlugin = resolve; });
+    const pendingPlugin = enablePlugin();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await disablePlugin();
+    assert.ok(approvePlugin);
+    approvePlugin("Make plugin available");
+    await pendingPlugin;
+    assert.equal(contextValues.get("themisdbDevdb.agentPluginEnabled"), false);
+    delayedWarning = undefined;
+    choice = undefined;
+    const enable = commands.get("themisdbDevdb.enableMcp");
+    const disable = commands.get("themisdbDevdb.disableMcp");
+    assert.ok(enable && disable);
+    await enable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    choice = "Enable MCP";
+    await enable();
+    const [definition] = provider.provideMcpServerDefinitions();
+    assert.equal(definition.args[1], origin);
+    assert.equal(definition.args[2], "2000");
+    assert.equal(definition.env.THEMIS_DEVDB_BEARER_TOKEN, "");
+    assert.equal(JSON.stringify(definition).includes("secret"), false);
+    assert.equal(secretReads, 0);
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), true);
+    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.baseUrl" });
+    await Promise.resolve();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
+    origin = "http://localhost:28091";
+    await enable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.match(errors.at(-1) ?? "", /numeric loopback/);
+    await disable();
+
+    assert.ok(codeqlProvider);
+    const enableCodeql = commands.get("themisdbDevdb.enableCodeqlMcp");
+    const disableCodeql = commands.get("themisdbDevdb.disableCodeqlMcp");
+    assert.ok(enableCodeql && disableCodeql);
+    const input = resolve(__dirname, "selected.sarif");
+    const python = resolve(__dirname, "trusted-python");
+    selected = [[{ scheme: "file", fsPath: input }], [{ scheme: "file", fsPath: python }]];
+    choice = undefined;
+    await enableCodeql();
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    assert.match(warningDetail, /may be sent to the selected Copilot model/);
+    selected = [[{ scheme: "file", fsPath: input }], [{ scheme: "file", fsPath: python }]];
+    choice = "Enable CodeQL MCP";
+    await enableCodeql();
+    const [codeql] = codeqlProvider.provideMcpServerDefinitions();
+    assert.equal(codeql.args[0], "-I");
+    assert.equal(codeql.args[1], "-B");
+    assert.equal(codeql.args[2], "-c");
+    assert.equal(codeql.args[5], "--input");
+    assert.equal(codeql.args[6], input);
+    assert.equal(codeql.env.THEMIS_DEVDB_BEARER_TOKEN, "");
+    assert.equal(secretReads, 0);
+    assert.equal(contextValues.get("themisdbDevdb.codeqlMcpEnabled"), true);
+    const pythonAvailable = spawnSync("python", ["--version"]).status === 0;
+    await t.test("bundled CodeQL server runs in isolated Python mode", { skip: !pythonAvailable }, () => {
+      const directory = mkdtempSync(join(tmpdir(), "themis-codeql-test-"));
+      try {
+        const path = join(directory, "selected.sarif");
+        writeFileSync(path, JSON.stringify({
+          version: "2.1.0", runs: [{ tool: { driver: { name: "CodeQL" } }, results: [{
+            ruleId: "cpp/example", message: { text: "PRIVATE" }, locations: []
+          }] }]
+        }));
+        const args = [...codeql.args];
+        args[6] = path;
+        const output = execFileSync("python", args, {
+          encoding: "utf8",
+          input: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"themis_codeql_findings","arguments":{}}}\n'
+        });
+        const reply = JSON.parse(output);
+        assert.equal(JSON.parse(reply.result.content[0].text).result_count, 1);
+        assert.equal(output.includes("PRIVATE"), false);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+    await disableCodeql();
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    selected = [[{ scheme: "https", fsPath: input }]];
+    await enableCodeql();
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    assert.match(errors.at(-1) ?? "", /absolute local file/);
+    selected = [[{ scheme: "file", fsPath: "\\\\server\\share\\input.sarif" }]];
+    await enableCodeql();
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    assert.match(errors.at(-1) ?? "", /absolute local file/);
+    selected = [undefined];
+    await enableCodeql();
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+    let resolveSelection!: (value: Array<{ scheme: string; fsPath: string }> | undefined) => void;
+    delayedSelection = new Promise((resolvePromise) => { resolveSelection = resolvePromise; });
+    const pending = enableCodeql();
+    await Promise.resolve();
+    await disableCodeql();
+    resolveSelection([{ scheme: "file", fsPath: input }]);
+    await pending;
+    delayedSelection = undefined;
+    assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
+  } finally {
+    loader._load = previous;
+  }
+});

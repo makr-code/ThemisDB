@@ -3,6 +3,9 @@
 Datum: 2026-11-30
 Status: Active
 
+Inventory hashes below are historical snapshot values, not verified hashes of
+the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
+
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
 - Kategorie: governance_and_docs
 - Hash: `34faaeee0bd6b2fe`
@@ -578,6 +581,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Contributors"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md
+- Kategorie: governance_and_docs
+- Hash: `296677c22768dde5`
+- Titel: Vector index write validation
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-11-24"
 
 ## ai_context/developer_llm_wiki/module_doxygen_artifacts/temporal/direct_doxygen_coverage.md
 - Kategorie: governance_and_docs

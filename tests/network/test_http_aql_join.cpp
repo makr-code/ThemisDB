@@ -22,6 +22,9 @@ using tcp = net::ip::tcp;
 
 class HttpAqlJoinTest : public ::testing::Test {
 protected:
+    virtual size_t aqlMaxRows() const { return 0; }
+    virtual size_t aqlMaxMemoryBytes() const { return 0; }
+
     void SetUp() override {
         // Clean test DB
         db_path_ = "./data/themis_http_aql_join_test";
@@ -37,6 +40,8 @@ protected:
         tx_manager_ = std::make_shared<themis::TransactionManager>(*storage_, *secondary_index_, *graph_index_, *vector_index_);
 
         themis::server::HttpServer::Config scfg; scfg.host = "127.0.0.1"; scfg.port = 18093; scfg.num_threads = 2;
+        scfg.aql_max_rows = aqlMaxRows();
+        scfg.aql_max_memory_bytes = aqlMaxMemoryBytes();
         server_ = std::make_unique<themis::server::HttpServer>(scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -54,7 +59,7 @@ protected:
     void setupData() {
         // Create some simple entities: users and orders
         // Users: u1, u2
-        themis::BaseEntity u1("u1"); u1.setField("_key", std::string("u1")); u1.setField("name", std::string("Alice"));
+        themis::BaseEntity u1("u1"); u1.setField("_key", std::string("u1")); u1.setField("name", std::string("Alice")); u1.setField("email", std::string("alice@example.com"));
         themis::BaseEntity u2("u2"); u2.setField("_key", std::string("u2")); u2.setField("name", std::string("Bob"));
         ASSERT_TRUE(secondary_index_->put("users", u1).ok);
         ASSERT_TRUE(secondary_index_->put("users", u2).ok);
@@ -101,6 +106,87 @@ protected:
     std::shared_ptr<themis::VectorIndexManager> vector_index_;
     std::shared_ptr<themis::TransactionManager> tx_manager_;
 };
+
+class HttpAqlJoinRowCapTest : public HttpAqlJoinTest {
+protected:
+    size_t aqlMaxRows() const override { return 2; }
+};
+
+class HttpAqlJoinMemoryCapTest : public HttpAqlJoinTest {
+protected:
+    size_t aqlMaxMemoryBytes() const override { return 1; }
+};
+
+static constexpr const char* kJoinQuery =
+    "FOR u IN users FOR o IN orders FILTER u._key == o.user_id";
+
+TEST_F(HttpAqlJoinRowCapTest, CapsFinalRowsAfterLimitAndRejectsOverrides) {
+    json request{{"query", std::string(kJoinQuery) + " RETURN u"},
+                 {"allow_full_scan", true}, {"max_rows", 100000}};
+    auto response = post("/query/aql", request);
+    ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
+    auto body = json::parse(response.body());
+    EXPECT_NE(body["message"].get<std::string>().find("max_rows"), std::string::npos);
+    EXPECT_FALSE(body.contains("entities"));
+
+    request["max_rows"] = 0;
+    request["query"] = std::string(kJoinQuery) + " LIMIT 1, 2 RETURN u";
+    response = post("/query/aql", request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(json::parse(response.body())["count"], 2);
+
+    request["max_rows"] = 1;
+    response = post("/query/aql", request);
+    EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+
+    request["query"] = std::string(kJoinQuery) + " LIMIT 5, 1 RETURN o";
+    response = post("/query/aql", request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(json::parse(response.body())["count"], 0);
+
+    request["query"] = std::string(kJoinQuery) + " LIMIT 0 RETURN u";
+    response = post("/query/aql", request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(json::parse(response.body())["count"], 0);
+}
+
+TEST_F(HttpAqlJoinMemoryCapTest, StartupByteCapRejectsClientOverride) {
+    for (const size_t requested : {size_t{0}, size_t{100000000}}) {
+        const auto response = post("/query/aql", {
+            {"query", std::string(kJoinQuery) + " RETURN u"}, {"allow_full_scan", true},
+            {"max_memory_bytes", requested}});
+        ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
+        const auto body = json::parse(response.body());
+        EXPECT_NE(body["message"].get<std::string>().find("max_memory_bytes"), std::string::npos);
+        EXPECT_FALSE(body.contains("entities"));
+    }
+}
+
+TEST_F(HttpAqlJoinTest, ByteCapMeasuresCompleteMaskedBodyAtExactBoundary) {
+    for (const bool explain : {false, true}) {
+        SCOPED_TRACE(explain);
+        json request{{"query", std::string(kJoinQuery) + " RETURN u"},
+                     {"allow_full_scan", true}, {"explain", explain},
+                     {"max_rows", 0}, {"max_memory_bytes", 0}};
+        const auto baseline = post("/query/aql", request);
+        ASSERT_EQ(baseline.result(), http::status::ok) << baseline.body();
+        EXPECT_EQ(json::parse(baseline.body())["count"], 3);
+        EXPECT_EQ(baseline.body().find("alice@example.com"), std::string::npos);
+        ASSERT_GT(baseline.body().size(), 1u);
+
+        request["max_memory_bytes"] = baseline.body().size();
+        const auto exact = post("/query/aql", request);
+        ASSERT_EQ(exact.result(), http::status::ok) << exact.body();
+        EXPECT_EQ(exact.body(), baseline.body());
+
+        request["max_memory_bytes"] = baseline.body().size() - 1;
+        const auto over = post("/query/aql", request);
+        ASSERT_EQ(over.result(), http::status::bad_request) << over.body();
+        const auto body = json::parse(over.body());
+        EXPECT_NE(body["message"].get<std::string>().find("max_memory_bytes"), std::string::npos);
+        EXPECT_FALSE(body.contains("entities"));
+    }
+}
 
 TEST_F(HttpAqlJoinTest, DoubleFor_EqualityJoin_ReturnLeftVariable) {
     // Expect three results: u1 twice (two orders) and u2 once

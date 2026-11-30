@@ -3540,7 +3540,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/LegalTraining.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/DistributedTraining.cmake)
 if(THEMIS_BUILD_CHIMERA)
     list(APPEND THEMIS_CORE_SOURCES
-        ${CMAKE_SOURCE_DIR}/src/performance/chimera_exporter.cpp
+        ../src/performance/chimera_exporter.cpp
     )
     include(${CMAKE_CURRENT_SOURCE_DIR}/ChimeraAdapters.cmake)
 endif()
@@ -6462,6 +6462,7 @@ install(CODE "file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/logs\
 # reachable as bin/../logs (already covered by the rule above).
 
 if(WIN32)
+    include("${THEMIS_ROOT_DIR}/cmake/packaging/WindowsRuntimePolicy.cmake")
     set(_themis_runtime_dependency_dirs "${CMAKE_BINARY_DIR}/bin")
     if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
         list(APPEND _themis_runtime_dependency_dirs
@@ -6472,9 +6473,10 @@ if(WIN32)
         DESTINATION bin
         COMPONENT runtime
         DIRECTORIES ${_themis_runtime_dependency_dirs}
-        PRE_EXCLUDE_REGEXES "api-ms-.*" "ext-ms-.*"
+        PRE_EXCLUDE_REGEXES "api-ms-.*" "ext-ms-.*" ${THEMIS_WINDOWS_OS_DLL_REGEXES}
+        POST_INCLUDE_REGEXES "${THEMIS_WINDOWS_VC_RUNTIME_REGEX}"
         POST_EXCLUDE_REGEXES
-            ".*[/\\\\][sS][yY][sS][tT][eE][mM]32[/\\\\].*\\.[dD][lL][lL]"
+            ${THEMIS_WINDOWS_SYSTEM_PATH_REGEXES}
             ".*/cmake/.*\\.dll"
     )
 

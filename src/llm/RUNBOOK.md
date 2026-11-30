@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
@@ -65,7 +65,7 @@ This is where wrong model selection usually becomes visible.
 
 If generation still fails after plugins and routes are valid, check whether the system is in a degraded mode:
 
-- fallback embedding vector generation
+- explicit embedding failure when the configured model backend is unavailable or invalid
 - backend not fully initialized
 - load path or config mismatch
 - model loaded without required integrity metadata
@@ -104,7 +104,7 @@ Escalate to a maintainer if:
 - a plugin cannot be registered or selected under normal startup
 - prompt safety rules unexpectedly block legitimate operational traffic
 - the same route configuration causes repeated incorrect model choice
-- degraded embedding fallback is being used in a production path that expects model quality
+- embedding requests fail because the model backend is unavailable or returns invalid data
 
 ## Operational notes
 

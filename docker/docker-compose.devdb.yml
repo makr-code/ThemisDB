@@ -1,0 +1,63 @@
+# ============================================================================
+# ThemisDB - Local Developer Database (standalone)
+# ============================================================================
+# Dedicated local ThemisDB instance for developer tooling, e.g. the
+# issue/PR/chat traceability graph. Isolated from other stacks
+# (own container, volume, network and ports; bound to 127.0.0.1 only).
+#
+# Usage (from repository root):
+#   docker compose -f docker/docker-compose.devdb.yml up -d
+#   docker compose -f docker/docker-compose.devdb.yml logs -f
+#   docker compose -f docker/docker-compose.devdb.yml down      # keep data
+#   docker compose -f docker/docker-compose.devdb.yml down -v   # wipe data
+#
+# Image: override with THEMIS_DEVDB_IMAGE. The default is a locally built
+# develop runtime image; it must contain a runnable /app/themis_server.
+# ============================================================================
+
+name: themisdb-devdb
+
+services:
+  themisdb-devdb:
+    image: ${THEMIS_DEVDB_IMAGE:-galaxyquest-themisdb:develop-runtime}
+    container_name: themisdb-devdb
+    restart: unless-stopped
+    command:
+      - --data-dir
+      - /data
+      - --port
+      - "8080"
+      - --server-profile
+      - ${THEMIS_DEVDB_PROFILE:-standard}
+      - --allow-degraded-build
+    environment:
+      THEMIS_DATA_DIR: /data
+      THEMIS_HTTP_PORT: "8080"
+      THEMIS_WIRE_PORT: "18765"
+      THEMIS_METRICS_PORT: "4318"
+      THEMIS_EDITION: community
+      THEMIS_LOG_LEVEL: ${THEMIS_DEVDB_LOG_LEVEL:-info}
+      THEMIS_LLM_ENABLED: "0"
+    ports:
+      - "127.0.0.1:${THEMIS_DEVDB_HTTP_PORT:-28080}:8080"
+      - "127.0.0.1:${THEMIS_DEVDB_WIRE_PORT:-28765}:18765"
+      - "127.0.0.1:${THEMIS_DEVDB_METRICS_PORT:-24318}:4318"
+    volumes:
+      - themisdb-devdb-data:/data
+      # Only mount the feature configs the server looks up relative to /app.
+      # Do NOT mount the whole config/ dir: config/core/config.yaml would be
+      # auto-loaded and override port (8765) and storage path (outside /data).
+      - ../config/security/pii_patterns.yaml:/app/config/security/pii_patterns.yaml:ro
+      - ../config/ai_ml/lora_training_config.yaml:/app/config/ai_ml/lora_training_config.yaml:ro
+      - ../config/data_management:/app/config/data_management:ro
+      - ../config/schemas:/app/config/schemas:ro
+    networks:
+      - themisdb-devdb-net
+
+networks:
+  themisdb-devdb-net:
+    driver: bridge
+
+volumes:
+  themisdb-devdb-data:
+    driver: local

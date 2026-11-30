@@ -592,23 +592,33 @@ class WindowsRuntimeDependencyFilterTests(unittest.TestCase):
             cmake, re.DOTALL,
         )
         self.assertIsNotNone(install)
-        filters = re.search(r"POST_EXCLUDE_REGEXES\s+(\"[^\"]+\")", install.group(1))
-        self.assertIsNotNone(filters)
-        body = f"""set(filter {filters.group(1)})
+        self.assertIn("${THEMIS_WINDOWS_SYSTEM_PATH_REGEXES}", install.group(1))
+        policy = REPO_ROOT / "cmake" / "packaging" / "WindowsRuntimePolicy.cmake"
+        self.assertIn('include("${THEMIS_ROOT_DIR}/cmake/packaging/WindowsRuntimePolicy.cmake")', cmake)
+        body = f"""set(ENV{{SystemRoot}} "C:/Windows")
+include("{policy.as_posix()}")
 foreach(path IN ITEMS
     [[C:\\Windows\\system32/kernel32.dll]]
     [[C:/Windows/System32/KERNEL32.DLL]]
     [[C:\\Windows\\system32\\kernel32.dll]])
-    if(NOT path MATCHES "${{filter}}")
+    set(matched FALSE)
+    foreach(filter IN LISTS THEMIS_WINDOWS_SYSTEM_PATH_REGEXES)
+        if(path MATCHES "${{filter}}")
+            set(matched TRUE)
+        endif()
+    endforeach()
+    if(NOT matched)
         message(FATAL_ERROR "System path was not excluded: ${{path}}")
     endif()
 endforeach()
 foreach(path IN ITEMS
     [[D:/project/bin/thirdparty.dll]]
     [[C:/Windows/system32extra/kernel32.dll]])
-    if(path MATCHES "${{filter}}")
-        message(FATAL_ERROR "Non-system path was excluded: ${{path}}")
-    endif()
+    foreach(filter IN LISTS THEMIS_WINDOWS_SYSTEM_PATH_REGEXES)
+        if(path MATCHES "${{filter}}")
+            message(FATAL_ERROR "Non-system path was excluded: ${{path}}")
+        endif()
+    endforeach()
 endforeach()
 """
         with tempfile.TemporaryDirectory(prefix="runtime-filter-") as tmp:
@@ -630,7 +640,7 @@ class MainlineWindowsMatrixTests(unittest.TestCase):
         env.update(
             BUILD_MATRIX="windows-amd64-only", OS_SELECTOR="windows", ARCH_SELECTOR="amd64",
             EDITION="community", BUILD_TYPE="Release", PACKAGING="auto",
-            DISTRIBUTION="github", RUN_NUMBER="1",
+            DISTRIBUTION="github", RUN_NUMBER="1", SOURCE_SHA="a" * 40,
         )
         result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
@@ -638,6 +648,7 @@ class MainlineWindowsMatrixTests(unittest.TestCase):
         entries = json.loads(matrix_line.split("=", 1)[1])["include"]
         self.assertEqual([entry["id"] for entry in entries], ["windows-amd64"])
         entry = entries[0]
+        self.assertEqual(entry["release_manifest"]["source_sha"], "a" * 40)
         for key, concurrency in (("configure_command", "4"), ("build_command", "1")):
             with self.subTest(command=key):
                 command = entry[key]

@@ -124,6 +124,10 @@ struct RefreshStats {
     double removal_rate{0.0};
 
     bool anomaly_high_removal_rate{false};
+
+    /// True when a nonempty mutation batch could not be created, staged, or committed.
+    /// This field changes the ABI of RefreshStats; binary consumers must rebuild.
+    bool batch_failed{false};
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

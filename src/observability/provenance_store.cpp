@@ -6,12 +6,14 @@
 #include "observability/provenance_store.h"
 #include "utils/rocksdb_open_compat.h"
 
+#include <rocksdb/convenience.h>
 #include <rocksdb/db.h>
 #include <rocksdb/options.h>
 #include <rocksdb/slice.h>
 #include <rocksdb/write_batch.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <chrono>
 #include <iomanip>
@@ -50,6 +52,20 @@ namespace {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+// RocksDB rejects DB::Open with a codec that was not linked into the binary, so
+// a hard-coded codec would disable the provenance store on minimal builds.
+// Prefer Snappy (original behaviour), then other fast codecs, else no compression.
+[[nodiscard]] rocksdb::CompressionType selectSupportedCompression() {
+    const auto& supported = rocksdb::GetSupportedCompressions();
+    for (const auto candidate : {rocksdb::kSnappyCompression, rocksdb::kLZ4Compression,
+                                 rocksdb::kZSTD}) {
+        if (std::find(supported.begin(), supported.end(), candidate) != supported.end()) {
+            return candidate;
+        }
+    }
+    return rocksdb::kNoCompression;
 }
 
 struct ParsedTimeIndexKey {
@@ -161,7 +177,7 @@ public:
         options.create_if_missing = true;
 
         if (config.enable_compression) {
-            options.compression = rocksdb::kSnappyCompression;
+            options.compression = selectSupportedCompression();
         }
 
         rocksdb::DB* db_raw = nullptr;

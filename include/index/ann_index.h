@@ -137,15 +137,69 @@ public:
     explicit ScaNN(ScaNNConfig cfg = {});
     ~ScaNN() override = default;
 
+    /**
+     * @brief Replace the index with a trained index built from the supplied vectors.
+     * @param vectors Non-null array of @p count vectors of @p dim finite floats each.
+     * @param ids Optional array of @p count labels; null assigns sequential labels.
+     * @param count Number of vectors; must be positive.
+     * @param dim Vector dimension; must be positive.
+     * @return False for invalid inputs, numerical overflow, or training failure,
+     *         without replacing the index.
+     * @note Callers must synchronize access, including concurrent searches.
+     */
     bool build(const float* vectors, const int64_t* ids,
                size_t count, size_t dim) override;
 
+    /**
+     * @brief Insert or replace a vector by its label.
+     * @param id Label to insert or replace.
+     * @param vector Non-null pointer to at least @p dim finite floats; copied before return.
+     * @param dim Vector dimension, which must match the established index dimension.
+     * @return False for invalid input or inconsistent internal state; true on success.
+     * @throws std::bad_alloc if memory allocation fails; existing entries remain intact.
+     * @throws std::length_error if an internal vector cannot grow.
+     * @note Callers must synchronize access, including concurrent searches.
+     *       Each insertion or replacement scans existing labels.
+     */
     bool add(int64_t id, const float* vector, size_t dim) override;
 
+    /**
+     * @brief Remove all vectors with the given label.
+     * @param id Label to remove; missing labels are accepted.
+     * @return False without mutation if internal vector or code counts disagree.
+     * @note Callers must synchronize access, including concurrent searches.
+     */
+    bool remove(int64_t id);
+
+    /**
+     * @brief Search the index, training buffered vectors on the first search.
+     * @param query Non-null pointer to at least @p dim floats.
+     * @param dim Query dimension, which must match the index dimension.
+     * @param k Maximum number of results; non-positive values return no results.
+     * @return Results ordered by increasing L2 distance.
+     * @throws std::runtime_error if lazy training fails; buffered vectors remain.
+     * @note Callers must synchronize access, including concurrent searches.
+     */
     std::vector<AnnSearchResult> search(const float* query, size_t dim,
                                         int k) const override;
 
+    /**
+     * @brief Save a trained index to a binary file.
+     * @param path Destination file; a valid save truncates an existing file.
+     * @return False without opening the file if the index is untrained, contains
+     *         buffered vectors, or has invalid leaf dimensions; false on I/O error.
+     * @note This format is not atomic or bound to a storage generation. Callers
+     *       must synchronize access and cannot use it as a crash-safe snapshot.
+     */
     bool save(const std::string& path) const override;
+    /**
+     * @brief Replace the index with a complete ScaNN binary snapshot.
+     * @param path Source file in the existing native binary format.
+     * @return False for unreadable or malformed data, without changing the index.
+     * @note The format is not bound to a storage generation or model identity.
+     *       PQ codes are not stored; loaded vectors are searched without them.
+     *       Callers must synchronize access, including concurrent searches.
+     */
     bool load(const std::string& path) override;
 
     size_t size() const override;

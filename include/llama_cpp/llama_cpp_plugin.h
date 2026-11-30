@@ -74,7 +74,24 @@ public:
     llm::InferenceResponse generate(const llm::InferenceRequest& request) override;
     llm::InferenceResponse generateRAG(const llm::RAGContext& rag_context,
                                         const llm::InferenceRequest& request) override;
+    /**
+     * @brief Computes an embedding using the loaded model or injected backend.
+     * @param text Text passed to the backend.
+     * @return A nonempty, finite, nonzero vector; injected output is not normalized.
+     * @throws std::runtime_error if no model or backend is available or output is invalid.
+     * @note Backend exceptions propagate; calls are serialized with model lifecycle operations.
+     */
     std::vector<float> embed(const std::string& text) override;
+
+    /**
+     * @brief Computes an embedding and its model-content/algorithm identity atomically.
+     * @param text Non-empty text to embed.
+     * @return Valid embedding with a SHA-256-based identity.
+     * @throws std::runtime_error if a real, identifiable model or valid output is unavailable.
+     * @note The model file must remain immutable for the lifetime of the loaded model.
+     *       Model lifecycle operations and this call are serialized.
+     */
+    llm::IdentifiedEmbedding embedIdentified(const std::string& text);
     
     /**
      * @brief Generate K draft tokens with per-token logit distributions.
@@ -126,16 +143,12 @@ public:
     /**
      * @brief Inject a custom embedding backend for stub/test environments.
      *
-     * When set, `embed()` delegates to @p fn instead of returning the
-     * 384-dimensional zero-vector stub.  Enables semantic-search tests and
-     * RAG pipelines to operate without a compiled llama.cpp model.
+     * When no real wrapper is loaded, `embed()` delegates to @p fn.
      *
      * @param fn  Callable `std::vector<float>(const std::string& text)`.
-     *            Must not throw; returning an empty vector causes `embed()`
-     *            to fall back to the zero-vector stub.
-     *
-     * Stub #200 injection API — resolves the zero-vector fallback when
-     * `wrapper_` is nullptr.
+     *            Exceptions propagate; empty, zero, and non-finite vectors fail.
+     *            A loaded model is still required. Passing nullptr clears it.
+     *            The callable must not re-enter this plugin while it is running.
      */
     using EmbedFn = std::function<std::vector<float>(const std::string& text)>;
     void setEmbedFn(EmbedFn fn);
@@ -224,6 +237,7 @@ private:
 
 /// Injected embedding backend (Stub #200 injection API).
     EmbedFn embed_fn_;
+    std::vector<float> embedLocked(const std::string& text);
     GenerateFn generate_fn_;
     /// Optional inference policy gate (nullptr = no check).
     PolicyFn policy_fn_;

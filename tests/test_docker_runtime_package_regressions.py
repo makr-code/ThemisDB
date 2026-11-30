@@ -95,6 +95,104 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def _dockerfile_text() -> str:
         return DOCKERFILE.read_text(encoding="utf-8")
 
+    def test_root_build_does_not_require_untracked_internal_directory(self) -> None:
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        build = extract_stage(root, "build", base_image="deps")
+        self.assertNotRegex(build, r"(?m)^COPY\s+internal(?:/|\s)")
+
+    def test_mcp_build_argument_is_enabled_and_forwarded(self) -> None:
+        unified = extract_stage(self._dockerfile_text(), "build", base_image="deps")
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        with self.subTest(dockerfile="Dockerfile.unified"):
+            self.assertRegex(unified, r"(?m)^ARG ENABLE_MCP=ON$")
+            self.assertIn('-DTHEMIS_ENABLE_MCP="${ENABLE_MCP}"', unified)
+        with self.subTest(dockerfile="Dockerfile"):
+            self.assertRegex(root, r"(?m)^ARG ENABLE_MCP=ON$")
+            build = extract_stage(root, "build", base_image="deps")
+            self.assertRegex(build, r"(?m)^ARG ENABLE_MCP$")
+            self.assertIn("-DTHEMIS_ENABLE_MCP=${ENABLE_MCP}", build)
+
+    def test_root_build_persists_sccache_by_target_architecture(self) -> None:
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        build = extract_stage(root, "build", base_image="deps")
+        self.assertIn(
+            "--mount=type=cache,id=themis-sccache-${TARGETARCH},"
+            "target=/root/.cache/themisdb/sccache,sharing=locked",
+            build,
+        )
+
+    def test_root_build_uses_validated_llama_submodule(self) -> None:
+        dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        dependencies = (REPO_ROOT / "cmake" / "Dependencies.cmake").read_text(
+            encoding="utf-8"
+        )
+        rules = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        build = extract_stage(dockerfile, "build", base_image="deps")
+        self.assertIn("COPY . ./", build)
+        self.assertIn("!llama.cpp/", rules)
+        self.assertIn("!llama.cpp/**", rules)
+        self.assertIn(
+            'themis_validate_llama_submodule("${PROJECT_SOURCE_DIR}/llama.cpp"',
+            dependencies,
+        )
+        self.assertIn('add_subdirectory("${PROJECT_SOURCE_DIR}/llama.cpp"', dependencies)
+
+    def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        build = extract_stage(root, "build", base_image="deps")
+        runtime = extract_stage(root, "runtime")
+        self.assertIn('if [ "${ENABLE_LLM}" = "ON" ]', build)
+        self.assertIn("find /src/build", build)
+        self.assertIn("-name 'libllama.so*'", build)
+        self.assertIn("-name 'libggml*.so*'", build)
+        self.assertIn("-exec cp -a -t /src/runtime-llm-libs -- {} +", build)
+        self.assertIn("COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/", runtime)
+
+    def test_root_runtime_data_directory_owned_by_runtime_user(self) -> None:
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        runtime = extract_stage(root, "runtime")
+        self.assertIn("mkdir -p /data/runtime /data/logs /data/db /data/provenance", runtime)
+        self.assertIn("chown -R themis:themis /data", runtime)
+        self.assertLess(runtime.index("chown -R themis:themis /data"), runtime.index("USER themis"))
+
+    def test_mcp_runtime_contains_stdio_adapter_when_enabled(self) -> None:
+        root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        for dockerfile, text, destination in (
+            ("Dockerfile", root, "/opt/themis/bin/themisdb-devdb-mcp.py"),
+            ("Dockerfile.unified", self._dockerfile_text(), "/app/bin/themisdb-devdb-mcp.py"),
+        ):
+            with self.subTest(dockerfile=dockerfile):
+                runtime = extract_stage(text, "runtime")
+                self.assertIn("apt-get install -y --no-install-recommends python3", runtime)
+                self.assertIn(f"COPY tools/themisdb-devdb-mcp/themisdb_devdb_mcp.py {destination}", runtime)
+                self.assertIn('if [ "${ENABLE_MCP}" != "ON" ]', runtime)
+                self.assertIn(f"rm {destination}", runtime)
+                self.assertIn('!= "MINIMAL"', runtime)
+
+    def test_gemma4_devdb_isolated_and_uses_read_only_local_model(self) -> None:
+        compose = (REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("container_name: themisdb-devdb-gemma4", compose)
+        self.assertIn("THEMIS_LLM_DEFAULT_MODEL_PATH: /models/gemma4.gguf", compose)
+        self.assertIn("- devdb-gemma4-models:/models:ro", compose)
+        self.assertIn("external: true", compose)
+        self.assertIn("name: ${THEMIS_DEVDB_GEMMA4_MODEL_VOLUME:-themisdb-devdb-gemma4-models}", compose)
+        self.assertIn("name: themisdb-devdb-gemma4-data", compose)
+        self.assertIn("127.0.0.1:${THEMIS_DEVDB_GEMMA4_HTTP_PORT:-28083}", compose)
+        self.assertNotIn("devdb-llm-models", compose)
+
+    def test_gemma4_launcher_validates_local_gguf_without_downloading(self) -> None:
+        launcher = (REPO_ROOT / "scripts" / "start-devdb-gemma4.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("ollama show --modelfile $ModelTag", launcher)
+        self.assertIn('$header -ne "GGUF"', launcher)
+        self.assertIn("docker cp", launcher)
+        self.assertIn("sha256sum /models/gemma4.gguf", launcher)
+        self.assertIn("THEMIS_DEVDB_GEMMA4_MODEL_VOLUME", launcher)
+        self.assertNotIn("ollama pull", launcher)
+
     def test_documentation_payload_sources_are_in_build_context(self) -> None:
         rules = [
             line.strip()

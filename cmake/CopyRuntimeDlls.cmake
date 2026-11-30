@@ -10,6 +10,11 @@ if(NOT DEFINED DST_DIR OR "${DST_DIR}" STREQUAL "")
     message(FATAL_ERROR "CopyRuntimeDlls.cmake requires DST_DIR")
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/packaging/WindowsRuntimePolicy.cmake")
+if(NOT DEFINED THEMIS_FILTER_WINDOWS_RUNTIME)
+    set(THEMIS_FILTER_WINDOWS_RUNTIME ON)
+endif()
+
 # Multiple focused test targets can share the same output directory and invoke
 # this script in parallel. Serialize per destination directory to avoid races
 # between copy_if_different and GET_RUNTIME_DEPENDENCIES/dumpbin scans.
@@ -19,19 +24,8 @@ file(LOCK "${_copy_runtime_lock}" GUARD PROCESS)
 file(MAKE_DIRECTORY "${DST_DIR}")
 
 function(_is_windows_system_path INPUT_PATH OUT_VAR)
-    if(NOT INPUT_PATH OR "${INPUT_PATH}" STREQUAL "")
-        set(${OUT_VAR} FALSE PARENT_SCOPE)
-        return()
-    endif()
-
-    file(TO_CMAKE_PATH "${INPUT_PATH}" _input_norm)
-    string(TOLOWER "${_input_norm}" _input_lower)
-
-    if(_input_lower MATCHES "^[a-z]:/windows/(system32|syswow64|winsxs)/")
-        set(${OUT_VAR} TRUE PARENT_SCOPE)
-    else()
-        set(${OUT_VAR} FALSE PARENT_SCOPE)
-    endif()
+    themis_windows_is_os_dll("${INPUT_PATH}" _is_system)
+    set(${OUT_VAR} "${_is_system}" PARENT_SCOPE)
 endfunction()
 
 function(_is_known_optional_windows_runtime_dll DLL_NAME OUT_VAR)
@@ -66,8 +60,23 @@ function(_copy_single_file_if_needed SOURCE_PATH DEST_DIR)
         return()
     endif()
 
+    if(THEMIS_FILTER_WINDOWS_RUNTIME)
+        themis_windows_is_os_dll("${SOURCE_PATH}" _is_system)
+        if(_is_system)
+            return()
+        endif()
+    endif()
+
     get_filename_component(_copy_name "${SOURCE_PATH}" NAME)
     set(_dest_path "${DEST_DIR}/${_copy_name}")
+
+    if(THEMIS_PRESERVE_DESTINATION_SYMLINKS AND IS_SYMLINK "${_dest_path}")
+        return()
+    endif()
+    if(IS_SYMLINK "${SOURCE_PATH}")
+        file(COPY "${SOURCE_PATH}" DESTINATION "${DEST_DIR}")
+        return()
+    endif()
 
     if(EXISTS "${_dest_path}")
         file(REAL_PATH "${SOURCE_PATH}" _src_real)
@@ -216,10 +225,11 @@ if(DEFINED TARGET_FILE AND NOT "${TARGET_FILE}" STREQUAL "")
         UNRESOLVED_DEPENDENCIES_VAR _unresolved_deps
         CONFLICTING_DEPENDENCIES_PREFIX _conflicting_deps
         DIRECTORIES ${_expanded_dep_dirs}
+        PRE_EXCLUDE_REGEXES ${THEMIS_WINDOWS_OS_DLL_REGEXES}
+            "^api-ms-win-.*" "^ext-ms-win-.*"
+        POST_INCLUDE_REGEXES "${THEMIS_WINDOWS_VC_RUNTIME_REGEX}"
         POST_EXCLUDE_REGEXES
-            "^api-ms-win-.*"
-            "^ext-ms-win-.*"
-            ".*[/\\](system32|syswow64|winsxs)[/\\].*\\.dll"
+            ${THEMIS_WINDOWS_SYSTEM_PATH_REGEXES}
     )
 
     if(POLICY CMP0207)

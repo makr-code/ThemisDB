@@ -1088,6 +1088,11 @@ bool MultiLoRAManager::removeLoRA(const std::string& lora_id, llama_context* con
     }
     slot->last_used = std::chrono::system_clock::now();
 
+    auto& contexts = slot->applied_contexts;
+    if (std::find(contexts.begin(), contexts.end(), context) == contexts.end()) {
+        slot->is_active = !contexts.empty();
+        return true;
+    }
     if (slot->adapter_handle && !replaceContextAdaptersLocked(context, nullptr, slot)) {
         return false;
     }
@@ -1095,7 +1100,6 @@ bool MultiLoRAManager::removeLoRA(const std::string& lora_id, llama_context* con
         spdlog::warn("LoRA {} has no adapter handle to remove", lora_id);
     }
 
-    auto& contexts = slot->applied_contexts;
     contexts.erase(std::remove(contexts.begin(), contexts.end(), context), contexts.end());
     slot->is_active = !contexts.empty();
     spdlog::info("LoRA {} removed successfully", lora_id);

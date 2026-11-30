@@ -190,6 +190,18 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/rag/rag_context_assembler.cpp
         )
     endif()
+    if(THEMIS_BUILD_MODULAR AND THEMIS_ENABLE_LLM
+       AND (_stem STREQUAL "test_embedded_llm_batch_contract"
+            OR _stem STREQUAL "test_llm_exception_safety"
+            OR _stem STREQUAL "test_llm_memory_lifecycle"))
+        if(NOT TARGET themis_llm)
+            message(FATAL_ERROR "EmbeddedLLM tests require the themis_llm target")
+        endif()
+        # Modular core links the stub facade; these tests also need the real one.
+        target_sources(${_target} PRIVATE ${THEMIS_ROOT_DIR}/src/llm/embedded_llm.cpp)
+        target_link_libraries(${_target} PRIVATE themis_llm)
+        themis_llm_rescan_sharding_dependencies(${_target})
+    endif()
     if(_stem STREQUAL "test_ai_orchestrator")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp

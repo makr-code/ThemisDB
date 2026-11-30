@@ -10,6 +10,7 @@
 
 
 #include "llm/embedded_llm.h"
+#include "llm/embedding_finite.h"
 #include "llm/prompt_safety_utils.h"
 #ifdef THEMIS_ENABLE_GGML_BRIDGE
 #include "storage/ggml_tensor_bridge.h"
@@ -17,42 +18,31 @@
 #include "utils/error_registry.h"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 
 namespace {
 
-/**
- * @brief Build Fallback Embedding.
- * @param[in] text Input parameter.
- * @return Return value.
- * @details Calls: embedding(), empty(), size(), std::sqrt().
- */
-std::vector<float> buildFallbackEmbedding(const std::string& text) {
-    constexpr std::size_t kEmbeddingDim = 64;
-    std::vector<float> embedding(kEmbeddingDim, 0.0f);
-
-    if (text.empty()) {
-        embedding[0] = 1.0f;
-        return embedding;
+void validateAndNormalizeEmbedding(std::vector<float>& embedding) {
+    if (embedding.empty()) {
+        throw std::runtime_error("Embedding backend returned an empty vector");
     }
 
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const auto bucket = (static_cast<unsigned char>(text[i]) + i) % kEmbeddingDim;
-        embedding[bucket] += 1.0f + static_cast<float>((i % 7) + 1) * 0.05f;
-    }
-
-    float norm = 0.0f;
-    for (float value : embedding) {
-        norm += value * value;
-    }
-    norm = std::sqrt(norm);
-    if (norm > 0.0f) {
-        for (float& value : embedding) {
-            value /= norm;
+    double norm_squared = 0.0;
+    for (const float value : embedding) {
+        if (!themis::llm::detail::embeddingFinite(value)) {
+            throw std::runtime_error("Embedding backend returned a non-finite value");
         }
+        norm_squared += static_cast<double>(value) * value;
+    }
+    const double norm = std::sqrt(norm_squared);
+    if (!themis::llm::detail::embeddingFinite(norm) || norm <= 0.0) {
+        throw std::runtime_error("Embedding backend returned a zero or invalid vector");
     }
 
-    return embedding;
+    for (float& value : embedding) {
+        value = static_cast<float>(value / norm);
+    }
 }
 
 #ifdef THEMIS_ENABLE_GGML_BRIDGE
@@ -243,13 +233,18 @@ std::string EmbeddedLLM::chatSimple(
 }
 
 /**
- * @brief ═══════════════════════════════════════════════════════════ Embeddings ═══════════════════════════════════════════════════════════
- * @param[in] text Input parameter.
- * @return Return value.
- * @details Calls: lock(), embed_fn(), empty(), isModelLoaded(), lk(), find(), end(), buildFallbackEmbedding().
+ * @brief Generate a normalized embedding from the configured model or callback.
+ * @param[in] text Text to embed; empty text returns an empty vector without backend work.
+ * @return L2-normalized model embedding, or an empty vector for empty input.
+ * @throws std::exception if no model backend is available or it returns an invalid vector.
+ * @note Backend and callback failures propagate; no synthetic embedding is substituted.
  */
 
 std::vector<float> EmbeddedLLM::embed(const std::string& text) {
+    if (text.empty()) {
+        return {};
+    }
+
     EmbedFn embed_fn;
     {
         std::lock_guard<std::mutex> lock(callback_mutex_);
@@ -257,21 +252,10 @@ std::vector<float> EmbeddedLLM::embed(const std::string& text) {
     }
     if (embed_fn) {
         auto result = embed_fn(text);
-        if (!result.empty()) {
-            return result;
-        }
+        validateAndNormalizeEmbedding(result);
+        return result;
     }
-    if (!wrapper_ || !wrapper_->isModelLoaded()) {
-        std::lock_guard<std::mutex> lk(cache_mutex_);
-        auto it = embedding_cache_.find(text);
-        if (it != embedding_cache_.end()) {
-            return it->second;
-        }
 
-        auto fallback = buildFallbackEmbedding(text);
-        embedding_cache_.emplace(text, fallback);
-        return fallback;
-    }
     {
         std::lock_guard<std::mutex> lk(cache_mutex_);
         auto it = embedding_cache_.find(text);
@@ -279,16 +263,13 @@ std::vector<float> EmbeddedLLM::embed(const std::string& text) {
             return it->second;
         }
     }
-    std::vector<float> embedding;
-    try {
-        embedding = wrapper_->embed(text);
-    } catch (const std::exception& e) {
-        spdlog::warn("EmbeddedLLM embed backend failed: {}; using deterministic fallback", e.what());
-        embedding = buildFallbackEmbedding(text);
-    } catch (...) {
-        spdlog::warn("EmbeddedLLM embed backend threw a non-std exception; using deterministic fallback");
-        embedding = buildFallbackEmbedding(text);
+
+    if (!wrapper_) {
+        throw std::runtime_error("Embedding model backend is not configured");
     }
+
+    auto embedding = wrapper_->embed(text);
+    validateAndNormalizeEmbedding(embedding);
     {
         std::lock_guard<std::mutex> lk(cache_mutex_);
         embedding_cache_.emplace(text, embedding);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,6 +19,13 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 ## Module Purpose
 
 The transaction module provides local transaction lifecycle APIs, RocksDB-backed transaction operations, lock/isolation helpers, distributed coordination components, saga compensation, and snapshot/branch/merge utilities. The current headers and implementation establish local transaction behavior; they do not by themselves establish atomicity for arbitrary external side effects or every index/service boundary.
+
+`Transaction::addVector`, `updateVector`, and `removeVector` currently fail
+before staging because commit-aware vector cache publication is unavailable.
+Earlier staged transaction writes remain pending; callers must decide whether
+to commit or roll back. Vector examples below describe the API shape, not
+currently supported successful transactional vector writes. Manager-owned
+vector batches are separate commits, not a transactional substitute.
 
 ## Relevant Interfaces
 

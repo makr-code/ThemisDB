@@ -15,6 +15,7 @@
 #include "storage/base_entity.h"
 #include <chrono>
 #include <algorithm>
+#include <stdexcept>
 
 namespace themis {
 namespace vector {
@@ -301,7 +302,13 @@ Result<size_t> ApproximateRadiusSearch::estimateResultCount(
     }
     
     // Get total vector count
-    size_t total_vectors = vector_manager_.getVectorCount();
+    size_t total_vectors;
+    try {
+        total_vectors = vector_manager_.getVectorCount();
+    } catch (const std::runtime_error& ex) {
+        return makeError(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                         "Vector count unavailable: " + std::string(ex.what()));
+    }
     
     if (total_vectors == 0) {
         return size_t(0);
@@ -315,9 +322,11 @@ Result<size_t> ApproximateRadiusSearch::estimateResultCount(
     // Perform a KNN search to get sample vectors
     auto [status, sample_results] = vector_manager_.searchKnn(query_vector, sample_size, nullptr);
     
-    if (!status.ok || sample_results.empty()) {
-        // Fallback: assume uniform distribution
-        // Very rough estimate
+    if (!status.ok) {
+        return makeError(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                         "Vector sampling failed: " + status.message);
+    }
+    if (sample_results.empty()) {
         return size_t(0);
     }
     

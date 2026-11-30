@@ -29,6 +29,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[UPDATES.md](UPDATES.md)", index)
         self.assertIn("[PROCESS.md](PROCESS.md)", index)
         self.assertIn("[AQL module context](AQL.md)", index)
+        self.assertIn("[VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md)", index)
         self.assertIn("[Graph module context](GRAPH.md)", index)
         self.assertIn("[Ethics AI module context](ETHICS_AI.md)", index)
         self.assertIn("[LLM Agent Skills context](LLM_SKILLS.md)", index)
@@ -47,6 +48,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[AI_WORKING.md](AI_WORKING.md)", index)
         self.assertIn("[Maintenance module context](MAINTENANCE.md)", modules)
         self.assertIn("[ai_working module context](AI_WORKING.md)", modules)
+        self.assertIn("[Vector write validation](VECTOR_WRITE_VALIDATION.md)", modules)
         self.assertIn("AI_Used: true", index)
         self.assertIn("[Distributed tensor module context](DISTRIBUTED_TENSOR.md)", modules)
         self.assertIn(
@@ -247,6 +249,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "TEMPORAL.md",
                 "STORAGE.md",
                 "USER_STORAGE_ENCRYPTED.md",
+                "VECTOR_WRITE_VALIDATION.md",
                 ".tmp_issue_example.md",
             ):
                 (wiki_dir / name).write_text(f"# {name}\n", encoding="utf-8")
@@ -269,6 +272,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "ai_context/developer_llm_wiki/TEMPORAL.md",
                 "ai_context/developer_llm_wiki/STORAGE.md",
                 "ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md",
+                "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
                 "ai_context/developer_llm_wiki/LLM_SKILLS.md",
             },
         )

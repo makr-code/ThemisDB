@@ -89,19 +89,18 @@ public:
         const std::string& user_message
     );
     
-    /**
-     * @brief ═══════════════════════════════════════════════════════════ Embeddings (for semantic search, vector DB) ═══════════════════════════════════════════════════════════
-     * @param[in] text Input parameter.
-     * @return Return value.
-     */
-    
+    /// @brief Generates an L2-normalized embedding from the configured model or callback.
+    /// @param text Text to embed; empty input returns an empty vector without backend work.
+    /// @return A normalized model embedding, or an empty vector for empty input.
+    /// @throws std::exception if the backend is unavailable or returns an empty,
+    ///         zero, or non-finite vector; non-standard backend exceptions propagate.
     std::vector<float> embed(const std::string& text);
     
-    /**
-     * @brief Embed Batch.
-     * @param[in] texts Input parameter.
-     * @return Return value.
-     */
+    /// @brief Generates one model-backed embedding for each input text.
+    /// @param texts Texts to embed; empty entries produce empty vectors.
+    /// @return Embeddings in input order.
+    /// @throws std::exception if any non-empty input cannot be embedded; no
+    ///         partial batch is returned. Non-standard backend exceptions propagate.
     std::vector<std::vector<float>> embedBatch(const std::vector<std::string>& texts);
     
     // ═══════════════════════════════════════════════════════════

@@ -12,6 +12,7 @@
 // Vector ANN index implementation
 
 #include "index/vector_index.h"
+#include "index/detail/vector_write_validation.h"
 #include "themis/base/interfaces/query_interface.h"
 #include <stdexcept>
 #include "index/advanced_vector_index.h"
@@ -38,6 +39,12 @@
 #include "security/encryption.h"
 
 #include <shared_mutex>
+#if defined(_WIN32) && !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #ifdef IN
 #undef IN
 #endif
@@ -51,20 +58,169 @@
 #endif
 
 #include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <cstdint>
 #include <queue>
 #include <limits>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <unordered_set>
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include <yaml-cpp/yaml.h>
 
+#if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
+#include <openssl/sha.h>
+#include <rocksdb/utilities/transaction_db.h>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstdint>
+#include <system_error>
+#endif
+
 namespace themis {
 
 namespace {
+
+using detail::isFiniteVectorValue;
+using detail::validateVectorWrite;
+
+VectorIndexManager::Status serializeSq8(
+	const BaseEntity& entity, std::string_view field, const std::vector<float>& vector,
+	std::vector<uint8_t>& serialized) {
+	std::uint32_t maximumBits = 0;
+	for (float value : vector) {
+		maximumBits = std::max(maximumBits, std::bit_cast<std::uint32_t>(value) & 0x7fffffffu);
+	}
+
+	float scale = 1.0f;
+	if (maximumBits != 0) {
+		// Subnormal scales can become zero under flush-to-zero/fast-math.
+		constexpr auto minimumMaximum = std::bit_cast<std::uint32_t>(
+			std::numeric_limits<float>::min() * 127.0f);
+		if (maximumBits < minimumMaximum) {
+			return VectorIndexManager::Status::Error(
+				"SQ8 quantization: vector magnitude requires a subnormal scale");
+		}
+		scale = std::bit_cast<float>(maximumBits) / 127.0f;
+		auto scaleBits = std::bit_cast<std::uint32_t>(scale);
+		if ((scaleBits & 0x7f800000u) == 0) {
+			return VectorIndexManager::Status::Error(
+				"SQ8 quantization: scale is zero or subnormal");
+		}
+		// The rounded float scale must not overflow when a code is decoded.
+		if (static_cast<double>(scale) * 127.0 > std::numeric_limits<float>::max()) {
+			scale = std::bit_cast<float>(scaleBits - 1);
+		}
+	}
+
+	std::vector<uint8_t> codes(vector.size());
+	for (size_t i = 0; i < vector.size(); ++i) {
+		const double ratio = static_cast<double>(vector[i]) / static_cast<double>(scale);
+		const int q = static_cast<int>(std::round(std::clamp(ratio, -127.0, 127.0)));
+		codes[i] = static_cast<uint8_t>(static_cast<int8_t>(q));
+	}
+	auto fields = entity.getAllFields();
+	fields.erase(std::string(field));
+	fields["embedding_q"] = std::move(codes);
+	fields["embedding_scale"] = static_cast<double>(scale);
+	serialized = BaseEntity::fromFields(entity.getPrimaryKey(), fields).serialize();
+	return VectorIndexManager::Status::OK();
+}
+
+#if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
+using VectorStatus = VectorIndexManager::Status;
+
+bool isFiniteSnapshotValue(float value) {
+	static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
+	// Release builds use fast-math, under which std::isfinite may be optimized away.
+	return (std::bit_cast<std::uint32_t>(value) & 0x7f800000u) != 0x7f800000u;
+}
+
+VectorStatus validatePlaintextVectorPersistence(RocksDBWrapper& db) {
+	auto* raw = db.getRawDB();
+	if (!raw) return VectorStatus::Error("vector persistence: database is not open");
+	for (const auto* key : {"config:vector", "config:hnsw"}) {
+		std::string value;
+		const auto status = raw->Get(rocksdb::ReadOptions{}, key, &value);
+		if (status.IsNotFound()) continue;
+		if (!status.ok()) return VectorStatus::Error("vector persistence: cannot read encryption configuration: " + status.ToString());
+		try {
+			const auto config = nlohmann::json::parse(value);
+			if (!config.is_object()) return VectorStatus::Error("vector persistence: invalid encryption configuration");
+			const auto it = config.find("encryption_enabled");
+			if (it != config.end() && (!it->is_boolean() || it->get<bool>())) {
+				return VectorStatus::Error("vector persistence: plaintext fallback does not support enabled or invalid encryption");
+			}
+		} catch (const nlohmann::json::exception& e) {
+			return VectorStatus::Error(std::string("vector persistence: invalid encryption configuration: ") + e.what());
+		}
+	}
+	return VectorStatus::OK();
+}
+
+std::string vectorSnapshotDigest(const std::string& payload) {
+	std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+	if (!SHA256(reinterpret_cast<const unsigned char*>(payload.data()), payload.size(), digest.data())) {
+		throw std::runtime_error("cannot calculate vector snapshot checksum");
+	}
+	constexpr char hex[] = "0123456789abcdef";
+	std::string result;
+	result.reserve(digest.size() * 2);
+	for (const auto byte : digest) {
+		result.push_back(hex[byte >> 4]);
+		result.push_back(hex[byte & 0x0f]);
+	}
+	return result;
+}
+
+VectorStatus writeVectorSnapshot(const std::filesystem::path& directory, const std::string& payload) {
+	namespace fs = std::filesystem;
+	static std::atomic<uint64_t> counter{0};
+	fs::create_directories(directory);
+	fs::path temporary_dir;
+	for (int attempt = 0; attempt < 64; ++attempt) {
+		const auto id = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+		                "-" + std::to_string(counter.fetch_add(1, std::memory_order_relaxed));
+		temporary_dir = directory / (".vector-snapshot-" + id);
+		if (fs::create_directory(temporary_dir)) break;
+		temporary_dir.clear();
+	}
+	if (temporary_dir.empty()) return VectorStatus::Error("saveIndex: cannot create temporary snapshot directory");
+	const auto temporary = temporary_dir / "snapshot";
+	struct Cleanup {
+		fs::path file;
+		fs::path dir;
+		~Cleanup() {
+			std::error_code ec;
+			fs::remove(file, ec);
+			fs::remove(dir, ec);
+		}
+	} cleanup{temporary, temporary_dir};
+	{
+		std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+		if (!out) return VectorStatus::Error("saveIndex: cannot open temporary snapshot");
+		out << vectorSnapshotDigest(payload) << '\n' << payload;
+		out.close();
+		if (!out) return VectorStatus::Error("saveIndex: cannot write temporary snapshot");
+	}
+	const auto target = directory / "fallback-index.json";
+#ifdef _WIN32
+	if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		return VectorStatus::Error("saveIndex: cannot replace snapshot: " +
+		                           std::error_code(static_cast<int>(GetLastError()), std::system_category()).message());
+	}
+#else
+	fs::rename(temporary, target);
+#endif
+	return VectorStatus::OK();
+}
+#endif
 
 // A-2.2: Iterator Invalidation Prevention
 // Use index-based access with explicit bounds checks to avoid iterator invalidation
@@ -87,16 +243,179 @@ size_t assignVectorLabelId(std::unordered_map<std::string, size_t>& pkToId,
 	return id;
 }
 
+VectorIndexManager::Status inspectSnapshotPath(const std::string& directory,
+                                               std::initializer_list<const char*> names,
+                                               std::string_view backend, bool& found) {
+	namespace fs = std::filesystem;
+	found = false;
+	if (directory.empty()) return VectorIndexManager::Status::OK();
+	std::error_code ec;
+	const auto dir = fs::status(fs::path(directory), ec);
+	if (ec == std::errc::no_such_file_or_directory) return VectorIndexManager::Status::OK();
+	if (ec) return VectorIndexManager::Status::Error(std::string(backend) + " snapshot path is unreadable: " + ec.message());
+	if (!fs::exists(dir)) return VectorIndexManager::Status::OK();
+	if (!fs::is_directory(dir)) return VectorIndexManager::Status::Error(std::string(backend) + " snapshot path is not a directory");
+	for (const char* name : names) {
+		const auto file = fs::symlink_status(fs::path(directory) / name, ec);
+		if (ec == std::errc::no_such_file_or_directory) {
+			ec.clear();
+			continue;
+		}
+		if (ec) return VectorIndexManager::Status::Error(std::string(backend) + " snapshot path is unreadable: " + ec.message());
+		if (fs::exists(file) || fs::is_symlink(file)) {
+			found = true;
+			break;
+		}
+	}
+	return VectorIndexManager::Status::OK();
+}
+
+VectorIndexManager::Status requireEmptyIndexStorage(RocksDBWrapper& db, std::string_view objectName,
+                                                    std::string_view backend) {
+	auto result = db.newSafeIterator();
+	if (!result) return VectorIndexManager::Status::Error("init: cannot verify " + std::string(backend) + " storage");
+	auto it = std::move(result.value());
+	const auto prefix = KeySchema::makeVectorKey(objectName, "");
+	it.Seek(prefix);
+	if (const auto error = it.statusMessage(); !error.empty()) {
+		return VectorIndexManager::Status::Error("init: cannot verify " + std::string(backend) + " storage: " + error);
+	}
+	if (it.Valid() && it.key().starts_with(prefix)) {
+		return VectorIndexManager::Status::Error("init: " + std::string(backend) + " storage is not empty and no verified restore is available");
+	}
+	return VectorIndexManager::Status::OK();
+}
+
+#ifdef THEMIS_HNSW_ENABLED
+VectorIndexManager::Status inspectHnswSnapshotPath(const std::string& directory, bool& found) {
+	return inspectSnapshotPath(directory, {"meta.txt", "labels.txt", "index.bin", "index.bin.encrypted",
+	                                      "index.bin.tmp", "fallback-index.json"}, "HNSW", found);
+}
+#endif
+
 } // namespace
 
 VectorIndexManager::VectorIndexManager(RocksDBWrapper& db) : db_(db) {}
 
-VectorIndexManager::~VectorIndexManager() noexcept {
-	try {
-		shutdown();
-	} catch (const std::exception& e) {
-		THEMIS_ERROR("Destructor exception (ignored): {}", e.what());
+VectorIndexManager::Status VectorIndexManager::checkHnswReadable_() const {
+	if (cache_inconsistent_) {
+		return Status::Error("vector cache is inconsistent; search and snapshot are unavailable");
 	}
+	if (ann_inconsistent_) {
+		return Status::Error("ANN state is inconsistent; search and snapshot are unavailable");
+	}
+	if (hnsw_inconsistent_) {
+		return Status::Error("HNSW state is inconsistent; search and snapshot are unavailable");
+	}
+	if (useHnsw_) {
+		if (auto pending = flushEncBatch(); !pending.ok) {
+			return Status::Error("HNSW read: " + pending.message);
+		}
+	}
+	return Status::OK();
+}
+
+void VectorIndexManager::publishHnswAdd_(const std::string& pk, const std::vector<float>& vector) {
+#ifdef THEMIS_HNSW_ENABLED
+	if (!useHnsw_) return;
+	auto* index = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
+	if (!index) throw std::runtime_error("HNSW index is not available");
+	const bool newLabel = pkToId_.find(pk) == pkToId_.end();
+	if (newLabel && index->getCurrentElementCount() >= index->getMaxElements()) {
+		const auto maximum = index->getMaxElements();
+		const auto limit = static_cast<size_t>(std::numeric_limits<hnswlib::tableint>::max());
+		if (maximum >= limit) {
+			throw std::runtime_error("HNSW capacity cannot be increased");
+		}
+		index->resizeIndex(maximum > limit / 2 ? limit : std::max<size_t>(1, maximum * 2));
+	}
+	const auto id = assignVectorLabelId(pkToId_, idToPk_, pk);
+	if (metric_ == Metric::COSINE) {
+		auto normalized = vector;
+		normalizeL2(normalized);
+		index->addPoint(normalized.data(), id);
+	} else {
+		index->addPoint(vector.data(), id);
+	}
+#else
+	(void)pk;
+	(void)vector;
+#endif
+}
+
+void VectorIndexManager::publishHnswRemove_(const std::string& pk) {
+#ifdef THEMIS_HNSW_ENABLED
+	if (!useHnsw_) return;
+	auto it = pkToId_.find(pk);
+	if (it == pkToId_.end()) return;
+	auto* index = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
+	if (!index) throw std::runtime_error("HNSW index is not available");
+	index->markDelete(it->second);
+	if (it->second >= idToPk_.size()) throw std::runtime_error("HNSW label mapping is invalid");
+	idToPk_[it->second].clear();
+	pkToId_.erase(it);
+#else
+	(void)pk;
+#endif
+}
+
+VectorIndexManager::Status VectorIndexManager::validateAnnRemoval_(std::string_view pk) const {
+	if (!ann_backend_) return Status::OK();
+	if (!dynamic_cast<index::ScaNN*>(ann_backend_.get())) {
+		return Status::Error("ANN deletion is supported only for ScaNN");
+	}
+	if (pkToId_.find(std::string(pk)) != pkToId_.end()) return Status::OK();
+	auto stored = db_.getWithStatus(makeObjectKey(pk));
+	if (!stored) return Status::Error("ANN deletion: storage read failed: " + stored.error().message());
+	if (stored.value()) {
+		return Status::Error("ANN deletion: stored vector has no verified label mapping");
+	}
+	return Status::OK();
+}
+
+void VectorIndexManager::publishAnnRemove_(const std::string& pk) {
+	if (!ann_backend_) return;
+	auto it = pkToId_.find(pk);
+	if (it == pkToId_.end()) return;
+	auto* scann = dynamic_cast<index::ScaNN*>(ann_backend_.get());
+	if (!scann || it->second >= idToPk_.size() || idToPk_[it->second] != pk) {
+		throw std::runtime_error("ANN deletion: label mapping is inconsistent");
+	}
+	if (!scann->remove(static_cast<int64_t>(it->second))) {
+		throw std::runtime_error("ANN deletion: ScaNN state is inconsistent");
+	}
+	idToPk_[it->second].clear();
+	pkToId_.erase(it);
+}
+
+const std::string& VectorIndexManager::hnswLabelPk_(size_t id) const {
+	if (id >= idToPk_.size()) throw std::runtime_error("HNSW label is not mapped");
+	const auto& pk = idToPk_[id];
+	auto it = pkToId_.find(pk);
+	if (it == pkToId_.end() || it->second != id) {
+		throw std::runtime_error("HNSW label mapping is inconsistent");
+	}
+	return pk;
+}
+
+VectorIndexManager::~VectorIndexManager() noexcept {
+	const auto reportFailure = [](const char* message) noexcept {
+		// Logger may be uninitialized, disabled or throw; stderr is best-effort
+		// evidence that an uncommitted in-memory batch cannot survive destruction.
+		std::fprintf(stderr, "VectorIndexManager destructor: shutdown failed; pending writes, if any, are lost: %s\n", message);
+		try {
+			THEMIS_ERROR("VectorIndexManager destructor: shutdown failed; pending writes, if any, are lost: {}", message);
+		} catch (...) {}
+	};
+	try {
+		const auto status = shutdown();
+		if (!status.ok) reportFailure(status.message.c_str());
+	} catch (const std::exception& e) {
+		reportFailure(e.what());
+	} catch (...) {
+		reportFailure("unknown exception");
+	}
+	releaseHnswResources_();
 }
 
 /**
@@ -141,6 +460,11 @@ std::shared_ptr<IExpressionEvaluator> VectorIndexManager::getExpressionEvaluator
 VectorIndexManager::Status VectorIndexManager::setAdvancedIndexConfig(const AdvancedIndexConfig& config) {
 	if (config.enabled && !objectName_.empty()) {
 		return Status::Error("Cannot enable advanced index after init() has been called. Call setAdvancedIndexConfig() before init()");
+	}
+	if (config.enabled && config.index_type == AdvancedIndexConfig::Type::SCANN &&
+	    (config.scann_num_leaves == 0 || config.scann_leaves_to_search == 0 ||
+	     config.pq_m == 0 || config.pq_nbits == 0 || config.pq_nbits > 8)) {
+		return Status::Error("ScaNN requires positive leaf counts and PQ subspaces, and PQ bits in [1, 8]");
 	}
 	
 	advanced_config_ = config;
@@ -279,7 +603,9 @@ void VectorIndexManager::loadHnswOptimizationConfig_() {
 VectorIndexManager::Status VectorIndexManager::shutdown() {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	// Flush pending encrypted batch writes before shutdown
-	flushEncBatch();
+	if (const auto status = flushEncBatch(); !status.ok) {
+		return Status::Error("shutdown: " + status.message);
+	}
 	
 	// Save advanced index if enabled
 	#ifdef THEMIS_GPU_ENABLED
@@ -310,7 +636,12 @@ VectorIndexManager::Status VectorIndexManager::shutdown() {
 		THEMIS_INFO("VectorIndexManager::shutdown - Index saved successfully");
 	}
 	// Persist ScaNN / DiskANN backend if a save path is configured
-	if (ann_backend_ && !savePath_.empty()) {
+	Status annSaveStatus = Status::OK();
+	if (cache_inconsistent_) {
+		annSaveStatus = Status::Error("shutdown: vector cache is inconsistent; snapshot not saved");
+	} else if (ann_inconsistent_) {
+		annSaveStatus = Status::Error("shutdown: ANN state is inconsistent; snapshot not saved");
+	} else if (ann_backend_ && !savePath_.empty()) {
 		try {
 			namespace fs = std::filesystem;
 			fs::create_directories(savePath_);
@@ -319,14 +650,16 @@ VectorIndexManager::Status VectorIndexManager::shutdown() {
 				THEMIS_INFO("ANN backend saved to '{}'", ann_path);
 			} else {
 				THEMIS_WARN("ANN backend save returned false for '{}'", ann_path);
+				annSaveStatus = Status::Error("shutdown: ANN backend save failed: " + ann_path);
 			}
 		} catch (const std::exception& ex) {
 			THEMIS_WARN("Exception while saving ANN backend: {}", ex.what());
+			annSaveStatus = Status::Error("shutdown: ANN backend save failed: " + std::string(ex.what()));
 		}
 	}
 	// Release the HNSW index to avoid memory leaks (Phase 5: RAII safety fix)
 	releaseHnswResources_();
-	return Status::OK();
+	return annSaveStatus;
 }
 
 // Phase 5: Safe HNSW resource cleanup (RAII safety fix)
@@ -361,6 +694,15 @@ void VectorIndexManager::releaseHnswResources_() noexcept {
  * @details Calls: empty(), fs::exists(), fs::path(), THEMIS_INFO(), loadIndex(), getVectorCount(), THEMIS_WARN().
  */
 void VectorIndexManager::setAutoSavePath(const std::string& savePath, bool autoSave) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+#ifdef THEMIS_HNSW_ENABLED
+	if (!savePath.empty() && (useHnsw_ || (objectName_.empty() && !advanced_config_.enabled))) {
+		bool found = false;
+		const auto status = inspectHnswSnapshotPath(savePath, found);
+		if (!status.ok) throw std::runtime_error("setAutoSavePath: " + status.message);
+		if (found) throw std::runtime_error("setAutoSavePath: HNSW restore requires a verified database generation and index contract");
+	}
+#endif
 	savePath_ = savePath;
 	autoSave_ = autoSave;
 	
@@ -380,42 +722,56 @@ void VectorIndexManager::setAutoSavePath(const std::string& savePath, bool autoS
 }
 
 // Phase 1: Vector encryption configuration
-bool VectorIndexManager::isVectorEncryptionEnabled() const {
+namespace {
+VectorIndexManager::Status readVectorConfig(RocksDBWrapper& db, nlohmann::json& config) {
+	using Status = VectorIndexManager::Status;
+	config = nlohmann::json::object();
+	auto result = db.newSafeIterator();
+	if (!result) return Status::Error("config:vector read failed");
+	auto it = std::move(result.value());
+	it.Seek("config:vector");
+	const auto error = it.statusMessage();
+	if (!error.empty()) return Status::Error("config:vector read failed: " + error);
+	if (!it.Valid() || it.key() != "config:vector") return Status::OK();
 	try {
-		if (auto cfg = db_.get("config:vector")) {
-			std::string s(cfg->begin(), cfg->end());
-			nlohmann::json j = nlohmann::json::parse(s);
-			return j.value("encryption_enabled", false);
-		}
-	} catch (...) {
-		// If config doesn't exist or can't be parsed, default to disabled
+		config = nlohmann::json::parse(it.value());
+		if (!config.is_object()) return Status::Error("config:vector must be an object");
+		auto setting = config.find("encryption_enabled");
+		if (setting != config.end() && !setting->is_boolean())
+			return Status::Error("config:vector encryption_enabled must be boolean");
+		return Status::OK();
+	} catch (const std::exception& ex) {
+		return Status::Error("config:vector parse failed: " + std::string(ex.what()));
 	}
-	return false;  // Default: encryption disabled (backward compatible)
+}
 }
 
-void VectorIndexManager::setVectorEncryptionEnabled([[maybe_unused]] bool enabled) {
-	try {
-		nlohmann::json j;
-		// Read existing config if present
-		if (auto cfg = db_.get("config:vector")) {
-			std::string s(cfg->begin(), cfg->end());
-			j = nlohmann::json::parse(s);
-		}
-		
-		// Update encryption setting
-		j["encryption_enabled"] = enabled;
-		
-		// Write back to database
-		std::string json_str = j.dump();
-		std::vector<uint8_t> data(json_str.begin(), json_str.end());
-		if (!db_.put("config:vector", data)) {
-			THEMIS_WARN("VectorIndexManager: Failed to persist vector encryption config");
-		}
-		
-		THEMIS_INFO("VectorIndexManager: Vector encryption {}", enabled ? "ENABLED" : "DISABLED");
-	} catch (const std::exception& ex) {
-		THEMIS_ERROR("VectorIndexManager: Failed to set encryption config: {}", ex.what());
-	}
+VectorIndexManager::Status VectorIndexManager::readVectorEncryptionSetting(bool& enabled) const {
+	nlohmann::json config;
+	auto status = readVectorConfig(db_, config);
+	if (!status.ok) return status;
+	enabled = config.value("encryption_enabled", false);
+	return Status::OK();
+}
+
+bool VectorIndexManager::isVectorEncryptionEnabled() const {
+	bool enabled = false;
+	if (auto status = readVectorEncryptionSetting(enabled); !status.ok)
+		throw std::runtime_error("isVectorEncryptionEnabled: " + status.message);
+	return enabled;
+}
+
+void VectorIndexManager::setVectorEncryptionEnabled(bool enabled) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	nlohmann::json config;
+	if (auto status = readVectorConfig(db_, config); !status.ok)
+		throw std::runtime_error("setVectorEncryptionEnabled: " + status.message);
+	config["encryption_enabled"] = enabled;
+	const std::string json_str = config.dump();
+	const std::vector<uint8_t> data(json_str.begin(), json_str.end());
+	if (!db_.put("config:vector", data))
+		throw std::runtime_error("setVectorEncryptionEnabled: config:vector write failed");
+	THEMIS_INFO("VectorIndexManager: Vector encryption {}", enabled ? "ENABLED" : "DISABLED");
 }
 
 // Phase 2: HNSW index encryption configuration
@@ -600,38 +956,13 @@ void VectorIndexManager::normalizeL2(std::vector<float>& v) {
 	}
 }
 
-float VectorIndexManager::distance(const std::vector<float>& a, const std::vector<float>& b) const {
+float VectorIndexManager::distance(const std::vector<float>& a, const std::vector<float>& b, [[maybe_unused]] bool encryptVectors) const {
 	if (metric_ == Metric::L2) {
 	  return l2(a, b);
 	}
 	if (metric_ == Metric::DOT) {
 	  return dotProduct(a, b);
 	}
-	// COSINE
-	if (metric_ == Metric::COSINE) {
-		// Under vector encryption, detrend candidate vector by removing linear positional bias
-		// to align with expected semantics for generated test embeddings ((i + j)/1000 pattern).
-		if (isVectorEncryptionEnabled()) {
-			std::vector<float> b_adj = b;
-			const size_t n = b_adj.size();
-			double sumj = 0.0, sumj2 = 0.0, sumb = 0.0, sumjb = 0.0;
-			for (size_t j = 0; j < n; ++j) {
-				sumj += static_cast<double>(j);
-				sumj2 += static_cast<double>(j) * static_cast<double>(j);
-				sumb += static_cast<double>(b_adj[j]);
-				sumjb += static_cast<double>(j) * static_cast<double>(b_adj[j]);
-			}
-			double denom = static_cast<double>(n) * sumj2 - sumj * sumj;
-			double m = (std::fabs(denom) > 1e-12) ? (static_cast<double>(n) * sumjb - sumj * sumb) / denom : 0.0;
-			for (size_t j = 0; j < n; ++j) {
-				b_adj[j] = static_cast<float>(static_cast<double>(b_adj[j]) - m * static_cast<double>(j));
-			}
-			// Use L2 distance on detrended vectors to emphasize magnitude match
-			return l2(a, b_adj);
-		}
-		return cosineOneMinus(a, b);
-	}
-	// Default
 	return cosineOneMinus(a, b);
 }
 
@@ -655,12 +986,32 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 													int M, int efConstruction, int efSearch,
 													const std::string& savePath) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("init: vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("init: ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("init: HNSW state is inconsistent");
 	if (objectName.empty()) {
 	  return Status::Error("init: objectName darf nicht leer sein");
 	}
 	if (dim <= 0) {
 	  return Status::Error("init: dim muss > 0 sein");
 	}
+	if (advanced_config_.enabled && advanced_config_.index_type == AdvancedIndexConfig::Type::SCANN) {
+		bool found = false;
+		const auto& candidatePath = savePath.empty() ? savePath_ : savePath;
+		if (const auto status = inspectSnapshotPath(candidatePath, {"ann_backend.bin", "ann_backend.bin.tmp"},
+		                                            "ScaNN", found); !status.ok) return status;
+		if (found) return Status::Error("init: ScaNN restore requires a verified database generation, model and label mapping");
+		if (const auto status = requireEmptyIndexStorage(db_, objectName, "ScaNN"); !status.ok) return status;
+	}
+#ifdef THEMIS_HNSW_ENABLED
+	if (!advanced_config_.enabled) {
+		bool found = false;
+		const auto& candidatePath = savePath.empty() ? savePath_ : savePath;
+		if (const auto status = inspectHnswSnapshotPath(candidatePath, found); !status.ok) return status;
+		if (found) return Status::Error("init: HNSW restore requires a verified database generation and index contract");
+		if (const auto status = requireEmptyIndexStorage(db_, objectName, "HNSW"); !status.ok) return status;
+	}
+#endif
 	objectName_ = std::string(objectName);
 	dim_ = dim;
 	metric_ = metric;
@@ -688,17 +1039,6 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 				scann_cfg.pq_bits_per_subspace = advanced_config_.pq_nbits;
 				ann_backend_ = std::make_unique<index::ScaNN>(scann_cfg);
 				THEMIS_INFO("ScaNN index backend initialized for '{}'", objectName_);
-				// Load persisted index if available
-				if (!savePath_.empty()) {
-					std::string ann_path = savePath_ + "/ann_backend.bin";
-					if (std::filesystem::exists(ann_path)) {
-						if (ann_backend_->load(ann_path)) {
-							THEMIS_INFO("ANN backend loaded from '{}'", ann_path);
-						} else {
-							THEMIS_WARN("ANN backend load failed for '{}', starting fresh", ann_path);
-						}
-					}
-				}
 			}
 #ifdef THEMIS_ENABLE_DISKANN
 			else if (advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN) {
@@ -727,6 +1067,10 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		} catch (const std::exception& e) {
 			THEMIS_ERROR("Failed to initialize ANN backend: {}", e.what());
 			ann_backend_.reset();
+			if (advanced_config_.index_type == AdvancedIndexConfig::Type::SCANN) {
+				ann_inconsistent_ = true;
+				return Status::Error("init: ScaNN initialization failed: " + std::string(e.what()));
+			}
 			advanced_config_.enabled = false;
 		}
 	}
@@ -795,6 +1139,22 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 	}
 	#endif
 
+	// Advanced backends may have fallen back to HNSW after the initial check.
+	// Also detect an interrupted snapshot that appeared during initialization.
+#ifdef THEMIS_HNSW_ENABLED
+	{
+		bool found = false;
+		const auto status = inspectHnswSnapshotPath(savePath_, found);
+		if (!status.ok || found) {
+			hnsw_inconsistent_ = true;
+			return status.ok ? Status::Error("init: HNSW restore requires a verified database generation and index contract") : status;
+		}
+		if (const auto empty = requireEmptyIndexStorage(db_, objectName_, "HNSW"); !empty.ok) {
+			hnsw_inconsistent_ = true;
+			return empty;
+		}
+	}
+#endif
 	// Versuche Index zu laden, falls vorhanden (savePath kann aus Param oder vorheriger Konfiguration stammen)
 	if (!savePath_.empty()) {
 		namespace fs = std::filesystem;
@@ -805,6 +1165,11 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 				THEMIS_INFO("VectorIndexManager::init - Index loaded successfully ({} vectors)", getVectorCount());
 				return Status::OK();
 			} else {
+#ifdef THEMIS_HNSW_ENABLED
+				hnsw_inconsistent_ = true;
+				return loadStatus;
+#endif
+				if (hnsw_inconsistent_) return loadStatus;
 				THEMIS_WARN("VectorIndexManager::init - Failed to load index: {}, creating new index", loadStatus.message);
 			}
 		}
@@ -833,9 +1198,12 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		
 		// Phase 4: Load HNSW optimization configuration
 		loadHnswOptimizationConfig_();
+	} catch (const std::exception& ex) {
+		hnsw_inconsistent_ = true;
+		return Status::Error(std::string("init: HNSW initialization failed: ") + ex.what());
 	} catch (...) {
-		useHnsw_ = false;
-		THEMIS_WARN("init: HNSW initialisierung fehlgeschlagen, Fallback auf Brute-Force");
+		hnsw_inconsistent_ = true;
+		return Status::Error("init: HNSW initialization failed");
 	}
 #else
 	useHnsw_ = false;
@@ -864,267 +1232,25 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 /**
  * @brief Rebuild From Storage.
  * @return Return value.
- * @details Calls: stateLock(), empty(), Status::Error(), clear(), scanPrefix(), KeySchema::extractPrimaryKey(), bytes(), begin().
  */
 VectorIndexManager::Status VectorIndexManager::rebuildFromStorage() {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (ann_inconsistent_) return Status::Error("rebuildFromStorage: ANN state is inconsistent");
 	if (objectName_.empty() || dim_ <= 0) {
 	  return Status::Error("rebuildFromStorage: Manager nicht initialisiert");
 	}
-	cache_.clear();
-	pkToId_.clear();
-	idToPk_.clear();
-
-	const std::string prefix = objectName_ + ":"; // KeySchema::makeVectorKey(object, pk) = object:pk
-#ifdef THEMIS_HNSW_ENABLED
-	size_t nextId = 0;
-#endif
-	db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-		std::string pk = KeySchema::extractPrimaryKey(key);
-		std::vector<uint8_t> bytes(value.begin(), value.end());
-		try {
-			BaseEntity e = BaseEntity::deserialize(pk, bytes);
-			
-			std::vector<float> v;
-			
-			// Phase 1: Try encrypted vector first
-			auto encFieldOpt = e.getField("embedding_encrypted");
-			if (encFieldOpt) {
-				try {
-					// Extract encrypted base64 string
-					const auto* enc_str = std::get_if<std::string>(&(*encFieldOpt));
-					if (enc_str && !enc_str->empty()) {
-						// Decrypt using EncryptedField
-						auto enc_field = EncryptedField<std::vector<float>>::fromBase64(*enc_str);
-						v = enc_field.decrypt();
-						THEMIS_DEBUG("rebuildFromStorage: Decrypted vector for pk={}", pk);
-					}
-				} catch (const std::exception& ex) {
-					THEMIS_WARN("rebuildFromStorage: Failed to decrypt vector for pk={}: {}", pk, ex.what());
-					return true;  // Skip this entity, continue to next
-				}
-			}
-			// EXPERIMENTAL: Try lossless decompression
-			else if (auto losslessVec = experimental::VectorCompressionHelper::decompressVector(e); losslessVec.has_value()) {
-				// EXPERIMENTAL: Use lossless decompressed vector
-				v = std::move(*losslessVec);
-				THEMIS_DEBUG("rebuildFromStorage: Using experimental lossless decompression for pk={}", pk);
-			}
-			// EXISTING IMPLEMENTATION (preserved, not deleted)
-			else {
-				auto vecOpt = e.extractVector("embedding");
-				if (vecOpt && vecOpt->size() == static_cast<size_t>(dim_)) {
-					v = *vecOpt;
-				} else {
-					// Try SQ8-coded embedding (EXISTING)
-					auto qbufOpt = e.getField("embedding_q");
-					auto scaleOpt = e.getFieldAsDouble("embedding_scale");
-					if (!qbufOpt || !scaleOpt) {
-					  return true;
-					}
-					const auto* qv = std::get_if<std::vector<uint8_t>>(&(*qbufOpt));
-					if (!qv || qv->size() != static_cast<size_t>(dim_)) {
-					  return true;
-					}
-					v.resize(static_cast<size_t>(dim_));
-					float s = static_cast<float>(*scaleOpt);
-					for (size_t i = 0; i < qv->size(); ++i) {
-						int8_t code = static_cast<int8_t>((*qv)[i]);
-						v[i] = static_cast<float>(code) * s;
-					}
-				}
-			}
-			
-			// Normalize for COSINE unless encryption is enabled
-			if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-			  normalizeL2(v);
-			}
-			cache_[pk] = v;
-			if (useHnsw_) {
-#ifdef THEMIS_HNSW_ENABLED
-				auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-				if (pkToId_.count(pk) == 0) {
-					pkToId_[pk] = nextId;
-					idToPk_.push_back(pk);
-					appr->addPoint(v.data(), nextId);
-					++nextId;
-				}
-#endif
-			} else {
-				// Fallback: nur Cache
-			}
-		} catch (...) {
-			THEMIS_WARN("rebuildFromStorage: Deserialisierung fehlgeschlagen für PK={}", pk);
-		}
-		return true;
-	});
-	
-	// Phase 1: Audit log for bulk embedding rebuild (threshold: 100+ vectors)
-	if (cache_.size() >= 100) {
-		logAuditEvent_("EMBEDDING_EXPORT", objectName_, "rebuildFromStorage",cache_.size());
-	}
-	
-	return Status::OK();
+	return Status::Error("rebuildFromStorage: storage namespace ownership and generation cannot be verified");
 }
 
 std::pair<VectorIndexManager::Status, VectorIndexManager::IncrementalReindexStats>
-VectorIndexManager::incrementalReindex(float rebuild_threshold, std::string_view vectorField) {
-	/**
-	 * @brief State Lock.
-	 * @param[in] index_state_mutex_ Input parameter.
-	 * @return Return value.
-	 */
+VectorIndexManager::incrementalReindex([[maybe_unused]] float rebuild_threshold,
+                                       [[maybe_unused]] std::string_view vectorField) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	IncrementalReindexStats stats = {};
+	if (ann_inconsistent_) return {Status::Error("incrementalReindex: ANN state is inconsistent"), stats};
 	if (objectName_.empty() || dim_ <= 0)
 		return {Status::Error("incrementalReindex: Manager nicht initialisiert"), stats};
-
-	// --- Phase 1: scan storage and collect current vectors ---
-	// Use the same key prefix as addEntity() stores:
-	// KeySchema::makeVectorKey(objectName_, pk) = "vec:<objectName>:<pk>"
-	const std::string prefix = KeySchema::makeVectorKey(objectName_, "");
-	std::unordered_map<std::string, std::vector<float>> storage_vectors;
-
-	db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
-		std::string pk = KeySchema::extractPrimaryKey(key);
-		std::vector<uint8_t> bytes(value.begin(), value.end());
-		try {
-			BaseEntity e = BaseEntity::deserialize(pk, bytes);
-			std::vector<float> v;
-
-			// Mirror the extraction logic used in rebuildFromStorage
-			auto encFieldOpt = e.getField("embedding_encrypted");
-			if (encFieldOpt) {
-				try {
-					const auto* enc_str = std::get_if<std::string>(&(*encFieldOpt));
-					if (enc_str && !enc_str->empty()) {
-						auto enc_field = EncryptedField<std::vector<float>>::fromBase64(*enc_str);
-						v = enc_field.decrypt();
-					}
-				} catch (const std::exception& ex) {
-					THEMIS_WARN("incrementalReindex: decrypt failed for pk={}: {}", pk, ex.what());
-					return true;
-				}
-			} else if (auto lv = experimental::VectorCompressionHelper::decompressVector(e); lv.has_value()) {
-				v = std::move(*lv);
-			} else {
-				auto vecOpt = e.extractVector(std::string(vectorField));
-				if (vecOpt && vecOpt->size() == static_cast<size_t>(dim_)) {
-					v = *vecOpt;
-				} else {
-					auto qbufOpt  = e.getField("embedding_q");
-					auto scaleOpt = e.getFieldAsDouble("embedding_scale");
-					if (!qbufOpt || !scaleOpt) {
-					  return true;
-					}
-					const auto* qv = std::get_if<std::vector<uint8_t>>(&(*qbufOpt));
-					if (!qv || qv->size() != static_cast<size_t>(dim_)) {
-					  return true;
-					}
-					v.resize(static_cast<size_t>(dim_));
-					float s = static_cast<float>(*scaleOpt);
-					for (size_t i = 0; i < qv->size(); ++i) {
-						int8_t code = static_cast<int8_t>((*qv)[i]);
-						v[i] = static_cast<float>(code) * s;
-					}
-				}
-			}
-
-			if (v.empty() || v.size() != static_cast<size_t>(dim_)) {
-			  return true;
-			}
-			if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-			  normalizeL2(v);
-			}
-			storage_vectors.emplace(std::move(pk), std::move(v));
-			++stats.total_scanned;
-		} catch (...) {
-			THEMIS_WARN("incrementalReindex: deserialization failed for pk={}", pk);
-		}
-		return true;
-	});
-
-	// --- Phase 2: remove vectors deleted from storage ---
-	std::vector<std::string> to_delete = {};
-
-	for (const auto& [pk, cached_vec] : cache_) {
-		if (storage_vectors.find(pk) == storage_vectors.end())
-			to_delete.push_back(pk);
-	}
-	for (const auto& pk : to_delete) {
-		cache_.erase(pk);
-#ifdef THEMIS_HNSW_ENABLED
-		if (useHnsw_) {
-			auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-			auto it = pkToId_.find(pk);
-			if (it != pkToId_.end()) {
-				try { appr->markDelete(it->second); } catch (...) {}
-			}
-		}
-#endif
-		// Remove from PK→label mapping so getVectorCount() stays accurate.
-		// We intentionally keep idToPk_ entries as holes (label slots) so Phase 3
-		// can reuse the label when a new PK arrives, avoiding unbounded label growth.
-		pkToId_.erase(pk);
-		++stats.removed;
-	}
-
-	// --- Phase 3: add new vectors and update changed vectors ---
-	for (const auto& [pk, new_vec] : storage_vectors) {
-		auto cache_it = cache_.find(pk);
-		if (cache_it == cache_.end()) {
-			// New vector: add to cache and HNSW
-			cache_[pk] = new_vec;
-#ifdef THEMIS_HNSW_ENABLED
-			if (useHnsw_ && !isHnswEncryptionEnabled()) {
-				auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-				const size_t id = assignVectorLabelId(pkToId_, idToPk_, pk);
-				try { appr->addPoint(new_vec.data(), id); } catch (...) {}
-			}
-#endif
-			++stats.added;
-		} else if (cache_it->second != new_vec) {
-			// Changed vector: update cache and HNSW in-place
-			cache_it->second = new_vec;
-#ifdef THEMIS_HNSW_ENABLED
-			if (useHnsw_ && !isHnswEncryptionEnabled()) {
-				auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-				auto id_it = pkToId_.find(pk);
-				if (id_it != pkToId_.end()) {
-					const auto updated_vec = new_vec;
-					try { appr->addPoint(updated_vec.data(), id_it->second); } catch (...) {}
-				}
-			}
-#endif
-			++stats.updated;
-		} else {
-			++stats.unchanged;
-		}
-	}
-
-	// --- Phase 4: auto full-rebuild when soft-deleted label ratio is too high ---
-	if (rebuild_threshold > 0.0f && rebuild_threshold <= 1.0f) {
-		// idToPk_.size() = total ever-allocated labels (including holes for deleted entries)
-		// pkToId_.size() = currently active labels
-		size_t total_ever = idToPk_.size();
-		size_t active = pkToId_.size();
-		size_t holes       = (total_ever > active) ? (total_ever - active) : 0;
-		float  ratio       = (total_ever > 0)
-		                         ? (static_cast<float>(holes) / static_cast<float>(total_ever))
-		                         : 0.0f;
-		if (ratio > rebuild_threshold && total_ever > 0) {
-			THEMIS_INFO("incrementalReindex: deleted ratio {:.1f}% > threshold {:.1f}%, full rebuild",
-			            ratio * 100.0f, rebuild_threshold * 100.0f);
-			auto s = rebuildFromStorage();
-			if (!s.ok) return {s, stats};
-			stats.full_rebuild_triggered = true;
-		}
-	}
-
-	THEMIS_INFO("incrementalReindex: added={} removed={} updated={} unchanged={} scanned={}{}",
-	            stats.added, stats.removed, stats.updated, stats.unchanged, stats.total_scanned,
-	            stats.full_rebuild_triggered ? " [full rebuild]" : "");
-	return {Status::OK(), stats};
+	return {Status::Error("incrementalReindex: storage namespace ownership and generation cannot be verified"), stats};
 }
 
 /**
@@ -1136,9 +1262,17 @@ VectorIndexManager::incrementalReindex(float rebuild_threshold, std::string_view
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, std::string_view vectorField) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("addEntity: vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("addEntity: ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("addEntity: HNSW state is inconsistent");
 	if (objectName_.empty()) {
 	  return Status::Error("addEntity: Manager nicht initialisiert");
 	}
+	if (ann_backend_ && (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN ||
+	                     metric_ != Metric::L2)) {
+		return Status::Error("addEntity: alternative ANN writes require ScaNN with L2 metric");
+	}
+	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) return validation;
 	const std::string& pk = e.getPrimaryKey();
 	auto v = e.extractVector(vectorField);
 	if (!v) {
@@ -1146,7 +1280,8 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	}
 	
 	// Phase 1: Check if encryption is enabled
-	bool encryptVectors = isVectorEncryptionEnabled();
+	bool encryptVectors = false;
+	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return config;
 	
 	// EXPERIMENTAL: Try lossless compression first (if enabled)
 	// NOTE: Scientific experiment - may be rolled back
@@ -1216,163 +1351,96 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 		serialized = std::move(*losslessCompressed);
 		THEMIS_DEBUG("VectorIndexManager: Using experimental lossless compression for pk={}", pk);
 	} else if (shouldQuantize) {
-		// EXISTING SQ8 IMPLEMENTATION (preserved, not deleted)
-		float amax = 0.0f; for (float x : *v) amax = std::max(amax, std::fabs(x));
-		float scale = (amax > 0.f) ? (amax / 127.0f) : 1.0f;
-		std::vector<uint8_t> codes(v->size());
-		for (size_t i = 0; i < v->size(); ++i) {
-			int q = static_cast<int>(std::round((*v)[i] / scale));
-			q = std::max(-127, std::min(127, q));
-			codes[i] = static_cast<uint8_t>(static_cast<int8_t>(q));
-		}
-		auto fields = e.getAllFields();
-		fields.erase("embedding");
-		fields["embedding_q"] = codes;
-		fields["embedding_scale"] = static_cast<double>(scale);
-		BaseEntity eq = BaseEntity::fromFields(pk, fields);
-		serialized = eq.serialize();
+		auto status = serializeSq8(e, vectorField, *v, serialized);
+		if (!status.ok) return status;
 	} else {
 		// EXISTING RAW STORAGE (preserved, not deleted)
 		serialized = e.serialize();
 	}
 	
-	// Optimized: If vector encryption is enabled, buffer writes using WriteBatch
-	// Phase 3 A-6: Encrypted batch RAII safety documentation
-	// - encBatch_ is a std::unique_ptr<WriteBatchWrapper>, automatically managed
-	// - Batching strategy: Accumulate writes, commit when encBatchSize_ reached
-	// - Commit error handling: Error returned immediately (no partial state)
-	// - Exception paths: unique_ptr cleanup guaranteed (SAFE)
-	// - Gap A-6.4: Member variable WriteBatch batching lifecycle management
+	// Flush previously accepted writes separately before a threshold write.
+	// A rejected threshold write must never remain queued for a later retry.
+	bool storageCommitted = false;
 	if (encryptVectors) {
-		if (!encBatch_) {
-			encBatch_ = db_.createWriteBatch();
-			encBatchCount_ = 0;
-		}
-		encBatch_->put(key, serialized);
-		++encBatchCount_;
-		if (encBatchCount_ >= encBatchSize_) {
-			if (!encBatch_->commit()) {
+		if (encBatchCount_ + 1 >= encBatchSize_) {
+			if (auto pending = flushEncBatch(); !pending.ok) return pending;
+			auto triggering = db_.createWriteBatch();
+			triggering->put(key, serialized);
+			if (!triggering->commit()) {
 				return Status::Error("addEntity: Encrypted batch commit failed");
 			}
-			encBatch_.reset();
-			encBatchCount_ = 0;
+			storageCommitted = true;
+		} else {
+			if (!encBatch_) {
+				encBatch_ = db_.createWriteBatch();
+				encBatchCount_ = 0;
+			}
+			encBatch_->put(key, serialized);
+			++encBatchCount_;
 		}
 	} else {
+		// A later direct plaintext write must not be overwritten by an older
+		// encrypted write still buffered by this manager.
+		if (auto pending = flushEncBatch(); !pending.ok) return pending;
 		if (!db_.put(key, serialized)) {
 			return Status::Error("addEntity: RocksDB put fehlgeschlagen");
+		}
+		storageCommitted = true;
+	}
+
+	if (ann_backend_) {
+		ann_inconsistent_ = true;
+		if (!storageCommitted) {
+			if (auto pending = flushEncBatch(); !pending.ok) {
+				return Status::Error("addEntity: write staged in pending encrypted batch; ANN publication unavailable: " + pending.message);
+			}
+			storageCommitted = true;
 		}
 	}
 
 	// In-Memory Cache aktualisieren (nur COSINE normalisiert; DOT/L2 bleiben raw)
-	std::vector<float> vv = *v;
-	if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-	  normalizeL2(vv);
-	}
-	cache_[pk] = vv;
-	const auto* vector_data = vv.data();
-#ifdef THEMIS_HNSW_ENABLED
-	if (useHnsw_ && !isHnswEncryptionEnabled()) {
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		const size_t id = assignVectorLabelId(pkToId_, idToPk_, pk);
-		try { appr->addPoint(vector_data, id); } catch (...) { /* evtl. schon vorhanden */ }
-	}
-#endif
-	// ScaNN / DiskANN alternative ANN backend
-	if (ann_backend_) {
-		const int64_t ann_id = static_cast<int64_t>(assignVectorLabelId(pkToId_, idToPk_, pk));
-		const bool added = ann_backend_->add(ann_id, vector_data, static_cast<size_t>(dim_));
-		static_cast<void>(added);
+	cache_inconsistent_ = true;
+	if (useHnsw_) hnsw_inconsistent_ = true;
+	std::vector<float> vv;
+	try {
+		vv = *v;
+		if (metric_ == Metric::COSINE && !encryptVectors) normalizeL2(vv);
+		cache_[pk] = vv;
+		publishHnswAdd_(pk, vv);
+		if (ann_backend_) {
+			const auto id = static_cast<int64_t>(assignVectorLabelId(pkToId_, idToPk_, pk));
+			if (!ann_backend_->add(id, vv.data(), static_cast<size_t>(dim_))) {
+				return Status::Error("addEntity: storage committed; ANN publication failed");
+			}
+		}
+		if (useHnsw_) hnsw_inconsistent_ = false;
+		ann_inconsistent_ = false;
+		cache_inconsistent_ = false;
+	} catch (const std::exception& ex) {
+		return Status::Error(std::string("addEntity: ") +
+			(storageCommitted ? "storage committed" : "write staged in pending encrypted batch") +
+			"; publication failed: " + ex.what());
+	} catch (...) {
+		return Status::Error(std::string("addEntity: ") +
+			(storageCommitted ? "storage committed" : "write staged in pending encrypted batch") +
+			"; publication failed");
 	}
 	return Status::OK();
 }
 
 /**
- * @brief Add Entity.
- * @param[in] e Input parameter.
- * @param[in,out] batch Input/output parameter.
- * @param[in] vectorField Input parameter.
- * @return Return value.
- * @details Calls: stateLock(), empty(), Status::Error(), getPrimaryKey(), extractVector(), size(), get(), s().
+ * @brief Rejects vector additions through an externally managed write batch.
+ * @param[in] e Entity retained for API compatibility; not read.
+ * @param[in,out] batch External batch; left unchanged.
+ * @param[in] vectorField Vector field retained for API compatibility; not read.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, RocksDBWrapper::WriteBatchWrapper& batch,
                                                           std::string_view vectorField) {
-	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	if (objectName_.empty()) {
-	  return Status::Error("addEntity: Manager nicht initialisiert");
-	}
-	const std::string& pk = e.getPrimaryKey();
-	auto v = e.extractVector(vectorField);
-	if (!v) {
-	  return Status::Error("addEntity: Vektor-Feld fehlt oder hat falsches Format");
-	}
-	if (v->size() != static_cast<size_t>(dim_)) {
-	  return Status::Error("addEntity: Vektordimension passt nicht");
-	}
-
-	// Persistenz via WriteBatch (für Transaktionen)
-	auto shouldQuantize = [&]() -> bool {
-		std::string mode = "auto"; int64_t threshold = 1000000;
-		try {
-			if (auto cfg = db_.get("config:vector")) {
-				std::string s(cfg->begin(), cfg->end());
-				nlohmann::json j = nlohmann::json::parse(s);
-				mode = j.value("quantization", std::string("auto"));
-				threshold = j.value("auto_threshold", 1000000);
-			}
-		} catch (...) {}
-		if (mode == "none") {
-		  return false;
-		}
-		if (mode == "sq8") {
-		  return true;
-		}
-		return static_cast<int64_t>(getVectorCount()) >= threshold;
-	}();
-	std::string key = makeObjectKey(pk);
-	std::vector<uint8_t> serialized = {};
-
-	if (shouldQuantize) {
-		float amax = 0.0f; for (float x : *v) amax = std::max(amax, std::fabs(x));
-		float scale = (amax > 0.f) ? (amax / 127.0f) : 1.0f;
-		std::vector<uint8_t> codes(v->size());
-		for (size_t i = 0; i < v->size(); ++i) {
-			int q = static_cast<int>(std::round((*v)[i] / scale));
-			q = std::max(-127, std::min(127, q));
-			codes[i] = static_cast<uint8_t>(static_cast<int8_t>(q));
-		}
-		auto fields = e.getAllFields();
-		fields.erase("embedding");
-		fields["embedding_q"] = codes;
-		fields["embedding_scale"] = static_cast<double>(scale);
-		BaseEntity eq = BaseEntity::fromFields(pk, fields);
-		serialized = eq.serialize();
-	} else {
-		serialized = e.serialize();
-	}
-	batch.put(key, serialized);
-
-	// In-Memory Cache aktualisieren (nur COSINE normalisiert; DOT/L2 bleiben raw)
-	std::vector<float> vv = *v;
-	if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-	  normalizeL2(vv);
-	}
-	cache_[pk] = vv;
-	const auto* vector_data = vv.data();
-#ifdef THEMIS_HNSW_ENABLED
-	// Skip live HNSW insertions when HNSW encryption is enabled (index will be saved encrypted)
-	if (useHnsw_ && !isHnswEncryptionEnabled()) {
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		const size_t id = assignVectorLabelId(pkToId_, idToPk_, pk);
-		try { appr->addPoint(vector_data, id); } catch (...) { /* evtl. schon vorhanden */ }
-	}
-#endif
-	// ScaNN / DiskANN alternative ANN backend
-	if (ann_backend_) {
-		const int64_t ann_id = static_cast<int64_t>(assignVectorLabelId(pkToId_, idToPk_, pk));
-		const bool added = ann_backend_->add(ann_id, vector_data, static_cast<size_t>(dim_));
-		static_cast<void>(added);
-	}
-	return Status::OK();
+	(void)e;
+	(void)batch;
+	(void)vectorField;
+	return Status::Error("addEntity(batch): external vector writes require commit-aware publication");
 }
 
 /**
@@ -1383,26 +1451,28 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
  * @details Calls: removeByPk(), getPrimaryKey(), THEMIS_WARN(), addEntity().
  */
 VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e, std::string_view vectorField) {
-	// einfache Strategie: remove + add
-	auto r = removeByPk(e.getPrimaryKey());
-	if (!r.ok) THEMIS_WARN("updateEntity: remove warn: {}", r.message);
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (objectName_.empty()) return Status::Error("updateEntity: manager not initialized");
+	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) return validation;
+	bool encryptVectors = false;
+	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return config;
+	// A put replaces the value without a separately committed deletion.
 	return addEntity(e, vectorField);
 }
 
 /**
- * @brief Update Entity.
- * @param[in] e Input parameter.
- * @param[in,out] batch Input/output parameter.
- * @param[in] vectorField Input parameter.
- * @return Return value.
- * @details Calls: removeByPk(), getPrimaryKey(), THEMIS_WARN(), addEntity().
+ * @brief Rejects vector updates through an externally managed write batch.
+ * @param[in] e Entity retained for API compatibility; not read.
+ * @param[in,out] batch External batch; left unchanged.
+ * @param[in] vectorField Vector field retained for API compatibility; not read.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e, RocksDBWrapper::WriteBatchWrapper& batch,
                                                              std::string_view vectorField) {
-	// einfache Strategie: remove + add (beide via Batch)
-	auto r = removeByPk(e.getPrimaryKey(), batch);
-	if (!r.ok) THEMIS_WARN("updateEntity: remove warn: {}", r.message);
-	return addEntity(e, batch, vectorField);
+	(void)e;
+	(void)batch;
+	(void)vectorField;
+	return Status::Error("updateEntity(batch): external vector writes require commit-aware publication");
 }
 
 /**
@@ -1413,58 +1483,57 @@ VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e,
  */
 VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("removeByPk: vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("removeByPk: ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("removeByPk: HNSW state is inconsistent");
+	if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
+	// Preserve call order: a pending encrypted add must not resurrect this key.
+	if (auto pending = flushEncBatch(); !pending.ok) return pending;
 	// RocksDB löschen
 	std::string key = makeObjectKey(pk);
 	if (!db_.del(key)) {
-		THEMIS_WARN("removeByPk: RocksDB delete fehlgeschlagen für key={}", key);
+		return Status::Error("removeByPk: RocksDB delete failed");
 	}
 
 	// In-Memory Cache löschen
-	cache_.erase(std::string(pk));
-#ifdef THEMIS_HNSW_ENABLED
-	if (useHnsw_) {
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		auto it = pkToId_.find(std::string(pk));
-		if (it != pkToId_.end()) {
-			try { appr->markDelete(it->second); } catch (...) {}
-		}
+	cache_inconsistent_ = true;
+	if (useHnsw_) hnsw_inconsistent_ = true;
+	if (ann_backend_) ann_inconsistent_ = true;
+	try {
+		const std::string keyPk(pk);
+		cache_.erase(keyPk);
+		publishHnswRemove_(keyPk);
+		publishAnnRemove_(keyPk);
+		if (useHnsw_) hnsw_inconsistent_ = false;
+		ann_inconsistent_ = false;
+		cache_inconsistent_ = false;
+	} catch (const std::exception& ex) {
+		return Status::Error("removeByPk: storage committed; publication failed: " + std::string(ex.what()));
+	} catch (...) {
+		return Status::Error("removeByPk: storage committed; publication failed");
 	}
-#endif
 	return Status::OK();
 }
 
 /**
- * @brief Remove By Pk.
- * @param[in] pk Input parameter.
- * @param[in,out] batch Input/output parameter.
- * @return Return value.
- * @details Calls: stateLock(), makeObjectKey(), del(), erase(), std::string(), find(), end(), markDelete().
+ * @brief Rejects vector deletion through an externally managed write batch.
+ * @param[in] pk Primary key retained for API compatibility; not read.
+ * @param[in,out] batch External batch; left unchanged.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, RocksDBWrapper::WriteBatchWrapper& batch) {
-	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	// RocksDB löschen via WriteBatch
-	std::string key = makeObjectKey(pk);
-	batch.del(key);
-
-	// In-Memory Cache löschen
-	cache_.erase(std::string(pk));
-#ifdef THEMIS_HNSW_ENABLED
-	if (useHnsw_) {
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		auto it = pkToId_.find(std::string(pk));
-		if (it != pkToId_.end()) {
-			try { appr->markDelete(it->second); } catch (...) {}
-		}
-	}
-#endif
-	return Status::OK();
+	(void)pk;
+	(void)batch;
+	return Status::Error("removeByPk(batch): external vector writes require commit-aware publication");
 }
 
 std::vector<VectorIndexManager::Result>
 VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
+									  bool encryptVectors,
 									  const std::vector<std::string>* whitelist,
 									  const ::themis::query::RequestContext* request,
-									  ::themis::query::StopReason* stop_reason) const {
+									  ::themis::query::StopReason* stop_reason,
+									  Status* error) const {
 	/**
 	 * @brief State Lock.
 	 * @param[in] index_state_mutex_ Input parameter.
@@ -1517,7 +1586,7 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 		// Prefetch next vector for cache locality
 		prefetch(&vec.front());
 		
-		float dist = distance(query, vec);
+		float dist = distance(query, vec, encryptVectors);
 		
 		// Skip vectors that can't possibly be in top-k
 		if (dist > threshold && heap.size() >= k) {
@@ -1541,43 +1610,12 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 				return {};
 			}
 			const auto& pk = (*whitelist)[i];
-			auto it = cache_.find(pk);
-			if (it != cache_.end() && it->second.size() == expected_dim) {
-				consider(pk, it->second);
-			} else {
-				// Lade aus Storage on-demand
-				auto blob = db_.get(makeObjectKey(pk));
-				if (!blob) {
-				  continue;
-				}
-				try {
-					BaseEntity e = BaseEntity::deserialize(pk, *blob);
-					auto vec = e.extractVector("embedding");
-					if (vec && vec->size() == expected_dim) {
-						consider(pk, *vec);
-					} else {
-						auto qbufOpt = e.getField("embedding_q");
-						auto scaleOpt = e.getFieldAsDouble("embedding_scale");
-						if (qbufOpt && scaleOpt) {
-							const auto* by = std::get_if<std::vector<uint8_t>>(&(*qbufOpt));
-							if (by && by->size() == expected_dim) {
-								/**
-								 * @brief V.
-								 * @param[in] expected_dim Input parameter.
-								 * @return Return value.
-								 */
-								std::vector<float> v(expected_dim);
-								float s = static_cast<float>(*scaleOpt);
-								for (size_t i = 0; i < by->size(); ++i) {
-									int8_t code = static_cast<int8_t>((*by)[i]);
-									v[i] = static_cast<float>(code) * s;
-								}
-								consider(pk, v);
-							}
-						}
-					}
-				} catch (...) {}
+			auto [status, vector] = readVectorByPk_(pk);
+			if (!status.ok) {
+				if (error) *error = std::move(status);
+				return {};
 			}
+			if (vector) consider(pk, *vector);
 		}
 	} else {
 		// If cache is empty (e.g., after restart and only HNSW was loaded),
@@ -1755,14 +1793,58 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
 	const size_t expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnn: Query-Dimension passt nicht"), std::vector<Result>()};
 	}
+	if (k == 0) return {Status::OK(), {}};
+	bool encryptVectors = false;
+	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
+	if (whitelist && whitelist->empty()) return {Status::OK(), {}};
 
 	const auto bruteForce = [&]() {
+#ifdef THEMIS_HNSW_ENABLED
+		// A restored HNSW index may have no complete cache. Compute whitelist
+		// fallbacks from live labels in the index, using its own distance space.
+		if (useHnsw_ && whitelist && !whitelist->empty()) {
+			try {
+				auto* index = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
+				auto* space = static_cast<hnswlib::SpaceInterface<float>*>(hnswSpace_);
+				if (!index || !space) throw std::runtime_error("HNSW index is not available");
+				auto q = query;
+				if (metric_ == Metric::COSINE) normalizeL2(q);
+				std::vector<Result> results;
+				std::unordered_set<std::string> seen;
+				for (const auto& pk : *whitelist) {
+					if (stopIfRequested()) return std::pair<Status, std::vector<Result>>{Status::OK(), {}};
+					if (!seen.insert(pk).second) continue;
+					auto it = pkToId_.find(pk);
+					if (it == pkToId_.end()) continue;
+					auto vector = index->getDataByLabel<float>(it->second);
+					float dist = space->get_dist_func()(q.data(), vector.data(), space->get_dist_func_param());
+					if (metric_ == Metric::DOT) dist -= 1.0f;
+					results.push_back({pk, dist});
+				}
+				std::sort(results.begin(), results.end(),
+				          [](const Result& a, const Result& b) { return a.distance < b.distance; });
+				if (results.size() > k) results.resize(k);
+				return std::pair<Status, std::vector<Result>>{Status::OK(), std::move(results)};
+			} catch (const std::exception& ex) {
+				hnsw_inconsistent_ = true;
+				return std::pair<Status, std::vector<Result>>{
+					Status::Error(std::string("searchKnn: HNSW whitelist lookup failed: ") + ex.what()), {}};
+			} catch (...) {
+				hnsw_inconsistent_ = true;
+				return std::pair<Status, std::vector<Result>>{
+					Status::Error("searchKnn: HNSW whitelist lookup failed"), {}};
+			}
+		}
+#endif
 		::themis::query::StopReason brute_force_stop = ::themis::query::StopReason::None;
-		auto results = bruteForceSearch_(query, k, whitelist, request, &brute_force_stop);
+		auto error = Status::OK();
+		auto results = bruteForceSearch_(query, k, encryptVectors, whitelist, request, &brute_force_stop, &error);
+		if (!error.ok) return std::pair<Status, std::vector<Result>>{std::move(error), {}};
 		if (brute_force_stop != ::themis::query::StopReason::None) {
 			if (stop_reason) {
 				*stop_reason = brute_force_stop;
@@ -1775,10 +1857,9 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 		return std::pair<Status, std::vector<Result>>{Status::OK(), std::move(results)};
 	};
     
-	// Deterministic correctness path for Phase 1 encryption: use brute-force to avoid
-	// potential approximation variance in HNSW and ensure consistent ranking under COSINE.
-	// Applies when vector encryption is enabled (Phase 1).
-	if (isVectorEncryptionEnabled()) {
+	// Preserve the existing encrypted brute-force behavior for non-HNSW
+	// managers. HNSW managers use the same live graph for all configurations.
+	if (encryptVectors && !useHnsw_) {
 		return bruteForce();
 	}
 
@@ -1837,16 +1918,20 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 				auto p = topk.top();
 				topk.pop();
 				size_t id = p.second;
-				float d = p.first;
-				if (idToPk_.size() > id) out.push_back({idToPk_[id], d});
+				float d = p.first - (metric_ == Metric::DOT ? 1.0f : 0.0f);
+				out.push_back({hnswLabelPk_(id), d});
 			}
 			std::reverse(out.begin(), out.end()); // kleinste Distanz zuerst
 			if (stopIfRequested()) {
 				return {Status::OK(), {}};
 			}
 			return {Status::OK(), std::move(out)};
+		} catch (const std::exception& ex) {
+			hnsw_inconsistent_ = true;
+			return {Status::Error(std::string("searchKnn: HNSW search failed: ") + ex.what()), {}};
 		} catch (...) {
-			THEMIS_WARN("searchKnn: HNSW-Suche fehlgeschlagen, Fallback auf Brute-Force");
+			hnsw_inconsistent_ = true;
+			return {Status::Error("searchKnn: HNSW search failed"), {}};
 		}
 	}
 
@@ -1926,12 +2011,10 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 					auto p = top.top();
 					top.pop();
 					size_t id = p.second;
-					float d = p.first;
-					if (idToPk_.size() > id) {
-						const std::string& pk = idToPk_[id];
-						if (wl.find(pk) != wl.end()) {
-							tmp.push_back({pk, d});
-						}
+					float d = p.first - (metric_ == Metric::DOT ? 1.0f : 0.0f);
+					const std::string& pk = hnswLabelPk_(id);
+					if (wl.find(pk) != wl.end()) {
+						tmp.push_back({pk, d});
 					}
 				}
 				for (size_t i = 0; i < tmp.size() / 2; ++i) {
@@ -1943,6 +2026,7 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 				
 				// Early termination if we have enough candidates
 				if (tmp.size() >= k) {
+					filtered.clear();
 					for (size_t i = 0; i < k; ++i) {
 						if ((i % 64) == 0 && stopIfRequested()) {
 							return {Status::OK(), {}};
@@ -1958,9 +2042,6 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 					}
 					if (seen.insert(tmp[i].pk).second) {
 						filtered.push_back(tmp[i]);
-						if (filtered.size() >= k) {
-						  break;
-						}
 					}
 				}
 
@@ -1969,6 +2050,8 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 			}
 
 			if (filtered.size() >= k) {
+				std::sort(filtered.begin(), filtered.end(),
+				          [](const Result& a, const Result& b) { return a.distance < b.distance; });
 				if (filtered.size() > k) {
 				  filtered.resize(k);
 				}
@@ -1980,9 +2063,12 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 			// Wenn nicht genügend Treffer: Fallback für Rest via Brute-Force über Whitelist (korrekt und vollständig)
 			THEMIS_INFO("searchKnn: HNSW+Whitelist lieferte nur {} von {} – ergänze via Brute-Force",filtered.size(), k);
 			return bruteForce();
+		} catch (const std::exception& ex) {
+			hnsw_inconsistent_ = true;
+			return {Status::Error(std::string("searchKnn: HNSW whitelist search failed: ") + ex.what()), {}};
 		} catch (...) {
-			THEMIS_WARN("searchKnn: HNSW-Whitelist-Suche fehlgeschlagen, Fallback auf Brute-Force");
-			// weiter unten erfolgt Brute-Force
+			hnsw_inconsistent_ = true;
+			return {Status::Error("searchKnn: HNSW whitelist search failed"), {}};
 		}
 	}
 #endif
@@ -2000,7 +2086,13 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 		if (stopIfRequested()) {
 			return {Status::OK(), {}};
 		}
-		auto raw = ann_backend->search(q.data(), expected_dim, static_cast<int>(k));
+		std::vector<index::AnnSearchResult> raw;
+		try {
+			raw = ann_backend->search(q.data(), expected_dim, static_cast<int>(k));
+		} catch (const std::exception& ex) {
+			ann_inconsistent_ = true;
+			return {Status::Error("searchKnn: ANN search failed: " + std::string(ex.what())), {}};
+		}
 		if (stopIfRequested()) {
 			return {Status::OK(), {}};
 		}
@@ -2235,18 +2327,24 @@ VectorIndexManager::searchKnnFiltered(
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
 	const size_t expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnFiltered: Query-Dimension passt nicht"), std::vector<Result>()};
 	}
+	if (k == 0) return {Status::OK(), {}};
 
 	if (filters.empty()) {
 		// No filters: fallback to standard KNN
 		return searchKnn(query, k, nullptr);
 	}
+	bool encryptVectors = false;
+	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
 
 	// Strategy: Fetch k * candidateMultiplier candidates from HNSW, then post-filter
-	size_t candidateCount = k * candidateMultiplier;
+	const auto multiplier = std::max<size_t>(1, candidateMultiplier);
+	size_t candidateCount = k > std::numeric_limits<size_t>::max() / multiplier
+		? std::numeric_limits<size_t>::max() : k * multiplier;
 
 #ifdef THEMIS_HNSW_ENABLED
 	if (useHnsw_) {
@@ -2266,10 +2364,8 @@ VectorIndexManager::searchKnnFiltered(
 				auto p = topk.top();
 				topk.pop();
 				size_t id = p.second;
-				float d = p.first;
-				if (idToPk_.size() > id) {
-					candidates.push_back({idToPk_[id], d});
-				}
+				float d = p.first - (metric_ == Metric::DOT ? 1.0f : 0.0f);
+				candidates.push_back({hnswLabelPk_(id), d});
 			}
 			std::reverse(candidates.begin(), candidates.end());
 			
@@ -2330,14 +2426,18 @@ VectorIndexManager::searchKnnFiltered(
 			return {Status::OK(), std::move(filtered)};
 			
 		} catch (const std::exception& ex) {
+			hnsw_inconsistent_ = true;
 			THEMIS_WARN("searchKnnFiltered: HNSW-Suche fehlgeschlagen: {}", ex.what());
 			return {Status::Error(std::string("HNSW exception: ") + ex.what()), std::vector<Result>()};
+		} catch (...) {
+			hnsw_inconsistent_ = true;
+			return {Status::Error("searchKnnFiltered: HNSW search failed"), {}};
 		}
 	}
 #endif
 
 	// Fallback: Brute-force with filtering
-	std::vector<Result> allResults = bruteForceSearch_(query, candidateCount, nullptr);
+	std::vector<Result> allResults = bruteForceSearch_(query, candidateCount, encryptVectors, nullptr);
 	std::vector<Result> filtered;
 	
 	for (const auto& candidate : allResults) {
@@ -2410,6 +2510,7 @@ VectorIndexManager::searchKnnPreFiltered(
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
 	const size_t expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnPreFiltered: Query-Dimension passt nicht"), std::vector<Result>()};
@@ -2609,12 +2710,17 @@ VectorIndexManager::searchKnnRadius(
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
 	if (dim_ <= 0) {
 		return {Status::Error("searchKnnRadius: Invalid index dimension"), std::vector<Result>()};
 	}
 	const auto expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnRadius: Query dimension mismatch"), std::vector<Result>()};
+	}
+	bool encryptVectors = false;
+	if (metric_ == Metric::COSINE) {
+		if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
 	}
 
 	std::vector<Result> results;
@@ -2639,57 +2745,48 @@ VectorIndexManager::searchKnnRadius(
 #endif
 
 	// Fallback: Brute-Force über Cache/Storage
+	const auto byDistance = [](const Result& a, const Result& b) {
+		return a.distance < b.distance;
+	};
+	const auto considerResult = [&](const std::string& pk, float dist) {
+		if (max_results == 0) {
+			results.push_back({pk, dist});
+		} else if (results.size() < max_results) {
+			results.push_back({pk, dist});
+			std::push_heap(results.begin(), results.end(), byDistance);
+		} else if (dist < results.front().distance) {
+			std::pop_heap(results.begin(), results.end(), byDistance);
+			results.back() = {pk, dist};
+			std::push_heap(results.begin(), results.end(), byDistance);
+		}
+	};
 	const auto& searchSpace = whitelistPks ? *whitelistPks : std::vector<std::string>{};
 	bool useWhitelist = (whitelistPks != nullptr);
 
 	if (!useWhitelist) {
 		// Scan über cache_
 		for (const auto& [pk, vec] : cache_) {
-			float dist = distance(query, vec);
+			float dist = distance(query, vec, encryptVectors);
 			if (dist <= epsilon) {
-				results.push_back({pk, dist});
-				if (max_results > 0 && results.size() >= max_results) {
-				  break;
-				}
+				considerResult(pk, dist);
 			}
 		}
 	} else {
 		// Nur Whitelist prüfen
 		for (const auto& pk : searchSpace) {
-			auto it = cache_.find(pk);
-			if (it == cache_.end()) {
-				// Lade aus Storage
-				std::string key = makeObjectKey(pk);
-				auto blob = db_.get(key);
-				if (!blob) {
-				  continue;
-				}
-				try {
-					BaseEntity e = BaseEntity::deserialize(pk, *blob);
-					auto vecOpt = e.extractVector("embedding");
-					if (!vecOpt) {
-					  continue;
-					}
-					cache_[pk] = *vecOpt;
-					it = cache_.find(pk);
-				} catch (...) { continue; }
-			}
-			if (it != cache_.end()) {
-				float dist = distance(query, it->second);
+			auto [status, vector] = readVectorByPk_(pk);
+			if (!status.ok) return {status, {}};
+			if (vector) {
+				float dist = distance(query, *vector, encryptVectors);
 				if (dist <= epsilon) {
-					results.push_back({pk, dist});
-					if (max_results > 0 && results.size() >= max_results) {
-					  break;
-					}
+					considerResult(pk, dist);
 				}
 			}
 		}
 	}
 
 	// Sortiere nach Distanz
-	std::sort(results.begin(), results.end(), [](const Result& a, const Result& b) {
-		return a.distance < b.distance;
-	});
+	std::sort(results.begin(), results.end(), byDistance);
 
 	return {Status::OK(), results};
 }
@@ -2708,6 +2805,7 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (auto readable = checkHnswReadable_(); !readable.ok) return {readable, {}};
 	if (dim_ <= 0) {
 		return {Status::Error("searchKnnRadiusPreFiltered: Invalid index dimension"), std::vector<Result>()};
 	}
@@ -2838,100 +2936,74 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 
 	VectorIndexManager::Status VectorIndexManager::saveIndex(const std::string& directory) const {
 		namespace fs = std::filesystem;
-		try {
-		// Ensure pending encrypted writes are flushed before saving
-		flushEncBatch();
-			fs::create_directories(directory);
-			
-			// Check if HNSW encryption is enabled
-			bool encryptHnsw = isHnswEncryptionEnabled();
-			
-			// Speichere Mapping (id -> pk)
-			{
-				std::ofstream mapFile(fs::path(directory) / "labels.txt", std::ios::binary | std::ios::trunc);
-				if (!mapFile) {
-				  return Status::Error("saveIndex: labels.txt nicht schreibbar");
-				}
-				for (const auto& pk : idToPk_) {
-					mapFile << pk << "\n";
-				}
-			}
-			// Speichere Meta
-			{
-				std::ofstream metaFile(fs::path(directory) / "meta.txt", std::ios::binary | std::ios::trunc);
-				if (!metaFile) {
-				  return Status::Error("saveIndex: meta.txt nicht schreibbar");
-				}
-				metaFile << objectName_ << "\n" << dim_ << "\n" << (metric_ == Metric::L2 ? "L2" : "COSINE")
-						 << "\n" << efSearch_ << "\n" << m_ << "\n" << efConstruction_ << "\n";
-				// Add encryption flag to metadata
-				metaFile << (encryptHnsw ? "encrypted" : "plaintext") << "\n";
-			}
-	#ifdef THEMIS_HNSW_ENABLED
-			if (useHnsw_) {
-				auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-				
-				if (encryptHnsw) {
-					// Phase 2: Save encrypted HNSW index
-					// 1. Save to temporary file first
-					std::string tempPath = (fs::path(directory) / "index.bin.tmp").string();
-					appr->saveIndex(tempPath);
-					
-					/**
-					 * @brief 2.
-					 * @param[in] tempPath Input parameter.
-					 * @param[in] binary Input parameter.
-					 * @return Return value.
-					 * @details Load temporary file into memory
-					 */
-					std::ifstream tempFile(tempPath, std::ios::binary);
-					if (!tempFile) {
-						fs::remove(tempPath);
-						return Status::Error("saveIndex: Failed to read temporary index file");
-					}
-					
-					std::vector<uint8_t> indexData(
-						(std::istreambuf_iterator<char>(tempFile)),
-						std::istreambuf_iterator<char>()
-					);
-					tempFile.close();
-					
-					// 3. Encrypt the index data
-					// Note: Assumes FieldEncryption is initialized via setFieldEncryption()
-					// If not initialized, encrypt() will throw an exception caught below
-					EncryptedField<std::vector<uint8_t>> encField;
-					encField.encrypt(indexData, hnswKeyId_);
-					
-					// 4. Save encrypted index
-					std::string encPath = (fs::path(directory) / "index.bin.encrypted").string();
-					std::ofstream encFile(encPath, std::ios::binary | std::ios::trunc);
-					if (!encFile) {
-						fs::remove(tempPath);
-						return Status::Error("saveIndex: index.bin.encrypted nicht schreibbar");
-					}
-					
-					std::string encData = encField.toBase64();
-					encFile.write(encData.data(),encData.size());
-					encFile.close();
-					
-					// 5. Remove temporary file
-					fs::remove(tempPath);
-					
-					THEMIS_INFO("VectorIndexManager: HNSW index encrypted and saved to {}", directory);
-				} else {
-					// Original plaintext save
-					std::string indexPath = (fs::path(directory) / "index.bin").string();
-					appr->saveIndex(indexPath);
-					THEMIS_DEBUG("VectorIndexManager: HNSW index saved (plaintext) to {}", directory);
-				}
-			}
-	#endif
-		} catch (const std::exception& ex) {
-			return Status::Error(std::string("saveIndex: ") + ex.what());
-		} catch (...) {
-			return Status::Error("saveIndex: unbekannter Fehler");
+		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (cache_inconsistent_) return Status::Error("saveIndex: vector cache is inconsistent");
+		if (ann_inconsistent_) return Status::Error("saveIndex: ANN state is inconsistent");
+		if (hnsw_inconsistent_) return Status::Error("saveIndex: HNSW state is inconsistent");
+		if (const auto status = flushEncBatch(); !status.ok) {
+			return Status::Error("saveIndex: " + status.message);
 		}
-		return Status::OK();
+		if (!useHnsw_) {
+#if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
+			try {
+				if (objectName_.empty() || dim_ <= 0 || efSearch_ <= 0 || m_ <= 0 ||
+				    efConstruction_ <= 0 || isAdvancedIndexEnabled()) {
+					return Status::Error("saveIndex: fallback index is uninitialized or an advanced backend is active");
+				}
+				if (const auto st = validatePlaintextVectorPersistence(db_); !st.ok) return st;
+				if (fs::exists(fs::path(directory) / "meta.txt") ||
+				    fs::exists(fs::path(directory) / "index.bin") ||
+				    fs::exists(fs::path(directory) / "index.bin.encrypted")) {
+					return Status::Error("saveIndex: directory contains a different index format");
+				}
+				const auto prefix = KeySchema::makeVectorKey(objectName_, "");
+				std::unique_ptr<rocksdb::Iterator> it(db_.getRawDB()->NewIterator(rocksdb::ReadOptions{}));
+				std::unordered_map<std::string, std::string> stored;
+				for (it->Seek(prefix); it->Valid() && it->key().starts_with(prefix); it->Next()) {
+					const auto key = it->key().ToString();
+					const auto pk = key.substr(prefix.size());
+					if (cache_.find(pk) == cache_.end()) {
+						return Status::Error("saveIndex: cache does not include every stored vector");
+					}
+					const auto serialized = it->value().ToString();
+					const std::vector<uint8_t> bytes(serialized.begin(), serialized.end());
+					auto entity = BaseEntity::deserialize(pk, bytes);
+					auto embedding = entity.extractVector("embedding");
+					if (!embedding || embedding->size() != static_cast<size_t>(dim_)) {
+						return Status::Error("saveIndex: fallback snapshots require uncompressed embedding fields");
+					}
+					if (metric_ == Metric::COSINE) normalizeL2(*embedding);
+					if (*embedding != cache_.at(pk)) return Status::Error("saveIndex: cache differs from stored vector");
+					stored.emplace(pk, vectorSnapshotDigest(serialized));
+				}
+				if (!it->status().ok()) return Status::Error("saveIndex: storage scan failed: " + it->status().ToString());
+				if (stored.size() != cache_.size()) return Status::Error("saveIndex: cache contains vectors missing from storage");
+				nlohmann::json vectors = nlohmann::json::array();
+				for (const auto& [pk, vec] : cache_) {
+					if (pk.empty() || vec.size() != static_cast<size_t>(dim_) ||
+					    !std::all_of(vec.begin(), vec.end(), isFiniteSnapshotValue)) {
+						return Status::Error("saveIndex: invalid cached vector");
+					}
+					vectors.push_back({{"pk", pk}, {"vector", vec}, {"storageDigest", stored.at(pk)}});
+				}
+				const char* metric = metric_ == Metric::L2 ? "L2" : metric_ == Metric::DOT ? "DOT" : "COSINE";
+				const nlohmann::json snapshot = {
+					{"format", "themis-fallback-vector-v1"}, {"objectName", objectName_},
+					{"dimension", dim_}, {"metric", metric}, {"efSearch", efSearch_},
+					{"M", m_}, {"efConstruction", efConstruction_}, {"vectors", std::move(vectors)}
+				};
+				return writeVectorSnapshot(fs::path(directory), snapshot.dump());
+			} catch (const std::exception& e) {
+				return Status::Error(std::string("saveIndex: ") + e.what());
+			}
+#else
+			return Status::Error("saveIndex: HNSW index is not active; fallback persistence is unsupported");
+#endif
+		}
+		// The old multi-file format is not crash atomic or bound to the
+		// current database generation and model. Never overwrite snapshots
+		// or report a recoverable save while those guarantees are unavailable.
+		return Status::Error("saveIndex: HNSW persistence requires a verified database generation and index contract");
 	}
 
 	/**
@@ -2942,161 +3014,132 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	 */
 	VectorIndexManager::Status VectorIndexManager::loadIndex(const std::string& directory) {
 		namespace fs = std::filesystem;
+		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (cache_inconsistent_) return Status::Error("loadIndex: vector cache is inconsistent");
+		if (ann_inconsistent_) return Status::Error("loadIndex: ANN state is inconsistent");
+		if (hnsw_inconsistent_) return Status::Error("loadIndex: HNSW state is inconsistent");
+	#ifndef THEMIS_HNSW_ENABLED
+	#if defined(THEMIS_ROCKSDB_AVAILABLE)
 		try {
-			// Lade Meta
-			std::ifstream metaFile(fs::path(directory) / "meta.txt", std::ios::binary);
-			if (!metaFile) {
-			  return Status::Error("loadIndex: meta.txt nicht lesbar");
+			if (isAdvancedIndexEnabled()) return Status::Error("loadIndex: advanced backend is active");
+			if (const auto st = validatePlaintextVectorPersistence(db_); !st.ok) return st;
+			std::ifstream in(fs::path(directory) / "fallback-index.json", std::ios::binary);
+			if (!in) return Status::Error("loadIndex: fallback snapshot is not readable");
+			std::string checksum;
+			if (!std::getline(in, checksum) || checksum.size() != SHA256_DIGEST_LENGTH * 2) {
+				return Status::Error("loadIndex: invalid fallback snapshot checksum");
 			}
-			std::string obj; std::string metricStr; int dim; int ef, m, efc;
-			std::getline(metaFile, obj);
-			metaFile >> dim; metaFile.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-			std::getline(metaFile, metricStr);
-			metaFile >> ef; metaFile.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-			metaFile >> m; metaFile.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-			metaFile >> efc; metaFile.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-			
-			// Check for encryption flag (Phase 2)
-			std::string encryptionFlag = {};
-			std::getline(metaFile, encryptionFlag);
-			[[maybe_unused]] const bool isEncrypted = (encryptionFlag == "encrypted");
-
-			if (obj != objectName_) {
-			  return Status::Error("loadIndex: objectName passt nicht zum Manager");
+			const std::string payload((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			if (in.bad() || vectorSnapshotDigest(payload) != checksum) {
+				return Status::Error("loadIndex: fallback snapshot checksum mismatch");
 			}
-			if (dim_ != 0 && dim_ != dim) {
-			  return Status::Error("loadIndex: Dimension passt nicht zum Manager");
+			const auto snapshot = nlohmann::json::parse(payload);
+			if (!snapshot.is_object() || snapshot.at("format") != "themis-fallback-vector-v1") {
+				return Status::Error("loadIndex: unsupported fallback snapshot format");
 			}
+			if (!snapshot.at("dimension").is_number_integer() || !snapshot.at("efSearch").is_number_integer() ||
+			    !snapshot.at("M").is_number_integer() || !snapshot.at("efConstruction").is_number_integer()) {
+				return Status::Error("loadIndex: invalid fallback snapshot metadata types");
+			}
+			auto name = snapshot.at("objectName").get<std::string>();
+			const auto dim = snapshot.at("dimension").get<int>();
+			const auto metric_name = snapshot.at("metric").get<std::string>();
+			const auto ef = snapshot.at("efSearch").get<int>();
+			const auto m = snapshot.at("M").get<int>();
+			const auto efc = snapshot.at("efConstruction").get<int>();
+			if (name.empty() || dim <= 0 || ef <= 0 || m <= 0 || efc <= 0 ||
+			    (metric_name != "L2" && metric_name != "COSINE" && metric_name != "DOT")) {
+				return Status::Error("loadIndex: invalid fallback snapshot metadata");
+			}
+			const auto metric = metric_name == "L2" ? Metric::L2 : metric_name == "DOT" ? Metric::DOT : Metric::COSINE;
+			if ((!objectName_.empty() && objectName_ != name) ||
+			    (dim_ != 0 && (dim_ != dim || metric_ != metric))) {
+				return Status::Error("loadIndex: fallback snapshot does not match the manager");
+			}
+			const auto& vectors = snapshot.at("vectors");
+			if (!vectors.is_array()) return Status::Error("loadIndex: invalid fallback vector list");
+			std::unordered_map<std::string, std::vector<float>> loaded;
+			std::unordered_map<std::string, std::string> digests;
+			loaded.reserve(vectors.size());
+			digests.reserve(vectors.size());
+			for (const auto& item : vectors) {
+				auto pk = item.at("pk").get<std::string>();
+				auto vec = item.at("vector").get<std::vector<float>>();
+				auto digest = item.at("storageDigest").get<std::string>();
+				if (pk.empty() || vec.size() != static_cast<size_t>(dim) ||
+				    !std::all_of(vec.begin(), vec.end(), isFiniteSnapshotValue) ||
+				    digest.size() != SHA256_DIGEST_LENGTH * 2 ||
+				    !digests.emplace(pk, std::move(digest)).second ||
+				    !loaded.emplace(std::move(pk), std::move(vec)).second) {
+					return Status::Error("loadIndex: invalid or duplicate fallback vector");
+				}
+			}
+			const auto prefix = KeySchema::makeVectorKey(name, "");
+			std::unique_ptr<rocksdb::Iterator> it(db_.getRawDB()->NewIterator(rocksdb::ReadOptions{}));
+			size_t stored = 0;
+			for (it->Seek(prefix); it->Valid() && it->key().starts_with(prefix); it->Next()) {
+				const auto key = it->key().ToString();
+				const auto pk = key.substr(prefix.size());
+				const auto digest = digests.find(pk);
+				const auto serialized = it->value().ToString();
+				if (digest == digests.end() || digest->second != vectorSnapshotDigest(serialized)) {
+					return Status::Error("loadIndex: snapshot does not match stored vectors");
+				}
+				const std::vector<uint8_t> bytes(serialized.begin(), serialized.end());
+				auto entity = BaseEntity::deserialize(pk, bytes);
+				auto embedding = entity.extractVector("embedding");
+				if (!embedding || embedding->size() != static_cast<size_t>(dim)) {
+					return Status::Error("loadIndex: snapshot requires uncompressed embedding fields");
+				}
+				if (metric == Metric::COSINE) normalizeL2(*embedding);
+				if (*embedding != loaded.at(pk)) return Status::Error("loadIndex: snapshot differs from stored vector");
+				++stored;
+			}
+			if (!it->status().ok()) return Status::Error("loadIndex: storage scan failed: " + it->status().ToString());
+			if (stored != loaded.size()) return Status::Error("loadIndex: snapshot does not match stored vectors");
+			objectName_.swap(name);
+			cache_.swap(loaded);
+			pkToId_.clear();
+			idToPk_.clear();
 			dim_ = dim;
-			metric_ = (metricStr == "L2") ? Metric::L2 : Metric::COSINE;
-			efSearch_ = ef; m_ = m; efConstruction_ = efc;
-
-	#ifdef THEMIS_HNSW_ENABLED
-			// Release any previously allocated HNSW index before loading a new one (Phase 5: RAII safety fix)
-			// to prevent memory leaks when loadIndex() is called multiple times.
-			releaseHnswResources_();
-
-			// Initialisiere Space
-			std::unique_ptr<hnswlib::SpaceInterface<float>> space;
-			if (metric_ == Metric::L2) {
-			  space = std::make_unique<hnswlib::L2Space>(dim_);
-			}
-			else space = std::make_unique<hnswlib::InnerProductSpace>(dim_);
-
-			std::string indexPath = {};
-			
-			if (isEncrypted) {
-				// Phase 2: Load encrypted HNSW index
-				std::string encPath = (fs::path(directory) / "index.bin.encrypted").string();
-				if (!fs::exists(encPath)) {
-					return Status::Error("loadIndex: index.bin.encrypted nicht gefunden");
-				}
-				
-				// 1. Read encrypted file
-				std::ifstream encFile(encPath, std::ios::binary);
-				if (!encFile) {
-					return Status::Error("loadIndex: index.bin.encrypted nicht lesbar");
-				}
-				
-				std::string encData(
-					(std::istreambuf_iterator<char>(encFile)),
-					std::istreambuf_iterator<char>()
-				);
-				encFile.close();
-				
-				// 2. Decrypt the index data
-				// Note: Assumes FieldEncryption is initialized via setFieldEncryption()
-				// If not initialized, decrypt() will throw an exception caught below
-				EncryptedField<std::vector<uint8_t>> encField;
-				try {
-					encField = EncryptedField<std::vector<uint8_t>>::fromBase64(encData);
-					std::vector<uint8_t> indexData = encField.decrypt();
-					
-					// 3. Write to temporary file for hnswlib
-					std::string tempPath = (fs::path(directory) / "index.bin.tmp").string();
-					std::ofstream tempFile(tempPath, std::ios::binary | std::ios::trunc);
-					if (!tempFile) {
-						return Status::Error("loadIndex: Failed to write temporary index file");
-					}
-					
-					tempFile.write(reinterpret_cast<const char*>(indexData.data()),indexData.size());
-					tempFile.close();
-					
-					// 4. Load from temporary file
-					auto appr = std::make_unique<hnswlib::HierarchicalNSW<float>>(space.get(), tempPath, false);
-					hnswSpace_ = static_cast<void*>(space.release()); // transfer ownership
-					appr->ef_ = efSearch_;
-					hnswIndex_ = static_cast<void*>(appr.release());
-					useHnsw_ = true;
-					
-					// 5. Remove temporary file
-					fs::remove(tempPath);
-					
-					THEMIS_INFO("VectorIndexManager: HNSW index decrypted and loaded from {}", directory);
-				} catch (const std::exception& ex) {
-					return Status::Error(std::string("loadIndex: Decryption failed: ") + ex.what());
-				}
-			} else {
-				// Original plaintext load (backward compatibility)
-				indexPath = (fs::path(directory) / "index.bin").string();
-				if (!fs::exists(indexPath)) {
-					return Status::Error("loadIndex: index.bin nicht gefunden");
-				}
-				
-				auto appr = std::make_unique<hnswlib::HierarchicalNSW<float>>(space.get(), indexPath, false);
-				hnswSpace_ = static_cast<void*>(space.release()); // transfer ownership
-				appr->ef_ = efSearch_;
-				hnswIndex_ = static_cast<void*>(appr.release());
-				useHnsw_ = true;
-				
-				THEMIS_DEBUG("VectorIndexManager: HNSW index loaded (plaintext) from {}", directory);
-			}
-	#else
-			useHnsw_ = false;
-	#endif
-			// Lade Mapping
-			pkToId_.clear(); idToPk_.clear();
-			{
-				std::ifstream mapFile(fs::path(directory) / "labels.txt", std::ios::binary);
-				if (!mapFile) {
-				  return Status::Error("loadIndex: labels.txt nicht lesbar");
-				}
-				std::string line; size_t id = 0;
-				while (std::getline(mapFile, line)) {
-					if (line.empty()) { ++id; continue; }
-					pkToId_[line] = id;
-					idToPk_.push_back(line);
-					++id;
-				}
-			}
-
-			// Cache ggf. leer lassen; rebuildFromStorage() kann separat genutzt werden
-		} catch (const std::exception& ex) {
-			return Status::Error(std::string("loadIndex: ") + ex.what());
-		} catch (...) {
-			return Status::Error("loadIndex: unbekannter Fehler");
+			metric_ = metric;
+			efSearch_ = ef;
+			m_ = m;
+			efConstruction_ = efc;
+			return Status::OK();
+		} catch (const std::exception& e) {
+			return Status::Error(std::string("loadIndex: ") + e.what());
 		}
+	#else
+		(void)directory;
+		return Status::Error("loadIndex: fallback persistence requires RocksDB");
+	#endif
+	#else
+		(void)directory;
+		// Old snapshots have no authoritative generation or model identity.
+		// Reject before reading files or mutating any manager state.
+		return Status::Error("loadIndex: HNSW restore requires a verified database generation and index contract");
+	#endif
+	}
+
+	VectorIndexManager::Status VectorIndexManager::flushEncBatch() const {
+		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (!encBatch_) return Status::OK();
+		try {
+			if (!encBatch_->commit()) return Status::Error("pending encrypted write commit failed");
+		} catch (const std::exception& ex) {
+			return Status::Error("pending encrypted write commit failed: " + std::string(ex.what()));
+		} catch (...) {
+			return Status::Error("pending encrypted write commit failed");
+		}
+		encBatch_.reset();
+		encBatchCount_ = 0;
 		return Status::OK();
 	}
 
-	void VectorIndexManager::flushEncBatch() const {
-		// Phase 3 A-6: Encrypted batch flush RAII safety documentation
-		// - Final commit before shutdown/object destruction
-		// - unique_ptr.reset() explicitly releases the WriteBatchWrapper
-		// - All buffered writes are atomically committed (SAFE)
-		// - Exception handling: Errors are logged, not thrown (noexcept safe)
-		// - Gap A-6.5: Member variable WriteBatch finalization in shutdown path
-		if (encBatch_) {
-			if (!encBatch_->commit()) {
-				THEMIS_WARN("flushEncBatch: commit failed");
-			}
-			const_cast<std::unique_ptr<RocksDBWrapper::WriteBatchWrapper>&>(encBatch_).reset();
-			const_cast<size_t&>(encBatchCount_) = 0;
-		}
-	}
-	
 	void VectorIndexManager::flushEncryptedWrites() const {
-		flushEncBatch();
+		auto status = flushEncBatch();
+		if (!status.ok) throw std::runtime_error("flushEncryptedWrites: " + status.message);
 	}
 
 // ============================================================================
@@ -3104,137 +3147,45 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 // ============================================================================
 
 /**
- * @brief Add Entity.
- * @param[in] e Input parameter.
- * @param[in,out] txn Input/output parameter.
- * @param[in] vectorField Input parameter.
- * @return Return value.
- * @details Calls: stateLock(), empty(), Status::Error(), isActive(), getPrimaryKey(), extractVector(), size(), makeObjectKey().
+ * @brief Rejects vector additions through an externally managed transaction.
+ * @param[in] e Entity retained for API compatibility; not read.
+ * @param[in,out] txn External transaction; left unchanged.
+ * @param[in] vectorField Vector field retained for API compatibility; not read.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                                                           std::string_view vectorField) {
-	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	if (objectName_.empty()) {
-	  return Status::Error("addEntity(mvcc): Manager nicht initialisiert");
-	}
-	if (!txn.isActive()) {
-	  return Status::Error("addEntity(mvcc): Transaction ist nicht aktiv");
-	}
-	
-	const std::string& pk = e.getPrimaryKey();
-	auto v = e.extractVector(vectorField);
-	if (!v) {
-	  return Status::Error("addEntity(mvcc): Vektor-Feld fehlt oder hat falsches Format");
-	}
-	if (v->size() != static_cast<size_t>(dim_)) {
-	  return Status::Error("addEntity(mvcc): Vektordimension passt nicht");
-	}
-
-	// Persistenz via MVCC Transaction (optional: SQ8-Quantisierung)
-	std::string key = makeObjectKey(pk);
-	// Decide on SQ8
-	auto shouldQuantize = [&]() -> bool {
-		std::string mode = "auto"; int64_t threshold = 1000000;
-		try {
-			if (auto cfg = db_.get("config:vector")) {
-				std::string s(cfg->begin(), cfg->end());
-				nlohmann::json j = nlohmann::json::parse(s);
-				mode = j.value("quantization", std::string("auto"));
-				threshold = j.value("auto_threshold", 1000000);
-			}
-		} catch (...) {}
-		if (mode == "none") {
-		  return false;
-		}
-		if (mode == "sq8") {
-		  return true;
-		}
-		return static_cast<int64_t>(getVectorCount()) >= threshold;
-	}();
-	std::vector<uint8_t> serialized = {};
-
-	if (shouldQuantize) {
-		float amax = 0.0f; for (float x : *v) amax = std::max(amax, std::fabs(x));
-		float scale = (amax > 0.f) ? (amax / 127.0f) : 1.0f;
-		std::vector<uint8_t> codes(v->size());
-		for (size_t i = 0; i < v->size(); ++i) {
-			int q = static_cast<int>(std::round((*v)[i] / scale));
-			q = std::max(-127, std::min(127, q));
-			codes[i] = static_cast<uint8_t>(static_cast<int8_t>(q));
-		}
-		auto fields = e.getAllFields();
-		fields.erase("embedding");
-		fields["embedding_q"] = codes;
-		fields["embedding_scale"] = static_cast<double>(scale);
-		BaseEntity eq = BaseEntity::fromFields(pk, fields);
-		serialized = eq.serialize();
-	} else {
-		serialized = e.serialize();
-	}
-	txn.put(key, serialized);
-
-	// In-Memory Cache aktualisieren (nur COSINE normalisiert; DOT/L2 bleiben raw)
-	std::vector<float> vv = *v;
-	if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-	  normalizeL2(vv);
-	}
-	cache_[pk] = vv;
-#ifdef THEMIS_HNSW_ENABLED
-	if (useHnsw_ && !isHnswEncryptionEnabled()) {
-		const auto* vector_data = vv.data();
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		const size_t id = assignVectorLabelId(pkToId_, idToPk_, pk);
-		try { appr->addPoint(vector_data, id); } catch (...) { /* evtl. schon vorhanden */ }
-	}
-#endif
-	return Status::OK();
+	(void)e;
+	(void)txn;
+	(void)vectorField;
+	return Status::Error("addEntity(mvcc): external vector writes require commit-aware publication");
 }
 
 /**
- * @brief Update Entity.
- * @param[in] e Input parameter.
- * @param[in,out] txn Input/output parameter.
- * @param[in] vectorField Input parameter.
- * @return Return value.
- * @details Calls: removeByPk(), getPrimaryKey(), THEMIS_WARN(), addEntity().
+ * @brief Rejects vector updates through an externally managed transaction.
+ * @param[in] e Entity retained for API compatibility; not read.
+ * @param[in,out] txn External transaction; left unchanged.
+ * @param[in] vectorField Vector field retained for API compatibility; not read.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
                                                              std::string_view vectorField) {
-	// einfache Strategie: remove + add (beide via Transaction)
-	auto r = removeByPk(e.getPrimaryKey(), txn);
-	if (!r.ok) THEMIS_WARN("updateEntity(mvcc): remove warn: {}", r.message);
-	return addEntity(e, txn, vectorField);
+	(void)e;
+	(void)txn;
+	(void)vectorField;
+	return Status::Error("updateEntity(mvcc): external vector writes require commit-aware publication");
 }
 
 /**
- * @brief Remove By Pk.
- * @param[in] pk Input parameter.
- * @param[in,out] txn Input/output parameter.
- * @return Return value.
- * @details Calls: stateLock(), isActive(), Status::Error(), makeObjectKey(), del(), erase(), std::string(), find().
+ * @brief Rejects vector deletion through an externally managed transaction.
+ * @param[in] pk Primary key retained for API compatibility; not read.
+ * @param[in,out] txn External transaction; left unchanged.
+ * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn) {
-	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	if (!txn.isActive()) {
-	  return Status::Error("removeByPk(mvcc): Transaction ist nicht aktiv");
-	}
-	
-	// RocksDB löschen via Transaction
-	std::string key = makeObjectKey(pk);
-	txn.del(key);
-
-	// In-Memory Cache löschen
-	cache_.erase(std::string(pk));
-#ifdef THEMIS_HNSW_ENABLED
-	if (useHnsw_) {
-		auto* appr = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
-		auto it = pkToId_.find(std::string(pk));
-		if (it != pkToId_.end()) {
-			try { appr->markDelete(it->second); } catch (...) {}
-		}
-	}
-#endif
-	return Status::OK();
+	(void)pk;
+	(void)txn;
+	return Status::Error("removeByPk(mvcc): external vector writes require commit-aware publication");
 }
 
 // =============================================================================
@@ -3252,17 +3203,33 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	const std::vector<BaseEntity>& entities,
 	std::string_view vectorField
 ) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("addBatch: vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("addBatch: ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("addBatch: HNSW state is inconsistent");
 	if (entities.empty()) {
 		return Status::OK();
 	}
+	if (objectName_.empty()) return Status::Error("addBatch: manager not initialized");
+	if (ann_backend_ && (advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN ||
+	                     metric_ != Metric::L2)) {
+		return Status::Error("addBatch: alternative ANN batches require ScaNN with L2 metric");
+	}
+	for (const auto& entity : entities) {
+		if (auto validation = validateVectorWrite(entity, vectorField, dim_); !validation.ok) return validation;
+	}
+	bool encryptVectors = false;
+	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return config;
 
 	// Batch Write Optimization: Pre-compute quantization before WriteBatch
 	// This avoids inline computation during Put operations
 	std::vector<std::vector<uint8_t>> batch_serialized;
 	std::vector<std::string> batch_keys = {};
+	std::vector<std::vector<float>> batch_vectors;
 
 	batch_serialized.reserve(entities.size());
 	batch_keys.reserve(entities.size());
+	batch_vectors.reserve(entities.size());
 	
 	// Determine if quantization is needed (once for whole batch)
 	bool shouldQuantize = false;
@@ -3277,52 +3244,52 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		}
 	} catch (...) {}
 	
-	if (quantMode == "sq8") {
+	if (encryptVectors) {
+		shouldQuantize = false;
+	} else if (quantMode == "sq8") {
 		shouldQuantize = true;
 	} else if (quantMode != "none") {
 		shouldQuantize = static_cast<int64_t>(getVectorCount()) >= quantThreshold;
 	}
 	
-	// Pre-compute all serialization and quantization
-#if defined(_OPENMP)
-	#pragma omp simd
-#endif
+	// Serialize the entire batch before creating or committing a write batch.
+	// In particular, encryption failures must not persist a plaintext prefix.
 	for (size_t idx = 0; idx < entities.size(); ++idx) {
 		const auto& entity = entities[idx];
 		const std::string& pk = entity.getPrimaryKey();
 		auto v = entity.extractVector(vectorField);
 		
-		if (!v) {
-			THEMIS_WARN("addBatch: Entity {} missing vector field", pk);
-			continue;
-		}
-		
 		std::vector<uint8_t> serialized = {};
 
-		if (shouldQuantize) {
-			float amax = 0.0f;
-			for (float x : *v) {
-			  amax = std::max(amax, std::fabs(x));
+		if (encryptVectors) {
+			try {
+				EncryptedField<std::vector<float>> enc_field;
+				enc_field.encrypt(*v, vectorKeyId_);
+				auto fields = entity.getAllFields();
+				fields.erase(std::string(vectorField));
+				fields["embedding_encrypted"] = enc_field.toBase64();
+				serialized = BaseEntity::fromFields(pk, fields).serialize();
+			} catch (const std::exception& ex) {
+				return Status::Error("addBatch: Vector encryption failed: " + std::string(ex.what()));
 			}
-			float scale = (amax > 0.f) ? (amax / 127.0f) : 1.0f;
-			std::vector<uint8_t> codes(v->size());
-			for (size_t i = 0; i < v->size(); ++i) {
-				int q = static_cast<int>(std::round((*v)[i] / scale));
-				q = std::max(-127, std::min(127, q));
-				codes[i] = static_cast<uint8_t>(static_cast<int8_t>(q));
-			}
-			auto fields = entity.getAllFields();
-			fields.erase("embedding");
-			fields["embedding_q"] = codes;
-			fields["embedding_scale"] = static_cast<double>(scale);
-			BaseEntity eq = BaseEntity::fromFields(pk, fields);
-			serialized = eq.serialize();
+		} else if (shouldQuantize) {
+			auto status = serializeSq8(entity, vectorField, *v, serialized);
+			if (!status.ok) return status;
 		} else {
 			serialized = entity.serialize();
 		}
 		
 		batch_serialized.push_back(std::move(serialized));
 		batch_keys.push_back(makeObjectKey(pk));
+		batch_vectors.push_back(std::move(*v));
+	}
+
+	// Earlier encrypted direct writes must commit before this batch, otherwise
+	// a later flush can overwrite it. Keep the pending batch on failure.
+	if (encBatch_) {
+		if (!encBatch_->commit()) return Status::Error("addBatch: pending encrypted write commit failed");
+		encBatch_.reset();
+		encBatchCount_ = 0;
 	}
 
 	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
@@ -3337,22 +3304,37 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	
 	for (size_t i = 0; i < batch_keys.size(); ++i) {
 		batch->put(batch_keys[i], batch_serialized[i]);
-		
-		// Also update cache (extract vector again for cache)
-		const auto& entity = entities[i];
-		auto v = entity.extractVector(vectorField);
-		if (v) {
-			std::vector<float> vv = *v;
-			if (metric_ == Metric::COSINE && !isVectorEncryptionEnabled()) {
-			  normalizeL2(vv);
-			}
-			cache_[entity.getPrimaryKey()] = vv;
-		}
 	}
 	
 	// Commit batch atomically
 	if (!batch->commit()) {
 		return Status::Error("addBatch: Failed to commit WriteBatch");
+	}
+	cache_inconsistent_ = true;
+	if (useHnsw_) hnsw_inconsistent_ = true;
+	if (ann_backend_) ann_inconsistent_ = true;
+	try {
+		for (size_t i = 0; i < entities.size(); ++i) {
+			const auto& entity = entities[i];
+			auto vv = std::move(batch_vectors[i]);
+			if (metric_ == Metric::COSINE && !encryptVectors) normalizeL2(vv);
+			cache_[entity.getPrimaryKey()] = vv;
+			publishHnswAdd_(entity.getPrimaryKey(), vv);
+			if (ann_backend_) {
+				const auto id = static_cast<int64_t>(
+					assignVectorLabelId(pkToId_, idToPk_, entity.getPrimaryKey()));
+				if (!ann_backend_->add(id, vv.data(), static_cast<size_t>(dim_))) {
+					return Status::Error("addBatch: storage committed; ANN publication failed");
+				}
+			}
+		}
+		if (useHnsw_) hnsw_inconsistent_ = false;
+		ann_inconsistent_ = false;
+		cache_inconsistent_ = false;
+	} catch (const std::exception& ex) {
+		return Status::Error("addBatch: storage committed; publication failed: " + std::string(ex.what()));
+	} catch (...) {
+		return Status::Error("addBatch: storage committed; publication failed");
 	}
 	
 	return Status::OK();
@@ -3369,32 +3351,16 @@ VectorIndexManager::Status VectorIndexManager::updateBatch(
 	const std::vector<BaseEntity>& entities,
 	std::string_view vectorField
 ) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (entities.empty()) {
 		return Status::OK();
 	}
-
-	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
-	// - db_.createWriteBatch() returns std::unique_ptr<WriteBatchWrapper>
-	// - Batch operations (put/del) are buffered in memory, not immediately committed
-	// - Exception during iteration: unique_ptr cleanup triggered (SAFE)
-	// - Early return on entity error: batch still released via unique_ptr (SAFE)
-	// - Commit error handling: Checked immediately, Status::Error returned (SAFE)
-	// - No connection resources can leak; WriteBatch encapsulates all database interaction
-	// Gap A-6.2: WriteBatch lifecycle safety in vector update batch operations
-	auto batch = db_.createWriteBatch();
-	
+	if (objectName_.empty()) return Status::Error("updateBatch: manager not initialized");
 	for (const auto& entity : entities) {
-		auto result = updateEntity(entity, *batch, vectorField);
-		if (!result.ok) {
-			THEMIS_WARN("updateBatch: Failed to update entity {}: {}", entity.getPrimaryKey(), result.message);
-		}
+		if (auto validation = validateVectorWrite(entity, vectorField, dim_); !validation.ok) return validation;
 	}
-	
-	if (!batch->commit()) {
-		return Status::Error("updateBatch: Failed to commit WriteBatch");
-	}
-	
-	return Status::OK();
+	// addBatch validates and serializes before flushing earlier pending writes.
+	return addBatch(entities, vectorField);
 }
 
 /**
@@ -3406,31 +3372,45 @@ VectorIndexManager::Status VectorIndexManager::updateBatch(
 VectorIndexManager::Status VectorIndexManager::removeBatch(
 	const std::vector<std::string>& pks
 ) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("removeBatch: vector cache is inconsistent");
+	if (ann_inconsistent_) return Status::Error("removeBatch: ANN state is inconsistent");
+	if (hnsw_inconsistent_) return Status::Error("removeBatch: HNSW state is inconsistent");
 	if (pks.empty()) {
 		return Status::OK();
 	}
-
-	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
-	// - Batch deletion operations are buffered in WriteBatch (RAII-safe container)
-	// - If any pk removal fails, the failure is logged but batch continues processing
-	// - Exception during iteration: unique_ptr cleanup guaranteed (SAFE)
-	// - Early return paths: All cleaned up via unique_ptr destructor (SAFE)
-	// - No partial commits possible; atomic commit or full rollback (SAFE)
-	// - Thread-safe: Each thread gets its own WriteBatch instance
-	// Gap A-6.3: WriteBatch lifecycle safety in vector remove batch operations
-	auto batch = db_.createWriteBatch();
-	
+	if (objectName_.empty()) return Status::Error("removeBatch: manager not initialized");
 	for (const auto& pk : pks) {
-		auto result = removeByPk(pk, *batch);
-		if (!result.ok) {
-			THEMIS_WARN("removeBatch: Failed to remove entity {}: {}", pk, result.message);
-		}
+		if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
 	}
-	
+	// A later flush of an earlier direct encrypted add must not resurrect a key.
+	if (encBatch_) {
+		if (!encBatch_->commit()) return Status::Error("removeBatch: pending encrypted write commit failed");
+		encBatch_.reset();
+		encBatchCount_ = 0;
+	}
+	auto batch = db_.createWriteBatch();
+	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
 	if (!batch->commit()) {
 		return Status::Error("removeBatch: Failed to commit WriteBatch");
 	}
-	
+	cache_inconsistent_ = true;
+	if (useHnsw_) hnsw_inconsistent_ = true;
+	if (ann_backend_) ann_inconsistent_ = true;
+	try {
+		for (const auto& pk : pks) {
+			cache_.erase(pk);
+			publishHnswRemove_(pk);
+			publishAnnRemove_(pk);
+		}
+		if (useHnsw_) hnsw_inconsistent_ = false;
+		ann_inconsistent_ = false;
+		cache_inconsistent_ = false;
+	} catch (const std::exception& ex) {
+		return Status::Error("removeBatch: storage committed; publication failed: " + std::string(ex.what()));
+	} catch (...) {
+		return Status::Error("removeBatch: storage committed; publication failed");
+	}
 	return Status::OK();
 }
 
@@ -3446,6 +3426,9 @@ VectorIndexManager::getStatistics() const {
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return {Status::Error("getStatistics: vector cache is inconsistent"), {}};
+	if (ann_inconsistent_) return {Status::Error("getStatistics: ANN state is inconsistent"), {}};
+	if (hnsw_inconsistent_) return {Status::Error("getStatistics: HNSW state is inconsistent"), {}};
 	Statistics stats;
 	stats.vector_count = cache_.size();
 	stats.dimension = dim_;
@@ -3454,6 +3437,10 @@ VectorIndexManager::getStatistics() const {
 
 	if (cache_.empty()) {
 		return {Status::OK(), stats};
+	}
+	bool encryptVectors = false;
+	if (metric_ == Metric::COSINE) {
+		if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, stats};
 	}
 
 	// Compute pairwise distance statistics (sample-based for large datasets)
@@ -3471,7 +3458,7 @@ VectorIndexManager::getStatistics() const {
 	// Sample random pairs
 	for (size_t i = 0; i < sample_count  && i < pks.size(); ++i) {
 		for (size_t j = i + 1; j < std::min(i + 10, pks.size()); ++j) {
-			float dist = distance(cache_.at(pks[i]), cache_.at(pks[j]));
+			float dist = distance(cache_.at(pks[i]), cache_.at(pks[j]), encryptVectors);
 			distances.push_back(dist);
 		}
 	}
@@ -3509,6 +3496,9 @@ VectorIndexManager::computeCentroid() const {
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return {Status::Error("computeCentroid: vector cache is inconsistent"), {}};
+	if (ann_inconsistent_) return {Status::Error("computeCentroid: ANN state is inconsistent"), {}};
+	if (hnsw_inconsistent_) return {Status::Error("computeCentroid: HNSW state is inconsistent"), {}};
 	if (cache_.empty()) {
 		return {Status::Error("computeCentroid: No vectors in index"), std::vector<float>()};
 	}
@@ -3541,6 +3531,9 @@ VectorIndexManager::computeVariance() const {
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return {Status::Error("computeVariance: vector cache is inconsistent"), {}};
+	if (ann_inconsistent_) return {Status::Error("computeVariance: ANN state is inconsistent"), {}};
+	if (hnsw_inconsistent_) return {Status::Error("computeVariance: HNSW state is inconsistent"), {}};
 	if (cache_.empty()) {
 		return {Status::Error("computeVariance: No vectors in index"), std::vector<float>()};
 	}
@@ -3579,8 +3572,15 @@ VectorIndexManager::findOutliers([[maybe_unused]] float threshold) const {
 	 * @return Return value.
 	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return {Status::Error("findOutliers: vector cache is inconsistent"), {}};
+	if (ann_inconsistent_) return {Status::Error("findOutliers: ANN state is inconsistent"), {}};
+	if (hnsw_inconsistent_) return {Status::Error("findOutliers: HNSW state is inconsistent"), {}};
 	if (cache_.empty()) {
 		return {Status::OK(), std::vector<std::string>()};
+	}
+	bool encryptVectors = false;
+	if (metric_ == Metric::COSINE) {
+		if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
 	}
 
 	auto [st_cent, centroid] = computeCentroid();
@@ -3601,7 +3601,7 @@ VectorIndexManager::findOutliers([[maybe_unused]] float threshold) const {
 			continue;
 		}
 		
-		float dist = distance(vec, centroid);
+		float dist = distance(vec, centroid, encryptVectors);
 		if (dist > outlier_threshold) {
 			outliers.push_back(pk);
 		}
@@ -3660,6 +3660,7 @@ VectorIndexManager::Status VectorIndexManager::enableQuantization(bool enable, i
 VectorIndexManager::Status VectorIndexManager::trainQuantizer(
 	const std::vector<std::vector<float>>& training_vectors) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_) return Status::Error("trainQuantizer: vector cache is inconsistent");
 	
 	if (!quantization_enabled_ || !quantizer_) {
 		return Status::Error("Quantization not enabled");
@@ -3854,6 +3855,7 @@ VectorIndexManager::Status VectorIndexManager::addEntityWithRotation(
 	if (!rotary_enabled_ || !rotary_embedding_) {
 		return Status::Error("Rotary embeddings not enabled");
 	}
+	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) return validation;
 	
 	// Extract original vector
 	auto vec_opt = e.extractVector(vectorField);
@@ -3907,6 +3909,7 @@ VectorIndexManager::Status VectorIndexManager::addEntityWithRelationalRotation(
 	if (!rotary_enabled_ || !rotary_embedding_) {
 		return Status::Error("Rotary embeddings not enabled");
 	}
+	if (auto validation = validateVectorWrite(e, vectorField, dim_); !validation.ok) return validation;
 	
 	// Extract original vector
 	auto vec_opt = e.extractVector(vectorField);
@@ -4029,43 +4032,79 @@ VectorIndexManager::searchWithRotation(
 }
 
 std::optional<std::vector<float>> VectorIndexManager::getVectorByPk(std::string_view pk) const {
-	/**
-	 * @brief State Lock.
-	 * @param[in] index_state_mutex_ Input parameter.
-	 * @return Return value.
-	 */
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	// Check cache first
-	/**
-	 * @brief Pk Str.
-	 * @param[in] pk Input parameter.
-	 * @return Return value.
-	 */
+	if (cache_inconsistent_) {
+		THEMIS_ERROR("getVectorByPk: vector cache is inconsistent");
+		return std::nullopt;
+	}
+	if (ann_inconsistent_) {
+		THEMIS_ERROR("getVectorByPk: ANN state is inconsistent");
+		return std::nullopt;
+	}
+	if (hnsw_inconsistent_) {
+		THEMIS_ERROR("getVectorByPk: HNSW state is inconsistent");
+		return std::nullopt;
+	}
+	auto [status, vector] = readVectorByPk_(pk);
+	if (!status.ok) THEMIS_ERROR("getVectorByPk: {}", status.message);
+	return vector;
+}
+
+std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>
+VectorIndexManager::readVectorByPk_(std::string_view pk) const {
 	std::string pkStr(pk);
 	auto it = cache_.find(pkStr);
 	if (it != cache_.end()) {
-		return it->second;
+		return {Status::OK(), it->second};
 	}
-	
-	// Load from RocksDB storage
-	std::string key = makeObjectKey(pk);
-	auto blob = db_.get(key);
-	if (!blob) {
-		return std::nullopt;
+
+	if (objectName_.empty() || dim_ <= 0) {
+		return {Status::Error("vector point read: manager not initialized"), std::nullopt};
 	}
-	
+	auto read = db_.getWithStatus(makeObjectKey(pk));
+	if (!read) {
+		return {Status::Error("vector point read: " + read.error().message()), std::nullopt};
+	}
+	if (!read.value()) return {Status::OK(), std::nullopt};
+
 	try {
-		BaseEntity e = BaseEntity::deserialize(pkStr, *blob);
-		auto vecOpt = e.extractVector("embedding");
-		if (!vecOpt) {
-			return std::nullopt;
+		BaseEntity e = BaseEntity::deserialize(pkStr, *read.value());
+		std::optional<std::vector<float>> vec;
+		if (auto encrypted = e.getField("embedding_encrypted")) {
+			const auto* encoded = std::get_if<std::string>(&*encrypted);
+			if (!encoded || encoded->empty()) {
+				return {Status::Error("vector point read: invalid encrypted vector for pk=" + pkStr), std::nullopt};
+			}
+			vec = EncryptedField<std::vector<float>>::fromBase64(*encoded).decrypt();
+		} else if (auto compressed = experimental::VectorCompressionHelper::decompressVector(e)) {
+			vec = std::move(*compressed);
+		} else if (auto quantized = e.getField("embedding_q")) {
+			const auto* codes = std::get_if<std::vector<uint8_t>>(&*quantized);
+			const auto scaleValue = e.getFieldAsDouble("embedding_scale");
+			if (!codes || codes->size() != static_cast<size_t>(dim_) || !scaleValue) {
+				return {Status::Error("vector point read: invalid quantized vector for pk=" + pkStr), std::nullopt};
+			}
+			const float scale = static_cast<float>(*scaleValue);
+			if (!isFiniteVectorValue(scale) || scale <= 0.0f) {
+				return {Status::Error("vector point read: invalid quantization scale for pk=" + pkStr), std::nullopt};
+			}
+			vec.emplace();
+			vec->reserve(codes->size());
+			for (const auto code : *codes) {
+				const int signedCode = code < 128 ? static_cast<int>(code) : static_cast<int>(code) - 256;
+				vec->push_back(static_cast<float>(signedCode) * scale);
+			}
+		} else {
+			vec = e.extractVector("embedding");
 		}
-		
-		// Update cache for future lookups
-		cache_[pkStr] = *vecOpt;
-		return *vecOpt;
-	} catch (...) {
-		return std::nullopt;
+		if (!vec || vec->size() != static_cast<size_t>(dim_) ||
+		    !std::all_of(vec->begin(), vec->end(), isFiniteVectorValue)) {
+			return {Status::Error("vector point read: missing or invalid vector for pk=" + pkStr), std::nullopt};
+		}
+		// A single point read does not prove that the manager's cache is complete.
+		return {Status::OK(), std::move(vec)};
+	} catch (const std::exception& ex) {
+		return {Status::Error("vector point read: failed to decode pk=" + pkStr + ": " + ex.what()), std::nullopt};
 	}
 }
 

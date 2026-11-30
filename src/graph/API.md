@@ -37,15 +37,40 @@ This page is a navigational summary. The declarations in `include/graph/` and `i
 
 Types vary by interface: for example, optimizer methods return `themis::Result<T>`, while graph-index methods return status/result pairs. Check the declaration being called rather than assuming a single module-wide result wrapper.
 
-`GraphIndexManager::boundedBfs()` scans only the selected property's persisted
-`graph:out:<graph_id>:<from>:<edge_id>` prefix, verifies each edge entity against
-its index entry, and checks RocksDB iterator status. It rejects invalid limits,
-missing/malformed edge records, iterator failures, and work-limit exhaustion.
+`PropertyGraphManager` rejects duplicate entity keys and collisions between
+generated index keys within a single node or edge batch before committing it.
+This input-local check does **not** detect collisions with existing records,
+other batches, other managers, raw writers, or old binaries. The legacy graph
+keyspace remains ambiguous; this check is not a V2 cutover, migration, fencing
+mechanism, or a graph-integrity guarantee.
+
+PropertyGraph type and typed-outgoing queries use the complete edge-ID suffix
+and a single snapshot. Matching ID/type documents with missing endpoints, and
+matching ID/source documents with an absent or inconsistent outgoing target,
+return an error without partial results. Unattributable prefix aliases may be
+skipped; matching fields do not prove ownership or completeness.
+
+For nonzero depth, `GraphIndexManager::boundedBfs()` first scans the selected
+graph's persisted incoming adjacency and checks each entry's outgoing
+counterpart. It then scans reachable `graph:out:<graph_id>:<from>:<edge_id>`
+prefixes and verifies each edge entity against
+its index entry and matching incoming entry, and checks RocksDB iterator status.
+Missing or mismatched incoming entries fail even when the edge type is filtered
+out. Missing or inconsistent outgoing entries visible via incoming entries also
+fail, including outside the reachable subgraph. It rejects invalid limits, missing/malformed edge records, iterator failures,
+and work-limit exhaustion.
 The result is a breadth-first list including the start vertex at depth zero;
-an error has no partial result. Its timeout is cooperative between synchronous
-storage operations and does not provide snapshot isolation. An optional work
+an error has no partial result. Both adjacency directions and edge documents are read from the
+same RocksDB snapshot; this does not repair ambiguous or colliding keys already
+in that snapshot or prove completeness or ownership. In particular, if both
+adjacency entries are missing while an edge document remains, neither scan
+detects that edge. Its timeout is cooperative between synchronous storage
+operations. An optional work
 meter can deny an adjacency candidate before examination and account serialized
-edge-document bytes before decoding. Meter denial returns an error with no
+edge-document bytes before decoding. Incoming preflight and outgoing traversal
+both count towards `maxEdges`, the meter and `edgesExamined`; a single edge may
+therefore be counted twice, and a large unrelated subgraph may exhaust the
+budget. Depth zero does not scan. Meter denial returns an error with no
 partial traversal; the callback does not replace graph authorization.
 The added meter parameter changes the C++ symbol; binary consumers should
 rebuild for the planned v3.0.0 release. See the

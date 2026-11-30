@@ -417,7 +417,9 @@ std::vector<uint8_t> Serialization::Decoder::decodeBinary() {
     }
     
     std::vector<uint8_t> binary(size);
-    std::memcpy(binary.data(), data_.data() + pos_, size);
+    if (size != 0) {
+        std::memcpy(binary.data(), data_.data() + pos_, size);
+    }
     pos_ += size;
     return binary;
 }

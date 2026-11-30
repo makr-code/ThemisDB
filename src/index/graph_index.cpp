@@ -67,6 +67,73 @@ std::optional<int64_t> parseTemporalFieldForEdge(const BaseEntity& edge,
 	return std::nullopt;
 }
 
+std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
+                                                      std::string_view edgeId) {
+	const auto stored = db.getWithStatus(KeySchema::makeGraphEdgeKey(edgeId));
+	if (!stored) {
+		return "cannot verify existing edge: " + stored.error().message();
+	}
+	if (!stored.value()) {
+		return std::nullopt;
+	}
+
+	try {
+		const auto existing = BaseEntity::deserialize(std::string(edgeId), *stored.value());
+		const auto storedId = existing.getFieldAsString("id");
+		const auto from = existing.getFieldAsString("_from");
+		const auto to = existing.getFieldAsString("_to");
+		if (!storedId || std::string_view(*storedId) != edgeId || !from || !to ||
+			from->empty() || to->empty()) {
+			return "existing edge identity or endpoints cannot be verified";
+		}
+		if (const auto encryptedFields = existing.getFieldAsString("encrypt_fields")) {
+			const auto isEndpoint = [](std::string_view field) {
+				return field == "_from" || field == "_to";
+			};
+			try {
+				const auto fields = nlohmann::json::parse(*encryptedFields);
+				if (fields.is_array()) {
+					for (const auto& field : fields) {
+						if (field.is_string() && isEndpoint(field.get<std::string>())) {
+							return "existing edge has encrypted endpoints that cannot be verified";
+						}
+					}
+				}
+			} catch (const nlohmann::json::parse_error&) {
+				std::size_t start = 0;
+				while (start <= encryptedFields->size()) {
+					const auto comma = encryptedFields->find(',', start);
+					const auto length = comma == std::string::npos
+						? encryptedFields->size() - start
+						: comma - start;
+					std::string_view field(encryptedFields->data() + start, length);
+					const auto first = field.find_first_not_of(" \t\n\r");
+					if (first != std::string_view::npos) {
+						field.remove_prefix(first);
+						const auto last = field.find_last_not_of(" \t\n\r");
+						field = field.substr(0, last + 1);
+						if (isEndpoint(field)) {
+							return "existing edge has encrypted endpoints that cannot be verified";
+						}
+					}
+					if (comma == std::string::npos) {
+						break;
+					}
+					start = comma + 1;
+				}
+			}
+		}
+		if (storedId->find(':') != std::string::npos ||
+			from->find(':') != std::string::npos ||
+			to->find(':') != std::string::npos) {
+			return "existing edge has ambiguous legacy key components";
+		}
+	} catch (const std::exception& error) {
+		return "existing edge cannot be decoded: " + std::string(error.what());
+	}
+	return std::nullopt;
+}
+
 } // namespace
 
 /**
@@ -197,7 +264,8 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
 		return Status::Error("addEdge: QW-45 Guard - edge ID cannot be empty");
 	}
 
-	auto batch = db_.createWriteBatch();
+	auto graph_fence = db_.acquireGraphWriteGuard();
+	auto batch = db_.createGraphWriteBatch(graph_fence);
 	if (!batch) {
 	  return Status::Error("addEdge: Konnte WriteBatch nicht erstellen");
 	}
@@ -228,8 +296,17 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId)
 	if (edgeId.empty()) {
 	  return Status::Error("deleteEdge: edgeId darf nicht leer sein");
 	}
+	if (edgeId.find(':') != std::string_view::npos) {
+		return Status::Error("deleteEdge: ambiguous legacy graph edge ID");
+	}
 
 	// Edge laden, um _from/_to zu ermitteln
+	auto graph_fence = db_.acquireGraphWriteGuard();
+	auto batch = db_.createGraphWriteBatch(graph_fence);
+	if (!batch) {
+	  return Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen");
+	}
+
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
 	auto blob = db_.get(edgeKey);
 	if (!blob) {
@@ -240,16 +317,12 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId)
 	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
 	auto fromOpt = e.getFieldAsString("_from");
 	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt) {
-		// Inkonsistente Kante, löschen wir zumindest den Edge-Key
-		db_.del(edgeKey);
-		return Status::Error("deleteEdge: Edge hat keine _from/_to Felder (inkonsistent)");
+	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
+		fromOpt->find(':') != std::string::npos ||
+		toOpt->find(':') != std::string::npos) {
+		return Status::Error("deleteEdge: missing or ambiguous legacy endpoints");
 	}
 
-	auto batch = db_.createWriteBatch();
-	if (!batch) {
-	  return Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen");
-	}
 	auto st = deleteEdge(edgeId, *batch);
 	if (!st.ok) { batch->rollback(); return st; }
 	if (!batch->commit()) {
@@ -266,6 +339,9 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId)
  * @details Calls: getFieldAsString(), Status::Error(), empty(), THEMIS_ERROR(), nlohmann::json::parse(), is_array(), size(), is_string().
  */
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, RocksDBWrapper::WriteBatchWrapper& batch) {
+	if (!batch.graph_writer_) {
+		return Status::Error("addEdge(batch): caller-owned graph batches are not supported");
+	}
 	// Phase 3 A-6: Connection safety verified
 	// WriteBatch is RAII-compliant: automatically released on scope exit or exception.
 	// No manual connection management needed.
@@ -289,6 +365,14 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 	if (eidOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected in WriteBatch - id field is empty (fail-closed)");
 		return Status::Error("addEdge(batch): QW-45 Guard - edge ID cannot be empty");
+	}
+	if (eidOpt->find(':') != std::string::npos ||
+		fromOpt->find(':') != std::string::npos ||
+		toOpt->find(':') != std::string::npos) {
+		return Status::Error("addEdge(batch): ambiguous legacy graph key component");
+	}
+	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
+		return Status::Error("addEdge(batch): refusing to overwrite " + *conflict);
 	}
 	
 	const std::string& eid = *eidOpt; const std::string& from = *fromOpt; const std::string& to = *toOpt;
@@ -416,10 +500,10 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 		// Edge speichern (Primärspeicher)
-		batch.put(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
+		batch.putGraph(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
 		// Adjazenz-Indizes
-		batch.put(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
-		batch.put(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
+		batch.putGraph(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
+		batch.putGraph(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
 
 		// Update in-memory topology if loaded
 		if (topologyLoaded_.load(std::memory_order_acquire)) {
@@ -438,8 +522,14 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
  * @details Calls: empty(), Status::Error(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string(), getFieldAsString().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId, RocksDBWrapper::WriteBatchWrapper& batch) {
+	if (!batch.graph_writer_) {
+		return Status::Error("deleteEdge(batch): caller-owned graph batches are not supported");
+	}
 	if (edgeId.empty()) {
 	  return Status::Error("deleteEdge(tx): edgeId leer");
+	}
+	if (edgeId.find(':') != std::string_view::npos) {
+		return Status::Error("deleteEdge(tx): ambiguous legacy graph edge ID");
 	}
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
 	auto blob = db_.get(edgeKey);
@@ -449,24 +539,25 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
 	auto fromOpt = e.getFieldAsString("_from");
 	auto toOpt = e.getFieldAsString("_to");
+	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
+		fromOpt->find(':') != std::string::npos ||
+		toOpt->find(':') != std::string::npos) {
+		return Status::Error("deleteEdge(tx): missing or ambiguous legacy endpoints");
+	}
 	std::string graphId = e.getFieldAsString("_graph").value_or("");
 	{
 		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		batch.del(edgeKey);
-		if (fromOpt && toOpt) {
-			batch.del(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
-			batch.del(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
+		batch.delGraph(edgeKey);
+		batch.delGraph(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
+		batch.delGraph(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
 
-			// Update in-memory topology if loaded
-			if (topologyLoaded_.load(std::memory_order_acquire)) {
-				removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
-			}
-
-			return Status::OK();
+		// Update in-memory topology if loaded
+		if (topologyLoaded_.load(std::memory_order_acquire)) {
+			removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
 		}
 	}
-	return Status::Error("deleteEdge(tx): _from/_to fehlen (inkonsistent)");
+	return Status::OK();
 }
 
 std::pair<GraphIndexManager::Status, std::vector<std::string>>
@@ -859,11 +950,21 @@ GraphIndexManager::boundedBfs(
 		return {Status::Error("boundedBfs: invalid input or work limit"), {}};
 	}
 
-	auto iteratorResult = db_.newSafeIterator();
+	auto snapshotResult = db_.createSnapshot();
+	if (!snapshotResult) {
+		return {Status::Error("boundedBfs: could not create graph snapshot"), {}};
+	}
+	auto snapshot = std::move(snapshotResult.value());
+	auto iteratorResult = db_.newSafeIterator(snapshot);
 	if (!iteratorResult) {
 		return {Status::Error("boundedBfs: could not create graph index iterator"), {}};
 	}
 	auto iterator = std::move(iteratorResult.value());
+	auto edgeIteratorResult = db_.newSafeIterator(snapshot);
+	if (!edgeIteratorResult) {
+		return {Status::Error("boundedBfs: could not create edge document iterator"), {}};
+	}
+	auto edgeIterator = std::move(edgeIteratorResult.value());
 
 	BoundedTraversalResult result;
 	result.nodes.push_back({std::string(startPk), 0});
@@ -871,6 +972,69 @@ GraphIndexManager::boundedBfs(
 	visited.insert(std::string(startPk));
 	const auto startedAt = std::chrono::steady_clock::now();
 	const auto deadline = startedAt + timeout;
+
+	// A scan of outgoing keys alone cannot notice an outgoing key removed by a
+	// colliding writer. Check each visible incoming key against its outgoing
+	// counterpart first, in the same snapshot and under the same work budget.
+	// This is detection only: if both keys are missing, ownership/completeness
+	// cannot be inferred from legacy storage.
+	if (maxDepth > 0) {
+		const std::string inPrefix = "graph:in:" + std::string(graphId) + ":";
+		iterator.Seek(inPrefix);
+		while (iterator.Valid() && iterator.key().starts_with(inPrefix)) {
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return {Status::Error("boundedBfs: traversal deadline exceeded"), {}};
+			}
+			if (++result.edgesExamined > maxEdges) {
+				return {Status::Error("boundedBfs: edge examination limit exceeded"), {}};
+			}
+			if (workMeter) {
+				bool allowed = false;
+				try {
+					allowed = workMeter(1, 0);
+				} catch (const std::exception&) {
+					return {Status::Error("boundedBfs: work meter failed"), {}};
+				}
+				if (!allowed) {
+					return {Status::Error("boundedBfs: work budget exhausted"), {}};
+				}
+			}
+
+			const auto suffix = iterator.key().substr(inPrefix.size());
+			const auto separator = suffix.find(':');
+			if (separator == std::string_view::npos) {
+				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
+			}
+			const auto targetPk = suffix.substr(0, separator);
+			const auto edgeId = suffix.substr(separator + 1);
+			const auto sourcePk = iterator.value();
+			if (!validComponent(targetPk, max_key_component_bytes) ||
+				!validComponent(edgeId, max_key_component_bytes) ||
+				!validComponent(sourcePk, max_key_component_bytes)) {
+				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
+			}
+			const std::string outKey =
+				"graph:out:" + std::string(graphId) + ":" +
+				std::string(sourcePk) + ":" + std::string(edgeId);
+			edgeIterator.Seek(outKey);
+			const auto outError = edgeIterator.statusMessage();
+			if (!outError.empty()) {
+				return {Status::Error("boundedBfs: outgoing adjacency read failed: " + outError), {}};
+			}
+			if (!edgeIterator.Valid() || edgeIterator.key() != outKey ||
+				edgeIterator.value() != targetPk) {
+				return {Status::Error("boundedBfs: outgoing adjacency is missing or inconsistent"), {}};
+			}
+			iterator.Next();
+		}
+		const auto inError = iterator.statusMessage();
+		if (!inError.empty()) {
+			return {Status::Error("boundedBfs: incoming adjacency scan failed: " + inError), {}};
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			return {Status::Error("boundedBfs: traversal deadline exceeded"), {}};
+		}
+	}
 
 	for (std::size_t currentIndex = 0; currentIndex < result.nodes.size(); ++currentIndex) {
 		const auto currentVertexId = result.nodes[currentIndex].vertexId;
@@ -901,24 +1065,30 @@ GraphIndexManager::boundedBfs(
 				}
 			}
 
-			const auto edgeKey = iterator.key();
-			const std::string edgeId(edgeKey.substr(prefix.size()));
-			const std::string targetPk(iterator.value());
-			if (!validComponent(edgeId, max_key_component_bytes) ||
-				!validComponent(targetPk, max_key_component_bytes)) {
+			const auto edgeIdView = iterator.key().substr(prefix.size());
+			const auto targetPkView = iterator.value();
+			if (!validComponent(edgeIdView, max_key_component_bytes) ||
+				!validComponent(targetPkView, max_key_component_bytes)) {
 				return {Status::Error("boundedBfs: malformed graph adjacency entry"), {}};
 			}
+			const std::string edgeId(edgeIdView);
+			const std::string targetPk(targetPkView);
 
 			const std::string edgeStorageKey =
 				"edge:" + std::string(graphId) + ":" + edgeId;
-			const auto edgeBlob = db_.get(edgeStorageKey);
-			if (!edgeBlob) {
+			edgeIterator.Seek(edgeStorageKey);
+			const auto edgeIteratorError = edgeIterator.statusMessage();
+			if (!edgeIteratorError.empty()) {
+				return {Status::Error("boundedBfs: edge document read failed: " + edgeIteratorError), {}};
+			}
+			if (!edgeIterator.Valid() || edgeIterator.key() != edgeStorageKey) {
 				return {Status::Error("boundedBfs: edge document is missing or exceeds 64 KiB"), {}};
 			}
+			const auto edgeBytes = edgeIterator.value();
 			if (workMeter) {
 				bool allowed = false;
 				try {
-					allowed = workMeter(0, edgeBlob->size());
+					allowed = workMeter(0, edgeBytes.size());
 				} catch (const std::exception&) {
 					return {Status::Error("boundedBfs: work meter failed"), {}};
 				}
@@ -926,13 +1096,14 @@ GraphIndexManager::boundedBfs(
 					return {Status::Error("boundedBfs: content budget exhausted"), {}};
 				}
 			}
-			if (edgeBlob->size() > max_edge_document_bytes) {
+			if (edgeBytes.size() > max_edge_document_bytes) {
 				return {Status::Error("boundedBfs: edge document is missing or exceeds 64 KiB"), {}};
 			}
 
 			BaseEntity edge(edgeId);
 			try {
-				edge = BaseEntity::deserialize(edgeId, *edgeBlob);
+				const std::vector<uint8_t> edgeBlob(edgeBytes.begin(), edgeBytes.end());
+				edge = BaseEntity::deserialize(edgeId, edgeBlob);
 			} catch (const std::exception&) {
 				return {Status::Error("boundedBfs: edge document is invalid"), {}};
 			}
@@ -942,6 +1113,19 @@ GraphIndexManager::boundedBfs(
 			if (!storedId || *storedId != edgeId || !fromPk || *fromPk != currentVertexId ||
 				!toPk || *toPk != targetPk) {
 				return {Status::Error("boundedBfs: edge document does not match its adjacency entry"), {}};
+			}
+			// The same snapshot must also contain the matching reverse adjacency.
+			// Reuse the document iterator only after consuming its value.
+			const std::string reverseKey =
+				"graph:in:" + std::string(graphId) + ":" + targetPk + ":" + edgeId;
+			edgeIterator.Seek(reverseKey);
+			const auto reverseIteratorError = edgeIterator.statusMessage();
+			if (!reverseIteratorError.empty()) {
+				return {Status::Error("boundedBfs: reverse adjacency read failed: " + reverseIteratorError), {}};
+			}
+			if (!edgeIterator.Valid() || edgeIterator.key() != reverseKey ||
+				edgeIterator.value() != currentVertexId) {
+				return {Status::Error("boundedBfs: reverse adjacency is missing or inconsistent"), {}};
 			}
 			if (!edgeType.empty()) {
 				const auto storedType = edge.getFieldAsString("_type");
@@ -2111,6 +2295,9 @@ GraphIndexManager::aStar(std::string_view startPk, std::string_view targetPk, He
  * @details Calls: isActive(), Status::Error(), getFieldAsString(), empty(), THEMIS_ERROR(), nlohmann::json::parse(), is_array(), is_string().
  */
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, RocksDBWrapper::TransactionWrapper& txn) {
+	if (!txn.graph_writer_) {
+		return Status::Error("addEdge(txn): caller-owned graph transactions are not supported");
+	}
 	if (!txn.isActive()) {
 	  return Status::Error("addEdge(mvcc): Transaction ist nicht aktiv");
 	}
@@ -2134,6 +2321,14 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 	if (eidOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected in Transaction - id field is empty (fail-closed)");
 		return Status::Error("addEdge(txn): QW-45 Guard - edge ID cannot be empty");
+	}
+	if (eidOpt->find(':') != std::string::npos ||
+		fromOpt->find(':') != std::string::npos ||
+		toOpt->find(':') != std::string::npos) {
+		return Status::Error("addEdge(txn): ambiguous legacy graph key component");
+	}
+	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
+		return Status::Error("addEdge(txn): refusing to overwrite " + *conflict);
 	}
 	
 	const std::string& eid = *eidOpt; 
@@ -2275,11 +2470,17 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
  * @details Calls: isActive(), Status::Error(), empty(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId, RocksDBWrapper::TransactionWrapper& txn) {
+	if (!txn.graph_writer_) {
+		return Status::Error("deleteEdge(txn): caller-owned graph transactions are not supported");
+	}
 	if (!txn.isActive()) {
 	  return Status::Error("deleteEdge(mvcc): Transaction ist nicht aktiv");
 	}
 	if (edgeId.empty()) {
 	  return Status::Error("deleteEdge(mvcc): edgeId leer");
+	}
+	if (edgeId.find(':') != std::string_view::npos) {
+		return Status::Error("deleteEdge(mvcc): ambiguous legacy graph edge ID");
 	}
 	
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
@@ -2293,26 +2494,26 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
 	auto fromOpt = e.getFieldAsString("_from");
 	auto toOpt = e.getFieldAsString("_to");
+	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
+		fromOpt->find(':') != std::string::npos ||
+		toOpt->find(':') != std::string::npos) {
+		return Status::Error("deleteEdge(mvcc): missing or ambiguous legacy endpoints");
+	}
 	std::string graphId = e.getFieldAsString("_graph").value_or("");
 	
 	{
   // LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 		txn.del(edgeKey);
-		if (fromOpt && toOpt) {
-			txn.del(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
-			txn.del(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
+		txn.del(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
+		txn.del(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
 
-			// Update in-memory topology if loaded
-			if (topologyLoaded_.load(std::memory_order_acquire)) {
-				removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
-			}
-
-			return Status::OK();
+		// Update in-memory topology if loaded
+		if (topologyLoaded_.load(std::memory_order_acquire)) {
+			removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
 		}
 	}
-	
-	return Status::Error("deleteEdge(mvcc): _from/_to fehlen (inkonsistent)");
+	return Status::OK();
 }
 
 // ===== Sprint B: Temporal Graph Traversal =====

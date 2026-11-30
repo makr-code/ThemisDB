@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-23"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
 
@@ -55,7 +55,7 @@ Concrete evidence:
 - `LazyModelLoader::verifyModelChecksum()` rejects mismatches or missing checksum when required
 - `LLMPluginManager::loadModel()` validates model path input and plugin existence before loading
 - `PromptPolicy::apply()` rejects block-rule matches immediately and redacts other patterns
-- `EmbeddedLLM` falls back to a deterministic embedding vector when the model path is unavailable or insufficient
+- `EmbeddedLLM` fails embedding requests when no valid model-backed result is available
 
 ## Implementation details that matter
 
@@ -79,7 +79,9 @@ This is a strong operational signal that the runtime assumes integrity failures 
 
 ### Embeddings
 
-The embedding path in `embedded_llm.cpp` uses a thread-safe cache map with `cache_mutex_` and a deterministic fallback vector generator. This prevents brittle null states and provides a stable shape even when model loading is unavailable.
+The embedding path in `embedded_llm.cpp` uses a mutex-protected cache for
+validated model results. Missing backends, exceptions, and invalid vectors
+propagate as failures; no synthetic vector is cached or returned.
 
 ## Edge cases the implementation is explicit about
 
@@ -102,7 +104,7 @@ The production-oriented design is visible in several places:
 - deterministic route priority ordering
 - checksum validation before model execution
 - prompt redaction and block decisions with reason strings
-- degraded embedding output as a defined fallback, not an implicit bug
+- model-backed embedding failures surfaced to callers, not replaced with placeholders
 
 ## Conclusion
 

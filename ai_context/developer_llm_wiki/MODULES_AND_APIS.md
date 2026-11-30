@@ -17,6 +17,9 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
+Inventory hashes below are historical snapshot values, not verified hashes of
+the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
+
 ## Curated module contexts
 
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
@@ -34,6 +37,7 @@ Status: Active
 - [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
+- [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 
 ### MCP runtime and interoperability
 

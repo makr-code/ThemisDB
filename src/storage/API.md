@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/storage/storage_engine.h`, `include/storage/mvcc_store.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/replication/replication_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`
+Canonical references: `include/storage/base_entity.h`, `src/storage/base_entity.cpp`, `include/storage/storage_engine.h`, `include/storage/mvcc_store.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/replication/replication_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -22,6 +22,27 @@ Related milestone: DOC-WEEKLY-2026-W49
 
 ## Public surfaces
 
+- `RocksDBWrapper::open()` rejects `Config::read_only=true` with an error and
+  returns false before closing an existing DB or accessing DB/WAL paths. The
+  TransactionDB-based wrapper does not offer read-only access. This replaces
+  the previously ignored flag: callers requesting it can no longer open.
+  The flag is not a general write guard; in particular, do not call mutating
+  maintenance methods such as `restoreFromCheckpoint()` with this config.
+  Optional NVMe capability detection during construction may create a temporary
+  probe file independently of `open()`.
+- `BaseEntity::getFieldAsVector()` returns a copy without first copying its
+  variant-valued field. Allocation failure while making that copy propagates;
+  malformed non-empty blobs cause lazy field access to throw
+  `std::runtime_error` rather than appear as an empty entity.
+- `BaseEntity::getField()` constructs its returned variant directly from the
+  selected field alternative; allocation failure while copying it propagates.
+- `BaseEntity` treats an empty blob or a valid empty JSON/binary object as an
+  empty entity. A malformed non-empty JSON or binary blob throws
+  `std::runtime_error` on cache-backed operations; subsequent cache-backed
+  operations continue to throw until `setBlob()` or `clear()` invalidates the
+  failed parse state.
+  `fromJson()` and `deserialize()` retain input bytes and defer validation until
+  the first cache-backed field read.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. The operations use `Result` return values.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
 - `WALStorage::open()` returns a result containing the WAL instance and accepts an optional `RecoveryResult*` output. A progress overload synchronously reports each successfully replayed record and terminal status. `RecoveryResult` includes the valid replay prefix, bytes/segment counters, elapsed milliseconds, and failure detail; `segment` is a path and `segment_id` is its numeric ID. Its status is `InProgress`, `Complete`, `TruncatedTail`, `Corrupted`, `TimedOut`, or `Failed`. The default `RecoveryMode` is `Strict`; `Config::recovery_timeout` is in milliseconds, zero means unlimited, and a negative duration is rejected.
@@ -29,7 +50,30 @@ Related milestone: DOC-WEEKLY-2026-W49
 - `StreamingIngestManager::ingestBatch()` admits its entire input batch or none. It returns the accepted batch size, zero when DROP discards all events for insufficient capacity, or an error on rejection/timeout.
 - `ObjectVersionBlockManifest` describes ordered object-version blocks up to 256 KiB each. `buildObjectVersionBlockSet()` computes SHA-256 and records caller-supplied shard assignments; `assembleObjectVersion()` validates metadata, ordinals, lengths, and hashes before returning bytes in manifest order. These helpers are local only and do not persist, place, authorize, replicate, or publish data.
 - `RocksDBWrapper::SafeIterator::statusMessage()` returns an empty string for a healthy iterator or the underlying RocksDB iterator error; an uninitialized or moved-from iterator reports an explicit error.
-- `RocksDBWrapper::createSnapshot()` returns a move-only `SnapshotHandle` owning one RocksDB snapshot. Its `sequence()` is the snapshot's sequence, and `newSafeIterator(snapshot, ...)` reads from that exact view. The handle must not outlive its wrapper; wrapper operation guards prevent database close while a snapshot is active.
+- `RocksDBWrapper::scanPrefixChecked()` reports iterator creation, unavailable database,
+  and RocksDB iteration errors as `ERR_STORAGE_TRANSACTION_FAILED`, including the
+  RocksDB status in the error context when available. Callback `false` is a normal
+  successful stop; callback effects before an error are not rolled back. The older
+  `scanPrefix()` logs errors but does not return them; it cannot roll back
+  callback effects.
+- `newSafeIterator()`, `newIterator()`, `newAsyncIterator()` and callback scans
+  create iterators through `TransactionDB` rather than its base DB. Prepared
+  writes are not exposed as committed data in the tested prepared and
+  unprepared write policies. Safe iterators hold a close guard until destruction;
+  callers of the other iterator factories must prevent database closure
+  themselves. A supplied snapshot must outlive its iterator.
+  `SafeIterator` layout changed; rebuild dependent binaries together.
+- `multiGet()`, `multiGetWithAsyncIO()` and chunk reads in `getBlob()` use
+  transaction-aware `TransactionDB` reads under a close guard. Multi-get
+  logs per-key read errors but represents them as missing values; it returns
+  an empty vector when closed. `getBlob()` reads its manifest, chunks and
+  regular-key fallback using one snapshot; this does not repair previously
+  inconsistent blob layouts or make all blob write transitions safe.
+- `RocksDBWrapper::getWithStatus()` distinguishes a missing key from a closed
+  database or RocksDB read failure. It reads through `TransactionDB` with an
+  operation guard, so close waits for the read; independent calls do not form
+  a multi-key snapshot.
+- `RocksDBWrapper::createSnapshot()` returns a move-only `SnapshotHandle` owning one RocksDB snapshot. Its `sequenceNumber()` is the snapshot's sequence, and `newSafeIterator(snapshot)` reads from that exact view. The handle must outlive its iterator but not its wrapper; wrapper operation guards prevent database close while a snapshot is active.
 - `MVCCStore::beginSnapshot()` returns a move-only `SnapshotReader` with the RocksDB snapshot sequence and captured HLC watermark. `exportSnapshot()` enumerates and selects versions against that same snapshot, emitting at most the configured record and byte bounds. Records are ordered by logical key and use explicit `Put` or `Delete` kinds; the current empty-value encoding is a tombstone, so this API cannot represent an empty live `Put`.
 
 ## Contract details callers must preserve
