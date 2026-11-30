@@ -3,9 +3,10 @@
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
 > Last Updated: 2026-11-30
+> Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Status: active
-> Total Workflows: 105 (verified 2026-11-28)
+> Total Workflows: 106 (verified 2026-11-30)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -117,8 +118,8 @@ Cache-Warming-Workflow ein.
 
 `build-mainline.yml` bleibt Build-Orchestrator und ruft
 `release-build-matrix.yml` als plattformübergreifenden Release-Build-Provider
-sowie `reusable-mainline-validation-gates.yml` für Linux CTest, Benchmarks und
-macOS-kqueue-Tests auf. CTest- und Benchmark-Kommandos liegen nicht in
+sowie `reusable-mainline-validation-gates.yml` für Linux- und Windows-CTest,
+Benchmarks und macOS-kqueue-Tests auf. CTest- und Benchmark-Kommandos liegen nicht in
 `build-mainline.yml`. Ein erfolgreicher Mainline-Lauf veröffentlicht
 pro-Plattform-Paketartefakte mit Manifest, Konfigurationsdigest, Toolchain-
 Provenienz und Paketchecksummen. `release-nightly.yml` und `release-mainline.yml`
@@ -240,13 +241,14 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 90 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 91 Workflow-Dateien
 
-### 1. BUILD & MAINLINE (13 Workflows)
+### 1. BUILD & MAINLINE (14 Workflows)
 
 | Workflow | Purpose | Status |
 |----------|---------|--------|
-| `build-mainline.yml` | Build: Mainline (shared release-matrix provider plus reusable Linux CTest, benchmark, and macOS kqueue gates) | active |
+| `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (shared release-matrix provider plus reusable Linux/Windows CTest, benchmark, and macOS kqueue gates) | active |
+| `maintenance-ctest-evidence-monitor.yml` | Maintenance: inspect missing or expired Linux and Windows CTest evidence for the current `develop` commit | active |
 | `build-clang-fast.yml` | Build: Clang Fast (Quick clang-only validation) | active |
 | `build-benchmarks.yml` | Build: Benchmarks (Specialized benchmark matrix; manual runs are read-only) | active |
 | `build-sanitizer-nightly.yml` | Build: Sanitizer Nightly (scheduled/manual cache-free ASan+UBSan suite and TSan transaction/sharding/LLM; run evidence) | active |

@@ -250,26 +250,24 @@ sequenceDiagram
 - Ingest before initialization and policy reload errors produce an ingestion error result; other filesystem failures can be logged while the workspace operation continues.
 - Query before initialization or after policy reload failure returns an empty result. An unsafe query is empty unless `fail_open` is true.
 - The workspace manager's checksum is non-cryptographic, and recovery behavior differs by parse/checksum failure; see [`RUNBOOK.md`](RUNBOOK.md).
-- Plugin synchronization does not match the public thread-safety contract; details follow. `WorkspaceStateManager` callers must serialize access separately.
+- Plugin operations serialize through the plugin mutex; `WorkspaceStateManager`
+  callers must still serialize access separately.
 
 ### Synchronization and thread-safety contract
 
 The public interface header says all methods are thread-safe after initialization
-and concurrent `query()` calls are lock-free. The implementation does not
-support treating those statements as verified guarantees:
+and operations may serialize through the plugin mutex. The implementation
+follows that contract:
 
 - `initialize()`, `shutdown()`, `ingest()`, `query()`, and `wikiInit()` take an
   exclusive plugin `unique_lock`; `wikiIngest()` and `wikiQuery()` delegate to
-  the locked methods. In particular, queries serialize rather than run
-  lock-free.
-- `wikiLint()` and `stats()` access plugin members without the plugin mutex.
-  Their calls into the workspace orchestrator take its separate mutex, but
-  that does not protect the plugin's `workspace_` pointer or `workspace_root_`
-  from concurrent lifecycle or other plugin calls.
+  the locked methods. In particular, queries serialize.
+- `wikiLint()` and `stats()` acquire the same plugin mutex before accessing
+  `workspace_` or `workspace_root_`. Their calls into the workspace
+  orchestrator take its separate mutex as well.
 
-The API/source contract remains unresolved because this task is
-documentation-only. Callers should serialize all plugin calls, including
-`wikiLint()` and `stats()`, until the contract and implementation are aligned.
+Configured concurrency evidence remains required before this contract can be
+treated as a release-ready guarantee.
 
 ### Initialization
 

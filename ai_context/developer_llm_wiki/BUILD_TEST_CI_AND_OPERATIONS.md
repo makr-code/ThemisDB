@@ -20,6 +20,35 @@ Status: Active
 Inventory hashes below are historical snapshot values, not verified hashes of
 the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
+## C++ test source registration evidence (TST-03)
+
+- Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
+  excludes module-local sources from that aggregate, and separately registers
+  focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
+- `tests/test_auto_failover_recovery.cpp` has a separate focused target labeled
+  `legacy_simulation;not_release_critical`. It exercises in-memory mocks only
+  and is not evidence of real multi-node failover.
+- `test_wal_storage_focused` compiles the existing root source
+  `tests/test_wal_storage.cpp`. The historical `tests/wal/test_wal_storage.cpp`
+  path is absent and is not the path used by the current target.
+- `tools/ci/check_test_registration.py --inventory-report` inventories every
+  `tests/**/test_*.cpp` for one configured build profile. `not_in_profile`
+  entries receive `review_status: requires_review`; this means the profile does
+  not compile the source and does not approve an exclusion. Compiled sources
+  without resolvable CMake target metadata are `target_unresolved`.
+- The Ubuntu PR build-components gate generates the JSON inventory from the
+  `community-release` compilation database after configure. Before dependency
+  setup, it also writes a source-only fallback with `profile_configured: false`
+  and `profile_unverified` status; that manifest is replaced by configured
+  evidence only after successful configuration. A dedicated artifact upload
+  runs even after earlier step failures and errors if the manifest is absent.
+  The fallback records unknown registration, not a pass or exclusion. Workflow
+  wiring is not runtime evidence until a successful PR run produces the artifact.
+- Inventory and compilation-database checks are profile-specific. Unreviewed
+  sources outside the inspected profile union and missing Linux PR evidence
+  remain open; do not infer a platform pass from static registration or local
+  checks.
+
 ## Windows benchmark measurement and execution boundary
 
 - `themis_benchmarks_all_eligible` builds benchmark executables without the
@@ -268,10 +297,18 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - `build-sanitizer-nightly.yml` and `build-wave-b-transaction.yml` run on their
   schedules or by manual dispatch, not on PRs. Their sanitizer, chaos, and
   recovery evidence remains separate from per-PR results.
-- `build-mainline.yml` remains scheduled/manual for platform/runtime builds and
-  calls `reusable-mainline-validation-gates.yml` for Linux CTest, benchmarks,
-  and macOS kqueue tests. It does not execute CTest or benchmarks inline.
-  Scheduled success is not a result for an individual PR commit.
+- `build-mainline.yml` runs platform/runtime builds on `develop` pushes as well
+  as by schedule/manual dispatch and calls
+  `reusable-mainline-validation-gates.yml` for Linux and Windows full CTest,
+  benchmarks, and macOS kqueue tests. Both CTest lanes build before running,
+  disable on-demand builds, validate JUnit against the enabled test inventory,
+  and upload commit-keyed artifacts with 90-day retention. The daily
+  `maintenance-ctest-evidence-monitor.yml` requires a successful Mainline run
+  for the current `develop` commit and checks that both artifacts exist and
+  have not expired. This configured
+  behavior does not prove a successful hosted run or provide cryptographic
+  signing; signing remains blocked on an approved trust and key-management
+  model.
 - Local YAML, policy, and workflow-contract checks do not prove GitHub Actions
   runtime or runner-minute savings; compare post-change job durations after
   successful scheduled and PR runs.
@@ -368,6 +405,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - On the corresponding downstream issue, use the standalone command `/publish-winget`, `/publish-docker`, `/publish-linux`, or `/publish-windows` (the `/approve-` and `@publish-` forms also work). Then approve the protected environment and monitor the separate downstream workflow. Hold, pause, reject, cancel, and rollback commands do not dispatch. An approval comment or wrapper summary confirms neither downstream success nor publication.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
+
 ## Isolated local Gemma 4 DevDB
 
 - The local Gemma 4 GGUF is copied once into an isolated Docker model volume by [`scripts/start-devdb-gemma4.ps1`](../../scripts/start-devdb-gemma4.ps1), which resolves the already-installed Ollama model, validates its GGUF header and SHA-256, and never downloads it. [`docker/docker-compose.devdb-gemma4.yml`](../../docker/docker-compose.devdb-gemma4.yml) mounts that volume read-only.
@@ -428,7 +466,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `ed65f0eca6070be6`
+- Hash: `b0673b55f807cc34`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -523,7 +561,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `ca290ddda4457344`
+- Hash: `b37b304fd7c21a29`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
@@ -613,7 +651,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/gate-release-benchmark-validation.yml
 - Kategorie: build_test_ci
-- Hash: `1fccc8ad4a941593`
+- Hash: `2deb76aec25f573f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-wave-closure.yml
@@ -703,7 +741,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `476944f56a7b73e3`
+- Hash: `520474af229e3280`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml

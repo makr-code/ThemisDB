@@ -17,9 +17,6 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
-Inventory hashes below are historical snapshot values, not verified hashes of
-the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
-
 ## Curated module contexts
 
 - The [auth architecture](../../src/auth/ARCHITECTURE.md) and [AUTH-FUNC-01–04 backlog](../../src/auth/ROADMAP.md) trace token-claim mapping, independent session identity/expiry, conditional federation cache freshness and deferred MCP requester context. These data contracts do not establish one shared principal or change existing network MCP restrictions; unsupported compiled API summary claims remain a documentation gap.
@@ -93,6 +90,12 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
+- [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits.
+- [Updates module context](UPDATES.md) — update lifecycle, rollout and patch contracts, diagnostic evidence, and operator boundaries.
+- [Distributed tensor module context](DISTRIBUTED_TENSOR.md) — tensor artifact contracts, planning boundaries, C++ requirements, and verified test/benchmark evidence.
+- [Tensor Dream-Mode context](TENSOR_DREAM_MODE.md) — candidate provenance and backend persistence, atomic duplicate rejection, logical isolation, and evidence limits.
+- [Process module context](PROCESS.md) — process model lifecycle, retrieval boundaries, test registration, and benchmark evidence.
+- [Temporal module context](TEMPORAL.md) — runtime/API separation, persistence boundaries, test and benchmark evidence limits.
 - The [Excerpt migration contract gate EXC-02](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal) tracks multi-source publication fencing, retry outcomes and in-flight disclosure boundaries. These remain design prerequisites, not implemented Excerpt guarantees.
 - [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits. The [importer architecture](../../src/importers/ARCHITECTURE.md) and [IMP-PC-01–04 backlog](../../src/importers/ROADMAP.md) distinguish parsing/callback counts from durable writes, SQLite type/null mapping and Wikipedia snapshot/checkpoint identity; a production persisting sink was not established for the inspected chains.
 - The [exporter architecture](../../src/exporters/ARCHITECTURE.md) and [EX-SOURCE-1, EX-PUBLISH-2, EX-CURSOR-3 and EX-WATERMARK-4 backlog](../../src/exporters/ROADMAP.md) distinguish the HTTP training projection from direct cursor/incremental APIs and track source decoding, finalized output and acknowledged-prefix progress. The [cross-module inventory](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#import-and-export-acknowledgement-contracts) connects import/export outcomes without claiming a lossless round-trip, CDC wiring or recovery evidence.

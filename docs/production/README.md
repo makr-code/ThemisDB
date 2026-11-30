@@ -1,8 +1,8 @@
 ---
 Author: "ThemisDB Operations"
 Created: "2026-11-09"
-Last Updated: "2026-11-09"
-Status: "active"
+Last Updated: "2026-11-30"
+Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -31,12 +31,13 @@ This directory contains comprehensive operational documentation for running Them
 - **Detailed Runbooks:**
   - [CORE_MODULE_RUNBOOK.md](RUNBOOKS/CORE_MODULE_RUNBOOK.md) - Required environment variables, failure modes, mitigations
   - [UPGRADE_RUNBOOK.md](RUNBOOKS/UPGRADE_RUNBOOK.md) - Zero-downtime upgrade procedures (Rolling, Blue-Green, Canary)
-  - [RESTORE_RUNBOOK.md](RUNBOOKS/RESTORE_RUNBOOK.md) - Backup restoration and PITR; v2.5.0 RC readiness review, drill pending
-  - [FAILOVER_RUNBOOK.md](RUNBOOKS/FAILOVER_RUNBOOK.md) - Failover and recovery procedures; v2.5.0 RC readiness review, drill pending
+  - [RESTORE_RUNBOOK.md](RUNBOOKS/RESTORE_RUNBOOK.md) - Backup restoration and PITR; operator approval and drill pending
+  - [FAILOVER_RUNBOOK.md](RUNBOOKS/FAILOVER_RUNBOOK.md) - Failover and recovery procedures; operator approval and drill pending
+  - [DRILL_RECORD_TEMPLATE.md](RUNBOOKS/DRILL_RECORD_TEMPLATE.md) - Blank evidence record; not a drill result
   - [SCALING_RUNBOOK.md](RUNBOOKS/SCALING_RUNBOOK.md) - Horizontal/vertical scaling and HPA
 
 ### Disaster Recovery
-- **[DISASTER_RECOVERY_PLAN.md](DISASTER_RECOVERY_PLAN.md)** - Complete DR plan with RTO/RPO targets, recovery procedures, and testing schedules
+- **[DISASTER_RECOVERY_PLAN.md](DISASTER_RECOVERY_PLAN.md)** - DR procedures, proposed RTO/RPO values, and drill protocol
 
 ### Monitoring & Performance
 - **[MONITORING.md](MONITORING.md)** - Observability setup with Prometheus and Grafana
@@ -69,13 +70,11 @@ Pre-planned checklists for common operational scenarios:
 
 ### Recovery Objectives
 
-| Scenario | RTO | RPO |
-|----------|-----|-----|
-| Single Node Failure | 5 min | 0 sec |
-| Data Center Outage | 30 min | 5 sec |
-| Regional Disaster | 2 hours | 1 min |
-| Complete Data Loss | 4 hours | 15 min |
-| Ransomware Attack | 6 hours | 1 hour |
+No RTO/RPO values are currently approved as service objectives. Values in the
+[Disaster Recovery Plan](DISASTER_RECOVERY_PLAN.md#recovery-objectives) are
+proposals only until authorized operations and architecture approvers record
+their decision. The [drill record template](RUNBOOKS/DRILL_RECORD_TEMPLATE.md)
+captures approvals and measured results separately.
 
 ## 🚀 Quick Start Examples
 
@@ -109,10 +108,11 @@ kubectl apply -f ../../prometheus/rules/sla-rules.yml
 
 ### Execute DR Drill
 
-```bash
-# Quarterly disaster recovery test
-themisdb-cli test dr-drill --scenario datacenter-failure
-```
+Follow the [DRP drill protocol](DISASTER_RECOVERY_PLAN.md#testing-validation)
+and complete the [drill record template](RUNBOOKS/DRILL_RECORD_TEMPLATE.md).
+This repository does not establish a generic `themisdb-cli` DR-drill command;
+use only controls verified for the deployed environment. No drill is currently
+recorded as executed.
 
 ## 📊 Monitoring Dashboards
 
@@ -137,7 +137,7 @@ Located in [examples/](examples/):
 
 - **[SECURITY_POSTURE.md](SECURITY_POSTURE.md)** - Explicit security defaults vs. production-hardened settings
 - **[RUNBOOKS/CORE_MODULE_RUNBOOK.md](RUNBOOKS/CORE_MODULE_RUNBOOK.md)** - Required environment variables and failure modes
-- **[deploy/systemd/](../../deploy/systemd/)** - systemd service unit and production drop-in
+- **[deployment/systemd/](../../deployment/systemd/)** - systemd service unit and production drop-in
 
 ## 🔄 Operational Workflows
 
@@ -167,6 +167,15 @@ Located in [examples/](examples/):
 3. Conduct capacity planning
 4. Update documentation as needed
 
+### Quarterly Recovery Review and Drill
+Review the [Disaster Recovery Plan](DISASTER_RECOVERY_PLAN.md), then conduct
+only an approved, isolated restore/failover exercise using the applicable
+[runbook](RUNBOOKS/RESTORE_RUNBOOK.md) or
+[failover runbook](RUNBOOKS/FAILOVER_RUNBOOK.md). Record the approvals,
+timestamps, measured RPO/RTO, verification, and evidence location in the
+[drill record template](RUNBOOKS/DRILL_RECORD_TEMPLATE.md). A scheduled review
+or blank template is not evidence that a drill occurred.
+
 ## 📞 Emergency Contacts
 
 - **On-Call Engineer**: [PagerDuty / Phone]
@@ -187,8 +196,8 @@ Located in [examples/](examples/):
 **Classification**: Internal - Operations  
 **Audience**: Operations Teams, SREs, DevOps Engineers  
 **Review Cycle**: Quarterly  
-**Version**: 1.0  
-**Last Updated**: 2026-04-06
+**Version**: 1.1 (documentation review; operator approval pending)
+**Last Updated**: 2026-11-30
 
 ---
 

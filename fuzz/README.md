@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -122,13 +122,16 @@ afl-fuzz -S sec1  -i fuzz/corpus/aql -o fuzz/output/aql -- ./build-fuzz/fuzz/bin
 
 GitHub Actions workflow: `.github/workflows/security-fuzzing.yml`
 
-`.github/workflows/security-fuzzing.yml` additionally runs affected-parser PR
-smoke tests using the AQL, HTTP, wire-protocol, and importer corpora. These runs
-use sanitizer-instrumented standalone harnesses and execute every seed with a
-300-second total budget per parser. The checked-in required seed inventory
-detects corpus loss; no AFL findings/cache directory is restored or modified by
-this deterministic smoke lane. Missing harnesses/seeds and sanitizer reports
-fail the lane. The wire-protocol harness calls the pure frame parser used by
+`.github/workflows/security-fuzzing.yml` runs affected-parser PR smoke tests
+using the AQL, HTTP, wire-protocol, and importer corpora. The existing
+sanitizer-instrumented replay executes every checked-in seed with a 300-second
+maximum per parser. A separate AFL++ lane mutates inputs for 60 seconds per
+affected parser with ASan and UBSan enabled. Missing harnesses or required
+seeds, AFL startup errors, incomplete runs, crashes, and hangs fail the lane.
+The checked-in seeds are always included. Successful AFL queue inputs are cached
+under a PR-specific key and reused on later runs of the same PR; findings are
+never added to the cache. Inputs are limited to 64 KiB, and at most 1,000
+cached inputs per parser are restored. The wire-protocol harness calls the pure frame parser used by
 `WireProtocolWebSocketSession::processBinaryFrame`, rather than the separate
 TCP packet parser or a copied test implementation.
 
@@ -137,8 +140,8 @@ TCP packet parser or a copied test implementation.
   this file-mode subset are explicitly skipped and the evidence is marked
   `PARTIAL (not PASS)`; build errors for selected targets remain failures.
 - **Manual trigger:** `workflow_dispatch` with a parser `target` input
-- **Artifacts:** Build/CTest logs, `build-fuzz/fuzz-smoke-results.log`, and
-  the corpus are retained for 30 days
+- **Artifacts:** Build/CTest logs, `build-fuzz/fuzz-smoke-results.log`, the
+  checked-in corpus, and PR AFL findings are retained for 30 days.
 
 ## Crash Analysis
 

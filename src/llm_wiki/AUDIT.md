@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,13 +35,27 @@ This audit compares module documentation with the current source tree under `inc
 | Edition gate is compile-time controlled and does not independently validate runtime licenses | `src/llm_wiki/edition_gate.cpp` | Recorded as a boundary, not a production authorization guarantee |
 | Workspace-state checksum is 64-bit FNV-1a with a `sha256:` prefix | `src/llm_wiki/workspace_state_manager.cpp` | Recorded as non-cryptographic |
 | Knowledge-sphere schema, policy, and runtime example exist but are not integrated into plugin execution | Static files under `src/llm_wiki/{schema,process,runtime}/`; no corresponding loader/registry use or focused tests found | Identified as design/configuration artifacts, not runtime guarantees |
-| Public thread-safety/lock-free-query claim conflicts with plugin synchronization | Header says all methods are thread-safe and concurrent queries lock-free; plugin query takes an exclusive lock, while `wikiLint()`/`stats()` access plugin members without it | Documented as an unresolved API/source contract mismatch; callers are advised to serialize calls |
+| Public thread-safety/lock-free-query claim conflicts with plugin synchronization | Header previously said concurrent queries were lock-free; plugin operations serialize through an exclusive lock and `wikiLint()`/`stats()` previously lacked that lock | Header and implementation now document and enforce serialized access; configured concurrency evidence remains open |
 | Dedicated benchmark cases use in-process stubs; Wikipedia throughput benchmark uses synthetic articles | `benchmarks/llm_wiki/*.cpp` | Performance evidence is explicitly limited to synthetic workloads |
 
 ## Validation results
 
-- `python scripts/check_module_direct_doxygen.py --module llm_wiki` — could not run because this checkout has no module XML artifact under `build/module-doxygen`. Generate or download the module Doxygen XML artifact before using this gate as evidence.
-- `ctest --preset windows-release -R 'llm_wiki' --output-on-failure` — CTest reported `No tests were found` in this checkout, so no test pass is claimed. The `windows-release` configure preset disables tests by default; run from a configured test-enabled build, such as the documented `windows-debug` workflow on a supported host.
+- 2026-11-30: all six governance documents named in issue #8354 are present in `src/llm_wiki/`. The [Soll-Ist report](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json) was generated on 2026-09-28 and combines a LOW/missing status with an inventory that already lists these files. Its “no implementation findings” and zero failing tests are snapshot data, not proof of current behavior or executed tests. The live source findings above and the roadmap take precedence.
+- The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
+- The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. The module C++ source and public headers are unchanged between that revision and this checkout.
+- Running `scripts/check_module_direct_doxygen.py` against that artifact and this checkout's source produced `source_mode=direct_doxygen_markers` because `ai_working/sourcecode_graph.json` is absent. It reported symbol presence ratio 0.4776, with 35 `missing_symbol`, 45 `missing_brief`, 26 `missing_param_docs`, and 29 `missing_return_docs`. This is actionable evidence, not a clean documentation gate: classify the findings against source and Doxygen output before closure. The scheduled workflow's aggregate gate had `enforce=false`.
+- `ctest --preset windows-release -R 'llm_wiki' --output-on-failure` reported `No tests were found`; this Linux checkout also lacks the Windows preset's configured build. A test-enabled `community-debug` configure failed because RocksDB is not installed. The diagnostic `community-release-allow-missing-rocksdb` configure with tests enabled then failed because fmt is not installed. No focused module tests were built or passed.
+- The Doxygen workflow succeeded on `develop`, not on this branch, and its direct coverage findings remain open. Neither workflow success nor artifact generation substitutes for a passing configured test run or maintainer review.
+
+## Documentation disposition and handoff
+
+The module-local Markdown inventory contains governance and topic-specific
+developer documents; this review identified no module-local file that can be
+shown to be obsolete and safely archived or removed. Retain the governance
+documents and reassess other pages against their source and inbound links before
+archiving. Attach the configured test results, direct Doxygen report and any
+remaining findings to the review; a maintainer must approve the merge and issue
+closure. Neither this audit nor file presence constitutes that approval.
 
 ## Conclusion
 
