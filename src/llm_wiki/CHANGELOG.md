@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,6 +18,7 @@ Changes are recorded here when they are supported by repository evidence. The ro
 
 ### Changed
 
+- Reconciled issue #8354's historical missing-document report with the six governance files present in this checkout and recorded the remaining validation and maintainer handoff in [`AUDIT.md`](AUDIT.md).
 - Synced module navigation and status evidence with the checked-in governance documents, current implementation limits, and available validation artifacts.
 - Replaced stale module descriptions with source-verified API, runtime, security, and performance behavior.
 - Clarified that the current plugin ingestion path uses placeholder chunk content, plugin query does not perform indexed retrieval, and Wikipedia dump ingestion returns fixed counts.

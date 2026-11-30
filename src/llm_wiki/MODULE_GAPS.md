@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,7 +32,9 @@ This page tracks material gaps verified against current module source. It does n
 
 ## Testing and performance evidence gaps
 
+- Issue #8354's historical report records no actionable implementation findings, but that is not a closure of LW-GAP-01 through LW-GAP-09. See the [audit](AUDIT.md) for the report's date and the current source review.
 - Tests are distributed across `tests/llm_wiki/`, `tests/llm/`, and `tests/integration/`. A discovered file is not evidence that the test was configured or passed.
+- The requested `windows-release` CTest preset found no tests in this checkout and its configure preset disables tests by default. A test-enabled supported build and a nonempty matching test run are still required; direct Doxygen also needs module XML evidence.
 - `bench_llm_wiki_dedicated_gates.cpp` measures local stub structures; `bench_wikipedia_throughput.cpp` generates synthetic article strings. Neither measures production plugin ingestion or query retrieval.
 - Representative hardware results, production-path latency/throughput baselines, and resource limits remain to be established.
 

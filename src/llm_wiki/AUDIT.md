@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,8 +40,21 @@ This audit compares module documentation with the current source tree under `inc
 
 ## Validation results
 
+- 2026-11-30: all six governance documents named in issue #8354 are present in `src/llm_wiki/`. The [Soll-Ist report](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json) was generated on 2026-09-28 and combines a LOW/missing status with an inventory that already lists these files. Its “no implementation findings” and zero failing tests are snapshot data, not proof of current behavior or executed tests. The live source findings above and the roadmap take precedence.
+- The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
 - `python scripts/check_module_direct_doxygen.py --module llm_wiki` — could not run because this checkout has no module XML artifact under `build/module-doxygen`. Generate or download the module Doxygen XML artifact before using this gate as evidence.
 - `ctest --preset windows-release -R 'llm_wiki' --output-on-failure` — CTest reported `No tests were found` in this checkout, so no test pass is claimed. The `windows-release` configure preset disables tests by default; run from a configured test-enabled build, such as the documented `windows-debug` workflow on a supported host.
+- The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) succeeded on `develop`, not on this checkout. It is not a substitute for reviewing this module's direct-check findings or validating this revision.
+
+## Documentation disposition and handoff
+
+The module-local Markdown inventory contains governance and topic-specific
+developer documents; this review identified no module-local file that can be
+shown to be obsolete and safely archived or removed. Retain the governance
+documents and reassess other pages against their source and inbound links before
+archiving. Attach the configured test results, direct Doxygen report and any
+remaining findings to the review; a maintainer must approve the merge and issue
+closure. Neither this audit nor file presence constitutes that approval.
 
 ## Conclusion
 

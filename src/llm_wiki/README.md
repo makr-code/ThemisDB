@@ -44,6 +44,10 @@ ctest --preset windows-debug -R 'llm_wiki' --output-on-failure
 
 Select the appropriate test-enabled preset for the host. The repository's `windows-release` configure preset sets `THEMIS_BUILD_TESTS=OFF` by default, so CTest must use a test-enabled configuration. A CTest invocation that reports “No tests were found” is not test-pass evidence.
 
+For issue #8354, the six governance documents already exist in this checkout;
+the older compliance snapshot is not the live inventory. See [`AUDIT.md`](AUDIT.md)
+for the discrepancy, validation limitations, and maintainer handoff.
+
 ## API/CLI Einstieg
 
 The public entry point is `ILLMWikiPlugin` in [`include/llm_wiki/llm_wiki_plugin_interface.h`](../../include/llm_wiki/llm_wiki_plugin_interface.h). The module does not provide a current standalone CLI entry point. See [`API.md`](API.md) for the declared SDK operations and implementation differences.
