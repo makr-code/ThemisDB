@@ -690,9 +690,11 @@ tensor::HTTrain UTRConverter::fromDocument(const std::string&    text,
     const bool use_text_encoder = text_encoder && text_encoder->isAvailable();
     const bool use_embed_fn     = !use_text_encoder && static_cast<bool>(embed_fn);
     if (!use_text_encoder && !use_embed_fn &&
-        (cfg.require_embedding_provider || themis::core::ProductionMode::isEnabled())) {
+        (cfg.require_embedding_provider || !cfg.allow_lexical_fallback ||
+         themis::core::ProductionMode::isEnabled())) {
         throw std::runtime_error(
-            "UTRConverter::fromDocument requires an embedding provider; lexical fallback is disabled");
+            "UTRConverter::fromDocument requires an embedding provider or an explicit "
+            "non-production lexical fallback opt-in");
     }
 
     std::vector<float> segment_matrix;

@@ -218,6 +218,14 @@ Contract notes:
 
 The module strongly prefers explicit failure to silent recovery. In API terms that means:
 
+- `UTRConverter::fromDocument()` requires an available `ITextEncoder` or
+  `EmbedFn` by default. Non-production callers may explicitly set
+  `UTRConfig::allow_lexical_fallback=true`; that result carries
+  `embedding_quality="lexical"`, `degraded=true`, and
+  `degradation_reason="lexical_fallback"`. Production mode rejects the
+  lexical fallback even when it is opted into. `documentMetadata()` exposes
+  these fields for result consumers.
+
 - `addAdapter()` returns `false` for empty or malformed TT cores.
 - `ITensorIndex::add()` rejects malformed TT shape/rank metadata and mode sizes
   that differ from existing entries; `search()` returns no results for malformed
