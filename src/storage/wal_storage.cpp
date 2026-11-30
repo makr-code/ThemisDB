@@ -1273,11 +1273,13 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
     // POSIX `struct stat` is a plain system struct with no resources — the
     // missing-destructor scanner alert on this line is a false positive.
     struct stat st{};
-    if (::fstat(next_fd.get(), &st) == 0) {
-        segment_bytes_ = static_cast<uint64_t>(st.st_size);
-    } else {
-        segment_bytes_ = 0;
+    if (::fstat(next_fd.get(), &st) != 0) {
+        const int stat_error = errno;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                       "cannot determine WAL segment size for '" + path +
+                           "': " + std::strerror(stat_error));
     }
+    segment_bytes_ = static_cast<uint64_t>(st.st_size);
 
     current_segment_ = segment_id;
     if (std::find(segments_.begin(), segments_.end(), segment_id) == segments_.end()) {
