@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,11 @@ Exact model backend not verifiable from final document text alone.
 
 # LLM Module - API Reference
 
-<!-- Status: audit preview | managed inference limits are enforced independently -->
+<!-- Status: audit preview | manager admission uses fixed global and per-model bounds -->
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-08-17
+Last Updated: 2026-11-30
 Module Path: src/llm/ & include/llm/
 
 ---
@@ -271,9 +271,13 @@ struct LLMConfig {
 
 `LLMPluginManager` routes a non-default `model_id` to the matching registered
 plugin/model and rejects unknown IDs; it does not silently route them to the
-default plugin. Managed inference allows at most 8 active calls process-wide
-across manager instances and model IDs; excess calls are rejected immediately,
-not queued. This count limit is not GPU-memory-aware or per-model.
+default plugin. Calls through `LLMPluginManager` allow at most 8 active
+requests process-wide and 4 active requests per resolved model across manager
+instances. Generation, RAG generation and manager embedding calls share these
+non-queueing limits; excess calls raise `InferenceAdmissionRejected` (HTTP
+handlers return 429 with `Retry-After: 1`). Direct plugin and other engine
+entry points do not automatically use this manager admission boundary. These
+count limits are not GPU-memory-aware.
 
 The combined input byte limit is 1 MiB across prompt, system prompt, and (for
 RAG) query/template/document content and metadata. It is a byte limit, not a
@@ -427,5 +431,5 @@ for (auto handle : handles) {
 
 ---
 
-**Last Updated:** 2026-11-02
+**Last Updated:** 2026-11-30
 **Status:** AUDIT PREVIEW (not GA; no real-model, TSan, or hardware validation evidence asserted)

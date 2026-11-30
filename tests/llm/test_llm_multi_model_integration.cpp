@@ -79,6 +79,8 @@ public:
         : model_id_(model_id), latency_ms_(latency_ms), gate_(std::move(gate)) {}
 
     std::atomic<int> call_count{0};
+    std::atomic<int> embed_count{0};
+    std::atomic<bool> throw_next_call{false};
 
     bool loadModel(const std::string&, const json&) override { return true; }
     void unloadModel() override {}
@@ -93,6 +95,9 @@ public:
 
     InferenceResponse generate(const InferenceRequest& request) override {
         call_count.fetch_add(1, std::memory_order_relaxed);
+        if (throw_next_call.exchange(false, std::memory_order_acq_rel)) {
+            throw std::runtime_error("injected backend failure");
+        }
         if (gate_) {
             gate_->hold();
         } else if (latency_ms_ > 0) {
@@ -113,7 +118,13 @@ public:
         return generate(req);
     }
 
-    std::vector<float> embed(const std::string&) override { return {}; }
+    std::vector<float> embed(const std::string&) override {
+        embed_count.fetch_add(1, std::memory_order_relaxed);
+        if (gate_) {
+            gate_->hold();
+        }
+        return {};
+    }
     LLMCapabilities    getCapabilities() const override { return {}; }
     json getMemoryStats()     const override { return json::object(); }
     json getPerformanceStats() const override { return json::object(); }
@@ -811,4 +822,113 @@ TEST(LLMPluginManagerRoutingTest, RejectsExcessConcurrentRequestsWithoutQueueing
     EXPECT_EQ(rejected.load(std::memory_order_relaxed),
               kAttemptCount - kMaxConcurrentInferenceRequests);
     EXPECT_EQ(unexpected_failures.load(std::memory_order_relaxed), 0);
+}
+
+TEST(LLMPluginManagerRoutingTest, BoundsConcurrentCallsPerModelAndReleasesSlots) {
+    LLMPluginManager manager;
+    auto generation_gate = std::make_shared<InferenceCallGate>();
+    auto model_a = std::make_unique<MultiModelMockPlugin>("model-a", 0, generation_gate);
+    auto* model_a_ptr = model_a.get();
+    auto model_b = std::make_unique<MultiModelMockPlugin>("model-b", 0, generation_gate);
+    auto* model_b_ptr = model_b.get();
+    manager.registerPlugin("backend-a", std::move(model_a));
+    manager.registerPlugin("backend-b", std::move(model_b));
+
+    InferenceRequest request_a;
+    request_a.model_id = "model-a";
+    request_a.max_tokens = 8;
+    model_a_ptr->throw_next_call.store(true, std::memory_order_release);
+    EXPECT_THROW(manager.generate(request_a), std::runtime_error);
+
+    std::atomic<std::size_t> rejected{0};
+    std::atomic<std::size_t> unexpected_failures{0};
+    std::vector<std::thread> active;
+    active.reserve(kMaxConcurrentInferenceRequestsPerModel + 2);
+    for (std::size_t i = 0; i < kMaxConcurrentInferenceRequestsPerModel; ++i) {
+        active.emplace_back([&] {
+            try {
+                (void)manager.generate(request_a);
+            } catch (const InferenceAdmissionRejected&) {
+                rejected.fetch_add(1, std::memory_order_relaxed);
+            } catch (...) {
+                unexpected_failures.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    active.emplace_back([&] {
+        try {
+            (void)manager.generate(request_a);
+        } catch (const InferenceAdmissionRejected&) {
+            rejected.fetch_add(1, std::memory_order_relaxed);
+        } catch (...) {
+            unexpected_failures.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    InferenceRequest request_b = request_a;
+    request_b.model_id = "model-b";
+    active.emplace_back([&] {
+        try {
+            (void)manager.generate(request_b);
+        } catch (const InferenceAdmissionRejected&) {
+            rejected.fetch_add(1, std::memory_order_relaxed);
+        } catch (...) {
+            unexpected_failures.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    const bool model_b_admitted = generation_gate->waitForEntered(
+        kMaxConcurrentInferenceRequestsPerModel + 1, std::chrono::seconds(2));
+
+    generation_gate->release();
+    for (auto& request_thread : active) {
+        request_thread.join();
+    }
+    EXPECT_TRUE(model_b_admitted);
+    EXPECT_EQ(generation_gate->entered(),
+              kMaxConcurrentInferenceRequestsPerModel + 1);
+    EXPECT_EQ(model_a_ptr->call_count.load(std::memory_order_relaxed),
+              static_cast<int>(kMaxConcurrentInferenceRequestsPerModel + 1));
+    EXPECT_EQ(model_b_ptr->call_count.load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(rejected.load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(unexpected_failures.load(std::memory_order_relaxed), 0);
+
+    auto embedding_gate = std::make_shared<InferenceCallGate>();
+    auto embedding_plugin = std::make_unique<MultiModelMockPlugin>(
+        "embedding-model", 0, embedding_gate);
+    auto* embedding_plugin_ptr = embedding_plugin.get();
+    LLMPluginManager embedding_manager;
+    embedding_manager.registerPlugin("embedding-backend", std::move(embedding_plugin));
+    embedding_manager.setDefaultPlugin("embedding-backend");
+
+    std::atomic<std::size_t> embedding_rejections{0};
+    std::atomic<std::size_t> embedding_failures{0};
+    std::vector<std::thread> embedding_calls;
+    embedding_calls.reserve(kMaxConcurrentInferenceRequestsPerModel + 1);
+    for (std::size_t i = 0; i < kMaxConcurrentInferenceRequestsPerModel; ++i) {
+        embedding_calls.emplace_back([&] {
+            try {
+                (void)embedding_manager.embed("bounded embedding input");
+            } catch (...) {
+                embedding_failures.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    embedding_calls.emplace_back([&] {
+        try {
+            (void)embedding_manager.embed("rejected embedding input");
+        } catch (const InferenceAdmissionRejected&) {
+            embedding_rejections.fetch_add(1, std::memory_order_relaxed);
+        } catch (...) {
+            embedding_failures.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    embedding_gate->release();
+    for (auto& embedding_call : embedding_calls) {
+        embedding_call.join();
+    }
+    EXPECT_EQ(embedding_gate->entered(), kMaxConcurrentInferenceRequestsPerModel);
+    EXPECT_EQ(embedding_plugin_ptr->embed_count.load(std::memory_order_relaxed),
+              static_cast<int>(kMaxConcurrentInferenceRequestsPerModel));
+    EXPECT_EQ(embedding_rejections.load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(embedding_failures.load(std::memory_order_relaxed), 0);
 }

@@ -547,10 +547,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Weiter offen: erfolgreicher CI-Lauf samt Artefakt, echte Vision-/Whisper-Modelltests und der Modul-Gesamtwert
     `GTEST_SKIP` ≤ 20. Diese Änderung allein schließt AI-03 nicht.
 - [ ] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
-  - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
-    a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
-    Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: validate overload and input-boundary behavior; do not infer real-model, TSan, or hardware results.
+  - Manager-managed calls now have explicit model routing, a process-wide non-queueing cap of 8 active calls and a
+    non-queueing cap of 4 per resolved model across managers; generation, RAG generation and embeddings share these caps.
+    Input limits remain 4096 generated tokens and 1 MiB combined bytes, with HTTP 429 and `Retry-After: 1`.
+  - Remaining scope: direct plugin/engine paths do not use this manager boundary; GPU-memory-aware admission is not
+    implemented because plugins expose no enforceable per-request memory contract. Validate overload and input boundaries;
+    do not infer real-model, TSan or hardware results from component tests.
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung

@@ -40,33 +40,70 @@ namespace llm {
 
 namespace {
 
-std::atomic<std::size_t>& activeManagedInferenceCalls() {
-    static std::atomic<std::size_t> active{0};
-    return active;
+struct ManagedInferenceAdmissionState {
+    std::mutex mutex;
+    std::size_t active_calls = 0;
+    std::unordered_map<std::string, std::size_t> active_calls_by_model;
+};
+
+ManagedInferenceAdmissionState& managedInferenceAdmissionState() {
+    static ManagedInferenceAdmissionState state;
+    return state;
 }
 
 class InferenceAdmissionSlot {
 public:
-    InferenceAdmissionSlot() : active_(activeManagedInferenceCalls()) {
-        std::size_t active = active_.load(std::memory_order_relaxed);
-        do {
-            if (active >= kMaxConcurrentInferenceRequests) {
-                throw InferenceAdmissionRejected();
-            }
-        } while (!active_.compare_exchange_weak(
-            active, active + 1, std::memory_order_acq_rel, std::memory_order_relaxed));
+    explicit InferenceAdmissionSlot(std::string model_id)
+        : state_(managedInferenceAdmissionState()), model_id_(std::move(model_id)) {
+        std::lock_guard<std::mutex> lock(state_.mutex);
+        const auto model = state_.active_calls_by_model.find(model_id_);
+        const auto active_for_model = model == state_.active_calls_by_model.end()
+            ? 0
+            : model->second;
+        if (state_.active_calls >= kMaxConcurrentInferenceRequests ||
+            active_for_model >= kMaxConcurrentInferenceRequestsPerModel) {
+            throw InferenceAdmissionRejected();
+        }
+
+        if (model == state_.active_calls_by_model.end()) {
+            state_.active_calls_by_model.emplace(model_id_, 1);
+        } else {
+            ++model->second;
+        }
+        ++state_.active_calls;
     }
 
     ~InferenceAdmissionSlot() {
-        active_.fetch_sub(1, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(state_.mutex);
+        --state_.active_calls;
+        const auto model = state_.active_calls_by_model.find(model_id_);
+        if (model != state_.active_calls_by_model.end() && --model->second == 0) {
+            state_.active_calls_by_model.erase(model);
+        }
     }
 
     InferenceAdmissionSlot(const InferenceAdmissionSlot&) = delete;
     InferenceAdmissionSlot& operator=(const InferenceAdmissionSlot&) = delete;
 
 private:
-    std::atomic<std::size_t>& active_;
+    ManagedInferenceAdmissionState& state_;
+    std::string model_id_;
 };
+
+std::string admissionModelId(const ILLMPlugin& plugin, const std::string& requested_model_id) {
+    if (const auto model = plugin.getModelInfo()) {
+        if (!model->model_id.empty()) {
+            return model->model_id;
+        }
+        if (!model->name.empty()) {
+            return model->name;
+        }
+    }
+    if (!requested_model_id.empty() && requested_model_id != "default") {
+        return requested_model_id;
+    }
+    return "default";
+}
 
 } // namespace
 
@@ -402,8 +439,6 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
         throw std::invalid_argument("Invalid inference sampling parameters");
     }
 
-    InferenceAdmissionSlot slot;
-
     auto plugin = getPluginHandleForModel(request.model_id);
     if (!plugin) {
         if (request.model_id.empty() || request.model_id == "default") {
@@ -412,6 +447,7 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
+    InferenceAdmissionSlot slot(admissionModelId(*plugin, request.model_id));
     return plugin->generate(request);
 }
 
@@ -446,8 +482,6 @@ InferenceResponse LLMPluginManager::generateRAG(
         throw std::invalid_argument("Invalid inference sampling parameters");
     }
 
-    InferenceAdmissionSlot slot;
-
     spdlog::info(
         "LLMPluginManager::generateRAG start: model='{}' docs={} top_k={} max_context_tokens={} response_budget_tokens={} request_max_tokens={}",
         request.model_id.empty() ? std::string{"default"} : request.model_id,
@@ -466,6 +500,7 @@ InferenceResponse LLMPluginManager::generateRAG(
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
+    InferenceAdmissionSlot slot(admissionModelId(*plugin, request.model_id));
     auto response = plugin->generateRAG(rag_context, request);
     spdlog::info(
         "LLMPluginManager::generateRAG complete: success={} tokens_generated={} inference_time_ms={:.2f} cache_hit={} error_len={}",
@@ -521,10 +556,11 @@ std::shared_ptr<ILLMPlugin> LLMPluginManager::getPluginHandleForModel(
  * @details Calls: getDefaultPlugin().
  */
 std::vector<float> LLMPluginManager::embed(const std::string& text) {
-    auto* plugin = getDefaultPlugin();
+    auto plugin = getPluginHandleForModel("default");
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
+    InferenceAdmissionSlot slot(admissionModelId(*plugin, "default"));
     return plugin->embed(text);
 }
 
@@ -532,11 +568,11 @@ IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
     if (text.empty() || text.size() > 1024 * 1024) {
         throw std::invalid_argument("Embedding text must be between 1 byte and 1 MiB");
     }
-    InferenceAdmissionSlot slot;
     auto plugin = getPluginHandleForModel("default");
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
+    InferenceAdmissionSlot slot(admissionModelId(*plugin, "default"));
     if (auto* wrapper = dynamic_cast<LlamaWrapper*>(plugin.get())) {
         return wrapper->embedIdentified(text);
     }

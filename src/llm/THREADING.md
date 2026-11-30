@@ -492,11 +492,14 @@ if (!lock) {
 
 ### Scalability
 
-- **Concurrent Requests:** Managed inference admits at most 8 in-flight calls
-  process-wide across `LLMPluginManager` instances and all model IDs; excess
-  calls are rejected without queueing. This is a shared count limit, not
-  per-model GPU-memory admission, a wall-clock deadline, or a hardware
-  throughput claim. The plugin API has no enforceable per-model memory
+- **Concurrent Requests:** Calls through `LLMPluginManager` admit at most 8
+  in-flight requests process-wide and at most 4 per resolved model across
+  manager instances. Generation, RAG generation, and manager embedding calls
+  share these non-queueing limits; rejected calls raise
+  `InferenceAdmissionRejected`. Direct plugin and other engine entry points do
+  not automatically use this manager admission boundary. These count limits
+  are not per-model GPU-memory admission, a wall-clock deadline, or a hardware
+  throughput claim. The plugin API has no enforceable per-request memory
   requirement contract, so GPU-memory-based admission is not claimed.
 - Inference throughput, model-switching impact, and streaming overhead depend on
   the backend and deployment hardware; no benchmark measurements are asserted here.

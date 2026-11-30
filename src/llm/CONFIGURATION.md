@@ -67,8 +67,9 @@ export THEMIS_LLM_BATCH_TIMEOUT_MS=100
 # Desired default request timeout in milliseconds (default: 300000 = 5 min)
 export THEMIS_LLM_DEFAULT_TIMEOUT_MS=300000
 
-# Managed inference admission is fixed at 8 active requests process-wide;
-# configuration cannot raise this cap.
+# Manager-managed inference admission is fixed at 8 active requests
+# process-wide and 4 per resolved model; excess calls are rejected, not queued.
+# These caps are not configurable and do not account for GPU memory.
 
 # Enable continuous batching (default: true)
 export THEMIS_LLM_CONTINUOUS_BATCHING=true
@@ -441,7 +442,7 @@ cache:
 inference:
   batch_size: 1024    # Large batches
   batch_timeout_ms: 500  # Wait to fill batch
-  max_concurrent_requests: 8  # managed inference cap is process-wide, not per model
+  max_concurrent_requests: 8  # scheduler setting; manager admission is separately capped at 8 total / 4 per model
   
 gpu:
   memory_fraction: 0.9  # Use more VRAM for larger batches
@@ -513,7 +514,7 @@ inference:
   default_model: large-model
   batch_size: 2048
   batch_timeout_ms: 1000
-  max_concurrent_requests: 8  # managed inference cap is process-wide, not per model
+  max_concurrent_requests: 8  # scheduler setting; manager admission is separately capped at 8 total / 4 per model
   
 models:
   max_total_size_mb: 64000  # Large quota

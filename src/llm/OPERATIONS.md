@@ -1,25 +1,37 @@
 # LLM Module - Operations & Troubleshooting Guide
 
-<!-- Status: complete | validated: 2026-08-17 -->
+<!-- Status: audit preview | manager admission is bounded; direct paths and GPU-memory admission remain open -->
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md · CONFIGURATION.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-08-17
+Last Updated: 2026-11-30
 Module Path: src/llm/
 
 ---
 
 ## Table of Contents
 
-1. [Model Loading Runbook](#model-loading-runbook)
-2. [Error Handling Strategies](#error-handling-strategies)
-3. [Performance Tuning](#performance-tuning)
-4. [Debugging Checklist](#debugging-checklist)
-5. [Common Issues & Solutions](#common-issues--solutions)
-6. [Monitoring & Observability](#monitoring--observability)
-7. [Emergency Recovery](#emergency-recovery)
-
+1. [Managed Inference Admission](#managed-inference-admission)
+2. [Model Loading Runbook](#model-loading-runbook)
+3. [Error Handling Strategies](#error-handling-strategies)
+4. [Performance Tuning](#performance-tuning)
+5. [Debugging Checklist](#debugging-checklist)
+6. [Common Issues & Solutions](#common-issues--solutions)
+7. [Monitoring & Observability](#monitoring--observability)
+8. [Emergency Recovery](#emergency-recovery)
 ---
+
+## Managed Inference Admission
+
+Requests dispatched through `LLMPluginManager` are rejected immediately when
+either the process-wide limit of 8 active calls or the per-model limit of 4 is
+reached. HTTP inference handlers map admission rejection to 429 and
+`Retry-After: 1`; callers should retry with backoff rather than assume that
+work was queued. The limit covers manager generation, RAG generation and
+embedding calls, but not direct plugin/engine calls. These are count limits,
+not GPU-memory reservations; inspect backend/device telemetry for actual VRAM
+pressure and do not treat an admitted request as proof that sufficient VRAM is
+available.
 
 ## Model Loading Runbook
 
@@ -893,5 +905,5 @@ llm.enableTracing(TracingConfig{
 
 ---
 
-**Last Updated:** 2026-08-17 (Phase 6)
-**Status:** PRODUCTION (Wave 5 GA)
+**Last Updated:** 2026-11-30
+**Status:** AUDIT PREVIEW (manager admission is count-bounded; direct paths and GPU-memory admission remain open)
