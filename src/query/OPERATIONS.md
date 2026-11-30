@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
-AI_Models: "MAI-Code-1.1-Flash"
-AI_Contributor: "MAI-Code-1.1-Flash"
-Human_Review: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
 
@@ -53,6 +53,28 @@ The query runtime is expected to be tuned with explicit configuration and bounde
 - query planner and workload detection thresholds.
 
 These are not optional settings for comfort. They are part of the module's bounded execution contract.
+
+## Vectorized LIMIT and memory budget
+
+`VectorizedExecutionEngine` accepts a pull-based row source. For plans containing
+only row-preserving operators, an unsorted `LIMIT` requests no more source rows
+than needed. A final `SORT + LIMIT` scans all source rows and retains the global
+top K in a bounded heap; aggregates and sorts must consume their full input
+before the final limit can be applied. The `execute(rows, ...)` overload still
+receives caller-materialized input and cannot reduce that caller-side memory.
+
+The engine's `Config::max_memory_bytes` (512 MiB by default; zero disables the
+limit) caps an estimate of executor working memory and returns
+`ERR_QUERY_MEMORY_LIMIT_EXCEEDED` when exceeded. The estimate includes each
+returned source batch, but excludes caller-owned input and callback-private
+temporary allocations, so callbacks must bound their own allocations.
+Cancellation is checked between batches; a blocking callback must implement
+its own cancellation.
+
+`benchmarks/query/bench_query_limit_scaling.cpp` measures the pull-source
+facade with synthetic rows at 100,000 and 10,000,000 available rows. It does
+not measure a persisted storage scan or establish representative-hardware
+performance compliance.
 
 ## Normal operating posture
 

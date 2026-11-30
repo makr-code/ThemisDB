@@ -495,13 +495,18 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 
 ### WS4 – Query Resource Limits
 
-- [ ] **P0 · QRY-01 – LIMIT-Pushdown und Speicherbudget** (Target: M1 · 2027-02-28)
-  - `src/query/vectorized_execution.cpp:274-277`: `LIMIT`/`TOP-K` beendet die Pipeline frühzeitig (Early Termination);
-    Speicherbudget je Query (`query.max_memory_bytes`, Default konfigurierbar) mit Abbruchfehler `QueryMemoryLimitExceeded`.
-  - Fehlerfälle: Budget überschritten, `LIMIT` mit `SORT` (Top-K-Heap statt Vollsortierung), Abbruch durch Client.
-  - Tests: `LIMIT 10` über 10 Mio. Zeilen; Budget-Überschreitung liefert definierten Fehler, kein OOM.
-  - Performance: Peak-Speicher und Latenz von `LIMIT 10` unabhängig von Tabellengröße (10 Mio. Zeilen ≤ 2× des
-    Werts bei 100.000 Zeilen); Baseline vorher messen.
+- [~] **P0 · QRY-01 – LIMIT-Pushdown und Speicherbudget** (Target: M1 · 2027-02-28)
+  - Implemented in the vectorized facade: the pull-source path batches input and stops row-preserving unsorted
+    `LIMIT` once enough rows survive; the `execute(rows, ...)` overload still receives caller-materialized input.
+  - A final `SORT + LIMIT` retains global top K with a bounded heap. Aggregates and sorts consume their full source
+    input. `Config::max_memory_bytes` defaults to 512 MiB and returns a typed error when its estimated executor
+    working set exceeds the cap; returned batches are estimated, while caller-owned input and callback-private
+    temporary allocations are excluded.
+  - Focused coverage is in `tests/query/test_query_bounded_execution.cpp`; `benchmarks/query/bench_query_limit_scaling.cpp`
+    uses synthetic pull-source rows at 100,000 and 10,000,000 available rows.
+  - Remaining gate: verify production storage-scan integration and capture representative storage-backed
+    peak-memory/latency evidence against the 100,000 vs. 10,000,000-row target. The synthetic benchmark does not
+    establish that evidence.
 - [ ] **P1 · QRY-02 – Zahlen-Parsing ohne Exceptions** (Target: M1) – `src/aql/aql_query_validator.cpp:261-262`:
   `std::from_chars` mit Bereichsprüfung → Validierungsfehler (HTTP 400); Fuzz-Seed mit überlangen Zahlen.
 - [ ] **P1 · QRY-07 – Search-Timeouts erzwingen** (Target: M1) – Deadline/Cancellation durch alle Search-Pfade
@@ -1164,7 +1169,7 @@ Bis zur Umsetzung der jeweiligen Items gilt für Betrieb und Evaluierung:
   mit aktivem gRPC und bestand (52/52); Linux-/Release-Verifikation bleibt bis zum M1-Gate ausstehend.
 - **gRPC-Admin-Listener immer Plaintext** ([DIS-02](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-02)) – nur auf Loopback/isoliertem Netz betreiben.
 - **SEC-01 lokal fail-closed umgesetzt, Release-Evidenz offen:** Update-Manifeste benötigen einen konfigurierten Verifier, eine gültige Signatur und ein system-verankertes Zertifikat mit erlaubtem Issuer. Ohne passende Trust-Store-Konfiguration schlagen Updates fehl; Linux-/Release-Verifikation steht aus ([SEC-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#sec-01)).
-- **`LIMIT` ohne Early Termination** ([QRY-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#qry-01)) – große Scans mit kleinem Limit sind speicherintensiv.
+- **QRY-01 storage/performance evidence remains open** ([QRY-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#qry-01)): the vectorized pull-source facade now early-terminates row-preserving `LIMIT`, uses a bounded top-K heap for final `SORT + LIMIT`, and enforces an estimated executor-memory cap. Returned source batches are estimated; caller-materialized input and callback-private temporary allocations are excluded. Production storage-scan integration and representative-hardware performance evidence remain unverified.
 - **AI/LLM ist Preview:** Real-Model-Tests überwiegend übersprungen ([AI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-03)).
 - **Keine gültige aktuelle Test-Evidenz** ([EVD-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#evd-01)).
 - **Grenzen dieses Plans:** Er basiert auf statischer Analyse ohne neuen Build/CTest-Lauf; 🔎-markierte Findings sind

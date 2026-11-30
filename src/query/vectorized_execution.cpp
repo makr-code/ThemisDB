@@ -359,6 +359,22 @@ Result<std::vector<nlohmann::json>> VectorizedExecutionEngine::execute(
 
     std::vector<nlohmann::json> result;
     size_t result_bytes = 0;
+    struct TopKEntry {
+        nlohmann::json row;
+        size_t ordinal;
+    };
+    std::vector<TopKEntry> top_k;
+    size_t next_ordinal = 0;
+    const auto top_k_less = [&less_by_sort_keys](
+        const TopKEntry& lhs, const TopKEntry& rhs) {
+        if (less_by_sort_keys(lhs.row, rhs.row)) {
+            return true;
+        }
+        if (less_by_sort_keys(rhs.row, lhs.row)) {
+            return false;
+        }
+        return lhs.ordinal < rhs.ordinal;
+    };
 
     for (size_t offset = 0; offset < n;) {
         if (cancellation != nullptr && cancellation->isCancelled()) {
@@ -412,15 +428,23 @@ Result<std::vector<nlohmann::json>> VectorizedExecutionEngine::execute(
         stats_.rows_out += batch_rows.size();
 
         if (sorted_top_k) {
-            result.reserve(result.size() + batch_rows.size());
-            result.insert(result.end(),
-                          std::make_move_iterator(batch_rows.begin()),
-                          std::make_move_iterator(batch_rows.end()));
-            std::stable_sort(result.begin(), result.end(), less_by_sort_keys);
-            if (result.size() > *limit) {
-                result.resize(*limit);
+            for (auto& row : batch_rows) {
+                TopKEntry candidate{std::move(row), next_ordinal++};
+                if (top_k.size() < *limit) {
+                    top_k.push_back(std::move(candidate));
+                    std::push_heap(top_k.begin(), top_k.end(), top_k_less);
+                } else if (top_k_less(candidate, top_k.front())) {
+                    std::pop_heap(top_k.begin(), top_k.end(), top_k_less);
+                    top_k.back() = std::move(candidate);
+                    std::push_heap(top_k.begin(), top_k.end(), top_k_less);
+                }
             }
-            result_bytes = estimateRowsMemory(result);
+            result_bytes = 0;
+            for (const auto& entry : top_k) {
+                result_bytes = saturatedAdd(
+                    result_bytes,
+                    saturatedAdd(estimateJsonMemory(entry.row), sizeof(entry.ordinal)));
+            }
         } else {
             const size_t output_count =
                 unsorted_limit
@@ -436,6 +460,27 @@ Result<std::vector<nlohmann::json>> VectorizedExecutionEngine::execute(
         offset += count;
         if (unsorted_limit && result.size() >= *limit) {
             break;
+        }
+    }
+
+    if (sorted_top_k) {
+        std::sort_heap(top_k.begin(), top_k.end(), top_k_less);
+        // Heap entries and the materialized output vector coexist during conversion.
+        const size_t finalization_bytes = saturatedMultiply(result_bytes, 2);
+        if (config_.max_memory_bytes > 0 &&
+            finalization_bytes > config_.max_memory_bytes) {
+            return Err<std::vector<nlohmann::json>>(
+                errors::ErrorCode::ERR_QUERY_MEMORY_LIMIT_EXCEEDED,
+                "QueryMemoryLimitExceeded: estimated top-K finalization working set " +
+                    std::to_string(finalization_bytes) +
+                    " bytes exceeds max_memory_bytes=" +
+                    std::to_string(config_.max_memory_bytes));
+        }
+        stats_.peak_memory_bytes =
+            std::max(stats_.peak_memory_bytes, finalization_bytes);
+        result.reserve(top_k.size());
+        for (auto& entry : top_k) {
+            result.push_back(std::move(entry.row));
         }
     }
 
