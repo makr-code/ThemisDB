@@ -387,6 +387,30 @@ TEST_F(WalProcessCrashTest, SynchronousRocksDbWritesSurviveProcessKill) {
     expectRecoveredRocksDbPuts(db_directory, 4);
     expectRecoveredRocksDbPuts(db_directory, 4);
 }
+
+TEST_F(WalProcessCrashTest, RocksDbCheckpointSurvivesProcessKillAtBoundary) {
+    const auto db_directory = (fs::path(directory_) / "checkpoint_db").string();
+    const auto checkpoint_directory = db_directory + "_checkpoint";
+    fs::create_directories(directory_);
+    WalCrashWorker worker;
+    std::string error;
+    ASSERT_TRUE(worker.start(db_directory, error, "rocksdb-checkpoint"))
+        << error;
+
+    std::string message;
+    ASSERT_TRUE(worker.readLine(message));
+    ASSERT_EQ(message, "READY");
+    for (size_t sequence = 1; sequence <= 4; ++sequence) {
+        ASSERT_TRUE(worker.readLine(message));
+        ASSERT_EQ(message, "ACK " + std::to_string(sequence));
+        ASSERT_TRUE(worker.continueWorker());
+    }
+    ASSERT_TRUE(worker.readLine(message));
+    ASSERT_EQ(message, "CHECKPOINT 4");
+
+    ASSERT_TRUE(worker.killAndWait());
+    expectRecoveredRocksDbPuts(checkpoint_directory, 4);
+}
 #else
 TEST_F(WalProcessCrashTest, RocksDbPrimaryCrashCoverageRequiresRocksDb) {
     GTEST_SKIP() << "RocksDB is unavailable in this build.";

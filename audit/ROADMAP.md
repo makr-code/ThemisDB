@@ -236,7 +236,9 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
     Appends an Rotations- und Checkpoint-Grenzen. Nach dem Neustart prüft der Test, dass genau die bestätigten PUTs
     wiederhergestellt werden. Derselbe Test startet zusätzlich einen RocksDB-Worker mit synchronen WAL-Schreibvorgängen,
     beendet ihn nach vier ACKs per `SIGKILL` und prüft nach zwei unabhängigen Opens exakt die vier bestätigten
-    Primärspeicher-Einträge. Er beweist keine Kills innerhalb eines laufenden write/fsync/rotate/checkpoint-Aufrufs
+    Primärspeicher-Einträge. Zusätzlich erstellt der Worker einen echten RocksDB-Checkpoint und wird nach dem
+    `CHECKPOINT`-Marker beendet; der Test öffnet den Checkpoint danach erneut und prüft die vier bestätigten Einträge.
+    Dieser Boundary-Test beweist keinen Kill innerhalb des Checkpoint-Aufrufs. Insgesamt beweist der Harness keine Kills innerhalb eines laufenden write/fsync/rotate/checkpoint-Aufrufs
     und deckt weder Backup/Restore noch Indexkonsistenz ab.
   - **Offen:** Testausführung und Artefakte; in-syscall-Kill-Punkte, Backup/Restore, Indexkonsistenz sowie ≥ 50
     PR- und ≥ 1.000 Nightly-Iterationen. Die geforderten STO-07-Gates bleiben bis zu diesen Nachweisen offen.

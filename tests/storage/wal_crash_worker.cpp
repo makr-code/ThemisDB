@@ -4,6 +4,7 @@
 #include "storage/wal_storage.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -11,12 +12,14 @@
 #ifdef THEMIS_STO07_HAS_ROCKSDB
 #include <rocksdb/db.h>
 #include <rocksdb/options.h>
+#include <rocksdb/utilities/checkpoint.h>
 #endif
 
 namespace {
 
 #ifdef THEMIS_STO07_HAS_ROCKSDB
-int runRocksDbWorker(const std::string& directory) {
+int runRocksDbWorker(const std::string& directory, bool checkpoint_mode,
+                     uint64_t checkpoint_after) {
     rocksdb::Options options;
     options.create_if_missing = true;
     rocksdb::DB* raw_db = nullptr;
@@ -46,6 +49,31 @@ int runRocksDbWorker(const std::string& directory) {
         if (!std::cin.get(command) || command != 'C') {
             return 0;
         }
+
+        if (checkpoint_mode && sequence == checkpoint_after) {
+            const auto checkpoint_directory = directory + "_checkpoint";
+            std::filesystem::remove_all(checkpoint_directory);
+            rocksdb::Checkpoint* raw_checkpoint = nullptr;
+            auto checkpoint_status =
+                rocksdb::Checkpoint::Create(db.get(), &raw_checkpoint);
+            if (!checkpoint_status.ok()) {
+                std::cerr << "RocksDB checkpoint creation failed: "
+                          << checkpoint_status.ToString() << '\n';
+                return 1;
+            }
+            std::unique_ptr<rocksdb::Checkpoint> checkpoint(raw_checkpoint);
+            checkpoint_status =
+                checkpoint->CreateCheckpoint(checkpoint_directory);
+            if (!checkpoint_status.ok()) {
+                std::cerr << "RocksDB checkpoint failed: "
+                          << checkpoint_status.ToString() << '\n';
+                return 1;
+            }
+            std::cout << "CHECKPOINT " << sequence << '\n' << std::flush;
+            if (!std::cin.get(command) || command != 'C') {
+                return 0;
+            }
+        }
     }
     return 0;
 }
@@ -59,9 +87,10 @@ int main(int argc, char** argv) {
     }
 
     const std::string backend = argv[1];
-    if (backend == "rocksdb") {
+    if (backend == "rocksdb" || backend == "rocksdb-checkpoint") {
 #ifdef THEMIS_STO07_HAS_ROCKSDB
-        return runRocksDbWorker(argv[2]);
+        return runRocksDbWorker(
+            argv[2], backend == "rocksdb-checkpoint", std::stoull(argv[4]));
 #else
         std::cerr << "RocksDB support is unavailable in this build\n";
         return 2;
