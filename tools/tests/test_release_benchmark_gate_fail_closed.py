@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -18,8 +19,14 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         jobs = workflow["jobs"]
+        audit_steps = jobs["audit_benchmarks"]["steps"]
         decision_steps = jobs["release_gate_decision"]["steps"]
         summary_steps = jobs["gate_summary"]["steps"]
+        cls.audit_script = next(
+            step["run"]
+            for step in audit_steps
+            if step.get("name") == "Evaluate release gate decision"
+        )
         cls.decision_script = next(
             step["run"] for step in decision_steps if step.get("name") == "Parse gate status"
         )
@@ -27,6 +34,11 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
             step["run"]
             for step in summary_steps
             if step.get("name") == "Propagate release gate failures to summary check"
+        )
+        cls.release_comment = next(
+            step
+            for step in decision_steps
+            if step.get("name") == "Comment on release issue with gate result"
         )
 
     def _run_script(self, script: str, **values: str) -> subprocess.CompletedProcess[str]:
@@ -42,6 +54,48 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
                 text=True,
                 env=environment,
             )
+
+    def _run_audit_script(self, audit: dict) -> tuple[subprocess.CompletedProcess[str], str]:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "github-output"
+            environment = os.environ.copy()
+            environment["AUDIT_JSON"] = json.dumps(audit)
+            environment["GITHUB_OUTPUT"] = str(output_path)
+            result = subprocess.run(
+                ["bash", "-e", "-c", self.audit_script],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=environment,
+            )
+            output = output_path.read_text(encoding="utf-8") if output_path.exists() else ""
+            return result, output
+
+    def test_audit_decision_emits_pass_and_fail_without_hiding_fail(self) -> None:
+        for registered, expected_status in ((1, "PASS"), (0, "FAIL")):
+            with self.subTest(expected_status=expected_status):
+                result, output = self._run_audit_script(
+                    {
+                        "summary": {"ctest_coverage_percent": 100 if registered else 0},
+                        "targets_by_module": {
+                            "llm": {"with_source": 1, "ctest_registered": registered}
+                        },
+                        "findings": {},
+                    }
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"status={expected_status}", output)
+
+                decision = self._run_script(
+                    self.decision_script,
+                    AUDIT_RESULT="success",
+                    GATE_STATUS=expected_status,
+                    REPORT_ONLY="false",
+                )
+                if expected_status == "FAIL":
+                    self.assertNotEqual(decision.returncode, 0)
+                else:
+                    self.assertEqual(decision.returncode, 0, decision.stderr)
 
     def test_pass_and_warn_gate_results_succeed(self) -> None:
         for status in ("PASS", "WARN"):
@@ -110,6 +164,9 @@ class ReleaseBenchmarkGateFailClosedTests(unittest.TestCase):
                     DECISION_RESULT=decision_result,
                 )
                 self.assertNotEqual(failed.returncode, 0)
+
+    def test_failure_report_runs_after_blocking_decision(self) -> None:
+        self.assertIn("always()", self.release_comment["if"])
 
 
 if __name__ == "__main__":

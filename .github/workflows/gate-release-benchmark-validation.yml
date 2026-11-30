@@ -243,7 +243,6 @@ jobs:
               json.dump(report, f, indent=2)
           
           # Keep this job as a report producer; the decision job owns gate failure.
-          sys.exit(0)
           GATE_SCRIPT
 
       - name: Save gate report
@@ -384,7 +383,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
       - name: Comment on release issue with gate result
-        if: github.event_name == 'push' && contains(github.ref, 'refs/tags/') && inputs.report_only != true
+        if: always() && github.event_name == 'push' && contains(github.ref, 'refs/tags/') && inputs.report_only != true
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
         with:
           script: |
