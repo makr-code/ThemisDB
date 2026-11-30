@@ -240,10 +240,18 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - `build-sanitizer-nightly.yml` and `build-wave-b-transaction.yml` run on their
   schedules or by manual dispatch, not on PRs. Their sanitizer, chaos, and
   recovery evidence remains separate from per-PR results.
-- `build-mainline.yml` remains scheduled/manual for platform/runtime builds and
-  calls `reusable-mainline-validation-gates.yml` for Linux CTest, benchmarks,
-  and macOS kqueue tests. It does not execute CTest or benchmarks inline.
-  Scheduled success is not a result for an individual PR commit.
+- `build-mainline.yml` runs platform/runtime builds on `develop` pushes as well
+  as by schedule/manual dispatch and calls
+  `reusable-mainline-validation-gates.yml` for Linux and Windows full CTest,
+  benchmarks, and macOS kqueue tests. Both CTest lanes build before running,
+  disable on-demand builds, validate JUnit against the enabled test inventory,
+  and upload commit-keyed artifacts with 90-day retention. The daily
+  `maintenance-ctest-evidence-monitor.yml` requires a successful Mainline run
+  for the current `develop` commit and checks that both artifacts exist and
+  have not expired. This configured
+  behavior does not prove a successful hosted run or provide cryptographic
+  signing; signing remains blocked on an approved trust and key-management
+  model.
 - Local YAML, policy, and workflow-contract checks do not prove GitHub Actions
   runtime or runner-minute savings; compare post-change job durations after
   successful scheduled and PR runs.
