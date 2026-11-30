@@ -536,7 +536,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `6405efd6b5e12980`
+- Hash: `78d2d47536fb7284`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---

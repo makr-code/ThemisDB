@@ -117,6 +117,13 @@ such as restore. Optional NVMe capability detection during construction can
 also create a temporary probe file. Callers must use a separate appropriate
 read-only interface.
 
+`RocksDBWrapper::restoreFromCheckpoint` currently closes the database and
+removes its configured directory before checkpoint copy/reopen succeeds.
+Copy/open failure can leave the prior database unavailable; restore is not a
+failure-safe production recovery workflow. See the [storage roadmap](../../src/storage/ROADMAP.md#in-progress)
+and do not treat the in-tree CLI or a `BackupManager` API as an operator-ready
+restore procedure.
+
 The ordinary wrapper `get` overloads collapse missing keys and RocksDB read
 errors; `getWithStatus` distinguishes them. `StorageEngine::get` currently
 uses the boolean overload and reports not-found on false. The entity HTTP GET
