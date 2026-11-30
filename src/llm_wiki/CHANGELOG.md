@@ -19,6 +19,7 @@ Changes are recorded here when they are supported by repository evidence. The ro
 ### Changed
 
 - Reconciled issue #8354's historical missing-document report with the six governance files present in this checkout and recorded the remaining validation and maintainer handoff in [`AUDIT.md`](AUDIT.md).
+- Added the available `llm_wiki` Doxygen artifact findings and the missing system-dependency blockers for a configured focused test run; neither is represented as a passing gate.
 - Synced module navigation and status evidence with the checked-in governance documents, current implementation limits, and available validation artifacts.
 - Replaced stale module descriptions with source-verified API, runtime, security, and performance behavior.
 - Clarified that the current plugin ingestion path uses placeholder chunk content, plugin query does not perform indexed retrieval, and Wikipedia dump ingestion returns fixed counts.
