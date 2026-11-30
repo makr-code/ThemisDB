@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-11-28
+Datum: 2026-11-30
 Status: Active
 
 ## Windows benchmark measurement and execution boundary
@@ -347,7 +347,7 @@ Status: Active
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `73431f5c5bc224bd`
+- Hash: `0b1d4d7e950a5ef9`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -640,6 +640,11 @@ Status: Active
 - Hash: `dfec5228b322e601`
 - Titel: (binary or unreadable)
 
+## .github/workflows/release-devdb-vscode.yml
+- Kategorie: build_test_ci
+- Hash: `3fc1559749e7083a`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/release-docker-approval.yml
 - Kategorie: build_test_ci
 - Hash: `02a843d38264148b`
@@ -698,9 +703,4 @@ Status: Active
 ## .github/workflows/release-windows-distro-approval.yml
 - Kategorie: build_test_ci
 - Hash: `fb7f48f20ee286bb`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-winget-approval.yml
-- Kategorie: build_test_ci
-- Hash: `d80fed96ec8454cd`
 - Titel: (binary or unreadable)
