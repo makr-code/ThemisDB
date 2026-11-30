@@ -1010,10 +1010,9 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS9 – Documentation Truth
 
-- [ ] **P0 · DOC-02 – Ein kanonischer Release-Status** (Target: M0 · 2026-11-20)
-  - `CHANGELOG.md:66-72`, `:382-386`, `SECURITY.md:26-27`, `RELEASE_STRATEGY.md:79` an `RELEASE_TYPE=alpha` angleichen
-    („GA“/„production-ready“ nur als Ziel kennzeichnen).
-  - CI-Check: Begriffe „GA Release“/„production-ready“ in Root-Dokumenten nur, wenn `RELEASE_TYPE=ga`.
+- [P] **P0 · DOC-02 – Ein kanonischer Release-Status** (Abgleich in PR; unabhängige Prüfung ausstehend)
+  - `CHANGELOG.md`, `SECURITY.md`, `RELEASE_STRATEGY.md` und dieses Statusboard folgen dem Root-Status `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; die Changelog-/Support-Claims kennzeichnen GA und Production-Readiness als nicht erreicht.
+  - Der CI-Guard verbietet positive GA-/Production-Readiness-Claims für Nicht-GA-Lanes. `stable` ist laut `RELEASE_STRATEGY.md` der kanonische `RELEASE_TYPE` für GA; `ga` ist kein gültiger Kanal. EVD-01 bleibt offen, daher wird kein GA-Status behauptet.
 - [x] **P0 · Storage-README source-synchronisieren** (erledigt 2026-11-02) – `src/storage/README.md` beschreibt die
   aktuellen WAL-Recovery- und Streaming-Ingest-Verträge; STO-01 bleibt partiell und die Evidence-Gates offen.
 - [ ] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (Target: M0) – `ROADMAP.md:47-53`.

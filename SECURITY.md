@@ -23,8 +23,8 @@
 
 | Version / Line | Status | Security Module | Notes |
 |---------|:------:|:---------------:|-------|
-| **2.4.0 (current GA lane)** | 🟡 Human sign-off pending | ✅ Technical GA gates PASS | Final governance sign-off pending in `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9 |
-| **2.4.0-rc1 evidence baseline** | ✅ Technical PASS | ✅ Wave 7/8/9 + sanitizer + pentest evidence complete | See `audit/AUDIT.md` and `audit/MATURITY_REPORT_2026-08.md` |
+| **2.4.0-alpha (`VERSION=2.4.0`, `RELEASE_TYPE=alpha`)** | 🟡 Alpha — not GA | 🟠 Hardening | Current release channel is taken from the root `RELEASE_TYPE`; not cleared for production use. Current full-suite evidence is unavailable (EVD-01); status follows `ROADMAP.md`. |
+| **2.4.0-rc1 (historical evidence record)** | Archived reference only | Not current status | Historical artifacts do not establish current release-gate status; see [EVD-01](audit/FULL_DEEP_DIVE_AUDIT_2026-10-31.md#evd-01). |
 | **1.x and older** | ❌ Unsupported for current security posture claims | ❌ Historical only | Keep only as archival implementation history |
 
 ---

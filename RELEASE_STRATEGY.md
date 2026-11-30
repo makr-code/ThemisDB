@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,12 @@ Allowed examples:
 
 | `RELEASE_TYPE` value | Tag suffix example | Milestone naming pattern | Changelog entry pattern |
 |---|---|---|---|
+| `alpha` | `-alphaN` | `X.Y.Z-alphaN` | `## [X.Y.Z-alphaN]` |
+| `beta` | `-betaN` | `X.Y.Z-betaN` | `## [X.Y.Z-betaN]` |
+| `rc` | `-rcN` | `X.Y.Z-rcN` | `## [X.Y.Z-rcN]` |
+| `stable` (GA) | none | `X.Y.Z` | `## [X.Y.Z]` |
+
+`stable` is the canonical `RELEASE_TYPE` for a GA release; `ga` is not a valid `RELEASE_TYPE` value. Release-status claims in the changelog and support table must follow the root `VERSION`/`RELEASE_TYPE` pair and `ROADMAP.md`.
 
 ## 2.1.1 PR Version Targeting Integration
 
@@ -92,7 +98,7 @@ For the current release-candidate hardening path, execution is tracked in four m
 
 Batch boundaries are not advisory: each batch requires updated evidence references in `ROADMAP.md`, `NEXT_PHASE_IMPLEMENTATION_PLAN.md`, and `ai_working/NEXT_PHASE_STATUS.md` before the next batch starts.
 
-Current tracked state: Batch A complete; Batch B complete (including sharding WAL/failover boundary evidence closure); Batch C closed — sanitizer evidence (`docs/security/GA_SANITIZER_EVIDENCE_BUNDLE.md`: ASan/UBSan/TSan 0 new defects) and pentest evidence (`security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`: 0 new Critical/High, PTR-01/PTR-02 accepted) delivered; Batch D technical gates complete, with final human governance sign-off pending at `docs/governance/GA_PROMOTION_SIGN_OFF.md` Section 9 (D-11).
+Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
 
 ## 3. Tags
 

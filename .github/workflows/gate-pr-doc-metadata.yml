@@ -15,6 +15,13 @@ on:
       - military
       - minimal
     paths:
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+      - 'RELEASE_STRATEGY.md'
+      - 'SECURITY.md'
+      - 'VERSIONING.md'
+      - 'VERSION'
+      - 'RELEASE_TYPE'
       - 'docs/**/*.md'
       - 'audit/**/*.md'
       - 'security/**/*.md'
@@ -35,12 +42,20 @@ on:
       - 'scripts/validate_doc_metadata.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
+      - 'tests/test_release_status_alignment.py'
       - '.github/workflows/gate-pr-doc-metadata.yml'
   push:
     branches:
       - develop
       - community
     paths:
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+      - 'RELEASE_STRATEGY.md'
+      - 'SECURITY.md'
+      - 'VERSIONING.md'
+      - 'VERSION'
+      - 'RELEASE_TYPE'
       - 'docs/**/*.md'
       - 'audit/**/*.md'
       - 'security/**/*.md'
@@ -61,6 +76,7 @@ on:
       - 'scripts/validate_doc_metadata.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
+      - 'tests/test_release_status_alignment.py'
       - '.github/workflows/gate-pr-doc-metadata.yml'
   workflow_dispatch:
 
@@ -116,6 +132,9 @@ jobs:
             --config .github/doc-metadata-gate.json \
             --files-from /tmp/doc-metadata-files.txt \
             --report-json /tmp/doc-metadata-report.json
+
+      - name: Verify release-status claims
+        run: python3 tests/test_release_status_alignment.py -v
 
       - name: Run module feature gate
         id: module_feature_gate

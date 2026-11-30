@@ -739,19 +739,19 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
-## [2.4.0] - 2026-08-13 - GA Release: v2.4.0 General Availability
+## [2.4.0-alpha] - 2026-08-13 - Alpha Release: GA promotion not reached
 
 ### Summary
 
-**Status: Ready for Human Release Approval Sign-Off (Section 9 of `docs/governance/GA_PROMOTION_SIGN_OFF.md`)**
+**Status: Alpha; not GA and not production-ready.** This historical release-notes entry does not establish current release readiness.
 
-All technical gates (A-1 through E-5) **PASS**. All supporting modules (Process Phase 1-6, Failover Phase 2+3, Updates Phase 2-6) production-ready. All security evidence (sanitizer, penetration test) delivered. All deferred items (DEF-01..04) documented. Documentation consolidated. Ready for human release approver to complete governance sign-off.
-
-### Wave A Module Integration Consolidation (2026-08-13)
+Current full-suite release evidence is unavailable (EVD-01), the current release closure manifests remain open in `ROADMAP.md`, and human D-11 sign-off is pending. Historical gate, sanitizer, penetration-test, and module notes below are not current release evidence.
 
 ### Wave A Module Integration Consolidation (2026-08-13)
 
-**Production-Ready Supporting Modules for v2.4.0 GA Promotion:**
+### Wave A Module Integration Consolidation (2026-08-13)
+
+**Historical supporting-module notes (not release-readiness evidence):**
 
 - **Process Module (Phase 1-6 Complete, 2026-08-06):** Production-capable process modeling runtime with deterministic high-churn edge-case hardening, unified diagnostics framework (8 incident classes), and bounded resource constraints. 72+ test cases (P-01..P-16, C-01..C-08, G-01..G-08, D-01..D-08, L-01..L-08, R-01..R-16, S-01..S-12) with comprehensive edge-case coverage. 42 benchmark gates with release-backed p95/p99 baselines. Ready for Wave B (Search/LLM integration).
 
@@ -973,8 +973,9 @@ Comprehensive test suites and benchmark-backed performance gates prepared for Q4
 
 ### Phase 1-6 Execution Contract — Full Closure (2026-08-04)
 
-**Summary:** All technical gates for the Phase 1-6 execution contract are now PASS. The only remaining
-GA blocker is the human governance sign-off (Section 9 of `docs/governance/GA_PROMOTION_SIGN_OFF.md`).
+**Summary:** Historical reports dated 2026-08-04 recorded technical gates for the Phase 1-6 execution
+contract as PASS. This does not establish current release evidence; current gates and blockers are
+defined in `ROADMAP.md`, and promotion to GA has not been reached.
 
 **Phase 1 — Top-Risk Module Hardening (✅ COMPLETE)**
 - `server`: P5-S01 (wire-protocol retry + exponential backoff, 16 WSR tests) and P5-S02 (HTTP timeout + graceful shutdown, 12 HST tests) PASS; residual-risk register documented
@@ -1046,30 +1047,25 @@ GA blocker is the human governance sign-off (Section 9 of `docs/governance/GA_PR
 
 ---
 
-### Phase 6 — Documentation, Governance, and Release Approval (✅ COMPLETE)
+### Phase 6 — Documentation, Governance, and Release Approval (historical plan record)
 
-**Sections Completed (Batch D):**
+**Artifacts recorded under Batch D:**
 - Root documentation synchronized: `ROADMAP.md`, `CHANGELOG.md`, `VERSIONING.md`, `RELEASE_STRATEGY.md`, `BRANCHING_STRATEGY.md`, `FUTURE_ENHANCEMENTS.md` all v2.4.0 GA baseline
 - Research backbone complete: `research/implementation_influence/by_module.md` with 6 modules, 21 implementation aspects (server, llm, storage, query, sharding, auth)
 - Doxygen audit complete: `docs/DOXYGEN_COVERAGE_REPORT.md` showing 99.8% header file documentation (496/497), >72% overall coverage
 - GA readiness checklist delivered: `FINAL_GA_READINESS_CHECKLIST.md` with 72 go/no-go gates, all PASS
-- GA promotion sign-off document: `docs/governance/GA_PROMOTION_SIGN_OFF.md` Sections 1-8 complete; Section 9 human release approver signature (gate D-11) is still pending and is the sole remaining GA promotion blocker
+- GA promotion sign-off document: Sections 1-8 were recorded complete historically; Section 9 human release approver signature (gate D-11) remains pending. This is not a claim that D-11 is the only current release blocker.
 
-**Status Summary (v2.4.0 GA — pending final sign-off):**
-- ✅ Batch A: Status/Evidence Sync — COMPLETE
-- ✅ Batch B: Sharding Phase 6 Sign-Off — COMPLETE
-- ✅ Batch C: Wave 8/Chaos/Sanitizer/Pentest — COMPLETE
-- 🔴 Batch D: Final GA Readiness — technical gates D-1..D-10 PASS; D-11 (human sign-off) OPEN
+**Current status (v2.4.0-alpha):**
+- The project is not GA; current release status and open gates are defined by `ROADMAP.md`.
+- Current full-suite release evidence is unavailable (EVD-01); historical batch records do not establish current gate completion.
+- Human D-11 sign-off remains open, so GA promotion has not been reached.
 
-**GA Release Quality Gates:**
-- ✅ Wave 7 all six PASS gates confirmed
-- ✅ `release_critical` CI gate on `develop` confirmed
-- ✅ All top-risk module hardening (server, llm, sharding) complete
-- ✅ Sanitizer (ASan/UBSan/TSan) zero new defects
-- ✅ Penetration test zero new Critical/High findings
-- ✅ 99.99% SLA compliance verified (evidence in PHASE5_OPERATIONAL_READINESS_REPORT.json, pending final human acceptance)
-- ✅ Full documentation and API coverage (99.8% Doxygen)
-- 🔴 Branch governance promotion blocked until D-11 human sign-off is granted
+**Historical gate records (not current release evidence):**
+- Current full-suite CTest evidence: unavailable (EVD-01).
+- Current Wave A-D closure manifests: open in `ROADMAP.md`; historical checklist PASS marks do not close them.
+- Historical sanitizer, penetration-test, SLA, and documentation records do not establish current release-gate completion.
+- D-11 human sign-off is open; release promotion remains blocked.
 
 ## [1.9.0] - 2026-04-11
 
