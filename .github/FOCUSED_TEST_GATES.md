@@ -149,9 +149,13 @@ for module, stats in data['targets_by_module'].items():
     print(f'{module}: {cov:.1f}% ({stats[\"ctest_registered\"]}/{stats[\"with_source\"]})')
 "
 
-# Test gate logic locally
-bash .github/workflows/gate-release-benchmark-validation.yml
+# Exercise the workflow's actual decision and required-summary shell steps
+python3 -m unittest tools.tests.test_release_benchmark_gate_fail_closed -v
 ```
+
+The decision check fails when the audit job fails or produces an unknown status.
+`report_only=true` bypasses only a valid FAIL decision; the final summary check
+also fails if either upstream required check fails.
 
 ## Build System Adaptation (2026-09-29)
 
