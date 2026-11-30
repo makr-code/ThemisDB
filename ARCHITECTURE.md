@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-11-30T12:19:33.701363+00:00`
+> Generated: `2026-11-30T13:53:10.801009+00:00`
 
 ## Statistics
 
@@ -371,12 +371,12 @@ JSON analysis artifacts: 8
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `6bd553131912884f` |
+| `ARCHITECTURE.md` | `fd329442e64618bd` |
 | `FUTURE_ENHANCEMENTS.md` | `d9f033e9da09b940` |
-| `ROADMAP.md` | `7cdbefcccd2534e7` |
+| `ROADMAP.md` | `4759a97bdfd4c8a3` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `bf42dba44a39f8cb` |
 | `ai_context/api_contracts/` | `121b7f44e371e561` |
 | `ai_context/developer_llm_wiki/` | `63eafbadf2ab1bd6` |
 | `ai_working/` | `63b4b0007981f917` |
-| `docs/` | `2dab3117aabc5d90` |
+| `docs/` | `6c943fb9670b972c` |

@@ -799,12 +799,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "6bd553131912884f"
+      "sha256_prefix": "fd329442e64618bd"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "7cdbefcccd2534e7"
+      "sha256_prefix": "4759a97bdfd4c8a3"
     },
     {
       "category": "governance",
@@ -819,7 +819,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "84ba2d2f1cc633e6"
+      "sha256_prefix": "f526784fc71e4ae1"
     },
     {
       "category": "governance",
@@ -829,7 +829,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "c6dbf9eae3839eb7"
+      "sha256_prefix": "509253f02e55f877"
     },
     {
       "category": "governance",
@@ -839,7 +839,7 @@
     {
       "category": "governance",
       "path": "VERSIONING.md",
-      "sha256_prefix": "8c0ee234ed4b0393"
+      "sha256_prefix": "c1b80d9f69110cb9"
     },
     {
       "category": "governance",
@@ -2579,7 +2579,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "ab0ea67eaefe7606"
+      "sha256_prefix": "f2bf46aa3d2930d0"
     },
     {
       "category": "docs",
@@ -7107,7 +7107,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-11-30T12:19:33.701363+00:00",
+  "generated_at": "2026-11-30T13:53:10.801009+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "llm_wiki": {
     "governance_summary_preview": "---\nAuthor: \"ThemisDB Team\"\nCreated: \"2026-08-12\"\nLast Updated: \"2026-11-30\"\nStatus: \"active\"\nAI_Used: true\nAI_Models: \"unknown\"\nAI_Contributor: \"GitHub Copilot\"",
@@ -9042,15 +9042,15 @@
   ],
   "schema_version": "1.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "6bd553131912884f",
+    "ARCHITECTURE.md": "fd329442e64618bd",
     "FUTURE_ENHANCEMENTS.md": "d9f033e9da09b940",
-    "ROADMAP.md": "7cdbefcccd2534e7",
+    "ROADMAP.md": "4759a97bdfd4c8a3",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "bf42dba44a39f8cb",
     "ai_context/api_contracts/": "121b7f44e371e561",
     "ai_context/developer_llm_wiki/": "63eafbadf2ab1bd6",
     "ai_working/": "63b4b0007981f917",
-    "docs/": "2dab3117aabc5d90"
+    "docs/": "6c943fb9670b972c"
   },
   "statistics": {
     "ai_working_artifact_count": 37,
