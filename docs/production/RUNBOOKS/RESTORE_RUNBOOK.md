@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Operations"
 Created: "2026-11-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,8 @@ Human_Author: "ThemisDB Team"
 
 # Restore Runbook
 
-**Version:** 1.1 (v2.5.0 RC readiness review; operator approval pending)
-**Last Updated:** 2026-11-09
+**Version:** 1.2 (documentation review; operator approval pending)
+**Last Updated:** 2026-11-30
 **Target Audience:** Operations Teams, DBAs
 
 > **Readiness status:** Review only. The procedures and RPO/RTO figures below have
@@ -23,6 +23,13 @@ Human_Author: "ThemisDB Team"
 > planning references, not v2.5.0 RC acceptance gates, until an authorized
 > maintainer approves the objectives. RUN-01 remains open pending an executed
 > restore/failover drill and recorded recovery verification.
+>
+> No generic `themisdb-cli` restore/drill command is established by this
+> repository. Confirm every command and recovery control against the deployed
+> version and provider documentation before use. For safe drill prerequisites,
+> timestamps, RPO/RTO calculations, and evidence retention, follow the
+> [DRP drill protocol](../DISASTER_RECOVERY_PLAN.md#testing-validation) and
+> complete the [drill record template](DRILL_RECORD_TEMPLATE.md).
 
 ---
 
