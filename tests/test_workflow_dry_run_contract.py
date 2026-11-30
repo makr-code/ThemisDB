@@ -82,20 +82,42 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         script = job["steps"][0]["run"]
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
+        self.assertIn('"linux windows"', script)
 
     def test_mainline_windows_ctest_produces_strict_full_suite_evidence(self) -> None:
         workflow = load_workflow("reusable-mainline-validation-gates.yml")
         lane = workflow["jobs"]["windows-ctest"]["with"]
         self.assertEqual(lane["runs_on"], "windows-latest")
-        self.assertEqual(lane["ctest_preset"], "")
+        self.assertEqual(lane.get("ctest_preset", ""), "")
         self.assertEqual(lane["artifact_retention_days"], "90")
         self.assertEqual(
             lane["artifact_name"],
             "ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}",
         )
+        self.assertIn("cmake --build --preset windows-debug", lane["build_command"])
         self.assertIn("THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1", lane["validation_command"])
         self.assertIn("--no-tests=error", lane["validation_command"])
         self.assertIn("--output-junit", lane["validation_command"])
+
+        evidence_chain = load_workflow("release-evidence-chain.yml")
+        artifact_check = next(
+            step["run"]
+            for step in evidence_chain["jobs"]["capture-evidence"]["steps"]
+            if step.get("name") == "Resolve artifact and SBOM digests"
+        )
+        self.assertIn("for platform in linux windows", artifact_check)
+
+        cmake_workflow = load_workflow("reusable-cmake-build.yml")
+        summary_step = next(
+            step
+            for step in cmake_workflow["jobs"]["build"]["steps"]
+            if step.get("name") == "Validate and summarize full CTest evidence"
+        )
+        self.assertEqual(
+            summary_step["env"]["PYTHON"],
+            "${{ runner.os == 'Windows' && 'python' || 'python3' }}",
+        )
+        self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
 
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),

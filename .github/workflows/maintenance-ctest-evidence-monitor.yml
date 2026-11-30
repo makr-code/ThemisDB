@@ -38,6 +38,12 @@ jobs:
           artifacts_json="$(
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100"
           )"
+          {
+            echo "## CTest evidence retention monitor"
+            echo ""
+            echo "- Run: [${run_id}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id})"
+            echo "- Commit: \`${commit_sha}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           for platform in linux windows; do
             expected_name="ctest-evidence-${platform}-${commit_sha}-${run_id}"
             artifact="$(
@@ -57,9 +63,3 @@ jobs:
             fi
             echo "- ${platform}: \`${expected_name}\` expires \`${expires_at}\`" >> "$GITHUB_STEP_SUMMARY"
           done
-          {
-            echo "## CTest evidence retention monitor"
-            echo ""
-            echo "- Run: [${run_id}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id})"
-            echo "- Commit: \`${commit_sha}\`"
-          } >> "$GITHUB_STEP_SUMMARY"

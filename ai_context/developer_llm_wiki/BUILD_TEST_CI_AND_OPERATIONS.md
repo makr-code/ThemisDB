@@ -242,11 +242,15 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   recovery evidence remains separate from per-PR results.
 - `build-mainline.yml` runs platform/runtime builds on `develop` pushes as well
   as by schedule/manual dispatch and calls
-  `reusable-mainline-validation-gates.yml` for Linux CTest, benchmarks, and
-  macOS kqueue tests. It does not execute CTest or benchmarks inline. Linux
-  JUnit evidence is tied to the triggering commit; this does not establish
-  Windows full-suite evidence, cryptographic signing, expiry monitoring, or a
-  successful run until GitHub Actions evidence exists.
+  `reusable-mainline-validation-gates.yml` for Linux and Windows full CTest,
+  benchmarks, and macOS kqueue tests. Both CTest lanes build before running,
+  disable on-demand builds, validate JUnit against the enabled test inventory,
+  and upload commit-keyed artifacts with 90-day retention. The daily
+  `maintenance-ctest-evidence-monitor.yml` checks that both artifacts exist and
+  have not expired for the latest successful `develop` run. This configured
+  behavior does not prove a successful hosted run or provide cryptographic
+  signing; signing remains blocked on an approved trust and key-management
+  model.
 - Local YAML, policy, and workflow-contract checks do not prove GitHub Actions
   runtime or runner-minute savings; compare post-change job durations after
   successful scheduled and PR runs.

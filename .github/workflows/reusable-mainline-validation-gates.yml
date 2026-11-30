@@ -116,6 +116,8 @@ jobs:
         done
       configure_command: >-
         set -euo pipefail;
+        export VCPKG_ROOT="${GITHUB_WORKSPACE}/vcpkg";
+        export PATH="${VCPKG_ROOT}:${PATH}";
         export VCPKG_MAX_CONCURRENCY=1;
         export CMAKE_BUILD_PARALLEL_LEVEL=1;
         export CMAKE_C_COMPILER_LAUNCHER=sccache;
@@ -127,6 +129,8 @@ jobs:
         -DTHEMIS_MODELS_MODE=SKIP
       build_command: >-
         set -euo pipefail;
+        export VCPKG_ROOT="${GITHUB_WORKSPACE}/vcpkg";
+        export PATH="${VCPKG_ROOT}:${PATH}";
         export VCPKG_MAX_CONCURRENCY=1;
         export CMAKE_BUILD_PARALLEL_LEVEL=1;
         export CMAKE_C_COMPILER_LAUNCHER=sccache;

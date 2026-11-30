@@ -550,12 +550,15 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     (`ninja: … Permission denied`).
   - Maßnahme: Alle Testziele vor `ctest` bauen; On-Demand-Build in CI deaktivieren (fehlendes Executable =
     sofortiger, eindeutiger Fehler) oder per Lock serialisieren.
-  - Teilstand: Der Linux-Mainline-Gate baut vor CTest, deaktiviert On-Demand-Builds und schließt keine
-    Test-Labels mehr aus; sein JUnit-Bericht wird gegen das aktivierte Inventar geprüft. `Build: Mainline`
-    startet auf jedem `develop`-Push. Windows-Volllauf, kryptografische Signatur, Ablaufüberwachung und gültige
-    Plattformartefakte bleiben offen. Ein täglicher Read-only-Monitor prüft das
-    commit-keyed Linux-Artefakt auf fehlende oder abgelaufene Retention-Metadaten;
-    er ersetzt keine Windows-Evidenz und führt keine neue Frischefrist ein.
+  - Teilstand: Linux- und Windows-Mainline-Gates bauen vor CTest, deaktivieren
+    On-Demand-Builds, schließen keine Test-Labels aus und validieren JUnit gegen
+    das aktivierte Inventar; `Build: Mainline` startet auf jedem `develop`-Push.
+    Beide commit-keyed Artefakte sind mit 90 Tagen Retention konfiguriert und
+    werden täglich auf Existenz und Ablauf geprüft. Der Release-Evidenzketten-
+    Workflow verlangt beide Artefakte. Ein erfolgreicher GitHub-Volllauf und
+    damit gültige Plattformnachweise sind noch nicht belegt. Kryptografische
+    Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen;
+    der Retention-Monitor setzt keine zusätzliche Frischefrist.
   - Exit: CTest-Volllauf auf `develop` für Linux und Windows mit JUnit-Artefakt, Pass-Rate je Modul, Retention ≥ 90 Tage,
     eingebunden in `.github/workflows/release-evidence-chain.yml`.
 - [ ] **P0 · OPS-01/CI-03 – Gate-Workflows ohne stille Toleranz** (Target: M0 · 2026-11-20)
