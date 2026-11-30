@@ -29,6 +29,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -36,6 +37,7 @@
 
 #include "llm_wiki/llm_wiki_plugin_interface.h"
 #include "llm_wiki/guardrail_patterns.h"
+#include "wikipedia/llm_wiki_plugin_impl.h"
 
 using namespace std::chrono_literals;
 using namespace themis::plugins::llm_wiki;
@@ -223,6 +225,34 @@ TEST_F(WikiPluginPhase34Test, LWP08_StatsReturnsCorrectCounts) {
     WikiWorkspaceStats stats;
     EXPECT_EQ(stats.total_chunks, 0);
     EXPECT_STREQ(stats.embedding_provider.c_str(), "");
+}
+
+/// LW-GAP-09: workspace diagnostics are serialized with query/lifecycle state.
+TEST_F(WikiPluginPhase34Test, LWGAP09_ConcurrentDiagnosticsAreSafe) {
+    themis::plugins::llm_wiki::LLMWikiPluginImpl plugin;
+    ASSERT_TRUE(plugin.initialize("{}").ok());
+    ASSERT_TRUE(plugin.wikiInit(test_dir_.string()).ok());
+
+    std::thread lint_thread([&] {
+        for (int i = 0; i < 20; ++i) {
+            static_cast<void>(plugin.wikiLint(test_dir_.string()));
+        }
+    });
+    std::thread stats_thread([&] {
+        for (int i = 0; i < 20; ++i) {
+            static_cast<void>(plugin.stats(test_dir_.string()));
+        }
+    });
+    std::thread query_thread([&] {
+        for (int i = 0; i < 20; ++i) {
+            static_cast<void>(plugin.query("workspace state"));
+        }
+    });
+
+    lint_thread.join();
+    stats_thread.join();
+    query_thread.join();
+    plugin.shutdown();
 }
 
 // ---------------------------------------------------------------------------
