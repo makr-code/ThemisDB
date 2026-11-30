@@ -106,23 +106,30 @@ been removed from this API summary.
 
 ### Recovery conformance gap: corrupted length fields
 
-The CRC covers the frame header, but `WALStorage::replaySegment()` checks
-whether the declared frame size exceeds the remaining bytes before it reads
-the payload or validates the CRC. On a real fixture with 12 fsynced, ACKed
-PUTs, all 64 individual bit flips across the final frame's eight key/value
-length bytes were tested: 61 caused `TruncatedTail`, replayed 11 entries, and
-truncated `wal_000004.log` from 117 to 78 bytes; three smaller lengths reached
-CRC validation and failed closed. The worker returned exit 6 on the 61
-post-recovery count mismatches. This violates the intended no-loss guarantee
-under many on-disk length corruptions, despite the exhaustive individual-bit
-coverage of all non-length header, payload, and CRC bytes: 2,832 mutations
-across the 12-frame fixture each failed twice without WAL mutation (report
-`wal-all-protected-bits.json`). A genuine incomplete append has the same
-current length/remaining-byte signal; a fix therefore
-requires an approved, versioned framing or independent commit-boundary design
-and explicit migration/rollback behavior. The diagnostic report
-`wal-tail-length-all-bits.json` records each bit outcome. No production
-remediation or backward-compatibility policy is claimed.
+The historical 12-PUT diagnostic tested all 64 individual bit flips across
+the final frame's eight key/value length bytes: 61 caused `TruncatedTail`,
+replayed only 11 entries, and truncated `wal_000004.log` from 117 to 78 bytes;
+three smaller lengths failed closed. Report `wal-tail-length-all-bits.json`
+records the outcomes. This was the confirmed pre-remediation data-loss defect.
+
+New writes use the explicitly versioned v2 frame in
+[`wal_storage.h`](../../include/storage/wal_storage.h): a header CRC is checked
+before either length is trusted, and a separately checksummed commit boundary
+is required before replay. A valid v2 header with a physically incomplete tail
+can be truncated only in the newest segment after checking for a later complete
+record. Existing v1 records are read without rewriting; if a full v1 header
+declares more bytes than remain, recovery now fails closed and leaves the WAL
+unchanged because v1 has no independent way to distinguish damaged lengths
+from an interrupted append. New v2 records may follow v1 records in the same
+segment. A v1 binary cannot read v2 frames, so rollback after the first v2
+append requires restoring a pre-upgrade WAL/data backup; in-place downgrade is
+unsupported.
+
+The focused WAL test source now includes all 64 v2 length-bit mutations with
+byte-preservation checks, valid mixed-version replay, and incomplete v2-tail
+recovery. Source/test registration is not execution evidence; those tests
+remain pending execution on this merge. Historical non-length corruption
+campaigns do not establish the new format's test or release readiness.
 
 The test registration in
 [`tests/storage/CMakeLists.txt`](../../tests/storage/CMakeLists.txt) is source

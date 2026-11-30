@@ -81,7 +81,8 @@ Related milestone: DOC-WEEKLY-2026-W49
 - Inspect and propagate `Result` errors instead of treating failed reads, writes, or replay as success.
 - Prefix/range scans that require completeness must check `SafeIterator::statusMessage()` after iteration; an invalid iterator position alone can also mean normal end-of-range.
 - A WAL delete is represented as a delete/tombstone entry. `WALStorage::Config::fsync_on_write` defaults to true but is configurable.
-- In Strict recovery, mid-log corruption, timeout, callback abort, and I/O errors fail `open()`. Only an incomplete tail is truncated: a short final header must match the WAL magic prefix, and an incomplete record is not accepted as a tail if a later complete record is found. `SkipCorrupted` is an explicit override that quarantines the corrupt segment under `<wal_dir>/quarantine` and can return successful open with status `Corrupted`; it does not convert callback aborts or I/O errors into success.
+- New WAL appends use v2 frames with a distinct magic, a header CRC validated before lengths, payload CRC, and an independent checksummed commit boundary. Existing v1 frames remain readable without rewrite, and v2 appends may follow them. A v1 binary cannot read v2 frames; rollback after the first v2 append requires restoring a pre-upgrade WAL/data backup.
+- In Strict recovery, mid-log corruption, timeout, callback abort, and I/O errors fail `open()`. An incomplete v2 body/commit boundary is truncated only when its full header checksum validates, only in the newest segment, and only if no later complete record exists. An ambiguous full-header v1 record extending past EOF fails closed without changing the segment. `SkipCorrupted` is an explicit override that quarantines the corrupt segment under `<wal_dir>/quarantine` and can return successful open with status `Corrupted`; it does not convert callback aborts or I/O errors into success.
 - Recovery progress callbacks are synchronous and should be fast and non-throwing; if a callback throws, the exception propagates and already-applied recovery callback side effects are not rolled back. `skipped_bytes` counts bytes removed from a truncated tail or quarantined with a corrupt segment. Recovery metrics count successfully replayed records and bytes and record terminal attempt/duration when the reporting path completes.
 - Replication recovery returns false from its WAL callback when `WALEntry::deserialize` fails, so invalid serialized replication entries fail startup rather than being silently skipped.
 - Batch admission is all-or-nothing. During flush, each RocksDB WriteBatch chunk is atomic, not the entire ingested batch: earlier successful chunks remain committed. On write failure, the failed chunk and remaining suffix are requeued before newer events; the error identifies `failed_offset` and `total`. Retry preserves order and is PUT-idempotent.
@@ -92,18 +93,24 @@ Related milestone: DOC-WEEKLY-2026-W49
 
 ## Known recovery limitation
 
-The current WAL frame CRC includes the header, but recovery evaluates it only
-after declared key/value lengths fit within the remaining segment. In a real
-fixture with 12 fsynced, acknowledged PUTs, each of the 64 individual bit
-flips across the eight length bytes of the final frame was tested:
-61 caused `TruncatedTail`, replayed only 11 entries, and truncated the newest
-segment from 117 to 78 bytes; three smaller length values failed CRC validation
-without mutation. Thus many damaged length fields in the newest segment are
-currently indistinguishable from an incomplete append for this recovery path;
-do not treat tail truncation as fail-closed corruption handling. The report
-`wal-tail-length-all-bits.json` records per-bit outcomes. A versioned
-frame/commit-boundary design and explicit migration/rollback policy are
-required before this gap can be closed.
+The historical `wal-tail-length-all-bits.json` probe used a fixture with 12
+fsynced, acknowledged PUTs. Of 64 individual bit flips across the final
+frame's length bytes, 61 caused `TruncatedTail`, replayed only 11 entries, and
+truncated the newest segment from 117 to 78 bytes; three smaller values failed
+CRC without mutation. This was the confirmed pre-remediation defect.
+
+The approved v2 writer now validates the length-bearing header before using
+either length and requires an independent commit boundary. Added regression
+source checks all 64 length bits fail closed without changing the mutated WAL
+bytes, verifies v1-to-v2 append/replay, preserves ambiguous v1 tails, and
+truncates a genuine incomplete v2 payload. These new cases have not yet been
+executed on this merge and do not establish release readiness.
+
+Legacy v1 has no independently verifiable header or commit boundary. If its
+full header declares more bytes than remain, recovery cannot safely distinguish
+length corruption from an interrupted append and therefore fails closed without
+truncation. Existing v1 frames are not rewritten. In-place rollback after v2
+records are appended is unsupported; restore a pre-upgrade WAL/data backup.
 
 Separately, the current frame fixture has been tested with all eight bit
 positions flipped individually at each non-length header, payload, and CRC

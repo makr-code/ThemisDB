@@ -73,10 +73,21 @@ For standalone `WALStorage`, inspect both the `open()` result and its optional
 `RecoveryResult`. Strict mode is the default. `recovery_timeout` is configured
 through `WALStorage::Config`; zero means unlimited and negative values are
 rejected. A short final header is eligible for truncation only when its available bytes
-match the WAL magic prefix. A complete header whose declared frame extends
-beyond EOF is handled as a tail only when no subsequent complete record is
-found; an incomplete record before a later complete record is corruption and
-fails open. `SkipCorrupted` is an explicit
+match the recognized v1/v2 WAL magic prefix. A v2 record with a complete,
+checksummed header whose declared frame extends beyond EOF is handled as a tail
+only when no subsequent complete record is found; an incomplete record before
+a later complete record is corruption and fails open. New writes use v2 frames:
+recovery verifies the header CRC before
+using key/value lengths, validates the payload CRC, and requires the independent
+commit boundary. A valid v2 header followed by an incomplete final body or
+commit boundary can be truncated after checking for a later complete record.
+Existing v1 records remain readable and are not rewritten; after a full v1
+header, lengths extending beyond EOF are ambiguous, so recovery fails closed
+without changing the segment. Preserve that WAL and use the approved restore
+procedure rather than retrying with destructive repair. V2 append-after-v1
+does not rewrite old bytes, but a v1 binary cannot read v2 frames: rollback
+after the first v2 append requires restoring the pre-upgrade WAL/data backup.
+`SkipCorrupted` is an explicit
 policy that quarantines the corrupt segment under `<wal_dir>/quarantine` and
 can allow open to succeed with status `Corrupted`. It is not a default
 recommendation: preserve the affected segment and follow the deployment's

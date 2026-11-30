@@ -13,6 +13,7 @@
 #include "observability/metrics_collector.h"
 #include "storage/wal_storage.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -49,6 +50,40 @@ static int64_t metricCounterValue(const std::string& exported,
 
     const auto value_pos = series_pos + needle.size();
     return std::stoll(exported.substr(value_pos));
+}
+
+static void appendLittleEndian(std::vector<uint8_t>& bytes,
+                               uint64_t value,
+                               std::size_t width) {
+    for (std::size_t index = 0; index < width; ++index) {
+        bytes.push_back(static_cast<uint8_t>(value >> (index * 8)));
+    }
+}
+
+static uint32_t walTestCrc32(const std::vector<uint8_t>& bytes) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (const auto byte : bytes) {
+        crc ^= byte;
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc & 1u) ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+        }
+    }
+    return ~crc;
+}
+
+static std::vector<uint8_t> makeLegacyWalFrame(uint64_t sequence,
+                                               std::string_view key,
+                                               std::string_view value) {
+    std::vector<uint8_t> bytes;
+    appendLittleEndian(bytes, 0xDBAB1234u, 4);
+    appendLittleEndian(bytes, sequence, 8);
+    bytes.push_back(static_cast<uint8_t>(WALStorage::EntryType::PUT));
+    appendLittleEndian(bytes, key.size(), 4);
+    appendLittleEndian(bytes, value.size(), 4);
+    bytes.insert(bytes.end(), key.begin(), key.end());
+    bytes.insert(bytes.end(), value.begin(), value.end());
+    appendLittleEndian(bytes, walTestCrc32(bytes), 4);
+    return bytes;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -413,7 +448,7 @@ TEST_F(WALStorageTest, MidLogCorruption_FailsClosed) {
     {
         std::fstream f(seg_path, std::ios::in | std::ios::out | std::ios::binary);
         ASSERT_TRUE(f.is_open());
-        constexpr std::streamoff first_record_size = 21 + 5 + 5 + 4;
+        constexpr std::streamoff first_record_size = 25 + 5 + 5 + 4 + 24;
         f.seekp(first_record_size);
         char corrupt = '\0';
         f.write(&corrupt, 1);
@@ -953,7 +988,7 @@ TEST_F(WALStorageTest, IncompleteRecordBeforeCompleteRecord_FailsClosed) {
     {
         std::fstream f(seg_path, std::ios::in | std::ios::out | std::ios::binary);
         ASSERT_TRUE(f.is_open());
-        constexpr std::streamoff FIRST_FRAME_SIZE = 25 + 5 + 5;
+        constexpr std::streamoff FIRST_FRAME_SIZE = 25 + 5 + 5 + 4 + 24;
         f.seekp(FIRST_FRAME_SIZE + 17);
         const char oversized_value_length[] = {
             static_cast<char>(0xFF), static_cast<char>(0xFF),
@@ -970,8 +1005,231 @@ TEST_F(WALStorageTest, IncompleteRecordBeforeCompleteRecord_FailsClosed) {
     EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::Corrupted);
     EXPECT_EQ(recovery_result.recovered_entries, 1u);
     EXPECT_NE(recovery_result.error_message.find(
-                  "incomplete WAL record precedes another complete record"),
+                  "versioned WAL header checksum mismatch"),
               std::string::npos);
+}
+
+TEST_F(WALStorageTest,
+       VersionedLengthFieldMutationsFailClosedAndPreserveAllWalBytes) {
+    auto wal = WALStorage::open(config());
+    ASSERT_TRUE(wal.has_value());
+    ASSERT_TRUE((*wal)->appendPut("acknowledged", "durable-value").has_value());
+    wal->reset();
+
+    const auto segment_path = dir_ + "/" + WALStorage::segmentName(1);
+    const auto read_segment = [&] {
+        std::ifstream input(segment_path, std::ios::binary);
+        return std::vector<char>(std::istreambuf_iterator<char>(input),
+                                 std::istreambuf_iterator<char>());
+    };
+    const auto original = read_segment();
+    ASSERT_GT(original.size(), 25u + 8u + 24u);
+
+    std::size_t completed_mutations = 0;
+    for (std::size_t length_byte = 13; length_byte <= 20; ++length_byte) {
+        for (unsigned int bit = 0; bit < 8; ++bit) {
+            auto mutated = original;
+            mutated[length_byte] = static_cast<char>(
+                static_cast<unsigned char>(mutated[length_byte]) ^
+                static_cast<unsigned char>(1u << bit));
+            {
+                std::ofstream output(segment_path,
+                                     std::ios::binary | std::ios::trunc);
+                ASSERT_TRUE(output.is_open());
+                output.write(mutated.data(),
+                             static_cast<std::streamsize>(mutated.size()));
+                ASSERT_TRUE(output.good());
+            }
+
+            WALStorage::RecoveryResult recovery_result;
+            auto recovery = WALStorage::open(
+                config(), [](const WALStorage::Entry&) { return true; },
+                nullptr, &recovery_result);
+            EXPECT_FALSE(recovery.has_value())
+                << "Length mutation at byte " << length_byte
+                << ", bit " << bit;
+            EXPECT_EQ(recovery_result.status,
+                      WALStorage::RecoveryStatus::Corrupted)
+                << "Length mutation at byte " << length_byte
+                << ", bit " << bit;
+            EXPECT_EQ(read_segment(), mutated)
+                << "Recovery changed WAL bytes for length mutation at byte "
+                << length_byte << ", bit " << bit;
+            ++completed_mutations;
+        }
+    }
+
+    EXPECT_EQ(completed_mutations, 64u);
+    {
+        std::ofstream output(segment_path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(output.is_open());
+        output.write(original.data(),
+                     static_cast<std::streamsize>(original.size()));
+        ASSERT_TRUE(output.good());
+    }
+
+    std::vector<WALStorage::Entry> recovered;
+    auto reopened = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        });
+    ASSERT_TRUE(reopened.has_value());
+    ASSERT_EQ(recovered.size(), 1u);
+    EXPECT_EQ(recovered.front().key, "acknowledged");
+    EXPECT_EQ(recovered.front().value, "durable-value");
+}
+
+TEST_F(WALStorageTest, VersionedIncompletePayloadTailIsTruncatedSafely) {
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value());
+        ASSERT_TRUE((*wal)->appendPut("before", "complete").has_value());
+        ASSERT_TRUE((*wal)->appendPut("tail-key", "partial-payload").has_value());
+    }
+
+    const auto segment_path = dir_ + "/" + WALStorage::segmentName(1);
+    constexpr std::size_t VERSIONED_HEADER_SIZE = 25;
+    constexpr std::size_t FRAME_CHECKSUM_SIZE = 4;
+    constexpr std::size_t COMMIT_BOUNDARY_SIZE = 24;
+    const std::size_t valid_prefix_size =
+        VERSIONED_HEADER_SIZE + std::string_view("before").size() +
+        std::string_view("complete").size() + FRAME_CHECKSUM_SIZE +
+        COMMIT_BOUNDARY_SIZE;
+    const auto truncated_size = valid_prefix_size + VERSIONED_HEADER_SIZE +
+                                std::string_view("tail-key").size() + 2;
+    ASSERT_GT(fs::file_size(segment_path), truncated_size);
+    fs::resize_file(segment_path, truncated_size);
+
+    std::vector<WALStorage::Entry> recovered;
+    WALStorage::RecoveryResult recovery_result;
+    auto wal = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        }, nullptr, &recovery_result);
+    ASSERT_TRUE(wal.has_value());
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::TruncatedTail);
+    EXPECT_EQ(fs::file_size(segment_path), valid_prefix_size);
+    ASSERT_EQ(recovered.size(), 1u);
+    EXPECT_EQ(recovered.front().key, "before");
+    EXPECT_EQ(recovered.front().value, "complete");
+}
+
+TEST_F(WALStorageTest, VersionedIncompleteCommitBoundaryIsTruncatedSafely) {
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value());
+        ASSERT_TRUE((*wal)->appendPut("uncommitted", "entry").has_value());
+    }
+
+    const auto segment_path = dir_ + "/" + WALStorage::segmentName(1);
+    const auto original_size = fs::file_size(segment_path);
+    ASSERT_GT(original_size, 3u);
+    fs::resize_file(segment_path, original_size - 3);
+
+    std::vector<WALStorage::Entry> recovered;
+    WALStorage::RecoveryResult recovery_result;
+    auto wal = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        }, nullptr, &recovery_result);
+    ASSERT_TRUE(wal.has_value());
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::TruncatedTail);
+    EXPECT_EQ(fs::file_size(segment_path), 0u);
+    EXPECT_TRUE(recovered.empty());
+
+    ASSERT_TRUE((*wal)->appendPut("after-tail", "recovered").has_value());
+    wal->reset();
+    recovered.clear();
+    auto reopened = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        });
+    ASSERT_TRUE(reopened.has_value());
+    ASSERT_EQ(recovered.size(), 1u);
+    EXPECT_EQ(recovered.front().key, "after-tail");
+}
+
+TEST_F(WALStorageTest, LegacyFramesRemainReadableAndNewAppendsAreVersioned) {
+    const auto legacy = makeLegacyWalFrame(1, "legacy-key", "legacy-value");
+    const auto segment_path = dir_ + "/" + WALStorage::segmentName(1);
+    fs::create_directories(dir_);
+    {
+        std::ofstream output(segment_path, std::ios::binary);
+        ASSERT_TRUE(output.is_open());
+        output.write(reinterpret_cast<const char*>(legacy.data()),
+                     static_cast<std::streamsize>(legacy.size()));
+        ASSERT_TRUE(output.good());
+    }
+
+    std::vector<WALStorage::Entry> recovered;
+    auto wal = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        });
+    ASSERT_TRUE(wal.has_value());
+    ASSERT_EQ(recovered.size(), 1u);
+    EXPECT_EQ(recovered.front().key, "legacy-key");
+    ASSERT_TRUE((*wal)->appendPut("new-key", "new-value").has_value());
+    wal->reset();
+
+    std::ifstream input(segment_path, std::ios::binary);
+    const std::vector<uint8_t> mixed_segment(
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    ASSERT_GT(mixed_segment.size(), legacy.size());
+    EXPECT_TRUE(std::equal(legacy.begin(), legacy.end(), mixed_segment.begin()));
+    ASSERT_GE(mixed_segment.size(), legacy.size() + 4);
+    EXPECT_EQ(mixed_segment[legacy.size()], 0x34u);
+    EXPECT_EQ(mixed_segment[legacy.size() + 1], 0x12u);
+    EXPECT_EQ(mixed_segment[legacy.size() + 2], 0xABu);
+    EXPECT_EQ(mixed_segment[legacy.size() + 3], 0xDCu);
+
+    recovered.clear();
+    auto reopened = WALStorage::open(
+        config(), [&](const WALStorage::Entry& entry) {
+            recovered.push_back(entry);
+            return true;
+        });
+    ASSERT_TRUE(reopened.has_value());
+    ASSERT_EQ(recovered.size(), 2u);
+    EXPECT_EQ(recovered[0].key, "legacy-key");
+    EXPECT_EQ(recovered[1].key, "new-key");
+}
+
+TEST_F(WALStorageTest,
+       AmbiguousLegacyLengthTailFailsClosedWithoutChangingSegment) {
+    auto legacy = makeLegacyWalFrame(1, "legacy-key", "legacy-value");
+    ASSERT_GT(legacy.size(), 20u);
+    std::fill(legacy.begin() + 17, legacy.begin() + 21, 0xFFu);
+
+    const auto segment_path = dir_ + "/" + WALStorage::segmentName(1);
+    fs::create_directories(dir_);
+    {
+        std::ofstream output(segment_path, std::ios::binary);
+        ASSERT_TRUE(output.is_open());
+        output.write(reinterpret_cast<const char*>(legacy.data()),
+                     static_cast<std::streamsize>(legacy.size()));
+        ASSERT_TRUE(output.good());
+    }
+
+    WALStorage::RecoveryResult recovery_result;
+    auto recovery = WALStorage::open(
+        config(), [](const WALStorage::Entry&) { return true; }, nullptr,
+        &recovery_result);
+    EXPECT_FALSE(recovery.has_value());
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::Corrupted);
+    EXPECT_NE(recovery_result.error_message.find(
+                  "ambiguous incomplete legacy WAL record"),
+              std::string::npos);
+
+    std::ifstream input(segment_path, std::ios::binary);
+    const std::vector<uint8_t> preserved(
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    EXPECT_EQ(preserved, legacy);
 }
 
 TEST_F(WALStorageTest, IncompleteTail_IsTruncatedBeforeAppend) {

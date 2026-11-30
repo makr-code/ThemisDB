@@ -332,13 +332,18 @@ gap. On a fixture with 12 fsynced ACKed PUTs, 61 mutations made recovery report
 `TruncatedTail`, replay only 11 entries, and truncate the latest segment from
 117 to 78 bytes; three smaller declared lengths reached CRC validation and
 failed closed. The worker exited 6 on its 61 post-recovery count assertions.
-The frame CRC is checked only after declared lengths fit in the remaining segment, so the current path
-cannot distinguish these corrupted lengths from an incomplete final append.
-This is not fail-closed corruption handling and blocks STO-01 closure. Closing
-it requires a maintainer-approved versioned framing/commit-boundary design,
-migration/rollback policy, tests for all eight length bytes, and retained
-incomplete-tail recovery; no production fix is claimed. Per-bit outcomes are
-in `build-msvc-windows-debug/test-results/wal-tail-length-all-bits.json`.
+This was the confirmed pre-remediation gap; per-bit outcomes are in
+`build-msvc-windows-debug/test-results/wal-tail-length-all-bits.json`.
+Following maintainer approval, new WAL appends now use v2 framing: distinct
+magic, a header CRC validated before lengths, payload CRC, and an independent
+checksummed commit boundary. Legacy v1 frames remain readable without rewrite;
+ambiguous full-header v1 tails fail closed without modifying bytes. V2 records
+may follow v1 records in a segment. A v1 binary cannot read v2 frames, so
+rollback after the first v2 append requires restoring a pre-upgrade WAL/data
+backup; in-place downgrade is unsupported.
+Focused source regressions cover all 64 length bits, mixed-format replay,
+legacy-tail preservation, and an interrupted v2 body. These additions have not
+yet been executed on the current merge and do not close STO-01.
 All eight bit positions at every non-length header, payload and CRC byte were
 also tested across the fixture: 2,832 faults, each rejected twice without
 mutation. The independent report

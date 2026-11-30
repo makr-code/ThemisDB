@@ -165,6 +165,7 @@ Jedes Item verweist auf die Finding-ID im Audit-Bericht. Notation: `[ID]` → Ab
   - [!] **Längenfeldblocker:** In der historischen 12-PUT-Fixture führten 61 von 64 Einzelbit-Änderungen
     an den Längenbytes des letzten Frames zu `TruncatedTail` und Verlust des letzten bestätigten PUT.
     Versionierung, Migration/Rollback und Nachweis gegen Datenverlust bleiben offen.
+  - [~] **Implementierungs-Follow-up (2026-11-30; Maintainer approval recorded for this task):** New writes use the approved v2 frame with a distinct magic, header CRC checked before length fields, payload CRC, and an independent checksummed commit boundary. Legacy v1 frames remain readable without rewrite; a full-header v1 record extending past EOF fails closed without truncation. New v2 records may follow v1 records; downgrade after the first v2 append requires restoring a pre-upgrade WAL/data backup. Regressions for all 64 length bits, mixed-format replay, legacy-tail preservation, and interrupted v2 tails are in source but are not yet executed; STO-01 and its evidence gates remain open.
 
 Historischer Stand vom 2026-11-03/04 (nicht aktuelle Konfiguration oder Merge-Testergebnis;
 insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemodus superseded):
