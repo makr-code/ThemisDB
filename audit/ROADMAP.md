@@ -607,8 +607,22 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Quelle weiterhin in der Compilation-Database erscheint.
   - [x] Für geänderte Testquellen werden mehrere eigenständige CMake-Testtargets abgewiesen. Das notwendige
     Sammelziel `themis_tests` ist davon ausgenommen; ein Fokus-Testtarget zusätzlich zum Sammelziel ist erlaubt.
-  - [x] PR-CI veröffentlicht ein JSON-Inventar aller `test_*.cpp`-Quellen für das konfigurierte Build-Profil,
-    einschließlich Status `compiled`/`not_in_profile` und der erkannten CMake-Targets.
+  - [x] Der Ubuntu-PR-Gate erzeugt nach erfolgreicher `community-release`-Konfiguration ein JSON-Inventar aller
+    `test_*.cpp`-Quellen für dieses Build-Profil und nimmt es in das Release-Critical-Triage-Artefakt auf.
+    Das Inventar enthält `compiled`/`not_in_profile`, CMake-Targets und Prüfdispositionen. Quellen ohne
+    Compilation-Database-Eintrag sind `requires_review`; dies ist keine pauschale Ausschlussfreigabe.
+    Kompilierte Quellen ohne auflösbares Target sind `target_unresolved`.
+  - [x] 2026-11-30: Vor Dependency-Setup und Konfiguration wird ein quellbasiertes Fallback-Inventar erzeugt,
+    das alle Testquellen bis zur Profilkonfiguration als `profile_unverified`/`requires_review` markiert.
+    Nach erfolgreicher Konfiguration wird es durch das Profilinventar ersetzt. Ein dediziertes
+    Always-Run-Artefakt schlägt fehl, falls das Manifest fehlt; eine fehlgeschlagene oder gesperrte
+    PR-Ausführung gilt weiterhin nicht als Linux-Evidenz.
+  - [ ] Erstes erfolgreiches Ubuntu-PR-Artefakt und Release-Critical-Lauf auf dem aktualisierten Gate abwarten;
+    Workflow-Konfiguration und lokales Lint allein sind keine Linux-Laufzeitevidenz.
+  - [x] 2026-11-30: Regression prüft die tatsächlichen TST-03-Registrierungen erneut. `tests/test_auto_failover_recovery.cpp`
+    ist als Mock-only-/nicht release-kritisches Focused-Target registriert; der WAL-Fokustest referenziert die
+    existierende Quelle `tests/test_wal_storage.cpp`. Der im ursprünglichen Befund genannte Pfad
+    `tests/wal/test_wal_storage.cpp` existiert nicht und wird nicht verwendet.
   - [x] 2026-11-01: Redundante Geo-Autofocused-Registrierung entfernt. Das Windows-Debug-Profil enthält danach
     41 kompilierte Geo-Testquellen ohne doppelte fokussierte Geo-Targets; `module_geo_test_geo_3d_functions_focused`
     baut erfolgreich und `test_geo_3d_functions_GeoFocusedTests` besteht.
@@ -989,10 +1003,11 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Profile bestehen aus 1.018 C++-Quellen unter `tests/legacy/` (einschließlich Helper-/Support-Dateien wie
     `tests/legacy/binary/mock_signing_service.cpp` und `tests/legacy/plugin/runtime_test_plugin.cpp`), 228 Root-Testdateien und 76 Quellen in sonstigen
     Testverzeichnissen. Keine dieser Gruppen gilt pauschal als freigegebener Ausschluss; Profil-Ausnahmen und
-    historische Guards (teils mit fehlenden Quellen) sind einzeln zu bewerten.
-  - Dokumentationslücke: Die Developer-LLM-Wiki enthält keinen kuratierten TST-03-/Testregistrierungs-Kontext.
-    Bis zur Aufnahme über den Wiki-Sync bleiben `tools/ci/check_test_registration.py` und dieser Audit die
-    maßgeblichen Implementierungs- und Evidenzquellen.
+    historische Guards (teils mit fehlenden Quellen) sind einzeln zu bewerten. Der explizite Prüfstatus des
+    Inventars kennzeichnet unbelegte Registrierungen, ersetzt diese Einzelprüfung aber nicht.
+  - [x] 2026-11-30: Kuratierter TST-03-Kontext ist in
+    `ai_context/developer_llm_wiki/BUILD_TEST_CI_AND_OPERATIONS.md` ergänzt. Die Einzel-Disposition der außerhalb
+    der geprüften Profilunion liegenden Quellen und erfolgreiche Linux-PR-Evidenz bleiben davon unberührt offen.
 - [ ] **P0 · OPS-07 – Fuzz-Smoke auf PRs** (Target: M1 · 2027-01-31) – 5 min je Parser-Fuzzer (AQL, HTTP, Wire-Protokoll, Importer)
   bei Änderungen in den jeweiligen Pfaden; Korpus-Pflege in `security-fuzzing.yml`.
   - [#8219](https://github.com/makr-code/ThemisDB/issues/8219): PR-Lane ergänzt 60 Sekunden AFL++ je betroffenem Parser

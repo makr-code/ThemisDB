@@ -402,6 +402,49 @@ endfunction()
                                 for item in variables
                             ))
 
+    def test_linux_pr_gate_publishes_test_registration_inventory(self):
+        workflow = (
+            ROOT / ".github" / "workflows" / "reusable-pr-build-components-gate.yml"
+        ).read_text(encoding="utf-8")
+        initialize = workflow.index(
+            "- name: Initialize Linux C++ test registration inventory"
+        )
+        dependencies = workflow.index("- name: Setup C++ build dependencies")
+        configure = workflow.index("- name: Configure (community-release)")
+        inventory = workflow.index("- name: Generate Linux C++ test registration inventory")
+        upload_inventory = workflow.index("- name: Upload Linux test registration inventory")
+        build = workflow.index("- name: Build release-critical targets")
+        upload = workflow.index("- name: Upload release-critical triage bundle")
+
+        self.assertLess(initialize, dependencies)
+        self.assertLess(dependencies, configure)
+        self.assertLess(configure, inventory)
+        self.assertLess(inventory, upload_inventory)
+        self.assertLess(upload_inventory, build)
+        self.assertLess(inventory, build)
+        self.assertLess(build, upload)
+        self.assertRegex(
+            workflow,
+            r"python3 tools/ci/check_test_registration\.py \\\s+"
+            r"--repository-root \. \\\s+--inventory-report \"\$inventory\"",
+        )
+        self.assertIn(
+            "--compile-commands build-community-release/compile_commands.json",
+            workflow,
+        )
+        self.assertIn(
+            "--inventory-report \"$inventory\"",
+            workflow,
+        )
+        self.assertIn(
+            "build-community-release/test-registration-evidence/"
+            "test-source-inventory-linux.json",
+            workflow,
+        )
+        self.assertIn("if-no-files-found: error", workflow)
+        self.assertIn("if: always()", workflow[upload_inventory:])
+        self.assertIn("does not approve an exclusion", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

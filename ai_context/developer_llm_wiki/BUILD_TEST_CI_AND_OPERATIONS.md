@@ -17,6 +17,38 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
+Inventory hashes below are historical snapshot values, not verified hashes of
+the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
+
+## C++ test source registration evidence (TST-03)
+
+- Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
+  excludes module-local sources from that aggregate, and separately registers
+  focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
+- `tests/test_auto_failover_recovery.cpp` has a separate focused target labeled
+  `legacy_simulation;not_release_critical`. It exercises in-memory mocks only
+  and is not evidence of real multi-node failover.
+- `test_wal_storage_focused` compiles the existing root source
+  `tests/test_wal_storage.cpp`. The historical `tests/wal/test_wal_storage.cpp`
+  path is absent and is not the path used by the current target.
+- `tools/ci/check_test_registration.py --inventory-report` inventories every
+  `tests/**/test_*.cpp` for one configured build profile. `not_in_profile`
+  entries receive `review_status: requires_review`; this means the profile does
+  not compile the source and does not approve an exclusion. Compiled sources
+  without resolvable CMake target metadata are `target_unresolved`.
+- The Ubuntu PR build-components gate generates the JSON inventory from the
+  `community-release` compilation database after configure. Before dependency
+  setup, it also writes a source-only fallback with `profile_configured: false`
+  and `profile_unverified` status; that manifest is replaced by configured
+  evidence only after successful configuration. A dedicated artifact upload
+  runs even after earlier step failures and errors if the manifest is absent.
+  The fallback records unknown registration, not a pass or exclusion. Workflow
+  wiring is not runtime evidence until a successful PR run produces the artifact.
+- Inventory and compilation-database checks are profile-specific. Unreviewed
+  sources outside the inspected profile union and missing Linux PR evidence
+  remain open; do not infer a platform pass from static registration or local
+  checks.
+
 ## Windows benchmark measurement and execution boundary
 
 - `themis_benchmarks_all_eligible` builds benchmark executables without the
