@@ -456,6 +456,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - [x] 2026-11-01: Direktparser zentralisiert, unbekannte Produktionsmodus-Werte fail-closed behandelt und
     Shard-RPC-Client/Server im Produktionsmodus gegen mTLS- oder Zertifikatsprüfungs-Bypass abgesichert.
   - [x] 2026-11-01: Windows-Debug-Build mit aktivem Shard-gRPC; 52 Produktionsmodus-/mTLS-Tests bestanden.
+  - [x] 2026-11-30: `ProductionModeSecurityFocusedTests` ergänzt eine Regression über alle dokumentierten
+    Produktionsmodus-Aliase an Parser, Transport-Checker und Shard-RPC-Client sowie am gRPC-Server;
+    unbekannte Werte werden ebenfalls gegen Plaintext-Auswahl geprüft. Die neuen Tests sind noch nicht
+    ausgeführt und gelten nicht als Laufzeit- oder Release-Profil-Evidenz.
   - [ ] Linux-/Release-Build und Release-Gate-Evidenz ergänzen (Target: M1).
   - Alle Direktparser von `THEMIS_PRODUCTION_MODE`/`THEMIS_ENVIRONMENT` (`src/sharding/shard_rpc_server.cpp:330`,
     `src/sharding/shard_rpc_client.cpp:224-226`, `src/storage/storage_engine.cpp:39-50`,
