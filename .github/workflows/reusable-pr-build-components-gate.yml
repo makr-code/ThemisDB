@@ -61,16 +61,16 @@ jobs:
           inventory = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           summary = inventory["summary"]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
-              output.write("## Linux C++ test registration inventory\\n\\n")
-              output.write(f"- Profile: `{inventory['build_profile']}` ({inventory['platform']})\\n")
+              output.write("## Linux C++ test registration inventory\n\n")
+              output.write(f"- Profile: `{inventory['build_profile']}` ({inventory['platform']})\n")
               output.write(f"- Sources: {summary['total_test_sources']} total, "
                            f"{summary['compiled_sources']} compiled, "
-                           f"{summary['not_in_profile_sources']} not in this profile\\n")
+                           f"{summary['not_in_profile_sources']} not in this profile\n")
               output.write(f"- Review required: {summary['sources_requiring_review']} "
-                           "(profile omissions or unresolved target metadata)\\n")
+                           "(profile omissions or unresolved target metadata)\n")
               output.write("- Per-source details are retained in the "
                            "`release-critical-triage` artifact. `requires_review` "
-                           "does not approve an exclusion.\\n")
+                           "does not approve an exclusion.\n")
           PY
 
       - name: Build release-critical targets
