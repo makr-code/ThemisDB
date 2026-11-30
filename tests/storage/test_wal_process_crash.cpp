@@ -91,8 +91,6 @@ public:
 
         const std::string rotation_threshold = "1";
         const std::string checkpoint_after = "3";
-        const std::string rotation_threshold = "1";
-        const std::string checkpoint_after = "3";
         char* const arguments[] = {
             const_cast<char*>(THEMIS_STO07_WAL_CRASH_WORKER),
             const_cast<char*>(backend.c_str()),
