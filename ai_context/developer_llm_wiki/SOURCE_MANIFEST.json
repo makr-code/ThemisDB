@@ -1,7 +1,7 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-11-30T16:03:19+00:00",
+  "generated_at": "2026-11-30T16:03:41+00:00",
   "source_count": 8126,
   "sources": [
     {
@@ -37009,9 +37009,9 @@
     {
       "path": "docs/production/RUNBOOKS.md",
       "category": "governance_and_docs",
-      "size": 27322,
-      "sha256": "7f3e8134a0bef152bf18b61e3393c9cfada6d72a06700a6d80816ec5c67887bc",
-      "modified_utc": "2026-11-30T16:03:13+00:00"
+      "size": 27318,
+      "sha256": "a24bd08af27a1ad508f730d024d0f891b228769e793cd5a13c853a58ec847263",
+      "modified_utc": "2026-11-30T16:03:22+00:00"
     },
     {
       "path": "docs/production/RUNBOOKS/CORE_MODULE_RUNBOOK.md",
