@@ -137,7 +137,7 @@ Located in [examples/](examples/):
 
 - **[SECURITY_POSTURE.md](SECURITY_POSTURE.md)** - Explicit security defaults vs. production-hardened settings
 - **[RUNBOOKS/CORE_MODULE_RUNBOOK.md](RUNBOOKS/CORE_MODULE_RUNBOOK.md)** - Required environment variables and failure modes
-- **[deploy/systemd/](../../deploy/systemd/)** - systemd service unit and production drop-in
+- **[deployment/systemd/](../../deployment/systemd/)** - systemd service unit and production drop-in
 
 ## 🔄 Operational Workflows
 
