@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-11-20
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -22,11 +22,13 @@ Canonical_References:
   - ../../docs/en/sharding/RAID_SHARD_REFERENCING_ARCHITECTURE.md
   - ../../src/replication/
   - ../../tests/replication/
+  - ../../tests/CMakeLists.txt
+  - ../../tests/test_replication_ha.cpp
   - ../../benchmarks/replication/
   - ../../research/stand_der_technik/2026_q1_landscape.md
   - ../../research/implementation_influence/by_module.md
 Related_Issue: "#7446"
-Related_Milestone: "DOC-WEEKLY-2026-W45"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -263,6 +265,9 @@ completed implementation.
 ### Phase 2: Core Implementation
 - [ ] Wire supported config, transport, WAL/CDC, and runtime paths; preserve explicit
   unsupported status for unimplemented surfaces.
+- The source rejects invalid persisted replication WAL payloads; a separate
+  Windows runner reported `WALChecksumTest.InvalidSerializedEntryAbortsRecovery`
+  passing on 2026-11-03. This historical result is not a pass for this merge.
 
 ### Phase 3: Error Handling and Edge Cases
 - [ ] Define and verify replay, retry, backpressure, lag, slot, promotion, and
@@ -324,6 +329,9 @@ WAL target remains provisional pending a real transport benchmark and owner appr
   configure path remains uncertain; root test registrations exist.
 - Peer authentication/TLS, RPO/RTO, supported topology, runtime integration, and
   operational ownership remain decisions/evidence gaps, not assumed capabilities.
+- The 2026-07-19 inventory reported 17 focused conflict tests (RCS-01–06) in
+  `tests/replication/test_replication_conflict_focused.cpp` and Doxygen updates.
+  These historical claims were not revalidated for this merge.
 
 ## Breaking Changes
 

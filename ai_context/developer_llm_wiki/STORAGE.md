@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-11-21"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,12 +40,16 @@ Canonical_References:
 source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md"
 source_class: "secondary"
 source_weight: 60
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
 
 # Storage — Developer LLM Wiki
+
+> Historical compiled wiki and inventory snapshots may be stale. Consult the
+> resolved public header and implementation for current WAL behavior; older
+> test results are not execution evidence for this merge or release status.
 
 Curated orientation for storage implementation and review. This is a secondary
 summary, not a public API contract or release-status source. Follow the exact
@@ -65,7 +69,7 @@ transaction or durability path:
 - [`WALStorage`](../../include/storage/wal_storage.h) is a separate
   append/replay/checkpoint/flush facility. Its `fsync_on_write` option defaults
   to true but is configurable. Do not infer that every `StorageEngine` write
-  passes through this WAL.   `Config::recovery_timeout` (milliseconds) bounds replay
+  passes through this WAL. `Config::recovery_timeout` (milliseconds) bounds replay
   across all segments when nonzero; `0` means recovery is unbounded, and
   blocking file I/O and callbacks cannot be interrupted.
   Optional `RecoveryResult` output reports status, the valid replay prefix,
@@ -186,19 +190,18 @@ directory. These are local results, not evidence of scheduled nightly execution
 or uploaded CI artifacts. The first iteration now deliberately reaches rotation
 so even a one-iteration smoke run exercises that boundary.
 
-CI configuration now requests 50 iterations in the PR Quality-Build caller and
-1,000 in the existing sanitizer-nightly caller, with secondary JSON uploads
-also attempted after failure unless cancelled. Workflow contracts and local
-Windows runs do not establish that the Linux/sanitizer jobs or GitHub uploads
-have succeeded; executed CI artifacts remain an acceptance gap.
+The current PR preflight checks report and registration contracts; the
+scheduled/manual sanitizer caller requests 1,000 iterations with secondary
+JSON uploads. Workflow contracts and historical local Windows runs do not
+establish that Linux/sanitizer jobs or GitHub uploads succeeded.
 
 `WALProcessUnobservedAppendTests` adds a second scenario: after N observed ACKs,
 release one more append, then kill without awaiting its ACK. Recovery must
 contain N or N+1 exact entries. Only the worker's explicit count-mismatch
 result with exactly one extra entry permits a second content-verification run;
 corruption and missing acknowledged entries fail immediately. The JSON reports
-record recovered count and requested kill delay. PR/nightly callers request
-50/1,000 iterations per scenario. This is a timing race, not a proof of
+record recovered count and requested kill delay. The sanitizer caller requests
+1,000 iterations per scenario. This is a timing race, not a proof of
 interruption inside a particular write/fsync syscall; a missing ACK does not
 establish that a write was not committed.
 The local Windows run passed 1,000/1,000 iterations, with 764 rotations:
@@ -235,7 +238,7 @@ before deliberate disk faults; partial tails test preservation of entries
 or targeted syscall/primary-store evidence.
 The campaign is now checked in as
 [`test_wal_tail_boundaries.py`](../../tests/storage/test_wal_tail_boundaries.py)
-and called by the existing PR/nightly lanes, with `wal-tail-boundaries.json`
+and called by the scheduled/manual sanitizer lane, with `wal-tail-boundaries.json`
 and failure-directory uploads. Local execution passed all 94 cases again
 (80 successful reopens, 108 closed failures, 189 verifier processes, 21.146 s).
 64 focused tests plus 35 subtests, actionlint and caller Bash syntax passed.
@@ -311,8 +314,8 @@ With `--report`, failed iterations retain report-adjacent `*-failures/iteration-
 directories with pre-recovery and failure-time WAL, reproduction parameters
 and error. The report's `failure_artifact` field identifies the unique directory.
 Early writer failures may have no WAL or pre-recovery snapshot. Successful
-iterations still clean up, and retention I/O failures propagate. Both CI callers
-declare these directories for secondary upload; GitHub publication is still
+iterations still clean up, and retention I/O failures propagate. The nightly caller
+declares these directories for secondary upload; GitHub publication is still
 unverified. This test evidence retention is not production backup/quarantine.
 Workspaces are now created directly in the evidence root to avoid losing
 original WALs on post-failure copy errors. A diagnostic `failure.txt` write error
@@ -375,8 +378,9 @@ Local contract tests and executed Bash flag selection pass, not sanitizer
 runtime execution. The inspected develop run
 [41760710588](https://github.com/makr-code/ThemisDB/actions/runs/41760710588)
 failed compiling `src/sharding/raft_state.cpp` (`spdlog` undeclared) before
-validation. The generated build/CI wiki index remains a 2026-11-02 snapshot;
-this curated note does not claim a refreshed inventory or successful CI run.
+validation. The build/CI wiki index inspected at the time was a 2026-11-02
+snapshot; this historical note does not establish a current inventory or
+successful CI run.
 Revision comparison on 2026-11-04 shows the failing run built
 `d66b7a7f4f50e08c3bebeb8b5ef57d28745b2da5`. Its new Raft error paths use
 `spdlog::error` without a direct include; those paths are not present in this
@@ -420,6 +424,7 @@ normative intent; implementation and test evidence determine what is currently
 demonstrated. Root governance remains authoritative for release status.
 
 This page was manually curated and linked; the generated wiki source inventory
-was not regenerated for it. `WIKI_STATUS.json` records an incremental snapshot
-from 2026-11-02 with 1,450 removed and 26 changed sources, so it is not evidence
-of a fresh full-source scan. This page does not claim that broader validation.
+was not regenerated as part of this merge resolution. `WIKI_STATUS.json`
+records an incremental snapshot generated 2026-11-30 with 1,462 removed and
+1,057 changed sources; it is not evidence of a fresh full-source scan or of
+validated behavior in this unmerged worktree.

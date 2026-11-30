@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,6 +11,11 @@ Human_Author: "ThemisDB Team"
 ---
 
 Exact model backend not verifiable from final document text alone.
+
+- Source level: 1
+- SOT domain: module-behavior
+- Canonical references: `include/failover/`, `src/failover/auto_failover_manager.cpp`, `src/failover/disaster_recovery_manager.cpp`
+- Related milestone: DOC-WEEKLY-2026-W49
 
 # ThemisDB Failover Module
 <!-- Wave Context: Wave A (Runtime Reliability Q3-Q4 2026) — Detection Accuracy + Promotion Timing + Split-Brain Prevention -->

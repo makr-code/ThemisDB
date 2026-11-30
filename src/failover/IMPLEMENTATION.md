@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,6 +11,11 @@ Human_Author: "ThemisDB Team"
 ---
 
 Exact model backend not verifiable from final document text alone.
+
+- Source level: 1
+- SOT domain: module-behavior
+- Canonical references: `include/failover/`, `src/failover/auto_failover_manager.cpp`, `src/failover/disaster_recovery_manager.cpp`, `src/failover/quorum_log.cpp`
+- Related milestone: DOC-WEEKLY-2026-W49
 
 # Failover Implementation Guide
 
@@ -54,6 +59,7 @@ state `ACTIVE`. Missing or failed activation emits `FAILOVER_DEGRADED`, incremen
 the degraded counter, and blocks failover completion. The built-in failover
 metadata step appends to the configured quorum log and verifies the last record;
 it fails closed when the log or fencing manager is unavailable.
+Disabling spare activation is an explicit configuration choice.
 
 ## Disaster-recovery path
 

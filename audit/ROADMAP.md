@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-23
+**Last Updated:** 2026-11-30
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -10,7 +10,7 @@
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
 **Quelle:** [FULL_DEEP_DIVE_AUDIT_2026-10-31.md](FULL_DEEP_DIVE_AUDIT_2026-10-31.md) (Findings-IDs in dieser Roadmap verweisen dorthin)
-**Related Milestone:** DOC-WEEKLY-2026-W46 (source follow-up; evidence and module acceptance gates remain open)
+**Related Milestone:** DOC-WEEKLY-2026-W49 (source follow-up; evidence and module acceptance gates remain open)
 **Zielbranch:** `develop` (Editions-Branches `community`, `enterprise`, `hyperscaler`, `military`, `minimal` erhalten Änderungen über den regulären Promotion-Flow gemäß [../BRANCHING_STRATEGY.md](../BRANCHING_STRATEGY.md))
 
 > **AI-Provenienz:** AI-assisted generation; model attribution is approximate and not guaranteed.
@@ -141,9 +141,9 @@ Jedes Item verweist auf die Finding-ID im Audit-Bericht. Notation: `[ID]` → Ab
     a segment fails open. Explicit `SkipCorrupted` quarantines a corrupt segment under `<wal_dir>/quarantine` and can
     succeed with status `Corrupted`. Callback aborts and I/O errors fail open. Replication returns false from its
     recovery callback when `WALEntry::deserialize` fails, so startup fails.
-  - **Partial implementation only.** Remaining: process-kill and broader corruption/property-test evidence,
-    actual test execution, and replay-performance evidence. The ≤5% replay-regression benchmark against a recorded
-    baseline is still open; status reporting does not establish metrics or readiness wiring.
+  - **Partial implementation only.** Historical process-kill and corruption runs do not establish this merge's
+    execution or release readiness. The ≤5% replay-regression benchmark against a recorded baseline remains open.
+    Recovery progress and terminal metrics are wired to `MetricsCollector`; readiness integration remains unverified.
   - Dateien: `src/storage/wal_storage.cpp` (`replaySegment`, Z. 490-514), `include/storage/wal_storage.h`,
     Nutzer `src/sharding/wal_manager.cpp:147`, `src/replication/replication_manager.cpp:670-685`.
   - Verhalten: Recovery liefert `RecoveryResult { status ∈ {Complete, TruncatedTail, Corrupted, TimedOut, Failed},
@@ -162,6 +162,66 @@ Jedes Item verweist auf die Finding-ID im Audit-Bericht. Notation: `[ID]` → Ab
     ist noch nicht nachgewiesen.
   - Kompatibilität: Breaking Change (siehe [Breaking Changes](#breaking-changes)); Storage-README/API synchronisiert
     2026-11-02, ohne die offenen Test- oder Performance-Gates als erledigt auszuweisen.
+  - [!] **Längenfeldblocker:** In der historischen 12-PUT-Fixture führten 61 von 64 Einzelbit-Änderungen
+    an den Längenbytes des letzten Frames zu `TruncatedTail` und Verlust des letzten bestätigten PUT.
+    Versionierung, Migration/Rollback und Nachweis gegen Datenverlust bleiben offen.
+
+Historischer Stand vom 2026-11-03/04 (nicht aktuelle Konfiguration oder Merge-Testergebnis;
+insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemodus superseded):
+
+~~~~text
+  - [!] Nachweisbarer Restblocker (2026-11-04): Die CRC wird erst nach Längenvalidierung geprüft. Bei zwölf
+    bestätigten/fsync-ten Fixture-PUTs wurden alle 64 einzelnen Bits der acht Key-/Value-Längenbytes des letzten
+    Frames verändert: 61 Fälle ergaben `TruncatedTail`, nur 11 replayte Einträge und destruktive Kürzung von
+    `wal_000004.log` 117→78 Byte; drei kleinere Längen scheiterten geschlossen an der CRC ohne Dateiveränderung.
+    Der Verifier meldete Exit 6 erst nach den 61 Recovery-Änderungen. Das verletzt den erwarteten Erhalt bestätigter
+    Einträge bei vielen Dateikorruptionen. Ein echter unvollständiger Append hat dieselbe derzeitige Längen-/Rest-Form;
+    sichere Unterscheidung erfordert einen freigegebenen versionierten Frame-/Commit-Grenzen-Entwurf mit
+    Migrations-/Rollback-Regeln. Bericht `wal-tail-length-all-bits.json` enthält alle Bitpositionen und Ergebnisse.
+    Kein Recovery-Fallback oder Kompatibilitätspfad ohne Freigabe ergänzen.
+  - [x] Exhaustive Einzelbitprüfung aller übrigen Frame-Bytes (2026-11-04): alle 8 Bits in 354 nicht-Längenbytes
+    (Magic/Sequenz/Typ, Payload und CRC) über zwölf Frames, insgesamt 2.832 Mutationseingaben, scheiterten je
+    zweimal geschlossen ohne WAL-Änderung. Bericht `wal-all-protected-bits.json`: 2.980 Fälle, 80 erfolgreiche
+    Reopens, 5.880 Fehler-Opens, 5.961 Verifier-Prozesse, 826,929 s. Exakte Positionen, Fingerprints und Cleanup
+    unabhängig geprüft; 67 Tests plus 40 Subtests bestanden. Die acht Längenbytes bleiben wegen 61/64
+    destruktiven Recovery-Ergebnissen ausdrücklich ausgeschlossen; kein STO-01-PASS abgeleitet.
+  - Produktionsmodus: `Corrupted`/`TimedOut` → Start verweigert, `readiness=false`, Metrik
+    `storage_wal_recovery_attempts_total{status}` und Audit-Event. Override nur explizit über
+    `wal.recovery_mode=skip_corrupted` (Default `strict`) mit Quarantäne des Segments nach `<wal_dir>/quarantine/`.
+  - Timeout: `wal.recovery_timeout_seconds` (Default `0` = unbegrenzt) plus Fortschrittsmetriken
+    `storage_wal_recovery_entries_total` und `storage_wal_recovery_bytes_total`; Ablauf = `TimedOut`.
+  - [x] 2026-11-03: `WALStorage::Config::recovery_timeout_seconds` konfiguriert jetzt eine gemeinsame
+    Deadline über alle Segmente; `0` erhält unbegrenzte Recovery. Timeout wird vor/nach Records und während
+    der Tail-Suche geprüft; laufende Recovery-Callbacks sind nicht unterbrechbar, ein Overrun wird nach ihrer
+    Rückkehr als Fehler gemeldet. Ein file-backed Fokustest prüft Timeout über Segmentgrenzen. Die neue
+    Konfigurationsvariable ändert das Layout von `WALStorage::Config`; binäre Konsumenten müssen neu gebaut
+    werden. Implementierungs- und Test-Translation-Units kompilieren mit MSVC; der vollständige CMake-Fokustarget
+    wird durch einen unabhängigen generierten-gRPC-Fehler blockiert. Der WAL-Test wurde separat gegen die
+    Storage-/Base-DLLs gelinkt und alle 27 Fälle liefen erfolgreich.
+  - [x] 2026-11-03: Nicht deserialisierbare Replikations-WAL-Payloads (`replication_manager.cpp`) brechen den Recovery-Callback ab und lassen `WALManager`-Konstruktion fehlschlagen, statt den Eintrag zu überspringen. `WALChecksumTest.InvalidSerializedEntryAbortsRecovery` besteht im separat gelinkten Windows-Runner. Beide geänderten Translation Units kompilieren mit MSVC; der reguläre modulare CMake-Fokustarget bleibt wegen generiertem gRPC-Code (`C2065: STATELESS` aus dem externen vcpkg-Baum) blockiert.
+  - [x] 2026-11-03: `WALStorage::RecoveryResult` liefert Status, letztes gültiges LSN, replayte Einträge/Bytes, Gesamtbytes/Segmente, abgeschnittene Bytes, Laufzeit und Fehlerdetails auf Erfolg und Fehler. Ein synchroner Progress-Callback veröffentlicht Snapshots je Eintrag; `MetricsCollector` erhält kumulative Replay-Entry-/Byte-Zähler und terminale Status-/Laufzeit-Metriken; nicht vollständige Ergebnisse werden über `storage.audit` ausgegeben. Die Metrik-Regression lief im separaten WAL-Testlauf erfolgreich.
+  - [x] 2026-11-03: Deterministische dateibasierte Tests führen 10.000 Einzelbit- und 1.024 Zwei-Bit-Mutationen über einen WAL-Record aus; alle Fälle scheitern geschlossen. Ein separater Fehler im dritten Segment wird nach zwei gültig replayten Records als `Corrupted` ausgewiesen. Der Windows-WAL-Runner bestand in diesem Lauf alle 29 Fälle.
+  - [x] 2026-11-03: Seeded Mutationstests über 256 Fälle, 12 Segmente und Payload-Längen von 0 bis 2048 Byte decken eine Recovery-Lücke auf: Ein unvollständiger Frame in einem älteren Segment wurde als reparierbarer Tail akzeptiert. Tail-Trunkierung ist jetzt auf das letzte Segment begrenzt; frühere unvollständige Segmente liefern `Corrupted` und bleiben ungekürzt. Der standalone Windows-WAL-Runner besteht nun alle 29 Tests.
+  - [x] 2026-11-03: Ergänzende 384 reproduzierbare Zwei-Bit-Mutationen (32 je Segment) über dieselben 12 Segmente und variierenden Payload-Längen schlagen ebenfalls fail-closed fehl; Status, Segment-ID und Länge des gültigen Präfixes stimmen in allen Fällen.
+  - [x] 2026-11-03: Laufzeitvalidierung von `WALChecksumTest.InvalidSerializedEntryAbortsRecovery` besteht im separat gelinkten Windows-Replikations-Runner.
+  - [ ] Weiter offen: expliziter Strict-/Skip-Corrupted-Modus mit Quarantäne (nur nach menschlicher Freigabe).
+  - Replikation: ungültige Einträge werden nicht mehr übersprungen; bis zur strukturierten Recovery-Status-API wird der Abbruch als Callback-Fehler gemeldet, nicht als typisierter `Corrupted`-Status.
+  - Fehlerfälle: Magic-Mismatch mitten im Log, CRC-Fehler, abgeschnittener Header, Länge > Segmentrest, I/O-Fehler, Timeout.
+  - Tests: `tests/test_wal_storage.cpp` enthält Regressionen für `MidLogCorruption_FailsClosed`,
+    `ChecksumMismatch_FailsClosed`, `IncompleteRecordBeforeCompleteRecord_FailsClosed`,
+    `IncompleteTail_IsTruncatedBeforeAppend`, `RecoveryTimeout_FailsClosed`,
+    `RecoveryMetricsIncludeProgressAndTerminalStatus`, `OpenWithProgressCallbackOnly`,
+    `DeterministicBitFlips_FailClosedAcrossTenThousandCases`,
+    `DeterministicMultiBitMutations_FailClosedAcross1024Cases` und
+    `CorruptionInLaterSegmentFailsClosedAfterValidPrefix`; alle 27 WAL-Tests liefen in einem separat gegen die
+    gebauten Storage-/Base-DLLs gelinkten Testprogramm erfolgreich. Der reguläre CMake-Fokustarget bleibt wegen eines
+    unabhängigen generierten-gRPC-Fehlers blockiert. `WALChecksumTest.InvalidSerializedEntryAbortsRecovery`
+    (`tests/test_replication_ha.cpp`) wurde separat gelinkt und ausgeführt. Breitere randomisierte Mehrsegment-/
+    Payloadlängen-Korruptionsfälle bleiben offen. `SkipCorrupted_QuarantinesSegment` bleibt wegen erforderlicher
+    menschlicher Freigabe für einen neuen Recovery-Fallback offen.
+  - Performance: Replay-Durchsatz-Regression ≤ 5 % gegenüber Baseline (Benchmark vorher messen und einchecken).
+  - Kompatibilität: Breaking Change (siehe [Breaking Changes](#breaking-changes)); Storage-README korrigieren (WS9).
+~~~~
 - [ ] **P0 · STO-07 – Prozess-Crash-Harness** (Target: M1 · 2027-01-31)
   - [~] 2026-11-02: The registered subprocess harness now covers coordinator decision boundaries, participant crashes before PREPARE/after durable PREPARE/during apply/after ACK, replica-WAL crashes across prepare/decision/commit boundaries, and a combined coordinator/participant/replica restart scenario. Build/test execution and CI artifact publication are pending; these WAL-process tests do not establish network replication, RocksDB, backup/restore, or randomized storage-fault coverage.
   - Kindprozess schreibt bestätigte Commits; Elternprozess beendet ihn per `SIGKILL`/`TerminateProcess` an zufälligen
@@ -171,13 +231,22 @@ Jedes Item verweist auf die Finding-ID im Audit-Bericht. Notation: `[ID]` → Ab
     ein bereits vollständig persistierter Commit darf nach Neustart sichtbar sein.
   - Abdeckung: RocksDB-Primärspeicher, `WALStorage` (Sharding/Replikation), Backup/Restore.
   - Umfang: ≥ 50 Iterationen auf PRs mit Storage-Änderungen, ≥ 1.000 Iterationen nightly; Ergebnis als Artefakt.
-  - **Teilweise implementiert, nicht ausgeführt:** `tests/storage/test_wal_process_crash.cpp` startet einen separaten
+  - **Teilweise implementiert, bei der Prüfung 2026-11-02 nicht ausgeführt:** `tests/storage/test_wal_process_crash.cpp` startet einen separaten
     WAL-Worker mit `fsync_on_write=true`, hält ihn zwischen Operationen an und sendet `SIGKILL` nach bestätigten
     Appends an Rotations- und Checkpoint-Grenzen. Nach dem Neustart prüft der Test, dass genau die bestätigten PUTs
     wiederhergestellt werden. Er beweist keine Kills innerhalb eines laufenden write/fsync/rotate/checkpoint-Aufrufs
     und deckt weder Backup/Restore noch RocksDB-Indizes ab.
   - **Offen:** Testausführung und Artefakte; in-syscall-Kill-Punkte, Backup/Restore, Indexkonsistenz sowie ≥ 50
     PR- und ≥ 1.000 Nightly-Iterationen. Die geforderten STO-07-Gates bleiben bis zu diesen Nachweisen offen.
+  - **Historische Python-Harness-Ergebnisse (2026-11-04):** keine Ausführung dieses Merge-Stands;
+    damalige CI-Verdrahtung ist durch den aktuellen Workflow ersetzt.
+  - [~] Erste echte Prozess-Crash-Stufe für `WALStorage`: `tests/storage/test_wal_process_crash.py` beendet den schreibenden Kindprozess nach zufällig ausgewählten, vom Elternprozess beobachteten ACKs; der Kindprozess wartet zwischen ACK und nächstem Append. Der Neustart prüft exakt die bestätigten PUTs. `ctest --test-dir build-msvc-windows-debug -R '^WALProcessCrashRecoveryTests$' --output-on-failure` bestand mit 50/50 Iterationen; 44 Iterationen durchliefen Segmentrotation. Die Prüfung deckt damit keine Unterbrechung innerhalb eines laufenden `fsync` oder einer unbestätigten Append-Operation ab.
+  - [x] Lokaler Skalierungsnachweis: 1.000/1.000 Prozessabbrüche an ACK-Grenzen bestanden, davon 783 mit Segmentrotation (272,695 s). Befehl: `python tests/storage/test_wal_process_crash.py --worker build-msvc-windows-debug/bin/test_wal_process_crash_worker.exe --iterations 1000 --report build-msvc-windows-debug/test-results/wal-process-crash-1000.json` (Windows-Runtime-PATH mit Build- und vcpkg-bin). JSON enthält Szenario, Seed, Status, Laufzeit und pro Iteration ACK-/Segmentanzahl; Fehler werden als `failed` protokolliert und weitergereicht. Der reguläre 50er-CTest schreibt `test-results/wal-process-crash.json` im Build-Verzeichnis.
+  - [~] Aktuelle CI-Verdrahtung: PR-Preflight prüft Registrierungs- und Report-Verträge; der geplante/manuelle Sanitizer-Workflow startet 1.000 Iterationen und deklariert sekundäre Artefakte. Erfolgreiche Linux-/Sanitizer-Läufe und tatsächliche GitHub-Uploads bleiben nachzuweisen.
+  - Lokale CI-Vertragsprüfung: `actionlint` für die drei geänderten Workflows, Bash-Syntaxprüfung der vier Caller-Befehle, direkte Workflow-Boundary-Prüfung sowie 24 fokussierte Workflow-/Report-/Metadaten-Regressionen bestanden; der 50er-CTest bestand erneut. Die breitere bestehende Workflow-Suite läuft unter Windows nicht vollständig: Standard-Decoding, Bash-Pfad-/Umgebungsübergabe und ein Benchmark-Pfadvergleich scheitern dort; keine vollständige Suite-PASS-Aussage.
+  - Offen: In-flight-`fsync`/Rotation, RocksDB-Primärspeicher und Index-Konsistenz, Checkpoint und Backup/Restore sowie verifizierte PR-/Nightly-CI-Ausführung und Artefakt-Publikation.
+  - [~] Zusätzliches Szenario `--scenario unobserved-append`: Nach N beobachteten ACKs wird genau ein weiterer Append freigegeben und der Kindprozess ohne Warten auf dessen ACK mit variiertem Delay beendet. Replay muss exakt N oder N+1 vollständige PUTs mit korrekten Sequenzen/Schlüsseln/Werten liefern. Nur der erwartete Count-Mismatch bei erfolgreichem Replay erlaubt eine erneute Inhaltsprüfung mit N+1; Korruption oder verlorene ACKs scheitern sofort. Ein gezielter Abbruch innerhalb eines konkreten Syscalls ist damit nicht bewiesen.
+  - [x] Lokaler Nachweis für dieses zusätzliche Szenario: 1.000/1.000 Läufe bestanden (356,806 s), 764 mit Rotation; 762 mit vollständig erhaltenem Zusatz-PUT, 238 nur mit dem bestätigten Präfix. Bericht: `build-msvc-windows-debug/test-results/wal-unobserved-append-1000.json`. Beide 50er-CTest-Szenarien und 24 Report-/Workflow-/Metadaten-Tests (plus vier Subtests) bestanden. `actionlint` und `git diff --check` bestanden. Ein erster paralleler Build scheiterte an einer durch die Testprozesse geladenen DLL (`LNK1104`); der sequenzielle Wiederholungsbuild bestand.
   - Bestehende In-Process-Tests (`tests/test_crash_recovery_direct.cpp`, `tests/test_wal_chaos.cpp`) bleiben als Unit-Ebene.
   - [x] Wiederholte Recovery je Crash ergänzt: Nach dem ersten validierten Replay muss ein zweiter separater Prozess exakt denselben Präfix prüfen, ohne weitere Zusatz-PUT-Toleranz. Segmentnamen, Größen und SHA-256-Inhalte dürfen sich dabei nicht mehr ändern. JSON erfasst `verified_reopens` und WAL-Bytes vor/nach der ersten validierten Recovery. Beide 50er-CTest-Szenarien bestanden (100 Abbrüche, 200 validierte Reopens); 28 fokussierte Tests plus acht Subtests bestanden. Dies belegt WAL-Replay-Stabilität, nicht idempotente Anwendung auf RocksDB/Indizes.
     - Berichtskontrolle: Im ACK-Grenzen-Lauf keine erste Größenänderung; im Unobserved-Append-Lauf zwei erste Größenänderungen bei erfolgreicher Recovery. Alle zweiten Replays blieben byte-/segmentstabil; ein gezielter Syscall-Abbruch ist dadurch weiterhin nicht bewiesen.

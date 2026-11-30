@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-20"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Canonical_References:
   - include/replication/replication_api_contract.h
   - tests/replication/test_replication_contract_hardening_focused.cpp
 Related_Issue: "#7373"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.

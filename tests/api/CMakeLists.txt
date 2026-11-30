@@ -39,7 +39,12 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_GRPC)
         add_dependencies(${_target} themis_api_proto)
     endif()
-    if(_stem STREQUAL "test_api_degraded_mode" OR _stem STREQUAL "test_api_phase4_concurrency")
+    if(_stem STREQUAL "test_api_grpc_server")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/api/grpc_server.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
+        )
+    elseif(_stem STREQUAL "test_api_degraded_mode" OR _stem STREQUAL "test_api_phase4_concurrency")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/api/api_transport_policy.cpp
         )

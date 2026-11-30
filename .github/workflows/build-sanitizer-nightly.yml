@@ -210,6 +210,7 @@ jobs:
           -R "$TEST_REGEX" \
           -j 1 --timeout 90
         if [[ "$TEST_REGEX" == *WALProcessCrashRecoveryTests* ]]; then
+          python3 -m unittest discover -s tests -p test_wal_process_crash_report.py
           python3 tests/storage/test_wal_process_crash.py \
             --worker build-sanitizer/bin/test_wal_process_crash_worker \
             --scenario ack-boundary --iterations 1000 \

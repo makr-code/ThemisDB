@@ -827,11 +827,15 @@ bool AutoFailoverManager::selectAndPromoteReplica(const std::string& failed_node
  * @param[in] failed_node_id Identifier of the failed node.
  * @return True when the operation succeeds.
  * @details A missing spare manager, activation hook, or ACTIVE read-back fails.
- *          The caller emits a failure diagnostic and blocks completion.
+ *          A missing manager emits a failure event. The caller emits a failure
+ *          diagnostic and blocks completion on failure.
  */
 bool AutoFailoverManager::activateSpareIfNeeded(const std::string& failed_node_id,
                                                 std::string& activated_spare_id) {
     if (!spare_manager_) {
+        emitEvent(FailoverEventType::SPARE_ACTIVATION_FAILED,
+                  failed_node_id,
+                  "spare manager is not configured");
         return false;
     }
 

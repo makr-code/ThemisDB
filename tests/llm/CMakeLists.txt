@@ -532,10 +532,33 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem IN_LIST _llm_legacy_focused_stems)
+        target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)
+        if(TARGET themis_llm)
+            target_link_libraries(${_target} PRIVATE themis_llm)
+        endif()
+        target_link_libraries(${_target} PRIVATE
+            nlohmann_json::nlohmann_json
+            OpenSSL::SSL
+            OpenSSL::Crypto
+        )
+        if(TARGET llama_cpp_plugin)
+            target_link_libraries(${_target} PRIVATE llama_cpp_plugin)
+        endif()
+        if(Boost_FOUND)
+            target_link_libraries(${_target} PRIVATE Boost::system)
+        endif()
+        if((_stem STREQUAL "test_ai_orchestrator"
+            OR _stem STREQUAL "test_mcp_orchestrator_bridge")
+           AND TARGET yaml-cpp::yaml-cpp)
+            target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
+        endif()
+    endif()
     if((_stem STREQUAL "test_lora_adapters"
         OR _stem STREQUAL "test_real_embeddings"
         OR _stem STREQUAL "test_training_data_iterator"
         OR _stem STREQUAL "test_gpu_lora_integration")
+       AND NOT _stem IN_LIST _llm_legacy_focused_stems
        AND TARGET themis_llm)
         target_link_libraries(${_target} PRIVATE themis_llm)
     endif()

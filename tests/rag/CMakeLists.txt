@@ -189,8 +189,34 @@ foreach(_src IN LISTS RAG_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/rag/tensor_rag_pipeline.cpp
         )
     endif()
+    if("${_stem}" STREQUAL "test_knowledge_graph_retriever_reasoning")
+        if(TARGET themis_security)
+            target_link_libraries(${_target} PRIVATE themis_security)
+        endif()
+        target_link_libraries(${_target} PRIVATE fmt::fmt)
+        target_compile_definitions(${_target} PRIVATE THEMIS_GRAPH_EXPORTS)
+    endif()
     if("${_stem}" STREQUAL "test_model_promoter")
         target_link_libraries(${_target} PRIVATE GTest::gtest GTest::gtest_main Threads::Threads)
+    elseif("${_stem}" STREQUAL "test_lora_enhanced_retriever")
+        if(TARGET themis_llm)
+            target_link_libraries(${_target} PRIVATE
+                ${TEST_LIBS}
+                themis_llm
+                themis_core
+                $<$<TARGET_EXISTS:themis_content>:themis_content>
+                spdlog::spdlog
+                Threads::Threads
+            )
+        else()
+            target_link_libraries(${_target} PRIVATE
+                ${TEST_LIBS}
+                themis_core
+                spdlog::spdlog
+                Threads::Threads
+            )
+        endif()
+        target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)
     else()
         target_link_libraries(${_target} PRIVATE
             ${TEST_LIBS}
@@ -198,6 +224,9 @@ foreach(_src IN LISTS RAG_MODULE_TEST_SOURCES)
             spdlog::spdlog
             Threads::Threads
         )
+    endif()
+    if("${_stem}" STREQUAL "test_rag_prompt_builder")
+        target_link_libraries(${_target} PRIVATE nlohmann_json::nlohmann_json)
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 

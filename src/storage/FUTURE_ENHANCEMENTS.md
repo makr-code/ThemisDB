@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-11-04"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Canonical_References:
   - "ROADMAP.md"
   - "PERFORMANCE_EXPECTATIONS.md"
   - "../../include/storage/"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -92,9 +92,9 @@ Exact model backend not verifiable from final document text alone.
   --report <path>` runs the same ACK-boundary scenario at nightly-sized scale;
   this option alone does not establish scheduled CI execution or in-flight
   write/fsync crash coverage.
-- CI callers in `gate-pr-core.yml` and `build-sanitizer-nightly.yml` now request
-  50/1,000 iterations and secondary result uploads; verify executed GitHub
-  results before treating that configuration as operational evidence.
+- The PR preflight checks report contracts; the scheduled/manual sanitizer
+  caller requests 1,000 iterations and secondary result uploads. Verify
+  executed GitHub results before treating configuration as operational evidence.
 - The harness rejects recognized ASan/LSan/UBSan/TSan/MSan diagnostic headers
   and source-location-prefixed UBSan `runtime error:` lines independently of
   exit status. Writer checks run before ACK acceptance and again on the full

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,6 +11,11 @@ Human_Author: "ThemisDB Team"
 ---
 
 Exact model backend not verifiable from final document text alone.
+
+- Source level: 1
+- SOT domain: api-contract
+- Canonical references: `include/failover/`, `src/failover/auto_failover_manager.cpp`, `src/failover/disaster_recovery_manager.cpp`
+- Related milestone: DOC-WEEKLY-2026-W49
 
 # Failover API
 
@@ -43,10 +48,11 @@ counted; there is no automatic retry of a rejected manual enqueue. A queued
 When `enable_spare_activation` is true, the failover path requires a configured
 spare manager; absence emits the `SPARE_ACTIVATION_FAILED` diagnostic, notifies
 callbacks with `FAILOVER_DEGRADED`, and blocks completion.
-Setting the option to false explicitly skips spare activation. The configured
-manager path still requires sharding runtime integration, and metadata
-persistence remains unavailable, so the built-in failover path cannot report
-successful completion.
+Setting the option to false explicitly skips spare activation. Otherwise a
+runtime hook and independent `ACTIVE` read-back are required. The metadata
+step requires a quorum log and fencing manager, appends a record and reads it
+back before completion. These local checks do not establish distributed
+durability or end-to-end readiness.
 
 ## Disaster recovery
 

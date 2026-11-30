@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-11-22"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,7 +26,7 @@ Canonical_References:
   - "../../tests/storage/CMakeLists.txt"
   - "../../tests/CMakeLists.txt"
 Related_Milestone: "DOC-WEEKLY-2026-W45"
-Documentation_Update_Milestone: "DOC-WEEKLY-2026-W47"
+Documentation_Update_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -110,6 +110,11 @@ RocksDB wrapper, while replication uses the separate WAL API. See
   segment under `<wal_dir>/quarantine`; callback aborts and I/O errors fail
   open. These source-level behaviors do not establish crash-harness or benchmark
   evidence.
+- Recovery progress and terminal metrics are recorded through `MetricsCollector`;
+  non-complete outcomes emit to `storage.audit`. The synchronous progress
+  observer should be fast and must not throw; blocking I/O and callbacks cannot
+  be interrupted by the recovery deadline. Public structure layout changes
+  require binary consumers to rebuild.
 - `StreamingIngestManager::ingestBatch()` admits all events or none: BLOCK
   waits for full-batch capacity and times out without enqueueing; DROP returns
   zero and drops the entire batch if capacity is insufficient. Flush uses

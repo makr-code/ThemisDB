@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-21"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Source level: 1
 SOT domain: api-contract
 Canonical references: `include/storage/storage_engine.h`, `include/storage/mvcc_store.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/replication/replication_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`
 Related issues: #7093, #7167
-Related milestone: DOC-WEEKLY-2026-W45
+Related milestone: DOC-WEEKLY-2026-W49
 
 # Storage API contract
 
@@ -25,6 +25,7 @@ Related milestone: DOC-WEEKLY-2026-W45
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. The operations use `Result` return values.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
 - `WALStorage::open()` returns a result containing the WAL instance and accepts an optional `RecoveryResult*` output. A progress overload synchronously reports each successfully replayed record and terminal status. `RecoveryResult` includes the valid replay prefix, bytes/segment counters, elapsed milliseconds, and failure detail; `segment` is a path and `segment_id` is its numeric ID. Its status is `InProgress`, `Complete`, `TruncatedTail`, `Corrupted`, `TimedOut`, or `Failed`. The default `RecoveryMode` is `Strict`; `Config::recovery_timeout` is in milliseconds, zero means unlimited, and a negative duration is rejected.
+- Recovery records progress and terminal metrics through `MetricsCollector`; non-complete outcomes emit through `storage.audit`. Blocking file I/O and callbacks are not interrupted by the recovery deadline. Public structure layout changes require binary consumers to rebuild.
 - `StreamingIngestManager::ingestBatch()` admits its entire input batch or none. It returns the accepted batch size, zero when DROP discards all events for insufficient capacity, or an error on rejection/timeout.
 - `ObjectVersionBlockManifest` describes ordered object-version blocks up to 256 KiB each. `buildObjectVersionBlockSet()` computes SHA-256 and records caller-supplied shard assignments; `assembleObjectVersion()` validates metadata, ordinals, lengths, and hashes before returning bytes in manifest order. These helpers are local only and do not persist, place, authorize, replicate, or publish data.
 - `RocksDBWrapper::SafeIterator::statusMessage()` returns an empty string for a healthy iterator or the underlying RocksDB iterator error; an uninitialized or moved-from iterator reports an explicit error.
@@ -37,7 +38,7 @@ Related milestone: DOC-WEEKLY-2026-W45
 - Prefix/range scans that require completeness must check `SafeIterator::statusMessage()` after iteration; an invalid iterator position alone can also mean normal end-of-range.
 - A WAL delete is represented as a delete/tombstone entry. `WALStorage::Config::fsync_on_write` defaults to true but is configurable.
 - In Strict recovery, mid-log corruption, timeout, callback abort, and I/O errors fail `open()`. Only an incomplete tail is truncated: a short final header must match the WAL magic prefix, and an incomplete record is not accepted as a tail if a later complete record is found. `SkipCorrupted` is an explicit override that quarantines the corrupt segment under `<wal_dir>/quarantine` and can return successful open with status `Corrupted`; it does not convert callback aborts or I/O errors into success.
-- Recovery progress callbacks are synchronous and should be fast and non-throwing; if a callback throws, the exception propagates and already-applied recovery callback side effects are not rolled back. `skipped_bytes` counts bytes removed from a truncated tail or quarantined with a corrupt segment. Recovery metrics count successfully replayed records and bytes, and emit one terminal attempt/duration sample per open.
+- Recovery progress callbacks are synchronous and should be fast and non-throwing; if a callback throws, the exception propagates and already-applied recovery callback side effects are not rolled back. `skipped_bytes` counts bytes removed from a truncated tail or quarantined with a corrupt segment. Recovery metrics count successfully replayed records and bytes and record terminal attempt/duration when the reporting path completes.
 - Replication recovery returns false from its WAL callback when `WALEntry::deserialize` fails, so invalid serialized replication entries fail startup rather than being silently skipped.
 - Batch admission is all-or-nothing. During flush, each RocksDB WriteBatch chunk is atomic, not the entire ingested batch: earlier successful chunks remain committed. On write failure, the failed chunk and remaining suffix are requeued before newer events; the error identifies `failed_offset` and `total`. Retry preserves order and is PUT-idempotent.
 - Snapshot reads are timestamp-relative; do not substitute a latest-value read when the caller supplied a snapshot timestamp.
@@ -49,8 +50,8 @@ Related milestone: DOC-WEEKLY-2026-W45
 
 The current WAL frame CRC includes the header, but recovery evaluates it only
 after declared key/value lengths fit within the remaining segment. In a real
-fixture with 12 fsynced, acknowledged PUTs, flipping the low bit in any of the
-64 individual bit flips across the eight length bytes of the final frame:
+fixture with 12 fsynced, acknowledged PUTs, each of the 64 individual bit
+flips across the eight length bytes of the final frame was tested:
 61 caused `TruncatedTail`, replayed only 11 entries, and truncated the newest
 segment from 117 to 78 bytes; three smaller length values failed CRC validation
 without mutation. Thus many damaged length fields in the newest segment are

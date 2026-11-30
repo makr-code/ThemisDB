@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-11-28
+> Last Updated: 2026-11-30
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -11,6 +11,10 @@
 > Human_Author: ThemisDB Team
 >
 > Exact model backend not verifiable from final document text alone.
+>
+> Source level: 1; SOT domain: build-test
+> Canonical references: `.github/workflows/`, `.github/WORKFLOW_REGISTRY.md`
+> Related milestone: DOC-WEEKLY-2026-W49
 
 ## Scope
 Diese Richtlinie gilt fuer den schlanken, release-zentrierten Workflow-Kern.
@@ -173,7 +177,9 @@ verified without the external setup and a maintainer's explicit approval.
 - Die Caller deklarieren JSON-Berichte als sekundäre Artefakte. Der Reusable
   lädt deklarierte sekundäre Artefakte auch nach Fehlern hoch, nicht nach
   Abbruch; fehlende Dateien vor dem Teststart werden weiterhin ignoriert.
-  Primäre Build-Artefakte bleiben erfolgsabhängig.
+  Der Reusable versucht auch deklarierte primäre Artefakte nach Fehlern
+  hochzuladen, sofern der Lauf nicht abgebrochen wurde; das Verhalten bei
+  fehlenden Dateien hängt von `ctest_junit_path` ab.
 - Lokale Workflow-Vertragstests und Lint sind kein erfolgreicher Linux-/
   Sanitizer-CI-Nachweis. Erst veröffentlichte Läufe belegen diese Verdrahtung.
   Abbrüche innerhalb laufender Appends/fsyncs sind nicht abgedeckt.

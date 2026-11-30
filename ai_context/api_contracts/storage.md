@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-22"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ Canonical_References:
   - "tests/storage/CMakeLists.txt"
   - "benchmarks/storage/bench_storage_release_gates.cpp"
   - "benchmarks/storage/CMakeLists.txt"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -67,6 +67,12 @@ weaken the C++ contract.
   does not establish that a hung call is interrupted at 30 seconds. This is
   implementation behavior from
   [`wal_storage.cpp`](../../src/storage/wal_storage.cpp), not new test evidence.
+  `Config::recovery_timeout` is a millisecond deadline across segments; zero
+  is unbounded, negative values are rejected, and blocking I/O and callbacks
+  cannot be interrupted. `open()` can report `RecoveryResult` and synchronous
+  progress snapshots. Recovery metrics use `MetricsCollector`, and non-complete
+  outcomes emit through `storage.audit`; observers should be fast and must not
+  throw. Public structure layout changes require binary consumers to rebuild.
 - [`MVCCStore`](../../include/storage/mvcc_store.h) is a separate
   HLC-versioned store backed by a supplied, already-open `RocksDBWrapper`. It
   exposes version writes and timestamp-relative reads; this surface is not
@@ -88,9 +94,9 @@ been removed from this API summary.
 
 | Contract area | Normative declaration | Current test/implementation evidence | Conformance status |
 |---|---|---|---|
-| WAL durability and sequencing | Write-before-ack, idempotent replay, monotonic sequence numbers, checkpoint ordering, and bounded replay when a timeout is configured. | `WALStorage` has a real file-backed append/replay/checkpoint API. `Config::recovery_timeout` applies one millisecond-duration deadline across segments (`0` means unbounded). The standalone Windows WAL runner passed all 29 cases, including timeout handling, 10,000 seeded single-bit mutations, 1,024 seeded two-bit mutations, 256 seeded single-bit and 384 seeded two-bit mutations across 12 segments with varied payload lengths, and corruption detected in a later segment. `WALProcessCrashRecoveryTests` additionally passed 50 real child-process terminations after the parent observed successful fsynced PUT ACKs; replay contained exactly those ACKs, with segment-rotation coverage. STR-01–04 and STR-09–11 in the contract-hardening test use `MockWal` and `MockKvStore`; they do not call `WALStorage` or exercise disk I/O. `tests/test_mvcc_wal_integration.cpp` configures RocksDB's internal WAL through `RocksDBWrapper`; it does not call `WALStorage`. | File-backed timeout/corruption and process termination at ACK boundaries are demonstrated for the separate `WALStorage` API. Interruption during an in-flight append/fsync, the RocksDB primary-store path, and checkpoint ordering under process kill remain unverified. |
+| WAL durability and sequencing | Write-before-ack, idempotent replay, monotonic sequence numbers, checkpoint ordering, and bounded replay when a timeout is configured. | `WALStorage` has a file-backed append/replay/checkpoint API and a millisecond `Config::recovery_timeout`. Earlier Windows reports record 29 WAL tests and 50 ACK-boundary process crashes; those are historical results, not execution evidence for this merge. STR-01–04 and STR-09–11 use mocks; `tests/test_mvcc_wal_integration.cpp` uses RocksDB's internal WAL, not `WALStorage`. | Current-merge execution, in-flight append/fsync, the RocksDB primary-store path, and checkpoint ordering under process kill remain unverified. |
 | MVCC isolation | Read-your-writes, snapshot isolation, dirty-read prevention, and transaction/version limits. | The contract-hardening test's STR-05–08 use a minimal `MockMvccTx`. The source for `tests/test_mvcc_wal_integration.cpp` uses RocksDB-backed `MVCCStore` and includes timestamp reads, version scans, GC, and close/reopen persistence cases. Those cases do not establish transaction-level read-your-writes, dirty-read prevention, or conflict semantics. | Some concrete MVCC read/version/GC behaviors have implementation-backed test source; full declared transaction semantics remain unverified. No test execution or pass is claimed here. |
-| Recovery | Checkpoint-based replay, torn-tail handling, structured recovery status/progress, and recovery limits/diagnostics. | `WALStorage::open()` exposes `RecoveryResult` output and per-record progress snapshots; `MetricsCollector` records cumulative replay progress and terminal attempt/duration; non-complete outcomes emit through `storage.audit`. The standalone Windows WAL runner passed 29 file-backed cases, including timeout, torn-tail, checksum, 10,000 seeded single-bit cases, 1,024 seeded two-bit cases, 256 seeded single-bit and 384 seeded two-bit mutations across 12 segments and varied payload lengths, and rejection of incomplete records in earlier segments without truncation. `WALChecksumTest.InvalidSerializedEntryAbortsRecovery` also passed in a separately linked replication runner. `WALProcessCrashRecoveryTests` passed 50 process-kill/reopen iterations for ACK-gated WAL writes. The contract-hardening replay helper operates on mock entries. The MVCC integration test source includes normal database close/reopen persistence using RocksDB, not a crash/torn-tail test of `WALStorage`. | Structured report, metrics, timeout, torn-tail, sampled corruption, later-segment fail-closed handling, invalid replication payload failure, and ACK-boundary process restart are demonstrated; in-flight crash, RocksDB/index recovery, checkpoint/backup coverage, and quarantine override remain open. |
+| Recovery | Checkpoint-based replay, torn-tail handling, structured recovery status/progress, and recovery limits/diagnostics. | `WALStorage::open()` exposes `RecoveryResult` and progress snapshots; `MetricsCollector` records replay progress and terminal attempt/duration; non-complete outcomes emit through `storage.audit`. Earlier Windows reports record 29 file-backed WAL cases, a separately linked replication regression, and 50 ACK-gated process-kill iterations. The contract-hardening replay helper uses mocks; the MVCC test exercises normal RocksDB close/reopen, not `WALStorage` crash recovery. | Historical runs are not current-merge execution evidence. In-flight crash, RocksDB/index recovery, checkpoint/backup coverage, and validation of the implemented quarantine override remain open. |
 | Backup and PITR | Consistent snapshots, timestamp restore rules, retention, and concurrency limits. | STR-13–15 use a `MockPitrManager`; the focused contract suite does not exercise actual backup artifacts or restore through the storage components. | Not demonstrated end to end. Exercise real backup, concurrent writes, restore, and invalid timestamps. |
 | Tiering | Hot/warm/cold migration is transparent to readers and obeys the declared failure/timeout behavior. | The contract-hardening suite has no tiering conformance case. Separate tiering APIs and tests do not by themselves prove the complete declaration across concurrent reads and migration. | Requires implementation-linked concurrent migration/read tests and recorded results. |
 | Error taxonomy | Storage operation failures map to the declared codes; helper functions classify selected errors. | STR-12 and STR-16 check classification helpers. The phase-3 focused suite checks diagnostic/fault-handler behavior, but neither establishes that all real operation errors map to the declared taxonomy. | Helpers are source-declared and selectively tested; end-to-end mapping remains open. |

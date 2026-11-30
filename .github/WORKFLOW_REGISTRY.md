@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-11-28
+> Last Updated: 2026-11-30
 > Update Note: PR CI now runs one release-critical build and one final-runtime gate; sanitizer and Wave B transaction campaigns run on schedule or manually.
 > Status: active
 > Total Workflows: 105 (verified 2026-11-28)
@@ -11,6 +11,9 @@
 > AI_Contributor: "GitHub Copilot"
 > Human_Review: false
 > Human_Author: "ThemisDB Team"
+> Source level: 1; SOT domain: build-test
+> Canonical references: `.github/workflows/`
+> Related milestone: DOC-WEEKLY-2026-W49
 
 ## Zielbild
 
@@ -63,7 +66,9 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
   worker and runs 1,000 ACK-boundary iterations, declaring a JSON artifact with
   ten-day retention. It no longer runs on PRs.
 - `reusable-cmake-build.yml`: declared secondary artifacts are attempted after
-  failures as well as success, unless cancelled. Primary uploads are unchanged.
+  failures as well as success, unless cancelled. Declared primary uploads are
+  also attempted after failure unless cancelled; missing-file handling depends
+  on `ctest_junit_path`.
 - No new workflows or publication privileges were added. Linux/sanitizer runs
   and actual uploads remain unverified until these changes execute on GitHub.
 - The nightly caller additionally requests the `unobserved-append` scenario

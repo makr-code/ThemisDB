@@ -371,6 +371,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforcement is cooperative and can only detect time overrun after a blocking
   embedding or backend call returns. Request cancellation and tenant/row-level
   authorization propagation remain open.
+### Failover DR adapter checks (2026-11-04)
+
+- Automatic failover fails closed and emits `SPARE_ACTIVATION_FAILED` when spare activation is enabled without a configured spare manager. Disabling it is an explicit choice. The later implementation uses a local quorum-log metadata step; shared durable metadata and real DR integrations remain open readiness concerns. See `src/failover/IMPLEMENTATION.md`.
 
 <!--
 AI_Used: true
@@ -485,7 +488,7 @@ Exact model backend not verifiable from final document text alone.
 -->
 ### STO-01 — Configurable WAL recovery deadline (2026-11-03)
 
-- Added `WALStorage::Config::recovery_timeout_seconds` as a total deadline across replayed segments; `0` keeps recovery unbounded. Timeout is reported as an error after a slow callback returns because callbacks are not preemptible.
+- Added a total recovery deadline across replayed segments; `0` keeps recovery unbounded. The resolved API is `WALStorage::Config::recovery_timeout` in milliseconds, not the earlier `recovery_timeout_seconds`. Timeout is reported after a slow callback returns because callbacks are not preemptible.
 - Added a file-backed regression source that exercises timeout across segment boundaries. Both changed C++ translation units compile with MSVC; the full focused link required a broad `themis_core` build and was cancelled at 492/1,379 objects, so no runtime pass is claimed.
 
 <!--
@@ -509,17 +512,15 @@ Exact model backend not verifiable from final document text alone.
   report tests cover replacement/schema, failed-worker output, and report I/O
   failure. Local scaling is demonstrated; nightly scheduling and upload remain
   open. Single-iteration runs now deliberately include segment rotation.
-- Wired the worker and 50-iteration CTest into the existing PR Quality-Build
-  caller, including storage source/header and Python-harness trigger paths.
-  The existing sanitizer-nightly caller now requests 1,000 iterations.
-  Secondary result artifacts are uploaded after failure as well as success,
-  unless cancelled; primary build artifact behavior is unchanged. GitHub
-  execution and actual uploads are not yet verified.
+- The earlier PR Quality-Build caller ran a 50-iteration CTest. The current PR
+  preflight checks registration and report contracts; the scheduled/manual
+  sanitizer caller requests 1,000 iterations and secondary artifacts. GitHub
+  execution and actual uploads are not established by this history.
 - Added `unobserved-append` crash timing: release one further append after N
   observed ACKs and kill without awaiting its ACK. Recovery accepts exactly N
   or N+1 fully validated entries, never missing acknowledged entries or corrupt
-  data. Reports include recovered counts and requested kill delays; PR/nightly
-  callers request 50/1,000 iterations per scenario with separate reports.
+  data. Reports include recovered counts and requested kill delays; the current
+  sanitizer caller requests 1,000 iterations per scenario with separate reports.
   A missing ACK is not an uncommitted-transaction guarantee, and these races
   do not prove a kill inside a specific fsync syscall.
 - The new scenario passed 1,000/1,000 local Windows iterations (764 rotations):
@@ -543,7 +544,7 @@ Exact model backend not verifiable from final document text alone.
   unique report-adjacent failure directories and records `failure_artifact`.
   Evidence includes pre-recovery WAL, failure-time WAL, reproduction parameters
   and error; early writer failures may have no WAL. Success cleanup is unchanged
-  and retention I/O errors propagate. PR/nightly callers declare these paths
+  and retention I/O errors propagate. The current nightly caller declares these paths
   for secondary upload. Both 50-iteration CTests, 33 focused tests and 14
   subtests passed locally; actual GitHub uploads remain unverified.
 - Follow-up (2026-11-04): eliminated post-failure workspace copying by writing
@@ -610,7 +611,7 @@ Exact model backend not verifiable from final document text alone.
   tests exact prefix preservation, not ACK loss from process termination alone
   or syscall-interruption/primary-store conformance. The campaign is not CI-registered.
 - Follow-up (2026-11-04): checked in the reproducible 94-case tail-boundary
-  harness and wired it into existing PR/nightly callers with a separate JSON
+  harness. The current sanitizer caller runs it with a separate JSON
   report and failure-directory uploads. Local execution passed all cases:
   80 successful reopens, 108 closed failures and 189 verifier processes
   (21.146 s). 64 focused tests plus 35 subtests, actionlint and Bash syntax

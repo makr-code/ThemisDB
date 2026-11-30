@@ -1042,6 +1042,46 @@ TEST_F(WALStorageTest, RecoveryTimeout_FailsClosed) {
     EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::TimedOut);
 }
 
+TEST_F(WALStorageTest, RecoveryTimeout_FailsClosedAcrossSegments) {
+    auto cfg = config(1);
+    {
+        auto wal = WALStorage::open(cfg);
+        ASSERT_TRUE(wal.has_value());
+        ASSERT_TRUE((*wal)->appendPut("first", "value").has_value());
+        ASSERT_TRUE((*wal)->appendPut("second", "value").has_value());
+        ASSERT_GT((*wal)->segmentCount(), 1u);
+    }
+
+    cfg.recovery_timeout = std::chrono::seconds(1);
+    WALStorage::RecoveryResult recovery_result;
+    std::vector<uint64_t> recovered_sequences;
+    std::vector<WALStorage::RecoveryResult> progress;
+    auto recovery = WALStorage::open(
+        cfg,
+        [&](const WALStorage::Entry& entry) {
+            recovered_sequences.push_back(entry.sequence);
+            std::this_thread::sleep_for(std::chrono::milliseconds(600));
+            return true;
+        },
+        [&](const WALStorage::RecoveryResult& update) {
+            progress.push_back(update);
+        },
+        &recovery_result);
+
+    ASSERT_FALSE(recovery.has_value());
+    EXPECT_NE(recovery.error().message().find("timed out"), std::string::npos);
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::TimedOut);
+    // Scheduling may exhaust the deadline before either callback completes.
+    ASSERT_LE(recovered_sequences.size(), 2u);
+    for (size_t i = 0; i < recovered_sequences.size(); ++i) {
+        EXPECT_EQ(recovered_sequences[i], i + 1);
+    }
+    EXPECT_EQ(recovery_result.recovered_entries, recovered_sequences.size());
+    EXPECT_EQ(recovery_result.last_valid_lsn, recovered_sequences.size());
+    ASSERT_FALSE(progress.empty());
+    EXPECT_EQ(progress.back().status, WALStorage::RecoveryStatus::TimedOut);
+}
+
 TEST_F(WALStorageTest, InvalidPartialHeader_FailsClosedWithoutTruncation) {
     {
         auto wal = WALStorage::open(config());
