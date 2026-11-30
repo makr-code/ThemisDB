@@ -590,10 +590,13 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Quelle weiterhin in der Compilation-Database erscheint.
   - [x] Für geänderte Testquellen werden mehrere eigenständige CMake-Testtargets abgewiesen. Das notwendige
     Sammelziel `themis_tests` ist davon ausgenommen; ein Fokus-Testtarget zusätzlich zum Sammelziel ist erlaubt.
-  - [x] PR-CI veröffentlicht ein JSON-Inventar aller `test_*.cpp`-Quellen für das konfigurierte Build-Profil,
-    einschließlich Status `compiled`/`not_in_profile`, der erkannten CMake-Targets und einer expliziten
-    Prüfdisposition. Quellen ohne Compilation-Database-Eintrag sind `requires_review`; dies ist keine
-    pauschale Ausschlussfreigabe. Kompilierte Quellen ohne auflösbares Target sind `target_unresolved`.
+  - [x] Der Ubuntu-PR-Gate erzeugt nach erfolgreicher `community-release`-Konfiguration ein JSON-Inventar aller
+    `test_*.cpp`-Quellen für dieses Build-Profil und nimmt es in das Release-Critical-Triage-Artefakt auf.
+    Das Inventar enthält `compiled`/`not_in_profile`, CMake-Targets und Prüfdispositionen. Quellen ohne
+    Compilation-Database-Eintrag sind `requires_review`; dies ist keine pauschale Ausschlussfreigabe.
+    Kompilierte Quellen ohne auflösbares Target sind `target_unresolved`.
+  - [ ] Erstes erfolgreiches Ubuntu-PR-Artefakt und Release-Critical-Lauf auf dem aktualisierten Gate abwarten;
+    Workflow-Konfiguration und lokales Lint allein sind keine Linux-Laufzeitevidenz.
   - [x] 2026-11-30: Regression prüft die tatsächlichen TST-03-Registrierungen erneut. `tests/test_auto_failover_recovery.cpp`
     ist als Mock-only-/nicht release-kritisches Focused-Target registriert; der WAL-Fokustest referenziert die
     existierende Quelle `tests/test_wal_storage.cpp`. Der im ursprünglichen Befund genannte Pfad

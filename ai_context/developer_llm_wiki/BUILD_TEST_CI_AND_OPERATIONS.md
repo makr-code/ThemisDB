@@ -36,6 +36,10 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   entries receive `review_status: requires_review`; this means the profile does
   not compile the source and does not approve an exclusion. Compiled sources
   without resolvable CMake target metadata are `target_unresolved`.
+- The Ubuntu PR build-components gate generates the JSON inventory from the
+  `community-release` compilation database after configure and uploads it with
+  the release-critical triage logs. The new wiring is not runtime evidence until
+  a successful PR run produces that artifact.
 - Inventory and compilation-database checks are profile-specific. Unreviewed
   sources outside the inspected profile union and missing Linux PR evidence
   remain open; do not infer a platform pass from static registration or local
