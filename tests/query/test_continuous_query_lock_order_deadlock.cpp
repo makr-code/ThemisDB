@@ -4,7 +4,7 @@
  *
  * Validates that the WAVE3B-FIX for blocking_no_timeout deadlock scenarios are properly fixed:
  *   - Nested lock acquisition (inject_mutex_ -> registry_mutex_) is eliminated
- *   - Destructor safely handles timeout in stopLoop()
+ *   - Destructor wakes and joins the evaluation loop
  *   - Concurrent injection and evaluation don't cause deadlocks
  *
  * Issue: makr-code/ThemisDB#6592
@@ -15,11 +15,13 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <thread>
 #include <vector>
 #include <optional>
 
 #include "query/continuous_query_engine.h"
+#include "query/continuous_query_engine_impl.h"
 #include "query/window_spec.h"
 #include "utils/logger.h"
 
@@ -60,6 +62,54 @@ protected:
         return spec;
     }
 };
+
+TEST_F(ContinuousQueryLockOrderDeadlockTest, ShutdownWakesLongIntervalLoop) {
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) {
+        auto engine = makeContinuousQueryEngine(std::chrono::minutes(1));
+    }
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+TEST_F(ContinuousQueryLockOrderDeadlockTest, DroppingQueryWakesWaitingSubscriber) {
+    auto engine = makeContinuousQueryEngine(std::chrono::minutes(1));
+    auto registration = engine->registerQuery(makeTestSpec("cancel_waiter"));
+    ASSERT_TRUE(registration);
+    auto subscription = engine->subscribe(*registration, ResultMode::DELTA);
+    ASSERT_TRUE(subscription);
+    auto stream = *subscription;
+    auto waiting = std::async(std::launch::async, [stream] {
+        return stream->next(std::chrono::seconds(2));
+    });
+    ASSERT_TRUE(engine->dropQuery(*registration));
+    ASSERT_EQ(waiting.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+    EXPECT_FALSE(waiting.get().has_value());
+}
+
+TEST_F(ContinuousQueryLockOrderDeadlockTest, CancelledQueueDoesNotAcceptLateDeliveries) {
+    ResultQueue queue;
+    queue.push({"before", false});
+    queue.cancel();
+    queue.push({"after", false});
+    auto result = queue.pop(std::chrono::milliseconds(0));
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->payload, "before");
+    EXPECT_FALSE(queue.pop(std::chrono::milliseconds(0)));
+}
+
+TEST_F(ContinuousQueryLockOrderDeadlockTest, SnapshotIsDeliveredAfterEvaluation) {
+    auto engine = makeContinuousQueryEngine(std::chrono::milliseconds(100));
+    auto spec = makeTestSpec("snapshot_delivery");
+    spec.result_mode = ResultMode::SNAPSHOT;
+    auto registration = engine->registerQuery(spec);
+    ASSERT_TRUE(registration);
+    auto subscription = engine->subscribe(*registration, ResultMode::SNAPSHOT);
+    ASSERT_TRUE(subscription);
+    engine->injectTuple("test_collection", R"({"value":1})", 1000);
+    auto result = (*subscription)->next(std::chrono::seconds(2));
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->payload, R"({"value":1})");
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Test Cases: Concurrent Injection and Evaluation
@@ -126,9 +176,7 @@ TEST_F(ContinuousQueryLockOrderDeadlockTest, ConcurrentInjectionAndEvaluation) {
     THEMIS_INFO("Completed {} tuple injections", injection_count.load());
     EXPECT_GT(injection_count.load(), 0) << "Should have injected some tuples";
 
-    // Engine destruction must not deadlock
-    // (destructor calls stopLoop and may encounter timeout,
-    //  which should be handled gracefully)
+    // Engine destruction must not deadlock.
     THEMIS_INFO("Destroying engine (destructor must not deadlock)");
     engine.reset();
     THEMIS_INFO("Engine destroyed successfully");
@@ -236,7 +284,7 @@ TEST_F(ContinuousQueryLockOrderDeadlockTest, RapidRegisterDropWithInjection) {
     engine.reset();
 }
 
-TEST_F(ContinuousQueryLockOrderDeadlockTest, DestructorDoesNotTreatDetachedShutdownAsClean) {
+TEST_F(ContinuousQueryLockOrderDeadlockTest, DestructorJoinsDuringRapidShutdown) {
     for (int iteration = 0; iteration < 20; ++iteration) {
         auto engine = makeContinuousQueryEngine(std::chrono::milliseconds(1));
         ASSERT_TRUE(engine);
@@ -251,8 +299,7 @@ TEST_F(ContinuousQueryLockOrderDeadlockTest, DestructorDoesNotTreatDetachedShutd
                                static_cast<int64_t>(i));
         }
 
-        // Force a rapid shutdown cycle that exercises the detach path. The engine
-        // must not attempt to acquire registry_mutex_ as if the loop exited cleanly.
+        // The loop must finish before the engine's registry is destroyed.
         engine.reset();
     }
 }
