@@ -988,9 +988,13 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS7 – Kubernetes & Packaging
 
-- [ ] **P0 · OPS-09 – HA-Profil im Helm-Chart** (Target: M2 · 2027-06-30) – `values-production.yaml` mit
-  `replicaCount ≥ 3` (Cluster-Modus), PodDisruptionBudget-Template (`minAvailable`), Pod-Anti-Affinity,
-  Topology-Spread; `helm lint` + `kubeconform` + kind-Smoke-Test in CI.
+- [~] **P0 · OPS-09 – HA-Profil im Helm-Chart** (Target: M2 · 2027-06-30) – Produktionsprofil,
+  PDB, Anti-Affinity, Topology-Spread und NetworkPolicy sind in
+  `helm/themisdb/values-production.yaml` und `helm/themisdb/templates/` umgesetzt. Helm-Lint,
+  gerenderte Profil-/Policy-Regressionen und Kind-Admission-Smoke-Test sind im Chart-Workflow
+  registriert. Offen bleiben der explizite `kubeconform`-CI-Schritt sowie Nachweise im Zielcluster
+  für mindestens drei Ready-Replikas, CNI-/Peer-Ingress-Verhalten, persistente Volumes,
+  Datenkonsistenz und Failover; der Kind-Smoke-Test belegt diese Laufzeiteigenschaften nicht.
 - [ ] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) – `helm/themisdb/values.yaml:241`.
 - [ ] **P1 · OPS-16 – ServiceMonitor und PrometheusRule** (Target: M1) – Produktionsprofil mit Alerts für
   WAL-Recovery-Status, Replikationsverzug, In-Doubt-Transaktionen, Readiness, Speicherbudget-Abbrüche.
