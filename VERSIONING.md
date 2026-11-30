@@ -177,7 +177,7 @@ Required evidence bundle:
 - synchronized release/governance documentation (`ROADMAP.md`, `FUTURE_ENHANCEMENTS.md`, `CHANGELOG.md`, branch/release/versioning docs)
 - completed GA hardening execution batches (A-D) with boundary evidence updates in planning/status documents
 
-Current batch tracking is maintained in `ROADMAP.md`, `NEXT_PHASE_IMPLEMENTATION_PLAN.md`, and `ai_working/NEXT_PHASE_STATUS.md`. Technical gates for Batch D (D-1..D-10) have passed. The final human governance sign-off is still pending and is the remaining GA promotion blocker.
+Current release status comes from `ROADMAP.md`. Historical Batch D reports recorded D-1..D-10 as passed, but current full-suite evidence is unavailable (EVD-01), current release gates remain open, and D-11 sign-off is pending; stable channel selection alone does not establish GA promotion.
 
 ### 4.1 Stable / GA Promotion Evidence
 
