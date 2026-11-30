@@ -13,6 +13,7 @@
 #include "llm/task_decomposer.h"
 #include "llm/workflow_definition.h"
 #include "llm/llm_api_contract.h"
+#include "llm/inference_input_limits.h"
 #include "llm/llm_plugin_interface.h"
 
 #include <nlohmann/json.hpp>
@@ -990,6 +991,16 @@ TaskDecompositionResult TaskDecomposer::decompose(
         req.system_prompt = std::string(
             "You are a structured planning assistant.  "
             "Always output valid JSON arrays as instructed.");
+
+        if (!detail::promptWithinByteLimit(req)) {
+            final_result.success = false;
+            final_result.subtasks.clear();
+            final_result.decomposition_prompt = prompt;
+            final_result.error =
+                "Task decomposition request exceeds the 1 MiB combined prompt and system prompt byte limit";
+            final_result.llm_calls_made = attempts;
+            return final_result;
+        }
 
         InferenceResponse resp = plugin->generate(req);
         ++attempts;

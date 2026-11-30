@@ -550,7 +550,8 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
     a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
     Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: validate overload and input-boundary behavior; do not infer real-model, TSan, or hardware results.
+  - Remaining evidence: managed-overload and broader manager-boundary validation remain pending; TaskDecomposer's direct-plugin input boundary is covered by WO-27 (28/28 focused workflow tests passed on Linux with the registered source compiled directly). Do not infer real-model, TSan, or hardware results.
+  - [x] AI-07 TaskDecomposer direct-plugin requests enforce the same combined 1 MiB prompt/system-prompt byte ceiling and 4096 generated-token cap; exact-limit acceptance, over-limit rejection without plugin invocation, and token-cap behavior are covered by `tests/llm/test_llm_workflow_orchestration_focused.cpp` (broader AI-09/per-model admission and execution evidence remain open).
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung
@@ -1305,7 +1306,7 @@ Diese Zuordnung erfasst die 55 Findings, die bei der Erstprüfung kein offenes I
 |---|---|
 | [AI-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-01) | [#8188](https://github.com/makr-code/ThemisDB/issues/8188) |
 | [AI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-03) | [#8189](https://github.com/makr-code/ThemisDB/issues/8189) |
-| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) |
+| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) — TaskDecomposer request-boundary slice implemented; close after PR merge and evidence review |
 | [AI-08](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-08) | [#8191](https://github.com/makr-code/ThemisDB/issues/8191) |
 | [AI-09](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-09) | [#8192](https://github.com/makr-code/ThemisDB/issues/8192) |
 | [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) |

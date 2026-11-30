@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,7 +18,7 @@ Exact model backend not verifiable from final document text alone.
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-08-17
+Last Updated: 2026-11-30
 Module Path: src/llm/ & include/llm/
 
 ---
@@ -279,6 +279,15 @@ The combined input byte limit is 1 MiB across prompt, system prompt, and (for
 RAG) query/template/document content and metadata. It is a byte limit, not a
 token estimate. Generated-token limits are at most 4096; the RAG context-window
 token ceiling is a separate backend token setting.
+
+`TaskDecomposer::decompose()` calls its configured plugin directly, so it
+enforces the same 1 MiB combined prompt/system-prompt byte limit before each
+plugin call rather than relying on `LLMPluginManager`. An oversized request
+returns an unsuccessful decomposition result and does not invoke the plugin.
+Its `max_tokens` configuration is capped at 4096 (or defaults to 512 for a
+non-positive value). The 1 MiB input bound is not a tokenizer-derived context
+limit; RAG context-window token budgets are enforced separately by managed RAG
+inference.
 
 The synchronous `ILLMPlugin::generate()` interface cannot enforce a wall-clock
 deadline for a backend that does not cooperate with cancellation. Timeout

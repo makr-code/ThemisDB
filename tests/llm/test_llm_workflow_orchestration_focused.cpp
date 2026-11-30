@@ -11,7 +11,8 @@
  * - **WO-14..17** — TaskDecomposer prompt building (no LLM required)
  * - **WO-18..20** — TaskDecomposer::decompose() with stub LLM plugin
  * - **WO-21..22** — TaskDecomposer::toWorkflow() conversion
- * - **WO-23..25** — WorkflowLoader::validate() error detection
+ * - **WO-23..26** — WorkflowLoader::validate() error detection
+ * - **WO-27** — TaskDecomposer global request-resource limits
  *
  * All tests are in-process; no model files are required.
  *
@@ -24,6 +25,7 @@
 #include "llm/workflow_definition.h"
 #include "llm/task_decomposer.h"
 #include "llm/llm_plugin_interface.h"
+#include "llm/llm_api_contract.h"
 
 #include <nlohmann/json.hpp>
 #include <string>
@@ -47,6 +49,8 @@ public:
     /// Response text the stub will return for any generate() call.
     std::string response_text = {};
     int         call_count{0};
+    std::size_t last_request_bytes{0};
+    int         last_max_tokens{0};
 
     explicit StubDecomposerPlugin(const std::string& resp = "") : response_text(resp) {}
 
@@ -63,8 +67,11 @@ public:
     std::vector<float> embed(const std::string&) override { return {}; }
     LLMCapabilities    getCapabilities() const override { return {}; }
 
-    InferenceResponse generate(const InferenceRequest& /*req*/) override {
+    InferenceResponse generate(const InferenceRequest& req) override {
         ++call_count;
+        last_request_bytes = req.prompt.size() +
+            (req.system_prompt ? req.system_prompt->size() : 0);
+        last_max_tokens = req.max_tokens;
         InferenceResponse resp;
         resp.success          = true;
         resp.text             = response_text;
@@ -417,6 +424,42 @@ TEST(WorkflowOrchestration, WO_20_DecomposeWithChainOfThoughtResponse) {
     EXPECT_TRUE(result.success);
     ASSERT_EQ(result.subtasks.size(), 2u);
     EXPECT_EQ(result.subtasks[0].id, "fetch");
+}
+
+TEST(WorkflowOrchestration, WO_27_DecomposeEnforcesGlobalRequestLimits) {
+    const std::string llm_response =
+        R"([{"id":"step1","description":"First step","prompt":"Do step 1","depends_on":[]}])";
+    auto plugin = std::make_shared<StubDecomposerPlugin>(llm_response);
+
+    TaskDecomposerConfig cfg;
+    cfg.strategy = DecompositionStrategy::DirectJson;
+    cfg.max_retries = 0;
+    cfg.max_tokens = kMaxInferenceTokens + 1;
+    TaskDecomposer decomposer(cfg);
+    decomposer.setLLMPlugin(plugin);
+
+    ASSERT_TRUE(decomposer.decompose("probe").success);
+    const auto system_prompt_bytes =
+        plugin->last_request_bytes - decomposer.buildDecompositionPrompt("probe").size();
+    const auto empty_task_prompt_bytes =
+        decomposer.buildDecompositionPrompt("").size();
+    ASSERT_LT(system_prompt_bytes + empty_task_prompt_bytes, kMaxPromptBytes);
+
+    const auto exact_limit_task_bytes =
+        kMaxPromptBytes - system_prompt_bytes - empty_task_prompt_bytes;
+    const std::string exact_limit_task(exact_limit_task_bytes, 'x');
+    auto exact_limit_result = decomposer.decompose(exact_limit_task);
+    ASSERT_TRUE(exact_limit_result.success) << exact_limit_result.error;
+    EXPECT_EQ(plugin->last_request_bytes, kMaxPromptBytes);
+    EXPECT_EQ(plugin->last_max_tokens, kMaxInferenceTokens);
+    ASSERT_EQ(plugin->call_count, 2);
+
+    const std::string oversized_task(exact_limit_task_bytes + 1, 'x');
+    auto oversized_result = decomposer.decompose(oversized_task);
+    EXPECT_FALSE(oversized_result.success);
+    EXPECT_NE(oversized_result.error.find("1 MiB"), std::string::npos);
+    EXPECT_EQ(oversized_result.llm_calls_made, 0);
+    EXPECT_EQ(plugin->call_count, 2);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

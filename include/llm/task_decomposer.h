@@ -162,6 +162,16 @@ public:
 
     // ── Core operation ───────────────────────────────────────────────────────
 
+    /**
+     * @brief Decompose a task through the configured LLM plugin.
+     * @param task Task description included in the generated prompt.
+     * @param extra_ctx Optional additional context included in the prompt.
+     * @return The decomposition result; oversized prompt-plus-system input
+     *         returns an unsuccessful result without invoking the plugin.
+     * @note The combined input is limited to kMaxPromptBytes. Configured output
+     *       tokens are capped at kMaxInferenceTokens; non-positive values use
+     *       the 512-token default.
+     */
     [[nodiscard]] TaskDecompositionResult decompose(
         const std::string& task,
         const std::string& extra_ctx = "") const;
