@@ -318,9 +318,12 @@ jobs:
 - [ ] **Lokale Vorprüfung dokumentiert**: mindestens `pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint`.
 
 ### Sanitizer- und Parser-Fuzz-Gates
-- `build-sanitizer-nightly.yml` führt nach Zeitplan die volle ASan+UBSan-Suite
-  sowie TSan für Transaction, Sharding und LLM aus; manuelle Läufe bleiben
-  verfügbar. Die Sanitizer-Kampagne blockiert keine PRs mehr.
+- `build-sanitizer-nightly.yml` führt für Änderungen an Storage, Transaction,
+  Network, Query oder Auth eine pfadgefilterte ASan+UBSan-PR-Lane mit höchstens
+  45 Minuten Laufzeit aus. Der vollständige ASan+UBSan-Lauf und TSan für
+  Transaction, Sharding und LLM bleiben nightly; manuelle Läufe bleiben
+  verfügbar. Ein erfolgreicher lokaler oder PR-Lauf belegt keine
+  Branch-Protection-Konfiguration.
 - Der Sanitizer-Run-Beleg enthält URL, getesteten SHA, Ziele, Laufzeit und rohes
   Job-Ergebnis. Fehlgeschlagene oder abgebrochene Läufe sind kein PASS; mögliche
   Runner-/Infrastrukturfehler müssen anhand der Logs separat klassifiziert werden.
@@ -904,12 +907,14 @@ Implementierungshinweis:
 ### Trigger-Policy für Workflows
 - **Schwere Build-Workflows** (C++ compile, test, scan, > 15 min) triggern
   grundsätzlich zeitgesteuert/manuell oder nach `push`, nicht auf `pull_request`.
-  - Betrifft: `build-mainline.yml`, `build-sanitizer-nightly.yml`,
-    `build-wave-b-transaction.yml`, `compliance-supply-chain.yml`
+  - Betrifft: `build-mainline.yml`, `build-wave-b-transaction.yml`,
+    `compliance-supply-chain.yml`
 - **Explizite PR-Sicherheits-/Release-Ausnahmen** bleiben eng begrenzt:
   `gate-pr-core.yml` führt genau eine verpflichtende Release-Critical-Suite aus,
   weil `RELEASE_STRATEGY.md` sie als Entry-Gate verlangt. Ein zweiter identischer
   Build oder eine zweite Final-Runtime-API-Ausführung ist nicht zulässig.
+  `build-sanitizer-nightly.yml` ist eine weitere eng begrenzte Ausnahme: nur
+  betroffene Core-Module triggern ASan+UBSan, mit 45 Minuten PR-Limit.
 - **Übrige PR-Gates** (Policy, Lint, Sicherheits-/Governance-Prüfungen und
   fokussierte Modultests) triggern auf `pull_request`.
 - Jeder PR-Workflow muss `concurrency` mit `cancel-in-progress: true` setzen.

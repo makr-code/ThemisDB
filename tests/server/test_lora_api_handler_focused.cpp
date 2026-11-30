@@ -54,6 +54,20 @@ TEST(LoraApiHandlerFocused, LA1_NullOrchestrator_ConstructDoesNotThrow) {
     });
 }
 
+TEST(LoraApiHandlerFocused, NullOrchestratorRejectsSubmissionAndJobLookup) {
+    LoRAApiHandler handler(nullptr);
+    handler.setRequestAuthorizer(
+        [](const http::request<http::string_body>&, bool)
+            -> std::optional<http::response<http::string_body>> { return std::nullopt; });
+    const auto submitted = handler.handleRequest(makeRequest(
+        http::verb::post, "/api/v1/llm/lora/adapters",
+        R"({"adapter_id":"a1","dataset_id":"data"})"));
+    EXPECT_EQ(submitted.result(), http::status::service_unavailable);
+    const auto job = handler.handleRequest(
+        makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/id"));
+    EXPECT_EQ(job.result(), http::status::service_unavailable);
+}
+
 // ── LA2: GET /api/v1/llm/lora/health returns a response without crash ────────
 TEST_F(LoraApiHandlerTest, LA2_HealthEndpoint_ReturnsResponse) {
     auto req = makeRequest(http::verb::get, "/api/v1/llm/lora/health");

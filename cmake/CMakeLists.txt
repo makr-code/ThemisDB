@@ -2366,6 +2366,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/cache_admin_api_handler.cpp
     ../src/server/admin_api_handler.cpp
     ../src/server/vector_api_handler.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/model_artifact_api_handler.cpp>
     ../src/server/rope_api_handler.cpp
     ../src/server/spatial_api_handler.cpp
     ../src/server/openapi_route_registry.cpp
@@ -3293,6 +3294,7 @@ set(THEMIS_CORE_SOURCES
     ../src/analytics/ml_serving.cpp
     # Model Serving and Online Inference Pipeline (Issue #1477)
     ../src/analytics/model_serving.cpp
+    ../src/analytics/model_artifact_store.cpp
 
     # Arrow Flight RPC support for remote analytics (Issue #1472)
     ../src/analytics/arrow_flight.cpp
@@ -3804,6 +3806,13 @@ endif()
 # ============================================================================
 # BUILD MODE SELECTION: Modular vs Monolithic
 # ============================================================================
+if(TARGET yaml-cpp::yaml-cpp)
+    add_subdirectory(${THEMIS_ROOT_DIR}/src/agent_skills
+                     ${CMAKE_CURRENT_BINARY_DIR}/src/agent_skills)
+elseif(THEMIS_ENABLE_LLM OR (THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM))
+    message(FATAL_ERROR "Agent Skills requires yaml-cpp when LLM is enabled")
+endif()
+
 # Check if modular build is enabled (v1.4.0+ feature)
 if(THEMIS_BUILD_MODULAR)
     message(STATUS "==============================================")
@@ -4171,6 +4180,9 @@ if(THEMIS_CORE_SHARED)
     set(_THEMIS_CORE_LIBTYPE SHARED)
 endif()
 add_library(themis_core ${_THEMIS_CORE_LIBTYPE} ${THEMIS_CORE_SOURCES})
+if(THEMIS_ENABLE_LLM)
+    target_link_libraries(themis_core PUBLIC themis_agent_skills)
+endif()
 
 # Enable Unity Build only on MSVC to reduce object file count
 # (fixes MSVC LNK1189 with 65535 objects limit).
@@ -5364,7 +5376,7 @@ if(THEMIS_ENABLE_LLM)
         # AI Orchestrator: YAML-configurable LLM pipeline modes (ask, edit, rag, agentic, ethics, multi_agent)
         ../src/llm/mode_spec_loader.cpp           # ThemisModePack YAML loader + validator
         ../src/llm/ai_orchestrator.cpp            # Orchestrator runtime with ToolRegistry and mode pipelines
-        ../src/llm/skill_registry.cpp             # Filesystem-backed Agent Skill packages
+        ../src/llm/skill_tool_adapter.cpp         # Optional Agent Skill tools
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)
@@ -5798,6 +5810,12 @@ if(WIN32 AND THEMIS_ENABLE_MIMALLOC)
         set_target_properties(themis_server PROPERTIES LINK_LIBRARIES "${_srv_libs}")
         message(STATUS "Pruned mimalloc libs from themis_server link libraries")
     endif()
+endif()
+
+# Excerpt contracts are independent of the legacy Wiki and Agent Skills modules.
+if(NOT TARGET themis_excerpt)
+    add_subdirectory(${THEMIS_ROOT_DIR}/src/excerpt
+                     ${CMAKE_CURRENT_BINARY_DIR}/src/excerpt)
 endif()
 
 # Tensor is an in-tree runtime module, not an enterprise plugin. Register it

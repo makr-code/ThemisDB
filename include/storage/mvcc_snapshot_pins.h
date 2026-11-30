@@ -73,7 +73,8 @@ public:
      * @brief Construct a registry and load persisted pins.
      * @param db Optional RocksDB instance used for persistence.  Null keeps
      *           pins in memory only (lost on restart).
-     * @throws std::runtime_error if a persisted pin record is malformed.
+     * @throws std::runtime_error if a persisted pin record is malformed or
+     *         the pin scan fails; a partial registry is never published.
      */
     explicit MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper> db = nullptr);
 

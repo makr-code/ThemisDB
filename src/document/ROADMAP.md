@@ -1,3 +1,18 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+Created is the metadata declaration date, not the original file creation date.
+
 # Document Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
@@ -74,7 +89,8 @@ Document runtime interfaces and in-memory/reference implementations exist for st
 - [x] core document surfaces documented and source-verified
 - [x] module-level security and failure behavior documented
 - [x] benchmark mapping documented in performance expectations
-- [x] remaining hardening tasks closed for schema/merge/round-trip edge paths
+- [~] historical schema/merge/round-trip hardening delivered; additional
+  source-derived contract gaps remain in DOC-CONTRACT-01–04 below
 - [~] representative-hardware benchmark stabilization complete
 
 ## Known Issues and Limitations
@@ -82,6 +98,19 @@ Document runtime interfaces and in-memory/reference implementations exist for st
 - module implementation is largely header-first with selected src-level persistence wiring.
 - representative-hardware benchmark output and full soak execution/sign-off are not established by this source/configuration review.
 - the four `DOC-BM` serialization-gate cases are synthetic stubs; do not treat them as production-path measurements.
+
+### Document contract follow-up
+
+The following refinements extend the existing Wave 2 schema, Wave 3 security
+and Wave 4/5 integration work rather than approving a durable backend or
+changing a historical release claim. Source-derived risks are not runtime
+reproductions. Design uses direct typed ownership/composition, not a universal
+provider or pass-through service.
+
+- [ ] **DOC-CONTRACT-01 — Identity and collection isolation** (Target: v2.5.0, proposed). Document owner with ingestion and storage integration owners: specify injective collection/document/tenant identity and authorization before any durable adapter is selected. The reference map concatenates with `:`, so `(a:b,c)` and `(a,b:c)` alias, and `list("a")` can include records of collection `a:b`; `countSnapshots("r")` similarly counts `r:x:...` IDs. Decide compatibility/migration and caller restrictions rather than silently changing persisted keys. Acceptance: collision, prefix, empty and delimiter-containing IDs; separate tenants and collections across get/list/count/remove; concurrent insert/update; restart and old-key migration/rollback for any approved durable integration. See [`document_store.h`](../../include/document/document_store.h) and [`round_trip_editor.cpp`](round_trip_editor.cpp).
+- [ ] **DOC-CONTRACT-02 — Validation and publication boundary** (Target: v2.5.0, proposed). Refine Wave 2 and Wave 4: document/schema and ingestion owners decide whether writes require validation, which stored schema/version and migration rules apply, and who atomically publishes document plus any index or independently commits sinks. Query owner must decide whether and how the `DOCUMENT` loader is wired; no adapter is implied. Acceptance: required/missing/null/type/unknown/default and old/new version cases on insert, whole-body replacement and delete; reject invalid reports before mutation if that policy is selected; failure injection between graph, vector and document writes and between validation, primary and index publication; concurrent duplicate upserts, idempotent retry, crash/reopen and explicit partial-outcome/reconciliation evidence; a real query ingress tests loader authorization, mapping, not-found and storage errors if connected. Preserve current separate reference APIs until the owner approves a contract; any durable implementation must define transaction, isolation, authorization and configurable observable size/work budgets. See [`ingestion_sinks.cpp`](../ingestion/ingestion_sinks.cpp) and [`document_schema_evolution.h`](../../include/document/document_schema_evolution.h).
+- [ ] **DOC-CONTRACT-03 — Merge presence and consistent reads** (Target: v2.5.0, proposed). Document owner: refine existing merge hardening to preserve missing versus JSON null in conflict comparisons and winner application and specify snapshot/error behavior for separately loaded records. Acceptance: base non-null with deletion versus null on both branch orderings; deletion versus a different value under each strategy, both deletions, additions, and `FAIL`; non-object bodies and injected storage failures; concurrent changes between reads and no false clean result under the chosen consistency contract. Any API change representing presence explicitly requires compatibility review. See [`document_diff_merge.h`](../../include/document/document_diff_merge.h).
+- [ ] **DOC-CONTRACT-04 — Relay identity, decoding and outcomes** (Target: v2.5.0, proposed). Document and RAG owners: define collision-resistant relay identity across process restart and concurrent simulator instances, typed/validated snapshot decoding and a bounded observable persistence policy, without implying the optional best-effort relay is durable. Acceptance: pre-existing IDs after restart, duplicate seed and concurrent runs, missing/wrong-type/corrupt snapshot bodies, failure at seed or any interaction and read-after-failure; verify returned failure counts and partial histories; budget collection scans/record sizes with configurable limits and observability when a durable integration is selected. See [`delegate_evaluator.cpp`](../rag/delegate_evaluator.cpp) and [`round_trip_editor.cpp`](round_trip_editor.cpp).
 
 ## Breaking Changes
 

@@ -4,6 +4,7 @@
 > Created: 2026-09-09
 > Last Updated: 2026-11-30
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
+> Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Status: active
 > Total Workflows: 106 (verified 2026-11-30)
 > AI_Used: true
@@ -87,6 +88,19 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 - Branch-protection requirements remain unchanged: the release-critical check
   and all-path file-size check stay required. This repository workflow change
   does not alter live branch-protection settings.
+
+### Core-module sanitizer PR lane (2026-11-30)
+
+- `build-sanitizer-nightly.yml` now runs ASan+UBSan for changed storage,
+  transaction, network, query, and auth paths on `develop` and `community` PRs.
+  The existing changed-file selector builds only affected focused targets; the
+  PR run is limited to 45 minutes.
+- The scheduled/manual ASan+UBSan suite and TSan suite for transaction,
+  sharding, and LLM are unchanged. GitHub execution, artifact retention, and
+  required branch-protection status remain to be verified. The PR run for
+  `ceb454c98cedf2d8047b1149eeeadb0297ab2b3d` ended `action_required` with zero
+  jobs ([run 46432991448](https://github.com/makr-code/ThemisDB/actions/runs/46432991448));
+  it proves the trigger was reached, not sanitizer execution or merge protection.
 
 ### Build-Cache-Aktualisierung (2026-11-23)
 

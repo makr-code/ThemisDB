@@ -43,6 +43,7 @@ Human_Review: false.
 ## Artefakte
 
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
+- [Analytics module context](../../src/analytics/ARCHITECTURE.md), [API contract](../../src/analytics/API.md), and [roadmap](../../src/analytics/ROADMAP.md) — source-backed ML/data-mining paths, a partial RocksDB store plus authenticated HTTP CRUD slice, and remaining lifecycle proposal
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
 - [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries

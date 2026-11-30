@@ -45,6 +45,11 @@ Related milestone: DOC-WEEKLY-2026-W49
   the first cache-backed field read.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. The operations use `Result` return values.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
+- `MVCCStore::scanBaseKeysWithPrefix()` returns a checked result and delivers
+  no callbacks if backend enumeration fails. `getVersionAtTimestamp()` returns
+  `Result<optional<VersionEntry>>`, distinguishing absent versions from storage
+  errors. Both are API changes requiring callers and binaries to be rebuilt;
+  neither operation supplies a common RocksDB sequence across separate calls.
 - `WALStorage::open()` returns a result containing the WAL instance and accepts an optional `RecoveryResult*` output. A progress overload synchronously reports each successfully replayed record and terminal status. `RecoveryResult` includes the valid replay prefix, bytes/segment counters, elapsed milliseconds, and failure detail; `segment` is a path and `segment_id` is its numeric ID. Its status is `InProgress`, `Complete`, `TruncatedTail`, `Corrupted`, `TimedOut`, or `Failed`. The default `RecoveryMode` is `Strict`; `Config::recovery_timeout` is in milliseconds, zero means unlimited, and a negative duration is rejected.
 - Recovery records progress and terminal metrics through `MetricsCollector`; non-complete outcomes emit through `storage.audit`. Blocking file I/O and callbacks are not interrupted by the recovery deadline. Public structure layout changes require binary consumers to rebuild.
 - `StreamingIngestManager::ingestBatch()` admits its entire input batch or none. It returns the accepted batch size, zero when DROP discards all events for insufficient capacity, or an error on rejection/timeout.
@@ -86,6 +91,8 @@ Related milestone: DOC-WEEKLY-2026-W49
 - Replication recovery returns false from its WAL callback when `WALEntry::deserialize` fails, so invalid serialized replication entries fail startup rather than being silently skipped.
 - Batch admission is all-or-nothing. During flush, each RocksDB WriteBatch chunk is atomic, not the entire ingested batch: earlier successful chunks remain committed. On write failure, the failed chunk and remaining suffix are requeued before newer events; the error identifies `failed_offset` and `total`. Retry preserves order and is PUT-idempotent.
 - Snapshot reads are timestamp-relative; do not substitute a latest-value read when the caller supplied a snapshot timestamp.
+- `MVCCSnapshotPinRegistry` construction fails if persisted pins cannot be
+  scanned completely; an empty or partial registry must not be used for GC.
 - The MVCC range-export reader is a process-local snapshot, not a durable export/checkpoint. A restart loses the reader; callers need a new migration snapshot rather than assuming resume. It does not derive sharding tokens, authorize a range assignment, quiesce writes, persist target staging, or commit ownership.
 - Snapshot export propagates cancellation, callback exceptions, invalid bounds, and RocksDB iterator errors; none means an empty successful export. The RocksDB sequence excludes transactions committed after snapshot capture even if their HLC was allocated before capture.
 - The `StorageEngine` constructor’s dependency requirements and production-mode behavior are implemented in `src/storage/storage_engine.cpp`; use the header and implementation rather than assuming optional dependencies are interchangeable.

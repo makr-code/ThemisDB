@@ -70,6 +70,7 @@ struct UTRConfig {
     std::size_t max_segments  = 16;    ///< Maximum text segments per document
     std::size_t bucket_count  = 8;     ///< Buckets per column for tabular data
     bool require_embedding_provider = false; ///< Reject lexical fallback when semantic output is required
+    bool allow_lexical_fallback = false; ///< Opt into degraded lexical document embeddings outside production
 };
 
 // ============================================================================
@@ -96,8 +97,9 @@ struct UTRConfig {
  *
  * Both bridges are stored in static `std::mutex`-guarded slots. Call
  * `clearEmbedFn()` / `clearImageEmbedFn()` to revert to the built-in fallback.
- * Document fallback results are explicitly marked as degraded, and document
- * encoding fails closed when a provider is required or production mode is active.
+ * Document fallback results are explicitly marked as degraded. Lexical fallback
+ * is disabled by default, must be enabled in `UTRConfig`, and is always disabled
+ * in production mode.
  *
  * ### Encoder Object APIs (preferred over raw bridge functions)
  *
@@ -105,8 +107,9 @@ struct UTRConfig {
  * register them via `setTextEncoder()` / `setImageEncoder()`.  These encoder
  * objects take priority over the raw `EmbedFn` / `ImageEmbedFn` bridges.
  * If `isAvailable()` returns false on the registered encoder, the system
- * falls back to the bridge function tier (if any), then to the built-in
- * lexical/patch encoder.
+ * falls back to the bridge function tier (if any). The built-in lexical
+ * encoder is used only when `UTRConfig::allow_lexical_fallback` is true
+ * outside production mode.
  */
 class UTRConverter {
 public:
@@ -130,7 +133,7 @@ public:
     /// Replace the FNV-1a hash-projection fallback with a real encoder.
     static void setEmbedFn(EmbedFn fn);
 
-    /// Revert `fromDocument()` to the built-in FNV-1a fallback.
+    /// Clear the bridge; lexical encoding still requires `allow_lexical_fallback`.
     static void clearEmbedFn();
 
     /// Returns the currently installed EmbedFn, or an empty std::function if none.
@@ -182,8 +185,8 @@ public:
      */
     static void setTextEncoder(std::shared_ptr<ITextEncoder> encoder);
 
-    /// Clear the registered text encoder; `fromDocument()` reverts to the
-    /// `EmbedFn` bridge tier or the built-in lexical encoder.
+    /// Clear the registered text encoder; lexical encoding still requires
+    /// `UTRConfig::allow_lexical_fallback` when no bridge is available.
     static void clearTextEncoder();
 
     /// Returns the currently registered `ITextEncoder`, or nullptr if none.
@@ -279,22 +282,27 @@ public:
      * The encoding tier is selected by priority:
      * 1. Registered `ITextEncoder` (if `isAvailable()`)
      * 2. Injected `EmbedFn` bridge (STUB #257)
-     * 3. Built-in lexical encoder (unigram + bigram + char-trigram features,
-     *    L2-normalised) — explicitly marked as degraded in result metadata.
+     * 3. Built-in lexical encoder only when `cfg.allow_lexical_fallback` is
+     *    true outside production mode; it is marked degraded in result metadata.
      *
      * The resulting segment × embed_dim matrix is decomposed via HT-SVD into
      * an HTTrain.
      *
      * @param text   Raw document text (UTF-8).
      * @param hint   Segmentation strategy.
-     * @param cfg    UTR configuration.
-     * @return HTTrain encoding the hierarchical document structure.
+     * @param cfg    UTR configuration; lexical fallback is denied unless
+     *               `allow_lexical_fallback` is true.
+     * @return HTTrain encoding the document, including embedding quality and
+     *         degraded-state metadata.
      *
      * @throws std::invalid_argument if text is empty or produces no segments.
      * @throws std::runtime_error if the active `EmbedFn` or `ITextEncoder`
      *         returns a vector of the wrong size, or no provider is available
-     *         when `cfg.require_embedding_provider` is true or production mode
-     *         is enabled.
+     *         and lexical fallback is not explicitly enabled, or if
+     *         `cfg.require_embedding_provider` is true or production mode is
+     *         active.
+     * @note Production mode rejects lexical fallback even when explicitly
+     *       enabled in `cfg`.
      */
     [[nodiscard]] static tensor::HTTrain
     fromDocument(const std::string&       text,

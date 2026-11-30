@@ -63,6 +63,76 @@ readiness is implied. Target timing requires maintainer approval.
   checks `tests/hot/test_hot_reload_api_handler.cpp`, absent in this tree;
   reconcile the path and verify CTest discovery in a configured build.
 
+### Update lifecycle contract follow-up
+
+These refine the existing Wave 2 recovery work, not new release evidence.
+Current behavior and caller limits are traced in
+[source-traced update lifecycle](ARCHITECTURE.md#source-traced-update-lifecycle-2026-11-30).
+Owners below are responsible roles, not named assignees; any public v2.x
+contract change needs separate compatibility review.
+
+- [ ] **ULF-1 — manifest publication progress** (Target: v2.5.0 Wave 2).
+  Owner: updates/storage maintainers. Files: `manifest_database.cpp`,
+  `manifest_database.h`, `tests/test_manifest_database_file_deletion.cpp`.
+  Invariant: publishing a nonempty `ReleaseManifest{version,files[]}` must
+  terminate and report whether manifest and `path:version` file records were
+  committed; currently the manifest Put precedes recursive acquisition of the
+  same `cf_mutex_`. Remove nested locking and define consistent batch/failure
+  semantics, without inventing a new global abstraction. Test empty and
+  multi-file manifests, concurrent readers/writers, injected Put failure and
+  retry/reopen after interruption; assert the returned result and visible
+  RocksDB records, not just absence of a deadlock.
+- [ ] **ULF-2 — exact selection and staged-byte identity** (Target: v2.5.0
+  Wave 2). Owner: updates maintainer with release/package and deployment
+  owners. Files: `release_manifest.cpp`, `hot_reload_engine.cpp`, their
+  headers and focused update/handler tests. Invariant: requested version,
+  package/component/edition, OS/architecture and supported schema metadata
+  must identify precisely the intended file set and each verified staged byte
+  must be the byte selected for install. Existing input is
+  `ReleaseManifest{version,schema_version,files:[{path,platform,architecture,
+  sha256_hash,size_bytes,download_url}]}`; no edition/component field or
+  selector is currently enforced. Define supported identity and migration
+  policy with release owners; reject ambiguous/unsupported input before
+  mutation, bind cache hits to staging and distinguish verification-only
+  from install-ready. Preserve or explicitly review v2 API compatibility.
+  Acceptance: mixed platforms/architectures, edition/component mismatch,
+  unknown schema, malformed minimum version, requested/manifest version
+  mismatch, cache at another location, missing/tampered file, empty file list,
+  interrupted download/retry and concurrent same-version apply; no unintended
+  install, and outputs accurately identify selected files and readiness.
+- [ ] **ULF-3 — file recovery and truthful coordinated status** (Target:
+  v2.5.0 Wave 2). Owner: updates and deployment owners. Files:
+  `hot_reload_engine.cpp`, `update_state_machine.cpp`,
+  `coordinated_update_manager.cpp`, `hot_reload_api_handler.cpp` and focused
+  rollback tests. Invariant: outcomes distinguish no mutation, partial apply,
+  verified restoration and unresolved recovery, including per-file prior
+  absence and backup ID; state checkpoint is not a file backup. Extend the
+  existing journal/backup contract minimally to bind intended version,
+  file progress and rollback authority with explicit write/rename/restore
+  ordering; surface backup, metadata, history and rollback failures rather
+  than claim restoration. Serialize shared install mutation and specify
+  cancellation and host restart ownership, not a new service layer.
+  Acceptance: backup/metadata failure and numeric-timestamp rollback listing,
+  crash before/after each rename, missing backup and newly created file,
+  health failure, failed restore,
+  retry/restart reconciliation, duplicate apply and cancellation while a file
+  is in flight; assert bytes, journal, response and coordinated node status
+  agree on Windows and Linux. A status/checkpoint alone must never pass as
+  recovery evidence.
+- [ ] **ULF-4 — partial delta is not completed installation** (Target:
+  v2.5.0 Wave 2). Owner: updates maintainer with deployment owner. Files:
+  `delta_update_engine.cpp`, `delta_update_engine.h`,
+  `tests/test_binary_delta_patches.cpp`. Invariant: a caller cannot treat
+  `DeltaApplyResult{success,files_patched,files_fallback}` as complete when
+  fallback files remain; no host route currently establishes a full fallback.
+  Clarify the existing result and require the owning caller to complete or
+  report partial work, with backup/journal coordination where integrated.
+  Test mixed successful/missing/corrupt patches, hash/size mismatch, cross-volume
+  or replace-existing rename failure, interruption/retry and concurrent use;
+  assert exact installed bytes and fallback list. Measure memory/I/O with
+  representative file sizes before setting limits (Wave 3), and specify
+  cancellation ownership when a real caller is integrated.
+
 - [x] Record the configured focused test targets and CTest names from `tests/updates/CMakeLists.txt` (Target: 2026-11-01).
 - [~] Close audit finding SEC-01: require a configured verifier, signed manifest, system-trusted certificate chain, and policy-allowed issuer; reject cache/config bypasses (Target: M1 · 2026-12-15).
 - [ ] Complete the focused updates test build and record the CTest results (Target: next release-evidence cycle).

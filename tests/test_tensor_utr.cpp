@@ -345,6 +345,7 @@ TEST(UTRConverter, FromDocumentReturnValidHTTrain) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim    = 16;
     cfg.max_segments = 8;
+    cfg.allow_lexical_fallback = true;
     const auto ht = themis::tensor::UTRConverter::fromDocument(
         doc, themis::tensor::DocumentStructureHint::PARAGRAPHS, cfg);
     EXPECT_NE(ht.root, nullptr);
@@ -364,6 +365,7 @@ TEST(UTRConverter, FromDocumentParagraphVsSentenceProduceDifferentShapes) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim    = 16;
     cfg.max_segments = 16;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht_para = themis::tensor::UTRConverter::fromDocument(
         doc, themis::tensor::DocumentStructureHint::PARAGRAPHS, cfg);
@@ -380,6 +382,7 @@ TEST(UTRConverter, FromDocumentLexicalEmbeddingChangesAcrossTopics) {
     themis::tensor::UTRConfig cfg;
     cfg.embed_dim = 32;
     cfg.max_segments = 8;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht_a = themis::tensor::UTRConverter::fromDocument(
         "Database transaction commit durability rollback",
@@ -682,8 +685,8 @@ TEST(UTRConverter, EmbedFnBridgeIsCalledFromDocument) {
     EXPECT_NE(ht.root, nullptr);
 }
 
-// UTR-18: clearEmbedFn reverts to FNV-1a fallback (both produce valid HTTrain)
-TEST(UTRConverter, ClearEmbedFnRevertsToFnv1aFallback) {
+// UTR-18: lexical fallback remains available after clearEmbedFn when explicitly enabled
+TEST(UTRConverter, ClearEmbedFnAllowsExplicitLexicalFallback) {
     using namespace themis::tensor;
 
     UTRConverter::setEmbedFn(
@@ -695,6 +698,7 @@ TEST(UTRConverter, ClearEmbedFnRevertsToFnv1aFallback) {
     // After clearing, the built-in fallback must still work
     UTRConfig cfg;
     cfg.embed_dim = 16;
+    cfg.allow_lexical_fallback = true;
     const auto ht = UTRConverter::fromDocument("Fallback paragraph.", {}, cfg);
     EXPECT_NE(ht.root, nullptr);
 
@@ -908,8 +912,8 @@ TEST(UTRConverter, TextEncoderBridgeIsCalledFromDocument) {
     EXPECT_NE(ht.root, nullptr);
 }
 
-// UTR-23: clearTextEncoder reverts to built-in lexical encoder
-TEST(UTRConverter, ClearTextEncoderRevertsToLexicalFallback) {
+// UTR-23: lexical fallback requires explicit opt-in after clearTextEncoder
+TEST(UTRConverter, ClearTextEncoderAllowsExplicitLexicalFallback) {
     using namespace themis::tensor;
 
     UTRConverter::setTextEncoder(std::make_shared<ConstTextEncoder>(1.0f));
@@ -919,6 +923,7 @@ TEST(UTRConverter, ClearTextEncoderRevertsToLexicalFallback) {
 
     UTRConfig cfg;
     cfg.embed_dim = 16;
+    cfg.allow_lexical_fallback = true;
     const auto ht = UTRConverter::fromDocument("Fallback paragraph.", {}, cfg);
     EXPECT_NE(ht.root, nullptr);
 }
@@ -1019,6 +1024,7 @@ TEST(UTRConverter, LexicalEncoderProducesNonZeroEmbedding) {
     UTRConfig cfg;
     cfg.embed_dim    = 32;
     cfg.max_segments = 4;
+    cfg.allow_lexical_fallback = true;
 
     const auto ht = UTRConverter::fromDocument(
         "Machine learning models learn from data.\n\n"

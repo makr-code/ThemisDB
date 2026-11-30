@@ -83,6 +83,29 @@ namespace themisdb {
 namespace sharding {
 
 namespace {
+// A phase-two flag is evidence of an actual canonical participant ACK, not
+// merely of the facade's terminal state or the selected durable decision.
+void applyCanonicalAcknowledgements(
+    CrossShardTransaction& txn,
+    const std::optional<themis::sharding::CoordinatorTxnRecord>& record) {
+    if (!record ||
+        (record->state != themis::sharding::CoordinatorTxnState::COMMIT_DECIDED &&
+         record->state != themis::sharding::CoordinatorTxnState::ABORT_DECIDED &&
+         record->state != themis::sharding::CoordinatorTxnState::COMPLETED)) {
+        return;
+    }
+    for (const auto& shard : record->phase2_acked) {
+        const auto participant = txn.participants.find(shard);
+        if (participant != txn.participants.end()) {
+            if (record->decision_commit) {
+                participant->second.committed = true;
+            } else {
+                participant->second.aborted = true;
+            }
+        }
+    }
+}
+
 // Returns one set of nodes per independent deadlock cycle (Tarjan's SCC,
 // only components with size > 1 or a self-loop are considered cycles).
 std::vector<std::unordered_set<std::string>> collectCycles(
@@ -608,12 +631,14 @@ CrossShardTransactionCoordinator::getRecoverableTransactions() const {
         recoverable.reserve(recoverable.size() + transactions_.size());
         for (const auto& [txn_id, txn] : transactions_) {
             if (canonical_ids.count(txn_id) ||
-                txn.protocol == TransactionProtocol::TWO_PHASE_COMMIT ||
                 txn.state == TransactionState::COMMITTED ||
                 txn.state == TransactionState::ABORTED) {
                 continue;
             }
 
+            // The canonical non-final snapshot wins when present. Otherwise
+            // retain the facade's non-final state even if the canonical record
+            // has already completed: the two snapshots are not atomic.
             themis::transaction::RecoverableTwoPhaseTransaction info;
             info.transaction_id = txn_id;
             switch (txn.state) {
@@ -627,14 +652,18 @@ CrossShardTransactionCoordinator::getRecoverableTransactions() const {
                     info.state = themis::transaction::RecoverableTwoPhaseState::PREPARED;
                     break;
                 case TransactionState::COMMITTING:
-                    info.state = themis::transaction::RecoverableTwoPhaseState::COMMITTING;
-                    info.decision_recorded = true;
-                    info.decision_commit = true;
+                    if (txn.protocol != TransactionProtocol::TWO_PHASE_COMMIT) {
+                        info.state = themis::transaction::RecoverableTwoPhaseState::COMMITTING;
+                        info.decision_recorded = true;
+                        info.decision_commit = true;
+                    }
                     break;
                 case TransactionState::ABORTING:
-                    info.state = themis::transaction::RecoverableTwoPhaseState::ABORTING;
-                    info.decision_recorded = true;
-                    info.decision_commit = false;
+                    if (txn.protocol != TransactionProtocol::TWO_PHASE_COMMIT) {
+                        info.state = themis::transaction::RecoverableTwoPhaseState::ABORTING;
+                        info.decision_recorded = true;
+                        info.decision_commit = false;
+                    }
                     break;
                 case TransactionState::UNKNOWN:
                     info.state = themis::transaction::RecoverableTwoPhaseState::UNKNOWN;
@@ -1094,9 +1123,12 @@ bool CrossShardTransactionCoordinator::prepareImpl(const std::string& transactio
             canonical_prepare_result ==
                 themis::sharding::TwoPhaseCommitCoordinator::AdapterPrepareResult::FAILED &&
             !canonical_2pc_coordinator_->getTransactionState(transaction_id);
+        const auto canonical_record =
+            canonical_2pc_coordinator_->getTransactionRecord(transaction_id);
         std::unique_lock<std::timed_mutex> tx_lock(transactions_mutex_);
         auto it = transactions_.find(transaction_id);
         if (it != transactions_.end()) {
+            applyCanonicalAcknowledgements(it->second, canonical_record);
             for (auto& [shard_id, participant] : it->second.participants) {
                 (void)shard_id;
                 participant.prepared = all_prepared;
@@ -1298,7 +1330,10 @@ bool CrossShardTransactionCoordinator::commit(const std::string& transaction_id)
             spdlog::error("Unknown transaction protocol");
             return false;
     }
-    
+
+    const auto canonical_record = txn.protocol == TransactionProtocol::TWO_PHASE_COMMIT
+        ? canonical_2pc_coordinator_->getTransactionRecord(transaction_id)
+        : std::nullopt;
     if (!lock.try_lock_for(config_.lock_timeout)) {
         spdlog::error("Lock acquisition timeout updating commit state for transaction {}",
                       transaction_id);
@@ -1311,6 +1346,7 @@ bool CrossShardTransactionCoordinator::commit(const std::string& transaction_id)
     const bool transaction_still_tracked = it2 != transactions_.end();
     if (it2 != transactions_.end()) {
         auto& live_txn = it2->second;
+        applyCanonicalAcknowledgements(live_txn, canonical_record);
         if (success) {
             final_state = live_txn.state = TransactionState::COMMITTED;
             live_txn.end_time = std::chrono::system_clock::now();
@@ -1426,6 +1462,8 @@ bool CrossShardTransactionCoordinator::abortImpl(const std::string& transaction_
             canonical_2pc_coordinator_->abortForAdapter(transaction_id, shards);
         const bool all_aborted =
             outcome.result == themis::sharding::CoordinatorTxnResult::ABORTED;
+        const auto canonical_record =
+            canonical_2pc_coordinator_->getTransactionRecord(transaction_id);
         if (!lock.try_lock_for(config_.lock_timeout)) {
             spdlog::error(
                 "Lock acquisition timeout updating canonical 2PC abort state for transaction {}",
@@ -1434,6 +1472,7 @@ bool CrossShardTransactionCoordinator::abortImpl(const std::string& transaction_
         }
         auto it2 = transactions_.find(transaction_id);
         if (it2 != transactions_.end()) {
+            applyCanonicalAcknowledgements(it2->second, canonical_record);
             it2->second.state = all_aborted
                 ? TransactionState::ABORTED
                 : TransactionState::UNKNOWN;

@@ -1,10 +1,58 @@
 #include <gtest/gtest.h>
 #include "llm/llm_response_cache.h"
+#ifdef THEMIS_ENABLE_LLM
+#include "llm/llama_wrapper.h"
+#include <cstdlib>
+#endif
 #include <thread>
 #include <chrono>
 #include <filesystem>
 
 using namespace themis::llm;
+
+#ifdef THEMIS_ENABLE_LLM
+TEST(LlamaWrapperResponseCacheTest, RejectsEnabledCacheRegardlessOfBackendConfiguration) {
+    LlamaWrapper::Config config;
+    config.enable_response_cache = true;
+    config.response_cache_config.use_vector_index = false;
+    EXPECT_THROW(LlamaWrapper wrapper(config), std::invalid_argument);
+
+    config.response_cache_config.use_vector_index = true;
+    config.response_cache_config.similarity_threshold = 1.0f;
+    EXPECT_THROW(LlamaWrapper wrapper(config), std::invalid_argument);
+}
+
+TEST(LlamaWrapperResponseCacheTest, MissingAdapterIsRejectedAfterRealInference) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    if (!model_path || !std::filesystem::is_regular_file(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a real GGUF model";
+    }
+
+    LlamaWrapper::Config config;
+    config.n_gpu_layers = 0;
+    config.n_ctx = 512;
+    config.n_batch = 128;
+    config.n_threads = 2;
+    config.use_kv_cache_reuse = false;
+    LlamaWrapper wrapper(config);
+    ASSERT_TRUE(wrapper.loadModel(model_path));
+
+    InferenceRequest request;
+    request.prompt = "Hello";
+    request.tenant_id = "tenant-a";
+    request.max_tokens = 1;
+    const auto response = wrapper.generate(request);
+    ASSERT_TRUE(response.success) << response.error_message;
+
+    request.lora_adapter_id = "missing-adapter";
+    for (const auto* tenant : {"tenant-a", "tenant-b"}) {
+        request.tenant_id = tenant;
+        const auto rejected = wrapper.generate(request);
+        EXPECT_FALSE(rejected.success);
+        EXPECT_NE(rejected.error_message.find("Unknown LoRA adapter"), std::string::npos);
+    }
+}
+#endif
 
 class LLMResponseCacheTest : public ::testing::Test {
 protected:

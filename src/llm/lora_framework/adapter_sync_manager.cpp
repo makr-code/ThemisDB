@@ -423,7 +423,7 @@ private:
      * @param[in] weights Input parameter.
      * @param[in] metadata Input parameter.
      * @return True when the operation succeeds.
-     * @details Calls: getHealthyShards(), empty(), spdlog::error(), isReady(), rfind(), spdlog::warn(), std::string(), begin().
+     * @details Reports failure when the peer endpoint or transport is unavailable.
      */
     bool syncToPeer(
         const std::string& adapter_id,
@@ -449,16 +449,6 @@ private:
             }
 
             if (!transport_client_ || !transport_client_->isReady()) {
-                const bool localhost_peer =
-                    peer_endpoint.rfind("localhost", 0) == 0 ||
-                    peer_endpoint.rfind("127.0.0.1", 0) == 0;
-                if (localhost_peer) {
-                    spdlog::warn(
-                        "Transport client not ready for adapter {} -> peer {} ({}); "
-                        "accepting localhost development no-op sync",
-                        adapter_id, peer_shard_id, peer_endpoint);
-                    return true;
-                }
                 spdlog::error("Transport client not ready for syncing adapter {} to peer {} ({})",
                              adapter_id, peer_shard_id, peer_endpoint);
                 return false;

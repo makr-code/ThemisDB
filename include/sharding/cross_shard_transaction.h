@@ -424,8 +424,15 @@ public:
     /**
      * @brief Snapshot in-doubt transactions from all protocols managed here.
      * @return Normalized non-final transaction list, including canonical 2PC
-     *         records and non-2PC CrossShard records, for global recovery
-     *         orchestration.
+     *         records and non-final facade records, for global recovery orchestration.
+     * @note Canonical non-final records take precedence by ID. A facade-only
+     *       2PC state never establishes a durable decision; COMMITTING and
+     *       ABORTING are reported as UNKNOWN without canonical evidence.
+     *       A facade-only ACTIVE entry does not imply a durable BEGIN.
+     *       The canonical and facade snapshots are not atomic. A non-final
+     *       facade may still be reported after canonical completion. Callers
+     *       must serialize reporting with lifecycle operations when a stable
+     *       view is required; this method does not enable online recovery.
      */
     [[nodiscard]] std::vector<themis::transaction::RecoverableTwoPhaseTransaction>
     getRecoverableTransactions() const override;

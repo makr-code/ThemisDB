@@ -156,7 +156,7 @@ the same hardware; baseline and proposed limits below are not measured results.
 
 #### W2 — v2.5.0: correctness and safety contracts (P0; 5–7 engineer-weeks)
 
-- [ ] **Goal/tasks:** fix `CompressionFactory` ownership/registration lifetime,
+- [~] **Goal/tasks:** fix `CompressionFactory` ownership/registration lifetime,
   replace or explicitly reject unsupported `compressTTTrain()` behavior, and
   report actual compression/error statistics without hiding tolerance violations.
   Validate dimensions, multiplication overflow, rank, dtype, non-finite values and
@@ -183,8 +183,10 @@ the same hardware; baseline and proposed limits below are not measured results.
   tests; additionally exercise cross-tenant path/key collisions, tenant drop
   followed by file-backed restart, concurrent flush/drop, backend-success plus
   graph-update failure, graph attachment after existing writes, and metadata
-  round-trip; verify corrupt-file load and failed file-delete outcomes are
-  not reported as successful empty-index creation or deletion. Verify the
+  rejection with no backend mutation when metadata is unsupported, or metadata
+  round-trip when persistence is implemented; verify corrupt-file load and
+  failed file-delete outcomes are not reported as successful empty-index
+  creation or deletion. Verify the
   federated summary transport semantics and reject
   unauthorized RAG tenant/scope context. Run ASan/UBSan and TSan where
   supported. 100% of the enumerated
@@ -192,6 +194,17 @@ the same hardware; baseline and proposed limits below are not measured results.
   has zero sanitizer findings. Dense-reference relative Frobenius error and
   actual bytes must match reported values within documented floating-point
   tolerance, including zero norm.
+
+Tensor-boundary progress (2026-11-30): index identities and v2 snapshot paths
+are collision-resistant; failed restore/delete is explicit; tenant drops remove
+versioned files; flush/drop lifetime is serialized with atomic snapshot
+replacement. Adapter graph attachment rehydrates persisted records, graph
+write failures roll back or throw, unsupported metadata is rejected, and
+in-process scope aggregation no longer claims remote transport or empty-scope
+participation. Focused regression tests are added, but build/test validation is
+pending because CMake Tools returned process error `-1` without output and the
+Problems panel reported no diagnostics. Host authorization and distributed
+publisher/transport remain outside the tensor module boundary.
 
 #### W3 — v2.5.0: measured performance and operations (P1; 4–6 engineer-weeks)
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-11"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,10 @@ and their Doxygen comments are authoritative. Public types use the
   supports any collection allowed by its caller; docs.db uses a read-only
   provider. The caller must authorize each source before training, and serving
   must remain gated on its deployment's artifact-signing/verification policy.
+- `TrainingSampleRecord` has no tenant or snapshot field, and native training
+  has no cancellation argument. A successful local GGUF export/load does not
+  imply snapshot provenance, signed admission, Raft commit or remote readiness.
+  See the [source-backed flow](ARCHITECTURE.md#adalora-end-to-end-boundaries-source-inspection-2026-11-30).
 - A database-backed labeler or provenance tracker needs its query engine wired
   in. A null engine is explicitly documented as offline/test behavior and does
   not fetch documents from the database.

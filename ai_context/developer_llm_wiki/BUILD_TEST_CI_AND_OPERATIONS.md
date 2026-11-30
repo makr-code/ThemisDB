@@ -325,6 +325,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - [`tools/ci/check_workflow_fail_open.py`](../../tools/ci/check_workflow_fail_open.py) scans gate workflows and their transitively invoked local reusable workflows for `continue-on-error` and `|| true`.
 - Each remaining exception is matched exactly in [`tools/ci/workflow_fail_open_allowlist.json`](../../tools/ci/workflow_fail_open_allowlist.json) and requires a rationale, owner, expiry, and occurrence count. Gate callers that enable reusable `*_continue_on_error` inputs are also inventoried.
 - Focused regressions: [`tools/tests/test_workflow_fail_open.py`](../../tools/tests/test_workflow_fail_open.py). This policy check does not itself provide platform gate-run evidence or maintainer sign-off.
+- The release benchmark gate executes its status decision step and final summary-check propagation in [`tools/tests/test_release_benchmark_gate_fail_closed.py`](../../tools/tests/test_release_benchmark_gate_fail_closed.py): failed audits and unknown statuses block, while report-only bypasses only a valid FAIL result. These local regressions are not a substitute for post-change Actions runs or maintainer sign-off.
 
 ## Platform-independent release artifacts
 

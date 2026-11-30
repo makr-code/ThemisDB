@@ -13,22 +13,66 @@
 #include "storage/rocksdb_wrapper.h"
 #include "utils/logger.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <shared_mutex>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
-#include <unordered_map>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace themis {
 namespace tensor {
 
 namespace {
+[[nodiscard]] std::string encodePathComponent(const std::string& value) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string encoded = "x";
+    encoded.reserve(1 + value.size() * 2);
+    for (const unsigned char byte : value) {
+        encoded.push_back(kHex[byte >> 4]);
+        encoded.push_back(kHex[byte & 0x0f]);
+    }
+    return encoded;
+}
+
+[[nodiscard]] std::string indexTenantPrefix(const std::string& tenant_id) {
+    return "__ttmgr__:" + std::to_string(tenant_id.size()) + ":" + tenant_id + ":";
+}
+
 [[nodiscard]] std::string makeLegacyBridgeKey(const std::string& tenant_id,
                                               const std::string& collection,
                                               const std::string& field,
                                               int64_t id) {
-    return tenant_id + ":" + collection + ":" + field + ":" + std::to_string(id);
+    IndexHandle handle;
+    handle.tenant_id = tenant_id;
+    handle.collection = collection;
+    handle.field = field;
+    return handle.key() + ":" + std::to_string(id);
+}
+
+[[nodiscard]] std::error_code replaceSnapshotAtomically(
+    const std::filesystem::path& temporary,
+    const std::filesystem::path& destination) {
+#if defined(_WIN32)
+    if (!MoveFileExW(temporary.c_str(), destination.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return {static_cast<int>(GetLastError()), std::system_category()};
+    }
+    return {};
+#else
+    std::error_code error;
+    std::filesystem::rename(temporary, destination, error);
+    return error;
+#endif
 }
 
 // Bounded concurrency control for concurrent workload hardening
@@ -129,6 +173,7 @@ ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
         ~OpGuard() { op_count.fetch_sub(1, std::memory_order_release); }
     } op_guard{pending_operations_};
 
+    std::lock_guard persistence_lock(persistence_mutex_);
     IndexHandle h;
     h.tenant_id  = tenant_id;
     h.collection = collection;
@@ -143,12 +188,34 @@ ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
 
     auto idx = std::move(candidate);
 
-    // Restore persisted data when a data directory is configured.
+    // Restore only from the unambiguous versioned layout.
     if (!data_dir_.empty()) {
-        const std::string path = indexFilePath(h.key());
-        if (std::filesystem::exists(path)) {
+        const std::string path = indexFilePath(h);
+        std::error_code ec;
+        const bool snapshot_exists = std::filesystem::exists(path, ec);
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager: could not inspect snapshot '{}': {}",
+                        path, ec.message());
+            return nullptr;
+        }
+        if (snapshot_exists) {
             if (!idx->load(path)) {
-                THEMIS_WARN("TensorIndexManager: failed to load index from '{}'", path);
+                THEMIS_WARN("TensorIndexManager: refusing to register index after failed restore from '{}'",
+                            path);
+                return nullptr;
+            }
+        } else {
+            const std::string legacy_path = legacyIndexFilePath(h);
+            ec.clear();
+            if (std::filesystem::exists(legacy_path, ec)) {
+                THEMIS_WARN("TensorIndexManager: refusing ambiguous legacy snapshot '{}'; rebuild the index from source data",
+                            legacy_path);
+                return nullptr;
+            }
+            if (ec) {
+                THEMIS_WARN("TensorIndexManager: could not inspect legacy snapshot '{}': {}",
+                            legacy_path, ec.message());
+                return nullptr;
             }
         }
     }
@@ -194,29 +261,45 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
     probe.collection = collection;
     probe.field      = field;
 
+    std::lock_guard persistence_lock(persistence_mutex_);
     {
         std::unique_lock lock(registry_mutex_);
-        bool found = indexes_.erase(probe.key()) > 0;
-        handles_.erase(probe.key());
-        if (!found) {
-          return false;
+        auto it = indexes_.find(probe.key());
+        if (it == indexes_.end()) {
+            return false;
         }
-    }
 
-    // Remove the persisted index file when a data directory is configured.
-    if (!data_dir_.empty()) {
-        const std::string path = indexFilePath(probe.key());
-        std::error_code ec = {};
-        std::filesystem::remove(path, ec);
-        if (ec) {
-            THEMIS_WARN("TensorIndexManager: could not remove index file '{}': {}",
-                        path, ec.message());
+        if (!data_dir_.empty()) {
+            const std::string legacy_path = legacyIndexFilePath(probe);
+            std::error_code ec;
+            if (std::filesystem::exists(legacy_path, ec)) {
+                THEMIS_WARN("TensorIndexManager: refusing index drop while ambiguous legacy snapshot '{}' remains",
+                            legacy_path);
+                return false;
+            }
+            if (ec) {
+                THEMIS_WARN("TensorIndexManager: could not inspect legacy snapshot '{}': {}",
+                            legacy_path, ec.message());
+                return false;
+            }
+
+            const std::string path = indexFilePath(probe);
+            ec.clear();
+            std::filesystem::remove(path, ec);
+            if (ec) {
+                THEMIS_WARN("TensorIndexManager: could not remove index file '{}': {}",
+                            path, ec.message());
+                return false;
+            }
         }
+
+        indexes_.erase(it);
+        handles_.erase(probe.key());
     }
 
     {
         std::lock_guard<std::mutex> lock(legacy_bridge_mutex_);
-        const std::string prefix = tenant_id + ":" + collection + ":" + field + ":";
+        const std::string prefix = probe.key() + ":";
         for (auto it = legacy_bridge_cache_.begin(); it != legacy_bridge_cache_.end();) {
             if (it->first.rfind(prefix, 0) == 0) {
                 it = legacy_bridge_cache_.erase(it);
@@ -235,28 +318,41 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
  * @details Calls: lock(), begin(), end(), substr(), size(), erase(), scanPrefix(), emplace_back().
  */
 void TensorIndexManager::dropTenantIndexes(const std::string& tenant_id) {
-    const std::string prefix = "__ttmgr__:" + tenant_id + ":";
+    (void)tryDropTenantIndexes(tenant_id);
+}
 
-    {
-        std::unique_lock lock(registry_mutex_);
-        for (auto it = indexes_.begin(); it != indexes_.end(); ) {
-            if (it->first.substr(0,prefix.size()) == prefix) {
-                handles_.erase(it->first);
-                it = indexes_.erase(it);
-            } else {
-                ++it;
+bool TensorIndexManager::tryDropTenantIndexes(const std::string& tenant_id) {
+    std::lock_guard persistence_lock(persistence_mutex_);
+    const std::string prefix = indexTenantPrefix(tenant_id);
+    std::vector<std::string> to_del;
+
+    if (!data_dir_.empty()) {
+        std::error_code ec;
+        if (std::filesystem::exists(data_dir_, ec) && !ec) {
+            for (const auto& entry : std::filesystem::directory_iterator(data_dir_, ec)) {
+                if (ec) {
+                    break;
+                }
+                if (entry.path().extension() == ".ttidx") {
+                    THEMIS_WARN("TensorIndexManager: refusing tenant drop while unscoped legacy snapshot '{}' remains",
+                                entry.path().string());
+                    return false;
+                }
             }
         }
-    }  // registry_mutex_ released before any I/O
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager: could not inspect data directory '{}': {}",
+                        data_dir_, ec.message());
+            return false;
+        }
+    }
 
     // Purge persisted TT data from RocksDB when a backing store is available.
     // Two key prefixes are cleaned up:
-    //   __ttmgr__:<tenant>:  — index handle / metadata rows
+    //   __ttmgr__:<tenant-length>:<tenant>: — index handle / metadata rows
     //   __ttidx__:<tenant>:  — serialised core rows (key schema §TTI)
     if (db_) {
         const std::string idx_prefix = "__ttidx__:" + tenant_id + ":";
-
-        std::vector<std::string> to_del = {};
 
         for (const auto& pfx : {prefix, idx_prefix}) {
             db_->scanPrefix(pfx, [&](std::string_view k, std::string_view) -> bool {
@@ -264,14 +360,47 @@ void TensorIndexManager::dropTenantIndexes(const std::string& tenant_id) {
                 return true;
             });
         }
+        std::sort(to_del.begin(), to_del.end());
+        to_del.erase(std::unique(to_del.begin(), to_del.end()), to_del.end());
+    }
+
+    if (!data_dir_.empty()) {
+        const std::string tenant_dir = tenantDataDir(tenant_id);
+        std::error_code ec;
+        std::filesystem::remove_all(tenant_dir, ec);
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager: could not remove tenant snapshot directory '{}': {}",
+                        tenant_dir, ec.message());
+            return false;
+        }
+    }
+
+    {
+        std::unique_lock lock(registry_mutex_);
+        for (auto it = indexes_.begin(); it != indexes_.end();) {
+            if (it->first.rfind(prefix, 0) == 0) {
+                handles_.erase(it->first);
+                it = indexes_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    bool deleted = true;
+    if (db_) {
         for (const auto& key : to_del) {
-            db_->del(key);
+            if (!db_->del(key)) {
+                deleted = false;
+                THEMIS_WARN("TensorIndexManager: failed to remove tenant index key '{}'",
+                            key);
+            }
         }
     }
 
     {
         std::lock_guard<std::mutex> lock(legacy_bridge_mutex_);
-        const std::string bridge_prefix = tenant_id + ":";
+        const std::string bridge_prefix = prefix;
         for (auto it = legacy_bridge_cache_.begin(); it != legacy_bridge_cache_.end();) {
             if (it->first.rfind(bridge_prefix, 0) == 0) {
                 it = legacy_bridge_cache_.erase(it);
@@ -279,6 +408,7 @@ void TensorIndexManager::dropTenantIndexes(const std::string& tenant_id) {
                 ++it;
             }
         }
+        return deleted;
     }
 }
 
@@ -310,7 +440,7 @@ TensorIndexManager::listIndexes(const std::string& tenant_id) const {
      * @return Return value.
      */
     std::shared_lock lock(registry_mutex_);
-    const std::string prefix = "__ttmgr__:" + tenant_id + ":";
+    const std::string prefix = indexTenantPrefix(tenant_id);
     std::vector<IndexHandle> out = {};
 
     for (const auto& [k, h] : handles_) {
@@ -357,17 +487,31 @@ TensorIndexStats TensorIndexManager::aggregateStats() const {
  * @details Implements setDataDir without additional internal calls.
  */
 void TensorIndexManager::setDataDir(const std::string& dir) {
+    std::lock_guard persistence_lock(persistence_mutex_);
     data_dir_ = dir;
 }
 
-std::string TensorIndexManager::indexFilePath(const std::string& key) const {
-    // Replace characters unsafe on most filesystems with '_'.
-    std::string escaped = {};
-    escaped.reserve(key.size());
-    for (char c : key) {
+std::string TensorIndexManager::tenantDataDir(const std::string& tenant_id) const {
+    return (std::filesystem::path(data_dir_) / "v2" /
+            encodePathComponent(tenant_id)).string();
+}
+
+std::string TensorIndexManager::indexFilePath(const IndexHandle& handle) const {
+    const auto path = std::filesystem::path(tenantDataDir(handle.tenant_id)) /
+                      encodePathComponent(handle.collection) /
+                      (encodePathComponent(handle.field) + ".ttidx");
+    return path.string();
+}
+
+std::string TensorIndexManager::legacyIndexFilePath(const IndexHandle& handle) const {
+    const std::string old_key = "__ttmgr__:" + handle.tenant_id + ":" +
+                                handle.collection + ":" + handle.field;
+    std::string escaped;
+    escaped.reserve(old_key.size());
+    for (const char c : old_key) {
         escaped += (c == ':' || c == '/' || c == '\\') ? '_' : c;
     }
-    return data_dir_ + "/" + escaped + ".ttidx";
+    return (std::filesystem::path(data_dir_) / (escaped + ".ttidx")).string();
 }
 
 /**
@@ -376,6 +520,11 @@ std::string TensorIndexManager::indexFilePath(const std::string& key) const {
  * @details Calls: lock(), reserve(), size(), emplace_back(), get(), indexFilePath(), save(), THEMIS_WARN().
  */
 size_t TensorIndexManager::flushAll() {
+    std::lock_guard persistence_lock(persistence_mutex_);
+    if (data_dir_.empty()) {
+        return 0;
+    }
+
     // Snapshot key→index pairs under read lock so I/O runs without holding it.
     std::vector<std::pair<std::string, ITensorIndex*>> snapshot;
     {
@@ -387,12 +536,40 @@ size_t TensorIndexManager::flushAll() {
     }
 
     size_t saved = 0;
+    static std::atomic<std::uint64_t> temporary_id{0};
     for (const auto& [key, idx] : snapshot) {
-        const std::string path = indexFilePath(key);
-        if (idx->save(path)) {
-            ++saved;
+        const auto path = std::filesystem::path(indexFilePath(handles_.at(key)));
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager::flushAll(): could not create directory for '{}': {}",
+                        path.string(), ec.message());
+            continue;
+        }
+
+        auto temporary = path;
+        temporary += ".tmp-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+            "-" + std::to_string(temporary_id.fetch_add(1, std::memory_order_relaxed));
+        if (idx->save(temporary.string())) {
+            ec = replaceSnapshotAtomically(temporary, path);
+            if (!ec) {
+                ++saved;
+                continue;
+            }
         } else {
-            THEMIS_WARN("TensorIndexManager::flushAll(): failed to save '{}'", path);
+            ec = std::make_error_code(std::errc::io_error);
+        }
+
+        std::error_code cleanup_error;
+        std::filesystem::remove(temporary, cleanup_error);
+        if (cleanup_error) {
+            THEMIS_WARN("TensorIndexManager::flushAll(): could not remove temporary snapshot '{}': {}",
+                        temporary.string(), cleanup_error.message());
+        }
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager::flushAll(): failed to save '{}': {}",
+                        path.string(), ec.message());
         }
     }
     return saved;
@@ -407,6 +584,7 @@ TensorIndexManager::mapCores(const std::string& tenant_id,
                               const std::string& collection,
                               const std::string& field,
                               int64_t id) const {
+    std::lock_guard persistence_lock(persistence_mutex_);
     auto* idx = getIndex(tenant_id, collection, field);
     if (!idx) {
       return nullptr;

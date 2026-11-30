@@ -40,6 +40,17 @@ directly.
 
 ## Operational checks
 
+### Document embedding fallback
+
+`UTRConverter::fromDocument()` fails when no text encoder or embedding bridge
+is available unless a non-production caller explicitly sets
+`UTRConfig::allow_lexical_fallback=true`. In that opt-in mode, the returned
+`HTTrain` and `documentMetadata()` report `degraded=true` and
+`degradation_reason="lexical_fallback"`; consumers must not treat the
+lexical representation as semantic output. Production mode always rejects
+this fallback, regardless of the opt-in flag. Configure an available encoder
+or bridge for production workloads.
+
 ### Daily checks
 
 - compare `routeFor()` results with expected dimension/vector-count workloads; note that current `createIndex()` does not consume that decision

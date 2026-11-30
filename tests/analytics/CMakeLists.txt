@@ -20,6 +20,7 @@ foreach(_src IN LISTS ANALYTICS_MODULE_TEST_SOURCES)
         jit_aggregation
         ml_serving
         model_serving
+        model_artifact_store
     )
     if(EXISTS "${_impl_src}" AND NOT _impl_stem IN_LIST _link_only_impl_stems)
         list(APPEND _extra_sources "${_impl_src}")

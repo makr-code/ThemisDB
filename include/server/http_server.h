@@ -97,6 +97,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 // Forward declaration for AI Safety Layer HILG approval endpoints (ASL-6).
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 namespace themis { namespace server { class McpServer; } }
+namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
@@ -1726,6 +1727,9 @@ private:
     
     // Vector API Handler
     std::unique_ptr<themis::server::VectorApiHandler> vector_api_;
+
+    // Tenant-scoped Analytics model artifact management API.
+    std::unique_ptr<themis::server::ModelArtifactApiHandler> model_artifact_api_;
     
     // RoPE API Handler
     std::unique_ptr<themis::server::RopeApiHandler> rope_api_;

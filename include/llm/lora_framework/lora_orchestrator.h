@@ -245,6 +245,8 @@ public:
     /**
      * @brief Inject the MVCC snapshot reader used by createAdapterFromSnapshot()
      *        and regenerateAdapter().  nullptr disables both (jobs fail).
+     *        A job retains its original reader for verification and pin release
+     *        even if the configured reader is subsequently replaced.
      */
     void setTrainingSnapshotReader(std::shared_ptr<TrainingSnapshotReader> reader);
 
@@ -286,6 +288,8 @@ public:
      * before signing, the snapshot is re-read and the job fails if the Merkle
      * root changed.  The pin lease id is recorded in the job / adapter
      * metadata as `snapshot_lease_id` (not signed).
+     * If cleanup after a failed capture cannot release its pin, the failed
+     * job's metadata contains `snapshot_unreleased_lease_id` for follow-up.
      *
      * @param adapter_id Adapter id.
      * @param collection Dataset collection (identifier syntax).
@@ -308,6 +312,8 @@ public:
      * and recomputes the Merkle root.  On mismatch or if the snapshot is no
      * longer available (pruned) the job is Failed BEFORE the training backend
      * is invoked.  Split seed and holdout fraction are taken from the source.
+     * Failed verification cleanup reports `snapshot_unreleased_lease_id` in
+     * the failed job's metadata when release could not be confirmed.
      *
      * @param source_adapter_id Adapter whose snapshot is reused.
      * @param target            New adapter id and base model.
