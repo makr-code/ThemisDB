@@ -357,6 +357,24 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertNotIn("::warning::No Linux package artifacts were produced", workflow_text)
         self.assertNotIn("::warning::No Windows package artifacts were produced", workflow_text)
 
+    def test_non_minimal_release_requires_shard_grpc_stubs_before_packaging(self) -> None:
+        workflow_text = RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'else "-DTHEMIS_ENABLE_GRPC=ON -DTHEMIS_REQUIRE_SHARD_GRPC=ON "',
+            workflow_text,
+        )
+        self.assertIn('if edition != "minimal":', workflow_text)
+        self.assertIn('"THEMIS_ENABLE_GRPC:BOOL=ON"', workflow_text)
+        self.assertIn('"THEMIS_REQUIRE_SHARD_GRPC:BOOL=ON"', workflow_text)
+        self.assertIn('"$BUILD_DIR/proto_generated/shard_rpc.grpc.pb.h"', workflow_text)
+        self.assertIn(
+            '+ shard_grpc_release_gate\n'
+            '                  + payload_gate\n'
+            '                  + entry["validation_command"]',
+            workflow_text,
+        )
+
     def test_release_matrix_runtime_gate_skips_missing_lane_artifacts(self) -> None:
         workflow_text = RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")
         runtime_gate = extract_yaml_job_block(workflow_text, "runtime-artifact-gate")
