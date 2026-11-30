@@ -246,8 +246,9 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   benchmarks, and macOS kqueue tests. Both CTest lanes build before running,
   disable on-demand builds, validate JUnit against the enabled test inventory,
   and upload commit-keyed artifacts with 90-day retention. The daily
-  `maintenance-ctest-evidence-monitor.yml` checks that both artifacts exist and
-  have not expired for the latest successful `develop` run. This configured
+  `maintenance-ctest-evidence-monitor.yml` requires a successful Mainline run
+  for the current `develop` commit and checks that both artifacts exist and
+  have not expired. This configured
   behavior does not prove a successful hosted run or provide cryptographic
   signing; signing remains blocked on an approved trust and key-management
   model.

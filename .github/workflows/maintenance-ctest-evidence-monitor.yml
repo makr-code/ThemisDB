@@ -25,16 +25,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          commit_sha="$(
+            gh api "repos/${GITHUB_REPOSITORY}/commits/develop" --jq '.sha'
+          )"
+          runs_json="$(
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-mainline.yml/runs?branch=develop&status=completed&per_page=100"
+          )"
           run_json="$(
-            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-mainline.yml/runs?branch=develop&status=success&per_page=20" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "develop")] | sort_by(.created_at) | last'
+            jq -c --arg sha "$commit_sha" \
+              '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "develop" and .head_sha == $sha)] | sort_by(.created_at) | last' \
+              <<<"$runs_json"
           )"
           test -n "$run_json" && test "$run_json" != "null" || {
-            echo "::error::No successful develop Build: Mainline run is available for CTest evidence inspection"
+            echo "::error::No successful Build: Mainline run exists for current develop commit ${commit_sha}"
             exit 1
           }
           run_id="$(jq -er '.id' <<<"$run_json")"
-          commit_sha="$(jq -er '.head_sha' <<<"$run_json")"
           artifacts_json="$(
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100"
           )"

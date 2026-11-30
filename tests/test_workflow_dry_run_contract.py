@@ -80,9 +80,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
         script = job["steps"][0]["run"]
+        self.assertIn("current develop commit", script)
+        self.assertIn(".head_sha == $sha", script)
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
-        self.assertIn('"linux windows"', script)
+        self.assertIn("for platform in linux windows", script)
 
     def test_mainline_windows_ctest_produces_strict_full_suite_evidence(self) -> None:
         workflow = load_workflow("reusable-mainline-validation-gates.yml")
@@ -317,7 +319,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("inputs.dry_run", preview["if"])
         self.assertIn("$GITHUB_STEP_SUMMARY", preview["run"])
         self.assertEqual(mainline_jobs["build"]["uses"], "./.github/workflows/reusable-cmake-build.yml")
-        self.assertTrue(mainline_jobs["macos-kqueue"]["steps"])
+        self.assertTrue(
+            load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["macos-kqueue"]["steps"]
+        )
 
         llm = load_workflow("build-llm-inference.yml")
         llm_triggers = llm.get(True, llm.get("on"))
