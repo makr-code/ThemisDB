@@ -14,6 +14,7 @@
 #include <chrono>
 #include <random>
 #include <algorithm>
+#include <filesystem>
 
 #include "tensor/tensor_index_manager.h"
 #include "storage/rocksdb_wrapper.h"
@@ -367,6 +368,89 @@ TEST_F(TensorIndexManagerConcurrentTest, TNCI12_ListIndexesThreadSafety) {
       t.join();
     }
     EXPECT_EQ(list_count.load(), num_threads);
+}
+
+TEST_F(TensorIndexManagerConcurrentTest, FlushAndDropKeepIndexLifetimeSynchronized) {
+    const auto dir = std::filesystem::temp_directory_path() / "themis_tensor_flush_drop_race";
+    std::filesystem::remove_all(dir);
+    mgr_->setDataDir(dir.string());
+    const std::vector<float> values{1.0f, 2.0f, 3.0f, 4.0f};
+
+    for (int iteration = 0; iteration < 25; ++iteration) {
+        auto* index = mgr_->createIndex("race-tenant", "collection", "field");
+        ASSERT_NE(index, nullptr);
+        ASSERT_TRUE(index->addFlat(iteration, values.data(), values.size()));
+
+        std::atomic<bool> start{false};
+        bool drop_succeeded = false;
+        std::thread flusher([&]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            (void)mgr_->flushAll();
+        });
+        std::thread dropper([&]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            drop_succeeded = mgr_->dropIndex("race-tenant", "collection", "field");
+        });
+
+        start.store(true, std::memory_order_release);
+        flusher.join();
+        dropper.join();
+        EXPECT_TRUE(drop_succeeded);
+        EXPECT_EQ(mgr_->getIndex("race-tenant", "collection", "field"), nullptr);
+    }
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST_F(TensorIndexManagerConcurrentTest, MapCoresAndDropKeepIndexLifetimeSynchronized) {
+    const std::vector<float> values{1.0f, 2.0f, 3.0f, 4.0f};
+    auto* index = mgr_->createIndex("map-race-tenant", "collection", "field");
+    ASSERT_NE(index, nullptr);
+    ASSERT_TRUE(index->addFlat(1, values.data(), values.size()));
+
+    std::atomic<bool> start{false};
+    std::atomic<bool> stop_mapper{false};
+    std::atomic<std::size_t> successful_maps{0};
+    std::atomic<bool> invalid_bridge{false};
+
+    std::thread mapper([&]() {
+        while (!start.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        do {
+            auto bridge = mgr_->mapCores(
+                "map-race-tenant", "collection", "field", 1);
+            if (bridge) {
+                if (bridge->slices().empty()) {
+                    invalid_bridge.store(true, std::memory_order_relaxed);
+                }
+                successful_maps.fetch_add(1, std::memory_order_relaxed);
+            }
+        } while (!stop_mapper.load(std::memory_order_acquire));
+    });
+
+    start.store(true, std::memory_order_release);
+    const auto mapper_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (successful_maps.load(std::memory_order_relaxed) == 0 &&
+           std::chrono::steady_clock::now() < mapper_deadline) {
+        std::this_thread::yield();
+    }
+    const bool mapper_started =
+        successful_maps.load(std::memory_order_relaxed) > 0;
+    const auto drop_succeeded =
+        mgr_->dropIndex("map-race-tenant", "collection", "field");
+    stop_mapper.store(true, std::memory_order_release);
+    mapper.join();
+
+    EXPECT_TRUE(drop_succeeded);
+    EXPECT_TRUE(mapper_started);
+    EXPECT_FALSE(invalid_bridge.load(std::memory_order_relaxed));
+    EXPECT_EQ(mgr_->getIndex("map-race-tenant", "collection", "field"), nullptr);
 }
 
 // ============================================================================

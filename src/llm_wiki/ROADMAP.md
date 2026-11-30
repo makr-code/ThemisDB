@@ -53,17 +53,19 @@ Full references are listed under [Research references](#research-references).
 
 The [proposed ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md)
 defines the requested Domain-/Personal-Entity direction and the proposed
-standalone `excerpt` successor (`themis_excerpt`). The module-boundary decision
-is accepted for planning; names, schema mappings, API/ABI cutover and ownership
-policies still require review. The current `llm_wiki` module remains the
+standalone `excerpt` successor (`themis_excerpt`). On 2026-11-30 the user
+authorized continuation; unresolved contract details and the stated gate
+evidence still require resolution. The current `llm_wiki` module remains the
 implementation until an approved cutover; it is not the target Excerpt module.
 Existing `LW-GAP-*`, `LWP-*` and release requirements remain open; this plan
-does not imply their completion.
+does not imply their completion. The
+[gap and acceptance crosswalk](../../docs/architecture/ADR-excerpt-knowledge-entities.md#existing-gap-and-acceptance-traceability)
+connects them to proposed work without replacing the original gates.
 
 Excerpt and Agent Skills are independent modules coordinated by a trusted
 host. Excerpt owns entity/evidence contracts and may store a reference to an
 admitted skill revision; it does not depend on or call the skill registry.
-Package discovery/loading belongs to the planned `agent_skills` module; the
+Package discovery/loading belongs to the `agent_skills` module; the
 host/LLM adapter resolves bindings and separately authorizes operations. The
 architecture decision and intended layouts are recorded in the
 [module-boundary ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries).
@@ -73,13 +75,19 @@ requires a dedicated knowledge aggregate root, not changes to storage
 `BaseEntity` or reuse of the Wiki record discriminator. Track its foundations
 before the coordinated rename or runtime integration:
 
-- [ ] EXC-E01: Define and implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. Depends on EXC-01. (Target: entity contract gate; prerequisite of EXC-02)
+- [~] EXC-E01: Implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. The user authorized a version-1 codec slice; its focused target passed in an isolated Community project configuration. Other configurations and remaining G2 evidence are open. (Target: entity implementation gate)
 - [ ] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
 - [ ] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
 - [ ] EXC-E04: Map installed records to base/profile/evidence identities through a rehearsed versioned migration with quarantine, reindex and restore. Depends on EXC-E01, EXC-E02, EXC-E03 and EXC-03. (Target: entity migration gate; prerequisite of EXC-04)
+  - Classify actual writer and format, preserve the captured source snapshot,
+    and reconcile each inventoried unit to a converted, quarantined or
+    explicitly excluded outcome. Detect source/slug collisions, missing
+    provenance and incomplete enumeration; do not treat the legacy
+    `sha256:`-prefixed FNV checksum as SHA-256. Follow the
+    [migration discovery and reconciliation contract](../../docs/architecture/ADR-excerpt-knowledge-entities.md#data-migration-discovery-and-reconciliation-contract).
 
 - [ ] EXC-01: Approve the entity model and classified inventory of SDK, CLI, build, schema, deployment and private-plugin consumers; distinguish knowledge-entity identity from existing record identity. Resolve the observed regular-file versus private-submodule ownership discrepancy and verify supported plugin placement and actual deployed consumers. (Target: design gate G1)
-- [ ] EXC-02: Define supported operations, trusted entity context, publication/revocation, errors, lifecycle and schema mapping; separately record core/plugin test source and linkage per configuration and retain the real baseline. Depends on EXC-01 and EXC-E01. (Target: contract gate G2)
+- [ ] EXC-02: Define supported operations, trusted entity context, publication/revocation, errors, lifecycle and schema mapping; separately record core/plugin test source and linkage per configuration and retain the real baseline. Depends on EXC-01 and the EXC-E01 contract design, not its implementation. (Target: contract gate G2)
   - Specify retry identity, scope and retention, including rejection of changed
     payloads under the same identity and resolution of an ambiguous commit
     after restart; report per-source partial-ingest outcomes without duplicate
@@ -109,6 +117,10 @@ does not assume that current registry/delegation primitives enforce Excerpt or
 RAG operations:
 
 - [ ] EXC-S01: Define per-entity skill bindings, host ownership and exact tenant/entity/action resource mapping; keep knowledge-record identity, skill revision and authenticated principal distinct. Depends on EXC-01, EXC-02 and EXC-E02. (Target: skill contract gate)
+  - Specify request, context, evidence, result and lifecycle handoffs and
+    separate entity/source/tool/model-transfer permissions using the
+    [provider/consumer contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#5-providerconsumer-handoff).
+    Define failure and disclosure behavior for partial results and revocation.
 - [ ] EXC-S02: Resolve admitted packages/resources through the independent `agent_skills` contract to verifiable loaded revisions; preserve read-only explicit loading and reject binding/content mismatch instead of relying on a mutable name/path. Depends on EXC-S01 and the [Agent Skills module contract](../llm/ROADMAP.md#agent-skills-module-extraction). (Target: skill loading gate)
 - [ ] EXC-S03: Integrate both modules through a trusted host adapter; bind actual Excerpt/RAG executors to entity context, current rights and attenuated shared budgets; prevent ordinary-handler bypass and automatic publication or skill installation. Depends on EXC-S01, EXC-E03 and EXC-04. (Target: skill execution gate)
 - [ ] EXC-S04: Demonstrate same-skill/two-entity isolation, nested attenuation, aggregate exhaustion, changed resources, revocation, source/skill provenance and draft-only generated updates over real registered paths. Depends on EXC-S02, EXC-S03 and EXC-05. (Target: skill acceptance gate)
@@ -118,6 +130,13 @@ make the proposed ordering and decision owners explicit. These are planning
 artifacts; approvals, migration and runtime evidence remain open. The shipped
 `excerpt-knowledge-entity` guidance package does not satisfy the entity or
 executor gates.
+The [decision packet](../../docs/architecture/ADR-excerpt-knowledge-entities.md#decision-packet-for-design-review)
+records unresolved design details and the evidence required for the gates.
+The [proceeding authorization and baseline](../../docs/architecture/ADR-excerpt-knowledge-entities.md#proceeding-authorization-and-baseline)
+records the user's authorization and the discovery that three existing Wiki
+test executables report zero tests despite successful exit codes. A fresh
+ad-hoc source build ran 22 workspace/edition tests successfully; a configured
+baseline with nonzero test counts remains necessary.
 
 ### v2.5.0 — Complete and verifiable module behavior
 
@@ -213,6 +232,11 @@ mask a failed earlier acceptance criterion.
 - **Tasks:**
   - [ ] Replace placeholder ingestion with bounded parsing/chunking and validate empty, oversized, malformed, missing, and unreadable inputs. (Target: v2.5.0)
   - [ ] Define idempotency and partial-write behavior; implement gated Wikipedia processing or explicitly disable the unsupported operation. (Target: v2.5.0)
+    - For core plugin → workspace ingestion, make counts and memory/index
+      visibility reflect the documented commit boundary, not attempted
+      writes. Cover copy/page/state/index/log failures, repeated input,
+      basename/slug collisions, interrupted commit and restart. Preserve
+      explicit partial outcomes rather than acknowledging missing artifacts.
   - [ ] Reconcile workspace persistence format and migration behavior. (Target: v2.5.0)
 - **Dependencies:** Wave 1 contract and fixture corpus.
 - **Risk / trade-off:** Parsing and persistence add I/O and storage costs;
@@ -231,6 +255,14 @@ mask a failed earlier acceptance criterion.
   relevance independently of latency.
 - **Tasks:**
   - [ ] Connect the plugin to the supported index reader and honor top-k, minimum score, workspace selection, and save-page behavior. (Target: v2.5.0)
+    - Distinguish the plugin's in-memory scan from direct workspace reader
+      calls. Define error-bearing reader outcomes, scoped identity and
+      reader lifetime; test unavailable versus truly empty results, restart,
+      option handling and cancellation. Decide whether query logging and
+      page writes are separately authorized effects; report a save only
+      after the chosen commit succeeds. Coordinate with the `llm` reader
+      owner so BM25/vector lookup failures and partial results are not
+      silently converted into successful RAG output.
   - [ ] Establish lexical retrieval as a measured baseline before adding embedding or reranking complexity. (Target: v2.5.0)
   - [ ] Retain source/evidence attribution in query results. (Target: v2.5.0)
 - **Dependencies:** Waves 1–2; a configured index/backend and fixed judgments.

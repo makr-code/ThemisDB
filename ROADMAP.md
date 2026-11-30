@@ -406,7 +406,7 @@ See the [LLM hybrid boundary](src/llm/ARCHITECTURE.md) and
   and representative performance evidence remain pending. Preserve the
   distinction between untrusted procedural instructions and executable, authorized tools;
   no arbitrary bundled script execution or database persistence in the initial
-  scope (Target: Q2 2027 proposal). The planned `agent_skills` module is separate
+  scope (Target: Q2 2027 proposal). The `agent_skills` registry module is separate
   from the future `excerpt` entity/evidence module; a trusted host coordinates
   them without a direct module dependency. See the [module-boundary ADR](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries),
   [LLM module roadmap](src/llm/ROADMAP.md) and

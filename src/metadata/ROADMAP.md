@@ -1,7 +1,7 @@
 # Metadata Module Roadmap
 
-<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: research-backed version and wave plan added 2026-11-07; release measurements not revalidated -->
+<!-- Checkbox legend: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
+<!-- Historical note: research-backed version and wave plan added 2026-11-07; release measurements not revalidated -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 **Author:** ThemisDB Contributors  
@@ -10,7 +10,7 @@
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
-**AI_Contributor:** GitHub Copilot coding agent / ThemisDB documentation orchestrator  
+**AI_Contributor:** GitHub Copilot
 **Human_Review:** false  
 **Human_Author:** ThemisDB Contributors  
 **Source level:** level1 — module-local  
@@ -51,6 +51,131 @@ Production metadata runtime exists across schema discovery, consistency tooling,
 - [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027)
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)
+
+### Schema data-contract action packets
+
+These refine Wave 2.5-A's contract inventory and Wave 2.5-B's existing
+real-schema malformed-input/concurrency/restart task, rather than adding a
+parallel release program. Evidence and three actual caller chains:
+[source-traced schema contracts](ARCHITECTURE.md#source-traced-schema-contracts).
+They do not duplicate the cache-lock race, separate HTTP/MCP caches or
+multi-call `toJSON()` snapshot tasks above. Ownership below identifies
+responsible modules, not a maintainer assignment. All acceptance cases are
+pending; no runtime reproduction or performance result is claimed.
+
+#### META-CONTRACT-01: keyspace-bound discovery
+
+- [ ] **P1: Bind discovery to the keys real entity writers produce**
+  (Target: v2.5.0 beta).
+  - **Owner / files:** metadata with storage key-contract review;
+    `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
+    `src/storage/key_schema.cpp`, existing schema-manager focused tests.
+  - **Violated invariant / evidence:** a discovered table must identify the
+    logical writer table, not a storage-kind prefix.
+    [`discoverTableNames`](schema_manager.cpp#L545) collapses
+    `rel:users:42` / `rel:orders:7` to `rel`; property/count/index discovery
+    consequently addresses the wrong collection.
+  - **Minimal change / shapes:** use the canonical supported entity-key
+    grammar for enumeration and matching samples/counts/index lookup; exclude
+    non-entity records by recognized key kind, not an ever-growing negative
+    prefix list. Input is stored key/value plus the supplied DB scope; output
+    remains `TableSchema` for the actual table/collection. Decide explicitly
+    how equal names across relational/document kinds and pre-existing bare
+    keys are represented/rejected before changing the public identity shape;
+    add no silent compatibility fallback. Record that no tenant identity is
+    available here rather than inventing one.
+  - **Validation / acceptance:** real HTTP entity-write fixtures for two
+    tables with disjoint fields/indexes must remain distinct after cold read,
+    refresh and reopen; also cover supported document/vector keys, graph
+    endpoints, empty stores, internal records, malformed values and iterator
+    faults. Define missing/null and heterogeneous-type inference as observation,
+    not enforced required/type guarantees. Exercise a concurrent writer and
+    check the documented scan consistency, not a fabricated database snapshot.
+    Report visited-key/sample counts for malformed-heavy and many-table stores:
+    the current successful-parse budget must not be described as a scan bound.
+    There is currently no cancellation/deadline parameter; explicitly specify
+    synchronous completion/failure and do not claim that a disconnected caller
+    interrupts a scan. No arbitrary new row limit or measured speedup is required.
+
+#### META-CONTRACT-02: checked schema publication
+
+- [ ] **P0: Make failed schema mutation leave no published override**
+  (Target: v2.5.0 beta).
+  - **Owner / files:** metadata; server owns response mapping;
+    `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
+    `src/server/schema_api_handler.cpp`, schema-manager/server focused tests.
+  - **Violated invariant / evidence:** failure must preserve the previous
+    descriptor, and success must reflect checked persistence.
+    [`patchTableSchema`](schema_manager.cpp#L1097) mutates the live custom
+    record before validation; [`saveCustomSchema`](schema_manager.cpp#L1498)
+    hides failed writes, and [`deleteTableSchema`](schema_manager.cpp#L1221)
+    reports true after failed storage deletion.
+  - **Minimal change / shapes:** prepare a local `TableSchema` candidate;
+    validate table-key/name equality and all updates before changing the live
+    maps; return checked persistence outcomes through the existing mutation
+    result/HTTP boundary, then publish table and relationship state together.
+    Preserve the old maps on error/exception. Input is table name plus full
+    schema or JSON patch; output remains an explicit success/failure, with
+    HTTP distinguishing invalid input from storage failure. Validate loaded
+    overrides and define malformed-record diagnostics instead of publishing
+    a parseable but invalid descriptor. Define PATCH-on-cold-cache behavior.
+  - **Validation / acceptance:** invalid property/type/index references and
+    JSON conversion exceptions must leave GET, forced refresh and reopen
+    unchanged; a failed promotion of an inferred table must not freeze it as a
+    custom override. Inject PUT/DELETE failure: no success/event, no local
+    disappearance followed by restart resurrection. Test edge/non-edge
+    overrides, relationship removal and concurrent PUT/PATCH/DELETE/refresh,
+    including a process stop after persistence and before local publication.
+    Acknowledged updates must reload under the same identity; document the
+    wrapper's effective durability rather than promising power-loss survival.
+    Mutations expose no cancellation input: define client disconnect as an
+    unknown client outcome after commit, not rollback or proof of failure.
+    Do not conflate this local publication fix with cross-manager coherence.
+
+#### META-CONTRACT-03: descriptor authority and write enforcement
+
+- [ ] **P1: Make schema declarations and actual enforcement distinguishable**
+  (Target: v2.5.0 beta).
+  - **Owner / files:** metadata contract owner with server/index writer owners;
+    `include/metadata/schema_manager.h`, `src/metadata/schema_manager.cpp`,
+    `src/metadata/information_schema.cpp`,
+    `src/metadata/schema_constraints.cpp`,
+    `src/server/schema_api_handler.cpp`, `src/server/mcp_server.cpp`,
+    `src/server/entity_api_handler.cpp`, and owning integration tests.
+  - **Violated invariant / evidence:** descriptive metadata must not be
+    presented as an installed index, migration or enforced row contract.
+    [`custom override merge`](schema_manager.cpp#L1033) replaces live index
+    observations with declarations; [`schema_validate`](../server/mcp_server.cpp#L5420)
+    checks required fields only; the
+    [`HTTP entity writer`](../server/entity_api_handler.cpp#L633) consults
+    live index metadata, not these declarations or `SchemaConstraints`.
+  - **Minimal change / shapes:** retain descriptor-only PUT/PATCH semantics
+    explicitly at the existing API/view boundaries and distinguish inferred,
+    declared and installed-index authority before consumers rely on it.
+    Do not make metadata PUT silently execute DDL. Inventory the actual
+    `{collection,document}`, `{rows:[...]}`, `PropertyInfo`, `ColumnValue`
+    and index-metadata conversions. Resolve the discovered `partial` versus
+    mutation-validator vocabulary mismatch. Specify nullable versus missing,
+    heterogeneous types, DEFAULT-on-null versus absent, and unvalidated
+    UNIQUE/FK outcomes; `column_default:null` and inferred `fk_*` rows must not
+    imply constraint-store truth. If enforced-schema mode is approved, add
+    direct typed validation at the existing authoritative writer and use
+    index-owned installation/backfill with an explicit existing-data policy;
+    do not introduce a wrapper/service locator or approve new legacy paths.
+  - **Validation / acceptance:** through real ingress, declare integer,
+    non-null, default, unique and FK metadata over pre-existing conflicting
+    rows. Assert accurately scoped validation results and unchanged entity/
+    index bytes for descriptor-only updates; prove that an independently
+    installed index, not its declaration, controls indexed writes. Cover
+    missing/null/wrong-type values, same-name tables, partial-index schema
+    round trips, restart and updates concurrent with writers/rebuild. Keep
+    explicit version-history creation separate from ordinary PUT/PATCH and
+    cache generation. Include the optional HTTP learning-loop cooldown/failure
+    case: its discarded result cannot certify reindex completion. Disconnect
+    or cancellation of a validation request must not be described as cancelling
+    a separate entity/index commit. Any future enforced mode requires tests of
+    validation-to-commit schema revision changes, backfill failure and restart
+    before claiming enforcement; no such mode is delivered by this docs task.
 
 ## Planned Features
 
@@ -93,7 +218,7 @@ representative evidence and closing integration/reliability gaps.
 - **Priority / estimate:** P0; M (3–5 person-weeks), dependent on Wave 2.5-A's test workload.
 - **Goal:** verify security and failure behavior through real metadata paths rather than inferred interface presence.
 - **Tasks:**
-  - [ ] Add/extend tests using the real `SchemaManager` and RocksDB for concurrent read/mutation, cache invalidation, malformed schema, and restart/recovery behavior; keep test doubles explicitly separated (Target: v2.5.0 beta).
+  - [ ] Add/extend tests using the real `SchemaManager` and RocksDB for concurrent read/mutation, cache invalidation, malformed schema, and restart/recovery behavior; implement the scoped identity/publication/authority acceptance cases in [META-CONTRACT-01–03](#schema-data-contract-action-packets), and keep test doubles explicitly separated (Target: v2.5.0 beta).
   - [ ] Trace metadata security-provider and export-policy use from public entry points to server/export callers; test denied and allowed export behavior at the integration boundary, or document the unimplemented enforcement boundary (Target: v2.5.0 beta).
   - [ ] Exercise exporter timeout, transport failure, partial response, and retry/idempotency behavior; assert typed outcomes and absence of sensitive payloads in diagnostics (Target: v2.5.0 beta).
   - [ ] Validate that consistency findings remain explicitly bounded and that callers do not interpret a partial 5,000-key scan as full reconciliation (Target: v2.5.0 RC).

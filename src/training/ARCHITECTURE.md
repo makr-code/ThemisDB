@@ -81,6 +81,55 @@ before use. The docs.db adapter is not a docs-specific trainer; it only translat
 the repository's RocksDB record format. Cryptographic signing of trained artifacts
 is not implemented by this path and remains a deployment gate.
 
+### AdaLoRA end-to-end boundaries (source inspection; 2026-11-30)
+
+1. **Local source to artifact.** A caller supplies an AQL iterator or the
+   read-only docs.db provider to `trainFromProvider()`. The latter reads JSON
+   under `chunk_` or, if absent, `doc_`; record keys become sample IDs and
+   `doc_id`/`file_path` become source references. The extracted record and the
+   `TrainingSampleRecord` interface do not carry a tenant. The caller must
+   authorize the source. Provider batches are bounded, but the consumer
+   materializes accepted records and tokenized samples; the default accepted
+   text/identity byte limit is 64 MiB, not a bound on all model/logit memory.
+   The synchronous API has no cancellation input. It checks the base GGUF
+   digest, trains only output shards, writes a version-2 checkpoint and exports
+   F32 `output.weight.lora_a/b` to GGUF. By default it then requests a local
+   load; a load failure can therefore leave the checkpoint and export on disk.
+   There is no signed cluster publication in this path.
+   Sources: [provider](docs_db_training_sample_provider.cpp),
+   [consumer](adalora_training_pipeline.cpp), and
+   [configuration](../../include/training/adalora_training_pipeline.h).
+   The model-backed [test](../../tests/training/test_adalora_training_pipeline.cpp)
+   skips without a real model; its source is not proof of an executed cluster test.
+2. **MVCC source to orchestrated artifact.** The separate
+   [snapshot reader](../llm/lora_framework/training_snapshot.cpp) reads
+   `lora_ds:<collection>:<record_key>` at an HLC timestamp and fingerprints
+   versioned JSON records. Its selector v1 and key have no explicit tenant;
+   retention pinning is conditional on a configured registry.
+   The [orchestrator](../llm/lora_framework/lora_orchestrator.cpp) passes
+   materialized records to an injected backend, checks cancellation after the
+   backend, verifies/stores the package, verifies snapshot provenance and,
+   subject to signature policy and configured services, signs and converts.
+   Its local job can complete with `registered=false`; this is not a serving
+   or Raft-commit acknowledgement. The native provider pipeline is not wired
+   as this backend in the inspected source. The snapshot reader first collects
+   all matching base keys and then performs version lookups up to the selected
+   record limit. Checked base-key and version scans now propagate storage
+   failures without publishing partial rows or a fingerprint. The scans
+   still lack a shared RocksDB snapshot and a materialization budget. An
+   independently linked corruption test intermittently observed an unreleased
+   pin after storage failure; pin-release handling remains under investigation.
+3. **Artifact to serving and peers.** `LlamaWrapper` delegates adapter loading
+   and request binding to `MultiLoRAManager`; the exported file alone does not
+   establish authorization, durable cluster state or another shard's readiness.
+   The [LLM architecture](../llm/ARCHITECTURE.md#adalora-publication-and-consumption-boundary)
+   records the actual ingress, cache and distribution gaps.
+
+These are source observations, not E2E runtime or performance measurements.
+The [roadmap](ROADMAP.md#native-hybrid-specialization-proposal-target-q2-2027)
+tracks tenant-scoped ownership, checked snapshot reads, cancellation and
+recovery; no source documents should be sent to consumer shards.
+
 ## Schnittstellen
 
 ### Role in the native database/LLM hybrid (design target; 2026-11-13)

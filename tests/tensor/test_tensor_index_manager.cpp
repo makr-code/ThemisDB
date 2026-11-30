@@ -41,6 +41,7 @@
 
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <fstream>
 
 #include "tensor/tensor_index_manager.h"
 #include "tensor/tensor_mmap_bridge.h"
@@ -593,9 +594,9 @@ TEST(TensorIndexManagerPersistence, TIM15_FlushAllWritesFile) {
     size_t saved = mgr->flushAll();
     EXPECT_EQ(saved, 1u);
 
-    // At least one .ttidx file must exist in the directory
+    // At least one nested .ttidx snapshot must exist.
     bool found = false;
-    for (auto& entry : std::filesystem::directory_iterator(dir)) {
+    for (auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
         if (entry.path().extension() == ".ttidx") { found = true; break; }
     }
     EXPECT_TRUE(found);
@@ -648,7 +649,7 @@ TEST(TensorIndexManagerPersistence, TIM17_DropIndexDeletesFile) {
 
     // Verify file exists, then drop and verify it is gone
     size_t file_count_before = 0;
-    for (auto& e : std::filesystem::directory_iterator(dir)) {
+    for (auto& e : std::filesystem::recursive_directory_iterator(dir)) {
         if (e.path().extension() == ".ttidx") {
           ++file_count_before;
         }
@@ -658,7 +659,7 @@ TEST(TensorIndexManagerPersistence, TIM17_DropIndexDeletesFile) {
     EXPECT_TRUE(mgr->dropIndex("t", "c", "f"));
 
     size_t file_count_after = 0;
-    for (auto& e : std::filesystem::directory_iterator(dir)) {
+    for (auto& e : std::filesystem::recursive_directory_iterator(dir)) {
         if (e.path().extension() == ".ttidx") {
           ++file_count_after;
         }
@@ -672,6 +673,151 @@ TEST(TensorIndexManagerPersistence, TIM18_FlushAllEmptyManagerReturnsZero) {
     auto mgr = TensorIndexManager::create(nullptr);
     mgr->setDataDir("/tmp");
     EXPECT_EQ(mgr->flushAll(), 0u);
+}
+
+TEST(TensorIndexManagerPersistence, IndexScopesWithLegacyPathAliasesRemainIsolated) {
+    const auto dir = std::filesystem::temp_directory_path() / "themis_tensor_scope_aliases";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    const auto query_a = makeVec(8, 1.0f);
+    const auto query_b = makeVec(8, 5.0f);
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+
+        auto* index_a = manager->createIndex("a_b", "c", "d");
+        auto* index_b = manager->createIndex("a", "b_c", "d");
+        ASSERT_NE(index_a, nullptr);
+        ASSERT_NE(index_b, nullptr);
+        EXPECT_NE(index_a, index_b);
+        ASSERT_TRUE(index_a->addFlat(101, query_a.data(), query_a.size()));
+        ASSERT_TRUE(index_b->addFlat(202, query_b.data(), query_b.size()));
+        EXPECT_EQ(manager->flushAll(), 2u);
+    }
+
+    std::size_t snapshot_count = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+        snapshot_count += entry.path().extension() == ".ttidx" ? 1u : 0u;
+    }
+    EXPECT_EQ(snapshot_count, 2u);
+
+    auto restored = TensorIndexManager::create(nullptr);
+    restored->setDataDir(dir.string());
+    auto* restored_a = restored->createIndex("a_b", "c", "d");
+    auto* restored_b = restored->createIndex("a", "b_c", "d");
+    ASSERT_NE(restored_a, nullptr);
+    ASSERT_NE(restored_b, nullptr);
+    const auto results_a = restored_a->searchFlat(query_a.data(), query_a.size(), 1);
+    const auto results_b = restored_b->searchFlat(query_b.data(), query_b.size(), 1);
+    ASSERT_EQ(results_a.size(), 1u);
+    ASSERT_EQ(results_b.size(), 1u);
+    EXPECT_EQ(results_a.front().id, 101);
+    EXPECT_EQ(results_b.front().id, 202);
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TensorIndexManagerPersistence, LengthPrefixedRegistryKeysDoNotAliasColonScopes) {
+    auto manager = TensorIndexManager::create(nullptr);
+
+    auto* index_a = manager->createIndex("x:y", "z", "q");
+    auto* index_b = manager->createIndex("x", "y", "z:q");
+
+    ASSERT_NE(index_a, nullptr);
+    ASSERT_NE(index_b, nullptr);
+    EXPECT_NE(index_a, index_b);
+    EXPECT_EQ(manager->listIndexes("x:y").size(), 1u);
+    EXPECT_EQ(manager->listIndexes("x").size(), 1u);
+}
+
+TEST(TensorIndexManagerPersistence, CorruptSnapshotDoesNotRegisterAnEmptyIndex) {
+    const auto dir = std::filesystem::temp_directory_path() / "themis_tensor_corrupt_snapshot";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto vector = makeVec(8, 2.0f);
+
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index = manager->createIndex("tenant", "collection", "field");
+        ASSERT_NE(index, nullptr);
+        ASSERT_TRUE(index->addFlat(7, vector.data(), vector.size()));
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+
+    std::filesystem::path snapshot_path;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+        if (entry.path().extension() == ".ttidx") {
+            snapshot_path = entry.path();
+            break;
+        }
+    }
+    ASSERT_FALSE(snapshot_path.empty());
+    {
+        std::ofstream corrupt(snapshot_path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(corrupt.good());
+        corrupt << "corrupt";
+    }
+
+    auto restored = TensorIndexManager::create(nullptr);
+    restored->setDataDir(dir.string());
+    EXPECT_EQ(restored->createIndex("tenant", "collection", "field"), nullptr);
+    EXPECT_EQ(restored->getIndex("tenant", "collection", "field"), nullptr);
+    EXPECT_TRUE(restored->listIndexes().empty());
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TensorIndexManagerPersistence, AmbiguousLegacySnapshotBlocksRestoreAndTenantDrop) {
+    const auto dir = std::filesystem::temp_directory_path() / "themis_tensor_legacy_snapshot";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto legacy_path = dir / "__ttmgr___tenant_collection_field.ttidx";
+    {
+        std::ofstream legacy(legacy_path, std::ios::binary);
+        ASSERT_TRUE(legacy.good());
+        legacy << "legacy";
+    }
+
+    auto manager = TensorIndexManager::create(nullptr);
+    manager->setDataDir(dir.string());
+    EXPECT_EQ(manager->createIndex("tenant", "collection", "field"), nullptr);
+    EXPECT_FALSE(manager->tryDropTenantIndexes("tenant"));
+    EXPECT_TRUE(std::filesystem::exists(legacy_path));
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TensorIndexManagerPersistence, TenantDropRemovesSnapshotsAcrossRestart) {
+    const auto dir = std::filesystem::temp_directory_path() / "themis_tensor_tenant_drop";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    const auto vector = makeVec(8, 3.0f);
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index_a = manager->createIndex("tenant-a", "c", "f");
+        auto* index_b = manager->createIndex("tenant-b", "c", "f");
+        ASSERT_NE(index_a, nullptr);
+        ASSERT_NE(index_b, nullptr);
+        ASSERT_TRUE(index_a->addFlat(1, vector.data(), vector.size()));
+        ASSERT_TRUE(index_b->addFlat(2, vector.data(), vector.size()));
+        ASSERT_EQ(manager->flushAll(), 2u);
+        EXPECT_TRUE(manager->tryDropTenantIndexes("tenant-a"));
+    }
+
+    auto restarted = TensorIndexManager::create(nullptr);
+    restarted->setDataDir(dir.string());
+    auto* tenant_a = restarted->createIndex("tenant-a", "c", "f");
+    auto* tenant_b = restarted->createIndex("tenant-b", "c", "f");
+    ASSERT_NE(tenant_a, nullptr);
+    ASSERT_NE(tenant_b, nullptr);
+    EXPECT_EQ(tenant_a->stats().num_vectors, 0u);
+    EXPECT_EQ(tenant_b->stats().num_vectors, 1u);
+
+    std::filesystem::remove_all(dir);
 }
 
 // ============================================================================

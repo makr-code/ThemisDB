@@ -1,0 +1,423 @@
+/**
+ * @file model_artifact_api_handler.cpp
+ * @brief Authenticated HTTP access to tenant-scoped Analytics artifact bytes and metadata.
+ */
+#include "server/model_artifact_api_handler.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cctype>
+#include <limits>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include <nlohmann/json.hpp>
+
+namespace themis::server {
+namespace {
+
+constexpr std::string_view kCollectionPath{"/api/v1/ml/artifacts"};
+constexpr std::string_view kItemPathPrefix{"/api/v1/ml/artifacts/"};
+constexpr std::string_view kReadScope{"analytics:artifacts:read"};
+constexpr std::string_view kWriteScope{"analytics:artifacts:write"};
+constexpr std::size_t kMaxCursorBytes = 16 * 1024;
+
+using json = nlohmann::json;
+
+std::string_view pathOnly(std::string_view target) noexcept {
+    const auto query_pos = target.find('?');
+    return target.substr(0, query_pos);
+}
+
+bool isPathSegment(std::string_view value) noexcept {
+    if (value.empty() || value.size() > 1024 || value == "." || value == "..") {
+        return false;
+    }
+    return std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+               (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' ||
+               ch == '.' || ch == '~';
+    });
+}
+
+std::optional<themisdb::analytics::ModelArtifactIdentity> parseIdentity(
+    std::string_view path) {
+    if (path.size() <= kItemPathPrefix.size() ||
+        path.substr(0, kItemPathPrefix.size()) != kItemPathPrefix) {
+        return std::nullopt;
+    }
+
+    path.remove_prefix(kItemPathPrefix.size());
+    const auto first_slash = path.find('/');
+    if (first_slash == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const auto second_slash = path.find('/', first_slash + 1);
+    if (second_slash == std::string_view::npos ||
+        path.find('/', second_slash + 1) != std::string_view::npos) {
+        return std::nullopt;
+    }
+
+    const auto kind = path.substr(0, first_slash);
+    const auto model = path.substr(first_slash + 1, second_slash - first_slash - 1);
+    const auto version = path.substr(second_slash + 1);
+    if (!isPathSegment(kind) || !isPathSegment(model) || !isPathSegment(version)) {
+        return std::nullopt;
+    }
+
+    return themisdb::analytics::ModelArtifactIdentity{
+        {}, std::string(kind), std::string(model), std::string(version)};
+}
+
+int hexDigit(char ch) noexcept {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+std::optional<std::string> decodeQueryComponent(std::string_view input) {
+    std::string decoded;
+    decoded.reserve(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '%') {
+            if (input.size() - i < 3) return std::nullopt;
+            const int high = hexDigit(input[i + 1]);
+            const int low = hexDigit(input[i + 2]);
+            if (high < 0 || low < 0) return std::nullopt;
+            decoded.push_back(static_cast<char>((high << 4) | low));
+            i += 2;
+        } else {
+            decoded.push_back(input[i] == '+' ? ' ' : input[i]);
+        }
+    }
+    return decoded;
+}
+
+std::optional<std::map<std::string, std::string>> parseQuery(
+    std::string_view target) {
+    const auto query_pos = target.find('?');
+    if (query_pos == std::string_view::npos) {
+        return std::map<std::string, std::string>{};
+    }
+
+    std::map<std::string, std::string> parameters;
+    auto query = target.substr(query_pos + 1);
+    while (!query.empty()) {
+        const auto ampersand = query.find('&');
+        const auto pair = query.substr(0, ampersand);
+        const auto equals = pair.find('=');
+        if (equals == std::string_view::npos || equals == 0) {
+            return std::nullopt;
+        }
+
+        auto key = decodeQueryComponent(pair.substr(0, equals));
+        auto value = decodeQueryComponent(pair.substr(equals + 1));
+        if (!key || key->empty() || !value ||
+            !parameters.emplace(std::move(*key), std::move(*value)).second) {
+            return std::nullopt;
+        }
+        if (ampersand == std::string_view::npos) {
+            break;
+        }
+        query.remove_prefix(ampersand + 1);
+        if (query.empty()) {
+            return std::nullopt;
+        }
+    }
+    return parameters;
+}
+
+bool isOctetStream(std::string_view content_type) {
+    const auto semicolon = content_type.find(';');
+    auto media_type = content_type.substr(0, semicolon);
+    while (!media_type.empty() &&
+           std::isspace(static_cast<unsigned char>(media_type.front()))) {
+        media_type.remove_prefix(1);
+    }
+    while (!media_type.empty() &&
+           std::isspace(static_cast<unsigned char>(media_type.back()))) {
+        media_type.remove_suffix(1);
+    }
+    return boost::beast::iequals(media_type, "application/octet-stream");
+}
+
+http::status readStatusToHttp(
+    themisdb::analytics::ModelArtifactStore::ReadStatus status) noexcept {
+    using ReadStatus = themisdb::analytics::ModelArtifactStore::ReadStatus;
+    switch (status) {
+        case ReadStatus::NotFound: return http::status::not_found;
+        case ReadStatus::Tombstoned: return http::status::gone;
+        case ReadStatus::TooLarge: return http::status::payload_too_large;
+        case ReadStatus::InvalidInput: return http::status::bad_request;
+        case ReadStatus::Corrupt: return http::status::internal_server_error;
+        case ReadStatus::StorageError: return http::status::service_unavailable;
+        case ReadStatus::Found: break;
+    }
+    return http::status::internal_server_error;
+}
+
+} // namespace
+
+ModelArtifactApiHandler::ModelArtifactApiHandler(
+    std::shared_ptr<themis::RocksDBWrapper> storage,
+    std::shared_ptr<::themis::AuthMiddleware> auth,
+    uint64_t max_payload_bytes,
+    std::size_t max_page_size)
+    : auth_(std::move(auth))
+    , store_(std::move(storage), max_payload_bytes, max_page_size)
+    , max_payload_bytes_(max_payload_bytes)
+    , max_page_size_(max_page_size) {
+}
+
+http::response<http::string_body> ModelArtifactApiHandler::handle(
+    const http::request<http::string_body>& req) {
+    const auto target = std::string_view(req.target().data(), req.target().size());
+    const auto path = pathOnly(target);
+    const bool is_collection = path == kCollectionPath;
+    const bool is_item = path.size() > kItemPathPrefix.size() &&
+                         path.substr(0, kItemPathPrefix.size()) == kItemPathPrefix;
+    if (!is_collection && !is_item) {
+        return makeErrorResponse(http::status::not_found, "Artifact route not found", req);
+    }
+
+    const bool is_list = is_collection && req.method() == http::verb::get;
+    const bool is_read = is_item && req.method() == http::verb::get;
+    const bool is_write = is_item &&
+        (req.method() == http::verb::put || req.method() == http::verb::delete_);
+    if (!is_list && !is_read && !is_write) {
+        return makeErrorResponse(http::status::method_not_allowed,
+            "Method is not supported for this artifact route", req);
+    }
+
+    std::string tenant_id;
+    http::response<http::string_body> auth_error;
+    const auto required_scope = (is_list || is_read) ? kReadScope : kWriteScope;
+    if (!resolveTenant(req, required_scope, tenant_id, auth_error)) {
+        return auth_error;
+    }
+
+    if (is_list) {
+        const auto query = parseQuery(target);
+        if (!query) {
+            return makeErrorResponse(http::status::bad_request, "Malformed query parameters", req);
+        }
+        for (const auto& [key, value] : *query) {
+            (void)value;
+            if (key != "page_size" && key != "cursor") {
+                return makeErrorResponse(http::status::bad_request,
+                    "Only page_size and cursor query parameters are supported", req);
+            }
+        }
+
+        std::size_t page_size = max_page_size_;
+        if (const auto size_it = query->find("page_size"); size_it != query->end()) {
+            std::size_t parsed_size = 0;
+            const auto* begin = size_it->second.data();
+            const auto* end = begin + size_it->second.size();
+            const auto [parsed_end, error] = std::from_chars(begin, end, parsed_size);
+            if (error != std::errc{} || parsed_end != end || parsed_size == 0 ||
+                parsed_size > max_page_size_) {
+                return makeErrorResponse(http::status::bad_request,
+                    "page_size must be between 1 and the configured maximum", req);
+            }
+            page_size = parsed_size;
+        }
+
+        std::string cursor;
+        if (const auto cursor_it = query->find("cursor"); cursor_it != query->end()) {
+            if (cursor_it->second.size() > kMaxCursorBytes) {
+                return makeErrorResponse(http::status::bad_request, "cursor is too long", req);
+            }
+            cursor = cursor_it->second;
+        }
+
+        auto page = store_.listPage(tenant_id, page_size, cursor);
+        if (page.status != themisdb::analytics::ModelArtifactStore::ListStatus::Ok) {
+            const auto status = page.status ==
+                    themisdb::analytics::ModelArtifactStore::ListStatus::InvalidInput
+                ? http::status::bad_request
+                : page.status == themisdb::analytics::ModelArtifactStore::ListStatus::Corrupt
+                    ? http::status::internal_server_error
+                    : http::status::service_unavailable;
+            return makeErrorResponse(status, "Unable to list model artifacts", req);
+        }
+
+        json artifacts = json::array();
+        for (const auto& artifact : page.artifacts) {
+            artifacts.push_back({
+                {"artifact_kind", artifact.identity.artifact_kind},
+                {"model_id", artifact.identity.model_id},
+                {"version", artifact.identity.version},
+                {"payload_size", artifact.payload_size},
+                {"sha256", artifact.sha256},
+                {"tombstoned", artifact.tombstoned}
+            });
+        }
+        return makeResponse(http::status::ok,
+            json{{"artifacts", std::move(artifacts)},
+                 {"next_cursor", page.next_cursor}}.dump(), req);
+    }
+
+    if (target.find('?') != std::string_view::npos) {
+        return makeErrorResponse(http::status::bad_request,
+            "Item routes do not accept query parameters", req);
+    }
+    auto identity = parseIdentity(path);
+    if (!identity) {
+        return makeErrorResponse(http::status::bad_request,
+            "Artifact path must contain valid kind, model_id, and version segments", req);
+    }
+    identity->tenant_id = tenant_id;
+
+    if (is_read) {
+        const auto result = store_.get(*identity, max_payload_bytes_);
+        if (result.status != themisdb::analytics::ModelArtifactStore::ReadStatus::Found ||
+            !result.artifact) {
+            return makeErrorResponse(readStatusToHttp(result.status),
+                "Unable to read model artifact", req);
+        }
+
+        std::string body(result.artifact->payload.begin(), result.artifact->payload.end());
+        auto response = makeResponse(
+            http::status::ok, body, req);
+        response.set(http::field::content_type, "application/octet-stream");
+        response.set(http::field::etag,
+            "\"sha256:" + result.artifact->sha256 + "\"");
+        return response;
+    }
+
+    if (req.method() == http::verb::put) {
+        const auto content_type = req[http::field::content_type];
+        if (!isOctetStream(std::string_view(content_type.data(), content_type.size()))) {
+            return makeErrorResponse(http::status::unsupported_media_type,
+                "Content-Type must be application/octet-stream", req);
+        }
+        if (req.body().empty()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Model artifact payload must not be empty", req);
+        }
+        if (req.body().size() > max_payload_bytes_) {
+            return makeErrorResponse(http::status::payload_too_large,
+                "Model artifact payload exceeds the configured maximum", req);
+        }
+
+        const auto status = store_.put(*identity, req.body());
+        using PutStatus = themisdb::analytics::ModelArtifactStore::PutStatus;
+        switch (status) {
+            case PutStatus::Stored:
+                return makeResponse(http::status::created,
+                    json{{"stored", true}}.dump(), req);
+            case PutStatus::Unchanged:
+                return makeResponse(http::status::ok,
+                    json{{"stored", false}, {"unchanged", true}}.dump(), req);
+            case PutStatus::Conflict:
+                return makeErrorResponse(http::status::conflict,
+                    "Artifact identity already contains different or tombstoned content", req);
+            case PutStatus::InvalidInput:
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid artifact identity or payload", req);
+            case PutStatus::Corrupt:
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Stored artifact failed integrity validation", req);
+            case PutStatus::StorageError:
+                return makeErrorResponse(http::status::service_unavailable,
+                    "Artifact storage is unavailable", req);
+        }
+    }
+
+    const auto status = store_.tombstone(*identity);
+    using TombstoneStatus = themisdb::analytics::ModelArtifactStore::TombstoneStatus;
+    switch (status) {
+        case TombstoneStatus::Tombstoned:
+        case TombstoneStatus::AlreadyTombstoned:
+            return makeResponse(http::status::ok,
+                json{{"tombstoned", true}}.dump(), req);
+        case TombstoneStatus::NotFound:
+            return makeErrorResponse(http::status::not_found, "Model artifact not found", req);
+        case TombstoneStatus::TooLarge:
+            return makeErrorResponse(http::status::payload_too_large,
+                "Stored artifact exceeds the configured maximum", req);
+        case TombstoneStatus::InvalidInput:
+            return makeErrorResponse(http::status::bad_request, "Invalid artifact identity", req);
+        case TombstoneStatus::Corrupt:
+            return makeErrorResponse(http::status::internal_server_error,
+                "Stored artifact failed integrity validation", req);
+        case TombstoneStatus::StorageError:
+            return makeErrorResponse(http::status::service_unavailable,
+                "Artifact storage is unavailable", req);
+    }
+    return makeErrorResponse(http::status::internal_server_error,
+        "Unhandled artifact storage status", req);
+}
+
+http::response<http::string_body> ModelArtifactApiHandler::makeResponse(
+    http::status status,
+    const std::string& body,
+    const http::request<http::string_body>& req) const {
+    http::response<http::string_body> response{status, req.version()};
+    response.set(http::field::server, "THEMIS/0.1.0");
+    response.set(http::field::content_type, "application/json");
+    response.set(http::field::cache_control, "no-store");
+    response.set("X-Content-Type-Options", "nosniff");
+    response.keep_alive(req.keep_alive());
+    response.body() = body;
+    response.prepare_payload();
+    return response;
+}
+
+http::response<http::string_body> ModelArtifactApiHandler::makeErrorResponse(
+    http::status status,
+    const std::string& message,
+    const http::request<http::string_body>& req) const {
+    return makeResponse(status,
+        json{{"error", true},
+             {"message", message},
+             {"status_code", static_cast<int>(status)}}.dump(), req);
+}
+
+bool ModelArtifactApiHandler::resolveTenant(
+    const http::request<http::string_body>& req,
+    std::string_view required_scope,
+    std::string& tenant_id,
+    http::response<http::string_body>& error) const {
+    if (!auth_ || !auth_->isEnabled()) {
+        error = makeErrorResponse(http::status::service_unavailable,
+            "Artifact API requires configured authentication", req);
+        return false;
+    }
+
+    const auto auth_header = req[http::field::authorization];
+    if (auth_header.empty()) {
+        error = makeErrorResponse(http::status::unauthorized,
+            "Authentication required", req);
+        return false;
+    }
+    const auto token = themis::AuthMiddleware::extractBearerToken(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!token) {
+        error = makeErrorResponse(http::status::unauthorized,
+            "Invalid authorization header", req);
+        return false;
+    }
+
+    const auto authorization = auth_->authorize(*token, required_scope);
+    if (!authorization.authorized) {
+        error = makeErrorResponse(http::status::forbidden,
+            "Insufficient permission for model artifact operation", req);
+        return false;
+    }
+    if (authorization.tenant_id.empty()) {
+        error = makeErrorResponse(http::status::forbidden,
+            "Authenticated principal has no tenant scope", req);
+        return false;
+    }
+
+    tenant_id = authorization.tenant_id;
+    return true;
+}
+
+} // namespace themis::server

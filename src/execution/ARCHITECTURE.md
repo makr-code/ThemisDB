@@ -106,6 +106,110 @@ the requested timeout. The primitives do not authenticate or authorize work.
 The [roadmap](ROADMAP.md) tracks real host integration, cancellation and
 performance evidence; [tests](../../tests/execution/) are not a current pass.
 
+### Query execution consumers outside this module
+
+The following are distinct query-owned implementations, not stages already
+wired through this module's scheduler or pool. Source paths are the contract
+evidence; the requested [consumer refinements](ROADMAP.md#execution-consumer-contract-refinements)
+are proposed, not current guarantees.
+
+1. **HTTP scalar AQL, one ordinary single-FOR branch.**
+   [`HttpServer`](../server/http_server.cpp) dispatches `QueryAqlPost` to
+   [`QueryApiHandler::handleQueryAql`](../server/query_api_handler.cpp), with a
+   request context derived from the connection and live timeout. The handler
+   parses AQL, translates the supported branch to a `ConjunctiveQuery`, and
+   directly constructs a [`query::QueryEngine`](../query/query_engine.cpp)
+   from server-owned storage and secondary index. Depending on the query and
+   options it chooses fallback, full-text, range/order, optimized or ordinary
+   execution; this description does not cover every AQL branch. Equality
+   execution obtains index PK lists, sorts/intersects them, then retrieves and
+   deserializes relational-key blobs into an owning `vector<BaseEntity>`.
+   In the ordinary path large sets use TBB local batches merged in batch index
+   order; missing blobs and deserialize failures are skipped and a million-key
+   cap truncates with a warning. Thus `Ok` is not proof of full cardinality.
+   The handler applies ordinary non-cursor LIMIT after fetching, evaluates
+   RETURN into JSON values, masks them, and returns `table`, `count`,
+   `entities` and `result`; cursor responses instead contain paged items and
+   cursor metadata. Count is entity count, while RETURN may produce any JSON
+   value. Only a selected order-bearing path supports the relevant ordering;
+   unordered results are not a general order guarantee. The request-aware
+   wrapper checks stop before/after some legacy work, while optimized
+   sequential loading polls during materialization. Stop discards the result;
+   error mapping differs by branch. Serialization has a bounded response
+   buffer, but it follows entity and JSON materialization, not a bound on all
+   preceding memory. Separate index lookup and storage gets do not establish a
+   shared snapshot in this call chain; concurrent writes can change visibility
+   between them. See [`RocksDBWrapper::get`](../storage/rocksdb_wrapper.cpp).
+   The generic index and entity consistency problems are owned by their
+   existing source-module tasks, not redefined here.
+
+2. **Vectorized facade over analytics batches, direct API.**
+   [`VectorizedExecutionEngine`](../../include/query/vectorized_execution.h)
+   accepts a caller-owned JSON row vector or a synchronous offset/count
+   callback, an ordered `VectorizedQueryPlan` and an optional borrowed token
+   valid until return. The callback must return exactly `count` owned JSON
+   values; no snapshot or storage/index source is supplied by the facade.
+   [`execute`](../query/vectorized_execution.cpp) builds an analytics
+   [`VectorizedPipeline`](../analytics/columnar_execution.cpp), copies/pulls
+   a batch, infers each batch's schema from its first non-null values, runs
+   filter/project/aggregate/sort and materializes selected rows as owning
+   JSON result values. Columns are shared pointers through selection/project;
+   conversion/materialization makes new data rather than promising zero-copy
+   output. Missing fields become null when that batch has the column; columns
+   absent from the whole batch are absent from its output. Non-object rows
+   yield null columns or empty objects. An integer-inferred column truncates
+   later floats, incompatible bool/numeric values become null, and
+   string-inferred columns stringify non-strings. Type and null representation
+   can therefore depend on batch boundaries.
+
+   Aggregation and sort execute **per batch**. Aggregate results are partial
+   and need a semantically valid consumer merge; a plain sort is only sorted
+   within each batch. Final sort plus LIMIT has an explicit cross-batch top-K
+   merge; an unsorted LIMIT can stop pulling early. The function returns an
+   accumulated vector, not a streamed output. Cancellation is checked between
+   batches, not inside a blocking callback or operator. The working-set check
+   estimates memory after source allocation and excludes caller-owned input;
+   it is not a hard end-to-end memory bound. Incomplete source batches,
+   cancellation and allocation failure return typed errors; other exceptions
+   are not generally translated by the shown `bad_alloc` catch. No partial
+   vector is returned on those typed errors, although stats can reflect earlier
+   batches. Zero input returns an empty vector before running any aggregate.
+   These sources are compiled in
+   [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) and
+   [`ModularBuild.cmake`](../../cmake/ModularBuild.cmake); the inspected
+   `src/` and `include/` call sites show no production caller of this facade,
+   while [`test_query_bounded_execution.cpp`](../../tests/query/test_query_bounded_execution.cpp)
+   directly exercises it. Compilation and test presence do not prove runtime
+   registration or a passing test.
+
+3. **Standalone row-plan executor, direct API.**
+   [`QueryExecutor`](../../include/query/query_executor.h) borrows both a
+   `QueryPlan` and `ExecutionContext` for its lifetime. The plan already owns
+   `source_rows`: maps of column names to `monostate`/int64/double/string/bool;
+   it does not fetch storage or execute the scalar AQL plan. For each map,
+   [`execute`](../query/query_executor.cpp) builds an owning positional row in
+   `column_names` order, inserting `monostate` for missing fields, and returns
+   a materialized `ResultSet`. `execute_streaming` instead calls back with a
+   reference to a temporary row, valid during the callback only; the count
+   excludes the row whose callback returns false. It is callback-based
+   backpressure over already-materialized input, not a storage stream.
+   Abort returns a partial result/count without a separate reason. Materialized
+   timeout and row-limit paths throw; streaming timeout, row limit and row-build
+   failure return a partial count, indistinguishable from normal completion or
+   callback stop. A callback exception propagates instead of producing that
+   count. Timeout starts at executor construction;
+   `max_materialise_rows` is declared but not used in the inspected execution
+   loop. No direct production caller was found in the inspected `src/` and
+   `include/` tree; tests exercise the API. Neither this class nor the
+   vectorized facade is evidence of distributed execution or a common engine.
+
+**Composition boundary:** query/analytics own their concrete row and column
+representations; server owns request/response and borrowed storage lifetime;
+execution owns only admission and dispatch. No universal envelope, service
+locator, data bus or pass-through wrapper is implied. Sorting, conversion,
+copying and late response limits are source-based cost risks, not measured
+performance claims.
+
 | Interface / File | Role |
 |---|---|
 | `include/execution/query_scheduler.h` | Public API for deadline-ordered query admission, dequeue, and SLA metrics |

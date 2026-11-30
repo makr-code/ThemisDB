@@ -44,6 +44,89 @@ The kernel fallback dispatcher retries only device-loss, timeout, and synchroniz
 
 **Release posture:** v2.5.0 and v3.0.0 performance/safety sign-off remains pending until these artifacts exist. The numeric values in this roadmap and `PERFORMANCE_BASELINES.md` are targets, not verified claims.
 
+## Consumer contract closure (2026-11-30)
+
+These are proposed fixes, not implemented guarantees. The
+[functional dispatch traces](ARCHITECTURE.md#source-backed-functional-dispatch-contracts)
+distinguish direct APIs, registration and actual execution. Coordinate with
+index and geo owners without duplicating their generic score or geometry work.
+
+- [ ] **ACC-DISPATCH-01 — Index/backend boundary and actual device** (Target: v2.5.0)
+  - Owners/files: acceleration `cuda_backend.cpp`, `hip_backend.cpp`,
+    `include/acceleration/cuda_backend.h`; index
+    `src/index/gpu_vector_index.cpp`, `src/index/multi_gpu_vector_index.cpp`,
+    `include/index/gpu_vector_index.h`; focused
+    `tests/acceleration/` and `tests/multi/test_multi_gpu_vector_index.cpp`.
+  - Bind the configured device and reported result identity to the backend
+    that actually ran; align CUDA/HIP squared-L2 and CPU index L2 units at the
+    consumer boundary. Make single and batch fallback obey the same explicit
+    policy, including unsupported inner product. Bind any reusable HNSW corpus,
+    metric, dimension and generation to its request or reject mismatch.
+  - Acceptance: CPU/CUDA/HIP parity checks actual values, ordering and ties,
+    not just ranking, for L2, cosine and supported inner product; test k=0,
+    empty data, invalid dimensions, unavailable devices and fallback on/off.
+    Test device IDs on multi-device hosts, forced CPU/failure and observed
+    per-call execution identity; after update/delete/reload verify ID mapping
+    and no stale generation. Exercise concurrent search/mutation/shutdown and
+    timeout/device-loss buffer lifetime under sanitizers where applicable.
+    Set configurable observable byte/batch/timeout budgets with checked size
+    arithmetic; record unavailable hardware as skipped, not passed.
+
+- [ ] **ACC-DISPATCH-02 — Shard completeness, fallback and bounded fan-out** (Target: v3.0.0)
+  - Owners/files: acceleration `src/acceleration/multi_gpu_backend.cpp`,
+    `include/acceleration/multi_gpu_backend.h`, registry in
+    `src/acceleration/backend_registry.cpp`, focused multi-GPU and registry
+    tests under `tests/acceleration/`.
+  - Define per-operation completeness and actual shard/device/fallback
+    diagnostics without changing initialization descriptors into performance
+    claims; validate every query row, local index, distance and requested
+    count before merging. Distinguish invalid, failed, partial and genuinely
+    empty outcomes. Bound and expose configurable in-flight work, memory and
+    cancellation/deadline behavior without adding an implicit fallback path.
+  - Acceptance: parity for uneven shards, fewer vectors than devices, ties,
+    multi-query batches and k limits; inject empty/short/malformed rows,
+    worker exceptions, device loss, allocation and fallback failures with
+    fallback enabled and disabled. Verify per-call actual CPU/GPU attribution,
+    deterministic complete merge or explicit failure, cancellation, overload,
+    concurrent calls and shutdown quiescence. Measure observed bounds and
+    allocations on named profiles; no unrun GPU case counts as evidence.
+
+- [ ] **ACC-DISPATCH-03 — Geo bridge completion and execution attribution** (Target: v2.5.0)
+  - Owners/files: acceleration `src/acceleration/geo_acceleration_bridge.cpp`,
+    `include/acceleration/geo_acceleration_bridge.h`; geo
+    `include/geo/spatial_backend.h`, `src/geo/gpu_backend_stub.cpp`; focused
+    `tests/acceleration/` and geo bridge integration tests.
+  - Specify bridge-level complete/error/partial semantics and actual CPU/GPU
+    execution identity; do not turn a short mask or exact-predicate failure
+    into a successful false answer. Distinguish CPU kilometres/planar degrees
+    from separate device dispatch and make bridge registration/link retention
+    and same-type selector precedence explicit. Bound and observe batch and
+    polygon-copy memory by configurable limits.
+  - Acceptance: actual linked executable registration, CPU-only, GPU-available
+    but below threshold, GPU failure and configured CPU recovery; verify
+    coordinates, units, output lengths and parity with the selected exact
+    provider. Inject short masks and per-element failure; test concurrent
+    calls/shutdown and lifetimes and report incomplete/error rather than false
+    success. Hardware execution is evidenced only on named verified profiles.
+
+- [ ] **ACC-DISPATCH-04 — Safe batch and ready-future completion** (Target: v2.5.0)
+  - Owners/files: acceleration `src/acceleration/compute_backend.cpp`,
+    `include/acceleration/compute_backend.h`,
+    `include/acceleration/compute_future.h`,
+    `tests/acceleration/test_acceleration_regression.cpp` and
+    `tests/test_compute_interfaces.cpp`.
+  - Validate pointers, shape, overflow and delegated row counts before mapping;
+    propagate each failed/partial row instead of indexing missing output or
+    claiming success. Make default similarity metric and actual FP32 precision
+    truthful, and cancellation/completion explicit, including token and
+    borrowed-input lifetime. Do not introduce a universal result envelope.
+  - Acceptance: null nonempty inputs, NaN/Inf rows, empty/short backend output,
+    invalid corpus and mixed valid/invalid queries produce defined statuses;
+    verify cosine differs from squared L2, actual precision, and CPU parity.
+    Exercise cancellation before/between/during queries, ready-future token
+    behavior, lifetime, concurrent calls and configurable observable work/memory
+    limits; no unfinished row is reported as successful.
+
 ### Research evidence and best-practice baseline
 
 The roadmap is not based on generic claims about “GPU speedups” or “accelerator efficiency.” It is anchored to the engineering realities that repeatedly dominate accelerator work in databases and vector systems:

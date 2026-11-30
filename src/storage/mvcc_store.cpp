@@ -498,12 +498,12 @@ void MVCCStore::scanBaseKeys(std::function<bool(std::string_view base_key)> call
     }
 }
 
-void MVCCStore::scanBaseKeysWithPrefix(
+Result<void> MVCCStore::scanBaseKeysWithPrefix(
     std::string_view prefix,
     std::function<bool(std::string_view base_key)> callback
 ) {
     std::vector<std::string> base_keys;
-    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() >= prefix.size() + 9 &&
             static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
             std::string_view bk(vkey.data(), vkey.size() - 9);
@@ -513,6 +513,7 @@ void MVCCStore::scanBaseKeysWithPrefix(
         }
         return true;
     });
+    if (!scan) return tl::unexpected(scan.error());
     std::sort(base_keys.begin(), base_keys.end());
     base_keys.erase(std::unique(base_keys.begin(), base_keys.end()), base_keys.end());
     for (const auto& bk : base_keys) {
@@ -520,6 +521,7 @@ void MVCCStore::scanBaseKeysWithPrefix(
             break;
         }
     }
+    return OkVoid();
 }
 
 MVCCStore::SnapshotReader::SnapshotReader(
@@ -706,19 +708,25 @@ Result<MVCCStore::SnapshotExport> MVCCStore::SnapshotReader::exportRecords(
     return Ok(std::move(exported));
 }
 
-std::optional<MVCCStore::VersionEntry> MVCCStore::getVersionAtTimestamp(
+Result<std::optional<MVCCStore::VersionEntry>> MVCCStore::getVersionAtTimestamp(
     std::string_view key,
     HLCTimestamp ts
 ) {
     std::optional<VersionEntry> visible;
-    scanVersions(key, [&](const VersionEntry& e) -> bool {
-        if (e.timestamp > ts) {
+    const auto prefix = encodeVersionPrefix(key);
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+        const auto timestamp = decodeTimestamp(vkey);
+        if (timestamp > ts) {
             return false;  // ascending order: nothing later can be visible
         }
-        visible = e;
+        VersionEntry entry;
+        entry.timestamp = timestamp;
+        entry.value.assign(raw_val.begin(), raw_val.end());
+        visible = std::move(entry);
         return true;
     });
-    return visible;
+    if (!scan) return tl::unexpected(scan.error());
+    return Ok(std::move(visible));
 }
 
 void MVCCStore::setSnapshotPinRegistry(std::shared_ptr<MVCCSnapshotPinRegistry> pins) {

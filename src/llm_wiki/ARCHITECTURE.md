@@ -103,6 +103,98 @@ skills neither confer entity access nor automatically publish generated
 knowledge or new packages. Registry/delegation availability is not evidence
 that these paths are wired.
 
+## Source-traced functional paths
+
+The paths below are a source snapshot, not configured execution evidence.
+The C++ reference service was still parsing; external consumers and production
+registration have not been established. The Developer Wiki inventory is a
+historical snapshot rather than verification of this worktree.
+
+### Core plugin ingestion to workspace
+
+An SDK caller supplies a path and `WikiIngestOptions` to
+[`LLMWikiPluginImpl::ingest`](wikipedia/llm_wiki_plugin_impl.cpp#L271-L318);
+the known provenance test instead calls the
+[orchestrator directly](../../tests/llm/test_llm_wiki_provenance_focused.cpp#L50-L68).
+Its [test wiring](../../tests/llm/CMakeLists.txt#L484-L512) can select private
+orchestrator sources or a plugin target, so that test alone does not establish
+which implementation was executed in a given configuration.
+For a matching glob the plugin constructs a fixed-text `WikiChunk`, not a
+source-derived chunk, and passes it to the owned workspace orchestrator.
+The orchestrator uses the source basename for `raw_sources/`, a slug derived
+from the title for the page and state key, and the `wiki-cpp-1` JSON state
+shape. Neither request nor these keys supplies a tenant/entity scope. A
+configured directory and file permissions are not themselves caller
+authorization.
+
+The [workspace write path](wikipedia/wiki_workspace_orchestrator.cpp#L472-L590)
+copies a source if the basename is absent, truncates page excerpts to 300
+bytes, updates state and rebuilds the Markdown index and log. Copy failure is
+logged; page, state, index and log writes are not one commit, and the result
+sets `files_processed` and `chunks_written` without proving those writes
+succeeded. The plugin appends the supplied chunks to memory after the
+orchestrator returns even if it reports an error. Re-ingest can therefore
+duplicate memory entries or revisions; basename/slug collisions can conflate
+artifacts. A reported count is not evidence of durable or source-faithful
+ingestion. The optional [RocksDB wrapper](rocksdb_wiki_store.cpp) is not
+called on this core ingest path.
+
+### Core plugin query from process memory
+
+The same SDK's `query`/`wikiQuery` reaches
+[`LLMWikiPluginImpl::query`](wikipedia/llm_wiki_plugin_impl.cpp#L321-L361),
+which holds the plugin's exclusive lock, screens the query and each in-memory
+chunk, and copies surviving chunks into the result. Apart from screening, it
+does not select by query text or apply the requested `top_k`, `min_score`,
+workspace or save-page options. Empty output conflates initialization,
+policy, screening and no-data outcomes. It is not a query against RocksDB,
+the workspace state or `IWikiIndexReader`. Shutdown clears this vector; the
+shown initialization does not restore it. A restart is therefore not a
+retrieval round trip. There is no request-bound tenant, cancellation or
+deadline in the declared call.
+
+This path scans and materializes all retained chunks under an exclusive lock;
+growth from repeated ingests and reader serialization are source-level
+performance risks, not benchmark measurements. `wikiLint` and `stats` access
+the owned workspace outside that lock, so the lifecycle mismatch documented
+below also applies.
+
+### Direct workspace reader query
+
+[`WikiWorkspaceOrchestrator::query`](wikipedia/wiki_workspace_orchestrator.cpp#L593-L700)
+is a different operation: a caller supplies a borrowed
+[`IWikiIndexReader`](../../include/llm/wiki_index_store.h#L136-L151), query
+text and options. The focused provenance test supplies a fake reader; this
+does not establish a production host or RocksDB-to-plugin binding. The
+orchestrator holds its mutex while calling `reader.query(top_k, min_score)`,
+materializing results and doing filesystem I/O. It does not check `isReady()`;
+the reader's vector-only result cannot distinguish a backend's silent empty
+result from no matches. Exceptions are not translated by this method.
+
+With `save_as_page`, it writes a slug-based page and state/index metadata,
+but sets `saved_page_path` even if opening the page failed; these files have
+no shared commit or status-bearing completion. It appends a truncated query
+to `wiki/log.md` even when `save_as_page` is false. Thus this direct query is
+not read-only and can persist query text. The borrowed reader must remain
+alive through the synchronous call; the interface has no tenant, deadline or
+cancellation contract. Concurrent calls through the same orchestrator
+serialize even while the reader is executing.
+
+The separate [`WikiRagSource`](../../src/llm/wiki_rag_source.cpp#L63-L121)
+checks reader readiness and maps exceptions to error or explicitly configured
+skip, but a reader that returns an empty vector on backend failure still
+appears successful. For example, the separate `llm`-owned
+[`WikiIndexStore` query](../llm/wiki_index_store.cpp#L368-L444) logs failed
+BM25 or vector lookups and continues to fusion without returning their status;
+even a ready reader can therefore yield empty or partial candidates as
+success. Its [batch writer](../llm/wiki_index_store.cpp#L272-L349) can commit
+earlier secondary-index writes before a later failure and only logs vector
+index write failures. This index uses `BaseEntity` and index managers, but is
+not wired to the core plugin path above. The RAG adapter maps chunk ID, text,
+score and path/section tags into candidates, not an entity grant or an
+original-source revision contract. It is a separate `llm` consumer, not a call
+made by the core plugin.
+
 ## Schnittstellen
 
 The public interface declares lifecycle, ingestion, query, workspace, statistics, and Wikipedia dump operations. The current implementation does not fulfill every declared behavior; see [`API.md`](API.md). `WikiContextManager`, an access-control service, a result cache, and a plugin router are not interfaces in this module.

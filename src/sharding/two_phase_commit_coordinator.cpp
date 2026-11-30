@@ -1103,6 +1103,9 @@ TwoPhaseCommitCoordinator::prepareForAdapter(
             ? CoordinatorTxnState::COMPLETED
             : CoordinatorTxnState::ABORT_DECIDED;
         stored.decision_commit = false;
+        if (!completed) {
+            recovery_status_ = "blocked";
+        }
     }
     if (completed) {
         ++total_aborts_;
@@ -1201,6 +1204,10 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::commitPreparedForAdapter(
                   {{"transaction_id", transaction_id},
                    {"coordinator_id", coordinator_id_},
                    {"phase", "complete"}})) {
+        {
+            std::lock_guard<std::timed_mutex> lock(mutex_);
+            recovery_status_ = "blocked";
+        }
         outcome.reason = "COMMIT decision remains in-doubt";
         ++total_errors_;
         return outcome;
@@ -1338,6 +1345,10 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::abortForAdapter(
                   {{"transaction_id", transaction_id},
                    {"coordinator_id", coordinator_id_},
                    {"phase", "complete"}})) {
+        {
+            std::lock_guard<std::timed_mutex> lock(mutex_);
+            recovery_status_ = "blocked";
+        }
         outcome.reason = "ABORT decision remains in-doubt";
         ++total_errors_;
         return outcome;

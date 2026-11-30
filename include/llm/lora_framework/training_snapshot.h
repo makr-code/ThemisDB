@@ -186,7 +186,8 @@ enum class SnapshotErrorCode {
     InvalidRecord,
     SnapshotUnavailable,   ///< Data needed for the snapshot has been pruned.
     FingerprintMismatch,   ///< Data at T no longer matches the fingerprint.
-    Internal
+    Internal,
+    StorageFailure       ///< A key or version scan failed; no snapshot is returned.
 };
 
 /// @brief Result of a snapshot read.
@@ -196,7 +197,9 @@ struct TrainingSnapshotRead {
     std::string error;
     TrainingSnapshotFingerprint fingerprint;  ///< Valid iff ok.
     nlohmann::json rows = nlohmann::json::array(); ///< Parsed documents in key order (iff ok).
-    std::optional<std::string> lease_id;      ///< Pin lease held for this snapshot, if any.
+    /// On success, the acquired lease. On failure, a lease whose release
+    /// failed or could not be confirmed, requiring operator follow-up.
+    std::optional<std::string> lease_id;
 };
 
 /**
@@ -221,8 +224,10 @@ public:
      * remains reproducible until the lease is released.
      *
      * @param owner Owner tag for the pin (e.g. "lora:<adapter_id>").
-     * @return ok=false on invalid selector, pin failure or invalid record.
-     *         On failure no lease is left behind.
+     * @return ok=false on invalid selector, pin failure, invalid record or
+     *         storage scan failure. On failure, release is attempted; if it
+     *         fails, lease_id identifies the pin requiring follow-up and the
+     *         original error code is retained.
      */
     [[nodiscard]] TrainingSnapshotRead capture(const SnapshotSelector& selector,
                                                uint64_t split_seed,
@@ -232,6 +237,7 @@ public:
     /**
      * @brief Read the snapshot at an explicit timestamp (no pinning).
      * @param pinned Value recorded in the returned fingerprint.
+     * @return StorageFailure without rows or fingerprint on a scan error.
      */
     [[nodiscard]] TrainingSnapshotRead readAt(const SnapshotSelector& selector,
                                               HLCTimestamp ts,
@@ -243,19 +249,22 @@ public:
      * @brief Re-read the data described by @p expected and compare.
      *
      * If @p acquire_pin is true and a registry is attached, a lease at
-     * expected.hlc_ts is acquired first (and released again on failure) so
+     * expected.hlc_ts is acquired first (release is attempted on failure) so
      * that the verified data cannot be pruned before it is used.
      *
      * @return ok=true with rows on exact match.  Otherwise
      *         SnapshotUnavailable (record count lower than recorded, i.e. a
      *         referenced version was pruned or never existed),
      *         FingerprintMismatch (any other difference), or another error.
+     *         A failed or unconfirmed pin release is reported in error and
+     *         lease_id, even when ok=false; the original error code is retained.
      */
     [[nodiscard]] TrainingSnapshotRead verify(const TrainingSnapshotFingerprint& expected,
                                               bool acquire_pin,
                                               std::string_view owner);
 
-    /// @brief Release a lease obtained by capture()/verify().
+    /// @brief Release a lease obtained by capture()/verify(), including one
+    ///        returned on failed cleanup. The same registry must remain attached.
     bool releasePin(std::string_view lease_id);
 
 private:

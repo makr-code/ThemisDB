@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+`Created` is the metadata declaration date, not the original file creation.
+
 <!-- Status: research-backed proposal | source review: 2026-11-06; tests and benchmarks not run for this update -->
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Contributors -->
 <!-- Exact model backend not verifiable from final document text alone. -->
@@ -215,12 +229,48 @@ KPIs are proposed acceptance gates, not current results.
 - **Goal:** define atomic, observable configuration adoption for services that
   need it while preserving ownership boundaries.
 - **Tasks:**
-  - [ ] Inventory real consumers and reload requirements (Target: v3.0.0).
-  - [ ] Design immutable versioned snapshots, validation-before-publication,
-    atomic swap, and concurrent-reader behavior (Target: v3.0.0).
-  - [ ] Define bounded last-known-good and rollback policy (Target: v3.0.0).
-  - [ ] Define API and migration contract before implementation (Target:
-    v3.0.0).
+  - [ ] **CFG-EFF-01 — same-input validation.** Owners: config and LLM Wiki;
+    `src/config/config_schema_validator.cpp`,
+    `src/llm_wiki/process_policy_manager.cpp`. Design a minimal way to validate
+    the exact parsed candidate, not a reopened file; preserve explicit schema
+    subset and version/type errors. Acceptance: atomically replace the file
+    between parse and validation, malformed/missing/null/type/unsupported
+    version tests, and show no invalid or mismatched candidate is published;
+    document compatibility before any public API change (Target: v3.0.0).
+  - [ ] **CFG-EFF-02 — policy adoption and reload visibility.** Owner: LLM
+    Wiki with config support; `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`
+    and `src/llm_wiki/process_policy_manager.cpp`. Decide which existing
+    settings really affect which consumer, and explicitly expose configured,
+    active and rejected revision/path and restart policy, without claiming
+    unused fields are active. Acceptance: input/path replacement with same,
+    older and newer mtimes, resolved-vs-requested paths, concurrent readers,
+    invalid candidate preserving last accepted memory while reporting the
+    rejected operation, and restart without implicit durable rollback;
+    performance budgets and observation limits are configurable and observable
+    (Target: v3.0.0).
+  - [ ] **CFG-EFF-03 — CDC file/API adoption.** Owners: server and CDC with
+    config support; `src/server/http_server.cpp`,
+    `src/server/changefeed_api_handler.cpp`, `src/cdc/changefeed.cpp`.
+    Validate a complete startup candidate before constructing Changefeed and
+    align the documented file/API units and bounds; specify active versus
+    persisted state and serialize or version concurrent partial updates and
+    cleanup transitions. Acceptance: malformed late field leaves no partial
+    candidate, missing/null/type/boundary tests, concurrent disjoint PUTs,
+    injected thread-start/update failures, interval-change wake behavior,
+    and restart proves the declared persistence policy. Do not silently
+    introduce persistence or alter existing data without a migration decision
+    (Target: v3.0.0).
+  - [ ] **CFG-EFF-04 — ingestion typed settings and side effects.** Owner:
+    content/ingestion with config support;
+    `src/content/async_ingestion_worker.cpp`,
+    `src/config/config_schema_validator.cpp`. Agree supported YAML/JSON
+    numeric and null semantics, positive configurable queue/worker budgets,
+    a safe load-before-start or synchronized reload contract, and explicit
+    per-source partial outcomes before queue submission. Acceptance: YAML/JSON
+    parity, zero/negative/overflow/missing/null/wrong-type cases, rejection
+    before unintended side effects, active thread-count versus configured
+    count, concurrent load/submission and restart tests; identify production
+    registration before claiming an end-to-end live path (Target: v3.0.0).
 - **Dependencies:** v2.5.0 contract closure and benchmark baseline; named
   consuming-service owners; architecture and API compatibility review.
 - **Risk / trade-off:** cross-service rollout semantics can over-couple the
@@ -359,15 +409,14 @@ KPIs are proposed acceptance gates, not current results.
 - Benchmark targets and labels do not establish measured performance. Builds,
   test passes, representative hardware, and baselines remain unverified in the
   reviewed evidence.
-- The module evidence Wiki was generated on 2026-11-02 and reports 1,450
-  removed and 26 changed sources; treat its synthesis as stale until refreshed
-  against current module sources.
+- The Developer LLM Wiki is an incremental 2026-11-30 snapshot, not verified
+  against this dirty worktree; consult source for current behavior.
 
 ## Open Assumptions & Knowledge Gaps
 
-- The exact consuming services and their reload, rollout, and snapshot-persistence
-  requirements have not been inventoried for this roadmap; Waves 4–6 require
-  service-owner confirmation.
+- Three representative consumer chains are source-reviewed in
+  [`ARCHITECTURE.md`](ARCHITECTURE.md#effective-configuration-representative-consumer-chains);
+  this is not a complete inventory. Waves 4–6 require service-owner confirmation.
 - Supported operating-system/version lanes for the watcher were not confirmed
   from executed CI evidence; Wave 2 must establish the matrix before its KPI can
   be closed.
@@ -379,9 +428,8 @@ KPIs are proposed acceptance gates, not current results.
 - Person-week estimates exclude cross-service implementation, waiting on CI
   runners, security review, and release governance; re-estimate after the
   dependency owners are identified.
-- The Developer LLM Wiki freshness signal is not current enough to establish
-  synchronized module context; refresh its generated status after this source
-  roadmap is accepted.
+- The incremental Developer LLM Wiki freshness signal does not establish
+  synchronization with the dirty worktree; refresh separately after acceptance.
 
 ## Breaking Changes
 

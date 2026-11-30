@@ -269,10 +269,10 @@ public:
      * which snapshot fingerprints (training-data provenance) bind to.  A
      * tombstone is returned as an entry with an empty value.
      *
-     * @return The newest version with `timestamp <= ts`, or std::nullopt if
-     *         the key has no such version.
+     * @return The newest version with `timestamp <= ts`, std::nullopt if
+     *         none exists, or a storage error if the scan fails.
      */
-    std::optional<VersionEntry> getVersionAtTimestamp(
+    [[nodiscard]] Result<std::optional<VersionEntry>> getVersionAtTimestamp(
         std::string_view key,
         HLCTimestamp ts
     );
@@ -349,11 +349,13 @@ public:
      * @brief Enumerate every distinct base key starting with @p prefix that has
      *        at least one versioned entry, in ascending bytewise order.
      *
-     * Uses a RocksDB prefix scan instead of a full keyspace scan.  Return
-     * @c false from the callback to stop early.
+     * Uses a RocksDB prefix scan instead of a full keyspace scan. Callbacks
+     * run only after successful enumeration. Return @c false to stop delivery.
+     * @return Success, or the storage error without delivering partial keys.
+     * @throws Callback and allocation exceptions propagate.
      */
-    void scanBaseKeysWithPrefix(std::string_view prefix,
-                                std::function<bool(std::string_view base_key)> callback);
+    [[nodiscard]] Result<void> scanBaseKeysWithPrefix(
+        std::string_view prefix, std::function<bool(std::string_view base_key)> callback);
 
     /**
      * @brief Materialize a bounded, point-in-time logical MVCC export.

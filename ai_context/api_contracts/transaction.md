@@ -69,7 +69,13 @@ flag are only sums of observed values, not totals. A failed recovery may have
 partial effects and does not provide a resolved or after count. These new
 report fields change the C++ struct layout; consumers must rebuild. The report
 is not itself a service-readiness gate, and callers must serialize the pass
-against coordinator lifecycle operations. The HTTP
+against coordinator lifecycle operations.
+`GlobalTransactionManager` snapshot reports decision transitions as `UNKNOWN`
+until the decision's WAL flush is confirmed or its record is reconstructed
+from WAL. `decision_recorded=false` means unconfirmed, not proof of absence;
+recovery without a decision remains unresolved. The new durable-decision
+field changes the C++ record layout, so consumers must rebuild.
+The HTTP
 `/dtxn/*` runtime persists its `DistributedTransactionCoordinator` WAL below the
 configured storage WAL directory (or database directory), replays it before
 server construction completes, and propagates WAL/replay errors to fail startup.

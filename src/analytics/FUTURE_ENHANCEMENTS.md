@@ -53,3 +53,47 @@
 - ensure diagnostics are actionable for operational incident triage.
 - evolve from hash-based model integrity checks to signature/key-based trust-chain verification for model artifacts.
 - add production policy checks that reject non-TLS serving endpoints outside explicitly approved environments.
+
+## ML Artifact Lifecycle
+
+### Scope
+- Add durable lifecycle management for immutable AutoML and forecast model versions, dataset snapshot references, training-run metadata, and serving aliases.
+- Keep raw dataset CRUD, training scheduling, LLM/LoRA packages, and external model bytes outside this Analytics-owned artifact scope; reference external serving models by approved backend and exact model version.
+
+### Design Constraints
+- Derive tenant scope from authenticated principal context; never trust a tenant identifier supplied in a request.
+- Published payload versions are immutable. Updating a model creates a new version; promotion changes only an alias pointer.
+- Keep one durable source of truth for metadata and lifecycle. The existing in-memory serving registry is an execution/cache layer, not a durable registry.
+- Keep `BaseEntity` as the canonical persisted model record. The current RocksDB slice stores metadata and binary payload together in one entity; future external-blob composition must not introduce parallel raw RocksDB payload values and must make the entity-to-blob reference and recovery state explicit.
+- Do not claim atomicity across RocksDB and blob backends. Use a staged state machine and restart reconciliation.
+- Preserve not-found, authorization, conflict, backend-unavailable, integrity, schema-compatibility and unsupported-capability distinctions.
+
+### Required Interfaces
+- Analytics-owned create/import, get/list, new-version, promote, tombstone, purge, lineage and health operations with typed results and tenant-scoped idempotency.
+- A metadata transaction in RocksDB plus an explicitly verified blob provider contract for immutable payloads; include payload digest, schema/serialization version, dataset revision, provenance and retention metadata.
+- HTTP management and bounded payload transfer, plus MCP adapters for metadata/lifecycle operations (not binary payloads). Streaming depends on provider capability; otherwise enforce a configured size limit and bounded buffering. Skills orchestrate transports only. AQL remains read-only for pinned-version inference and cannot upload or mutate artifacts.
+
+### Implementation Notes
+- Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
+- State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain.
+- Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.
+- Verify tenant namespace, encryption, production wiring, backend availability and cleanup before reusing `BlobStorageManager`; never use client-controlled filesystem paths as storage IDs.
+- Recovery must reconcile staged metadata, orphan blobs, missing payloads and failed purge work without reporting incomplete artifacts as ready.
+
+### Test Strategy
+- Unit tests for key isolation, schema validation, immutable versions, state transitions, idempotency, status/error mapping and pagination.
+- Persistence tests must deserialize each stored artifact through `BaseEntity` and verify identity, schema, binary-payload round-trip and corruption rejection; this does not replace restart/recovery tests.
+- Integration tests with real RocksDB restart and configured blob backend, including crashes before/after blob write and metadata publish, corrupt/missing payloads, retry, tombstone and purge.
+- HTTP/MCP ingress tests for authorization, tenant isolation, payload limits, promotion and deletion; AQL tests for read-only pinned inference, collection access and model-schema mismatch.
+- Keep in-memory registry tests distinct from persistence/recovery evidence and external-provider fixtures distinct from production backend evidence.
+
+### Performance Targets
+- Define nonzero configurable limits for payload size, request/upload duration, metadata page size, concurrent model loads, training-record cardinality and retention.
+- Select defaults from representative artifact sizes and serving workloads; test each limit and limit-plus-one.
+- Record cold/warm model-load latency, peak memory, blob I/O, list latency and purge/reconciliation cost before setting any release SLO.
+
+### Security / Reliability
+- Authorize before metadata or payload disclosure; do not allow cross-tenant existence leaks through get, list, conflicts or timing-sensitive error variants.
+- Verify SHA-256 before deserialization; treat a digest as integrity, not signer provenance. Signed provenance and key lifecycle remain a separate trust-policy gate.
+- Do not activate stale or unverified payloads after load failure. Keep in-flight serving references alive through tombstone, and block new loads after tombstone.
+- Fail closed on missing backend, invalid schema, unauthorized tenant, corrupted payload and incomplete recovery; expose actionable operation/correlation identifiers.

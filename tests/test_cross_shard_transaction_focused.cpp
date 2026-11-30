@@ -102,7 +102,7 @@ protected:
 #endif
         config_.coordinator_id = "coord-1";
         config_.lock_timeout = std::chrono::milliseconds(100);
-        directory_ = std::filesystem::current_path() / ".build-dis06-coordinator" /
+        directory_ = std::filesystem::temp_directory_path() / ".build-dis06-coordinator" /
             ("coordinator-unit-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(directory_);
@@ -134,6 +134,13 @@ protected:
         return coordinator;
     }
 
+    void useInProcessRegistrationTransport() {
+        config_.in_process_rpc_response_handler =
+            [](std::string, nlohmann::json) -> nlohmann::json {
+                return {{"status", "rejected"}};
+            };
+    }
+
     CrossShardTransactionConfig config_;
     std::shared_ptr<FakeConsensusModule> consensus_;
     std::filesystem::path directory_;
@@ -149,6 +156,74 @@ TEST_F(CrossShardTransactionCoordinatorTest, BeginTransactionAcceptsValidId) {
     auto coordinator = createCoordinator();
     EXPECT_TRUE(coordinator->beginTransaction(
         "txn-12345", TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SNAPSHOT_ISOLATION));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, RecoverySnapshotIncludesFacadeOnlyActive2PC) {
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("active-only"));
+    EXPECT_EQ(coordinator->getStatistics().at("two_phase").at("active_transactions"), 0);
+    EXPECT_EQ(coordinator->getStatistics().at("two_phase").at("completed_transactions"), 0);
+
+    const auto snapshot = coordinator->getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "active-only");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::ACTIVE);
+    EXPECT_FALSE(snapshot[0].decision_recorded);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, RecoverySnapshotDeduplicatesCanonical2PC) {
+    config_.in_process_rpc_response_handler =
+        [](std::string method, nlohmann::json) -> nlohmann::json {
+        if (method == "prepare") {
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        return {{"status", "rejected"}};
+    };
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("canonical-overlap"));
+    ASSERT_TRUE(coordinator->addParticipant(
+        "canonical-overlap", "shard-1", "inproc://snapshot-overlap", {"WRITE"}));
+    ASSERT_TRUE(coordinator->prepare("canonical-overlap"));
+    auto snapshot = coordinator->getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "canonical-overlap");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::PREPARED);
+    EXPECT_FALSE(snapshot[0].decision_recorded);
+
+    EXPECT_FALSE(coordinator->commit("canonical-overlap"));
+    snapshot = coordinator->getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "canonical-overlap");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::COMMITTING);
+    EXPECT_TRUE(snapshot[0].decision_recorded);
+    EXPECT_TRUE(snapshot[0].decision_commit);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, RecoverySnapshotRetainsFacadeWhenCanonicalCompleted) {
+    config_.in_process_rpc_response_handler =
+        [](std::string method, nlohmann::json) -> nlohmann::json {
+        if (method == "prepare") {
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        return {{"status", "committed"}};
+    };
+    {
+        auto coordinator = createCoordinator();
+        ASSERT_TRUE(coordinator->beginTransaction("completed-id"));
+        ASSERT_TRUE(coordinator->addParticipant(
+            "completed-id", "shard-1", "inproc://snapshot-completed", {"WRITE"}));
+        ASSERT_TRUE(coordinator->commit("completed-id"));
+        EXPECT_TRUE(coordinator->getRecoverableTransactions().empty());
+    }
+
+    auto coordinator = createCoordinator();
+    EXPECT_EQ(coordinator->getStatistics().at("two_phase").at("completed_transactions"), 1);
+    ASSERT_TRUE(coordinator->beginTransaction("completed-id"));
+    const auto snapshot = coordinator->getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "completed-id");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::ACTIVE);
+    EXPECT_FALSE(snapshot[0].decision_recorded);
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, BeginTransactionRejectsDuplicate) {
@@ -192,35 +267,45 @@ TEST_F(CrossShardTransactionCoordinatorTest, AddParticipantRejectsNonExistentTra
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, AddParticipantRejectsDuplicateShard) {
+    useInProcessRegistrationTransport();
     auto coordinator = createCoordinator();
     ASSERT_TRUE(coordinator->beginTransaction(
         "txn-12345", TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SNAPSHOT_ISOLATION));
     ASSERT_TRUE(coordinator->addParticipant(
-        "txn-12345", "shard-1", "localhost:5000", {"READ", "WRITE"}));
+        "txn-12345", "shard-1", "inproc://registration-1", {"READ", "WRITE"}));
     EXPECT_FALSE(coordinator->addParticipant(
-        "txn-12345", "shard-1", "localhost:5001", {"DELETE"}));
+        "txn-12345", "shard-1", "inproc://registration-2", {"DELETE"}));
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, AddParticipantAcceptsValidInputs) {
+    useInProcessRegistrationTransport();
     auto coordinator = createCoordinator();
     ASSERT_TRUE(coordinator->beginTransaction(
         "txn-12345", TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SNAPSHOT_ISOLATION));
     EXPECT_TRUE(coordinator->addParticipant(
-        "txn-12345", "shard-1", "localhost:5000", {"READ", "WRITE"}));
+        "txn-12345", "shard-1", "inproc://registration-1", {"READ", "WRITE"}));
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, AddParticipantAcceptsMultipleDifferentShards) {
+    useInProcessRegistrationTransport();
     auto coordinator = createCoordinator();
     ASSERT_TRUE(coordinator->beginTransaction(
         "txn-12345", TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SNAPSHOT_ISOLATION));
 
-    const bool r1 = coordinator->addParticipant("txn-12345", "shard-1", "host1:5000", {"READ"});
-    const bool r2 = coordinator->addParticipant("txn-12345", "shard-2", "host2:5000", {"WRITE"});
-    const bool r3 = coordinator->addParticipant("txn-12345", "shard-3", "host3:5000", {"READ", "WRITE"});
+    const bool r1 = coordinator->addParticipant("txn-12345", "shard-1", "inproc://registration-1", {"READ"});
+    const bool r2 = coordinator->addParticipant("txn-12345", "shard-2", "inproc://registration-2", {"WRITE"});
+    const bool r3 = coordinator->addParticipant("txn-12345", "shard-3", "inproc://registration-3", {"READ", "WRITE"});
 
     EXPECT_TRUE(r1);
     EXPECT_TRUE(r2);
     EXPECT_TRUE(r3);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, AddParticipantRejectsNetworkEndpointWithoutMtls) {
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("no-mtls"));
+    EXPECT_FALSE(coordinator->addParticipant(
+        "no-mtls", "shard-1", "localhost:5000", {"WRITE"}));
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, PrepareRejectsEmptyTransactionId) {
@@ -241,13 +326,21 @@ TEST_F(CrossShardTransactionCoordinatorTest, PrepareRejectsNonExistentTransactio
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, PrepareCanProceedWhenPreconditionsSatisfied) {
+    int prepares = 0;
+    config_.in_process_rpc_response_handler =
+        [&](std::string method, nlohmann::json) -> nlohmann::json {
+            EXPECT_EQ(method, "prepare");
+            ++prepares;
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        };
     auto coordinator = createCoordinator();
     ASSERT_TRUE(coordinator->beginTransaction(
         "txn-12345", TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel::SNAPSHOT_ISOLATION));
     ASSERT_TRUE(coordinator->addParticipant(
-        "txn-12345", "shard-1", "localhost:5000", {"READ", "WRITE"}));
+        "txn-12345", "shard-1", "inproc://prepare-preconditions", {"READ", "WRITE"}));
 
-    (void)coordinator->prepare("txn-12345");
+    EXPECT_TRUE(coordinator->prepare("txn-12345"));
+    EXPECT_EQ(prepares, 1);
 }
 
 class RecordingTwoPhaseParticipant final
@@ -446,7 +539,7 @@ TEST_F(CrossShardTransactionCoordinatorTest, CrossShardCommitDelegatesBothCanoni
         EXPECT_TRUE(participant.committed);
         EXPECT_FALSE(participant.aborted);
     }
-    EXPECT_TRUE(std::filesystem::exists(directory_ / "two_phase_commit"));
+    EXPECT_TRUE(std::filesystem::exists(directory_ / "2pc-coordinator-wal"));
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, CrossShardExplicitAbortNeverPrepares) {
@@ -469,6 +562,85 @@ TEST_F(CrossShardTransactionCoordinatorTest, CrossShardExplicitAbortNeverPrepare
     EXPECT_TRUE(transaction->participants.at("shard-1").aborted);
     EXPECT_TRUE(coordinator->abort("explicit-abort"));
     EXPECT_EQ(aborts, 1);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, PartialCommitReportsOnlyAcknowledgedParticipants) {
+    int commits = 0;
+    config_.in_process_rpc_response_handler =
+        [&](std::string method, nlohmann::json) -> nlohmann::json {
+            if (method == "prepare") {
+                return {{"vote", "commit"}, {"status", "prepared"}};
+            }
+            EXPECT_EQ(method, "commit");
+            return {{"status", ++commits == 1 ? "committed" : "rejected"}};
+        };
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("partial-commit"));
+    for (const auto& shard : {"shard-1", "shard-2"}) {
+        ASSERT_TRUE(coordinator->addParticipant(
+            "partial-commit", shard, std::string("inproc://commit-") + shard, {"WRITE"}));
+    }
+    EXPECT_FALSE(coordinator->commit("partial-commit"));
+    EXPECT_EQ(commits, 2);
+    const auto txn = coordinator->getTransaction("partial-commit");
+    ASSERT_TRUE(txn.has_value());
+    EXPECT_TRUE(txn->participants.at("shard-1").committed);
+    EXPECT_FALSE(txn->participants.at("shard-2").committed);
+    EXPECT_FALSE(txn->participants.at("shard-1").aborted);
+    EXPECT_FALSE(txn->participants.at("shard-2").aborted);
+    EXPECT_FALSE(coordinator->getStatistics().at("two_phase_ready").get<bool>());
+    EXPECT_FALSE(coordinator->beginTransaction("blocked-after-commit"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, PartialAbortReportsOnlyAcknowledgedParticipants) {
+    int aborts = 0;
+    config_.in_process_rpc_response_handler =
+        [&](std::string method, nlohmann::json) -> nlohmann::json {
+            EXPECT_EQ(method, "abort");
+            return {{"status", ++aborts == 1 ? "aborted" : "rejected"}};
+        };
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("partial-abort"));
+    for (const auto& shard : {"shard-1", "shard-2"}) {
+        ASSERT_TRUE(coordinator->addParticipant(
+            "partial-abort", shard, std::string("inproc://abort-") + shard, {"WRITE"}));
+    }
+    EXPECT_FALSE(coordinator->abort("partial-abort"));
+    EXPECT_EQ(aborts, 2);
+    const auto txn = coordinator->getTransaction("partial-abort");
+    ASSERT_TRUE(txn.has_value());
+    EXPECT_TRUE(txn->participants.at("shard-1").aborted);
+    EXPECT_FALSE(txn->participants.at("shard-2").aborted);
+    EXPECT_FALSE(txn->participants.at("shard-1").committed);
+    EXPECT_FALSE(txn->participants.at("shard-2").committed);
+    EXPECT_FALSE(coordinator->getStatistics().at("two_phase_ready").get<bool>());
+    EXPECT_FALSE(coordinator->beginTransaction("blocked-after-abort"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, PrepareSelectedPartialAbortBlocksReadiness) {
+    int aborts = 0;
+    config_.in_process_rpc_response_handler =
+        [&](std::string method, nlohmann::json) -> nlohmann::json {
+            if (method == "prepare") {
+                return {{"vote", "abort"}, {"status", "aborted"}};
+            }
+            EXPECT_EQ(method, "abort");
+            return {{"status", ++aborts == 1 ? "aborted" : "rejected"}};
+        };
+    auto coordinator = createCoordinator();
+    ASSERT_TRUE(coordinator->beginTransaction("prepare-partial-abort"));
+    for (const auto& shard : {"shard-1", "shard-2"}) {
+        ASSERT_TRUE(coordinator->addParticipant(
+            "prepare-partial-abort", shard, std::string("inproc://prepare-abort-") + shard,
+            {"WRITE"}));
+    }
+    EXPECT_FALSE(coordinator->prepare("prepare-partial-abort"));
+    EXPECT_EQ(aborts, 2);
+    const auto txn = coordinator->getTransaction("prepare-partial-abort");
+    ASSERT_TRUE(txn.has_value());
+    EXPECT_TRUE(txn->participants.at("shard-1").aborted);
+    EXPECT_FALSE(txn->participants.at("shard-2").aborted);
+    EXPECT_FALSE(coordinator->getStatistics().at("two_phase_ready").get<bool>());
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, ContradictoryCanonicalWalRejectsStartup) {
@@ -597,7 +769,34 @@ TEST_F(CrossShardTransactionCoordinatorTest, LegacyPartialAbortRemainsBlocked) {
     EXPECT_FALSE(coordinator.initialize());
     EXPECT_FALSE(coordinator.start());
     EXPECT_EQ(coordinator.getTransactionState("old-partial-abort"), TransactionState::ABORTING);
-    ASSERT_EQ(coordinator.getRecoverableTransactions().size(), 1u);
+    const auto snapshot = coordinator.getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "old-partial-abort");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(snapshot[0].decision_recorded);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest, LegacyPartialCommitDoesNotInventCanonicalDecision) {
+    {
+        ::sharding::TransactionWALConfig config;
+        config.wal_directory = (directory_ / "wal").string();
+        config.snapshot_directory = (directory_ / "snapshots").string();
+        ::sharding::TransactionWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logBegin("old-partial-commit", ::sharding::TransactionProtocol::TWO_PHASE_COMMIT,
+                     {"shard-1", "shard-2"});
+        wal.logCommit("old-partial-commit", nlohmann::json::object());
+        wal.logCommitted("old-partial-commit", "shard-1");
+    }
+    CrossShardTransactionCoordinator coordinator(config_, consensus_);
+    EXPECT_FALSE(coordinator.initialize());
+    EXPECT_FALSE(coordinator.start());
+    EXPECT_EQ(coordinator.getTransactionState("old-partial-commit"), TransactionState::COMMITTING);
+    const auto snapshot = coordinator.getRecoverableTransactions();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].transaction_id, "old-partial-commit");
+    EXPECT_EQ(snapshot[0].state, themis::transaction::RecoverableTwoPhaseState::UNKNOWN);
+    EXPECT_FALSE(snapshot[0].decision_recorded);
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, RecoveredCommitReusesSharedMvccTimestamp) {

@@ -16,11 +16,13 @@ Exact model backend not verifiable from final document text alone.
 
 ## Status and scope
 
-**PROPOSED: design and migration approval pending.** The domain/personal
-interpretation is the requested direction. The names, fields, cardinalities,
-operation contracts and rollout below are proposals, not implemented APIs or
-authorization guarantees. This ADR does not authorize an ABI break, a data
-conversion, private repository changes or a production rollout.
+**PROPOSED: first contract slice implemented; gate evidence incomplete.** On
+2026-11-30 the user instructed “weiter, freigabe erteilt” for this ADR.
+Treat this as authorization to continue toward implementation using the
+proposed architecture, not as evidence that the gate conditions have passed
+or as approval of an unspecified private move, deployed-data conversion or
+production rollout. The version-1 base/profile codec is implemented; the
+remaining operations below are not implemented APIs or authorization guarantees.
 
 **Module-boundary decision for planning:** Agent Skills and Excerpt are
 separate modules. This boundary is accepted for planning; public contracts,
@@ -50,7 +52,7 @@ the coordinated cutover is approved.
 | [LLM index contract](../../include/llm/wiki_index_store.h) and [RAG adapter](../../include/llm/wiki_rag_source.h) | Reusable reader/writer and injection seams exist; a source chunk is not automatically a scientific excerpt. |
 | [Separate RAG index](../../include/rag/wiki_index_store.h) | Its class ownership and consumers must be assessed separately; no global `wiki` replacement. |
 | [Architecture generator](../../tools/architecture-generator/generate_architecture.py) | `_parse_llm_wiki` reads Developer Wiki artifacts and emits `llm_wiki` metadata; this is a concrete developer/product naming collision. |
-| [Skill registry](../../include/llm/skill_registry.h) and [delegation context](../../include/llm/skill_delegation_context.h) | Explicit package loading and attenuating host-issued grants exist. Neither establishes entity bindings, immutable skill revisions or automatic enforcement by all RAG handlers. |
+| [Skill registry](../../include/agent_skills/skill_registry.h) and [delegation context](../../include/llm/skill_delegation_context.h) | Explicit package loading and attenuating host-issued grants exist. Neither establishes entity bindings, immutable skill revisions or automatic enforcement by all RAG handlers. |
 | [Module gaps](../../src/llm_wiki/MODULE_GAPS.md) and [test registration](../../tests/llm/CMakeLists.txt) | Existing gaps and core/private test ownership must remain visible during migration. |
 
 Karpathy's [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
@@ -62,9 +64,9 @@ methodological choice, not a claim of compliance with a single German standard.
 ## Planned module boundaries
 
 The target is two independently buildable C++ modules with a host-owned
-integration seam. Current implementation placement is transitional: the skill
-registry and its ToolRegistry adapter are both compiled from `src/llm/`, while
-the current `llm_wiki` module is not the proposed Excerpt module.
+integration seam. The registry core is in `src/agent_skills/` and its
+ToolRegistry adapter remains in `src/llm/`. The current `llm_wiki` module is
+not the proposed Excerpt module; its cutover remains open.
 
 | Target module / owner | Owns | Must not own |
 |---|---|---|
@@ -82,11 +84,12 @@ mutable DTO is introduced for this workflow.
 The planned public/internal/test layout is `include/agent_skills/`,
 `src/agent_skills/`, `tests/agent_skills/` and `include/excerpt/`,
 `src/excerpt/`, `tests/excerpt/`, each with its own CMake target and module
-documentation. The skill registry core moves out of `llm`; the
+documentation. The skill registry core is outside `llm`; the
 `ToolRegistry` adapter remains in `llm`. `SkillDelegationContext` remains with
 the current host/orchestrator boundary unless independent non-LLM consumers
 justify a separately reviewed shared execution-context module. The exact
-public namespace, versioning and source/data cutover are design-gate items;
+public namespace remains `themis::llm` for the extracted core; versioning and
+Excerpt source/data cutover remain design-gate items;
 no compatibility alias or silent migration is assumed.
 
 ## Proposed entity contract
@@ -276,6 +279,10 @@ operation authorization are separate gates. HTTP/MCP/RPC consumers are planned,
 not established by this ADR; each requires registration, a canonical operation
 entry point, trusted identity propagation and real ingress evidence.
 
+The [provider/consumer handoff contract](EXCERPT_DATA_CONTRACTS.md#5-providerconsumer-handoff)
+specifies the proposed information, authority, failure and lifecycle
+boundaries for these connections; it does not add implemented interfaces.
+
 ## Skill system: independent modules, host-coordinated integration
 
 ### Existing contract versus proposed integration
@@ -405,12 +412,70 @@ subject to the contract/ABI decisions.
 | [`ILLMWikiPlugin`, request/result types, IDs and factory constants](../../include/llm_wiki/llm_wiki_plugin_interface.h) and [factory definition](../../src/llm_wiki/wikipedia/llm_wiki_plugin_factory.cpp) | Public SDK/ABI and plugin identity; coordinate client recompilation and factory/plugin ID cutover, not a filename-only change. | Actual external consumers, binary exports, supported version pairs and private implementation ownership. Header examples and declared guarantees are not proof of deployed wiring. |
 | [`themis_llm_wiki`](../../src/llm_wiki/CMakeLists.txt), [focused test links](../../tests/llm/CMakeLists.txt) and [top-level target check](../../cmake/CMakeLists.txt) | Build and test ownership; establish independent `themis_excerpt` and migrate only classified consumers. Current target is static. | Core/private test source separation, edition matrix and exact installed targets. |
 | [Edition gate](../../src/llm_wiki/edition_gate.cpp), [`WITH_PRIVATE_LLM_WIKI` registration](../../cmake/PrivatePlugins.cmake) and [option](../../cmake/features/PrivatePluginFeatures.cmake) | Compile-time feature and private plugin build boundaries; no automatic change to entitlements. | Runtime license behavior, actual submodule/gitlink and provisioned private destination. No private implementation is moved into Community/Minimal. |
-| [Skill registry and optional adapter](../../src/llm/skill_registry.cpp) and [focused target source list](../../tests/llm/CMakeLists.txt) | Current `llm`-owned source mixes registry core with tool registration; target extracts core to independent `agent_skills`, with adapter in `llm`. | Enumerate current call sites, public namespace/ABI and standalone dependency/test matrix before extraction. No existing independent target is implied. |
+| [Skill registry](../../src/agent_skills/skill_registry.cpp), [LLM adapter](../../src/llm/skill_tool_adapter.cpp) and [focused target source list](../../tests/llm/CMakeLists.txt) | Registry core and adapter have separate source ownership; the public namespace is retained and header paths change. | Verify configured build variants, external consumers and installed artifacts; revision identity remains open. |
 | [Wiki record schema](../../src/llm_wiki/schema/llm_wiki_entity.schema.json), [workspace code](../../src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp) and [data contracts](EXCERPT_DATA_CONTRACTS.md) | Persisted record identity, files and proposed entity contracts are different migration surfaces. Preserve IDs or explicit mappings; quarantine unknown ownership/locators. | Inventory real deployments, formats, readers, backups and restoration; do not infer owner/kind from filenames. |
 | [Generator](../../tools/architecture-generator/generate_architecture.py) and [validator](../../tools/architecture-generator/validate_architecture.py) | Model schema `1.0.0` uses `llm_wiki` for Developer Wiki metadata and validator requires it; separately classify module graph relationships and wiki links. | Find all generated-model consumers and schema-version policy; no blanket replacement of runtime module or Wikipedia terms. |
 
 This inventory contributes to G1 but does not approve names, complete
 consumer discovery, change the public API or satisfy a build/test gate.
+
+### Data migration discovery and reconciliation contract
+
+The following source observations identify **candidate formats**, not the
+formats installed in any deployment. The same workspace may contain multiple
+artifacts; neither the filename nor a version string alone proves a writer,
+schema, completeness or authority.
+
+| Candidate surface | Source observation | Migration treatment proposed for G1/G4 |
+|---|---|---|
+| Workspace orchestrator | [Orchestrator](../../src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp) initializes `wiki/state.json` with `wiki-cpp-1`, pages, revisions, links, assertions and tasks. It writes source copies under `raw_sources/` by basename, skips an existing destination, and writes page files by slug. Source references and generated revision IDs are not necessarily verified original content revisions. | Identify the actual writer and capture state, pages, sources and logs together. Detect missing files, duplicate basenames/slugs, ambiguous revisions and changed contents; do not assume the copied source or truncated page text is a complete, verified original. |
+| Workspace state manager | [Manager](../../src/llm_wiki/workspace_state_manager.cpp) uses the same relative `wiki/state.json` path but serializes a different state shape, including object-valued links/tasks and `workspace_root`; it also writes `wiki/state.log`. The [header](../../include/llm_wiki/workspace_state_manager.h) describes SHA-256, while the implementation's `computeSHA256` actually emits a `sha256:`-prefixed 64-bit FNV-1a variant. A missing checksum is accepted by its validator. | Discriminate formats by verified writer and validated shape, not path or checksum prefix. The legacy checksum is not SHA-256 and is not integrity/authenticity evidence. Preserve it as legacy metadata if needed, calculate separately labeled cryptographic digests over captured bytes, and investigate mixed/overwritten state before conversion. |
+| RocksDB wiki store | [Store](../../src/llm_wiki/rocksdb_wiki_store.cpp) accepts string keys and JSON strings; its `scan()` returns no status, returns immediately if closed and does not check the iterator's final status. [Tests](../../tests/llm/test_wave_next_llm_wiki_rocksdb.cpp) exercise selected direct store paths, not all deployed stores. | Discover configured databases and key/value formats per deployment. A callback count or completed `scan()` alone cannot establish complete enumeration; require a status-reporting snapshot/export procedure and independently reconciled inventory. Unreadable/partial enumeration blocks cutover. |
+| Wiki entity schema | The [schema](../../src/llm_wiki/schema/llm_wiki_entity.schema.json) describes page/chunk/claim/edge/evidence-package records; `entity_id` is not required, `content` is extensible and provenance is record-level. This schema is not the workspace-state format. | Validate actual payloads against their identified format and version; preserve source identifiers when present, record explicit mappings when absent or colliding, and quarantine missing ownership, provenance, source revision or locator rather than infer a knowledge entity from a record type. |
+
+Proposed offline conversion rules, to be approved before implementation:
+
+1. **Capture and classify:** freeze all relevant writers at a documented
+   consistency boundary; inventory each workspace, database, log and binary
+   configuration, including its writer/version and authority. Capture a
+   restorable snapshot without modifying it. Calculate labeled cryptographic
+   digests over the captured bytes and protect the manifest; a digest alone
+   neither authenticates the source nor proves the snapshot is complete or
+   mutually consistent. If writer identity, supported format, snapshot
+   consistency or complete enumeration cannot be established, stop that
+   scope instead of interpreting empty or partial output as success.
+2. **Map without promotion:** use an approved, tenant-scoped mapping for
+   base/profile, owner and source rights. Record each source artifact and
+   record's origin, identity, version, destination and transformation
+   outcome. A page, assertion or chunk is not an accepted excerpt or
+   synthesis merely because it exists; create draft candidates only when
+   required provenance and locator checks pass, and preserve unknown or
+   unsupported material in access-controlled quarantine for review.
+3. **Account and validate:** define the counted unit per source format and
+   retain an immutable inventory of those units. For each unit record exactly
+   one disposition: converted, quarantined, or explicitly excluded with an
+   approved reason; reconcile inventory count to those dispositions even when
+   a unit produces zero or multiple destination records. Separately reconcile
+   generated IDs, collision resolution, references and derived indexes. Do
+   not print raw personal content in reports; protect manifests and quarantine
+   with the source's applicable access and retention policy.
+4. **Restart and restore:** write only to an isolated destination, retain
+   deterministic mapping and progress records across interruption, and reject
+   conflicting reruns rather than duplicate or silently replace records.
+   Rebuild indexes from validated destination records and verify a restore of
+   the original snapshot. A quarantine disposition is not publication and a
+   successful restore test is not evidence that content or permissions were
+   valid.
+
+Before G4, rehearse both known workspace shapes and the actual deployed
+variants; include missing or invalid checksums, mislabeled legacy hashes,
+duplicate basenames/slugs, absent source/locators, unknown entity ownership,
+truncated pages, unreadable/partial scans, interrupted conversion, rerun
+conflicts and restore. Capture source and destination counts, quarantine and
+exclusion reasons, digest algorithms and test outcomes without exposing
+private content. The supported format set, authorization for retained copies,
+collision resolution, checksum replacement, policy and rollout remain human
+decisions; these are acceptance requirements, not implemented migration code.
 
 ### Build, plugin and test ownership: observed snapshot
 
@@ -444,12 +509,55 @@ unverified; semantic C++ reference discovery is still blocked by parsing.
 | EXC-05: functional slice | Real source -> entity-bound excerpt draft -> review/publication -> authorized retrieval -> RAG, including restart, invalidation and failure handling. |
 | EXC-06: release evidence | Actual configured test results, representative benchmarks, recovery/rights matrix, operator instructions and maintainer sign-off. |
 
-EXC-02 depends on EXC-01 and EXC-E01; EXC-03 on EXC-02;
+EXC-02 depends on EXC-01 and the EXC-E01 contract design, not its completed
+implementation. The user's continuation approval permits the narrow EXC-E01
+base/profile contract slice; remaining G2 operation decisions and evidence
+remain open. EXC-03 depends on EXC-02 and its G2 approval;
 EXC-04 on EXC-02/03 and EXC-E04;
 the skill-enabled EXC-05 on EXC-04, EXC-S02 and EXC-S03; EXC-06 on EXC-05
 and EXC-S04. EXC-S04 validates the registered paths delivered by EXC-05;
 it is a prerequisite for acceptance, not for starting EXC-05. These packages do not declare existing
 `LW-GAP-*` or `LWP-*` requirements closed. Keep an explicit traceability map.
+
+### Existing gap and acceptance traceability
+
+This is a proposed crosswalk, not replacement of the
+[module gap register](../../src/llm_wiki/MODULE_GAPS.md), the
+[module waves](../../src/llm_wiki/ROADMAP.md#wave-plan) or the
+[root LLM Wiki gates](../../ROADMAP.md). A listed package contributes to a
+requirement; completing it does not automatically close the original gap,
+change a release gate or establish that a private implementation has the same
+behavior as the inspected core.
+
+| Existing gap | Excerpt planning connection | Remaining decision or closure evidence |
+|---|---|---|
+| LW-GAP-01: placeholder ingestion | EXC-02/E02 specify source and evidence; EXC-05 plus module Wave 2 require real ingest. | Content-derived chunks, source locators, bounded errors and restart/partial-write results on the actual selected implementation. |
+| LW-GAP-02: unindexed option-ignoring query | EXC-02/05 and Wave 3 require scoped, attributable retrieval; the [LLM index contract task](../../src/llm/ROADMAP.md#wiki-secondary-index--phase-a-2026-07-27) covers its separate reader/RAG provider. | Prove options, actual content and attribution, empty versus backend failure, isolation and restart through the selected ingress, not a mock. |
+| LW-GAP-03: fixed Wikipedia counts | EXC-01/02 inventory and decide supported operations; Wave 2 requires real gated import or explicit disablement. | Owner decides whether the successor supports this separate source adapter. If supported, exercise a real dump fixture and edition/sub-feature denial; if disabled, remove the success-shaped path and update its contract. |
+| LW-GAP-04: edition versus licensing | EXC-01/03 classify editions, plugin ownership and artifacts; EXC-06 retains release evidence. | Verify actual packaged builds and license-manager integration independently of entity authorization and plugin admission; changing the product name is not license approval. |
+| LW-GAP-05: incomplete process-policy control plane | EXC-01/02 inventory supported policy behavior and its owner; Wave 4 covers reload/failure. | Decide for each claimed behavior whether to implement and test it or explicitly remove/disable that claim. Entity policy and the existing process YAML are not interchangeable. |
+| LW-GAP-06: mislabeled non-cryptographic checksum | EXC-E04/04 require classified snapshot, conversion and restore; Wave 4 owns the integrity contract. | Approve the threat model and integrity mechanism, distinguish the legacy checksum from authenticated integrity, and test corruption/tampering as applicable. Migration digests alone do not authenticate data. |
+| LW-GAP-07: distinct workspace formats and locking | EXC-E03/E04 and EXC-04 require explicit storage mapping, format classification and restore. | Identify deployed writers/formats and test concurrent access, conversion, interruption and recovery; a shared filename does not establish a shared schema. |
+| LW-GAP-08: design-only knowledge spheres | EXC-01/02 and E01/E02 define the new entities and evidence; Wave 6 remains separately open. | Product and module owners decide whether spheres remain supported and how they relate to entity profiles. Do not equate sphere, workspace and knowledge identity or silently discard existing sphere requirements. |
+| LW-GAP-09: thread-safety mismatch | EXC-02 fixes the host/API contract; EXC-05/06 and Wave 4 require configured execution evidence. | Align declarations and implementation; test concurrent query/ingest/lint/stats with lifecycle and shutdown, including provider lifetime and cancellation. |
+
+| Existing root acceptance group | Proposed evidence relationship; all remain open |
+|---|---|
+| `LWP-01..08`: ingest/query and Recall@k >= 0.80 | EXC-05 provides the real path and EXC-06 retains the fixed-corpus, labeled relevance evidence; citation, authorization and restart checks are additional Excerpt requirements. A passing relevance fixture alone is not functional or security sign-off. |
+| `LWP-09..16`: workspace lifecycle/log/page/orphan behavior | EXC-02/04/05 and E04 establish chosen effects, storage/migration and recovery; independently verify the retained legacy workspace contract or obtain an approved replacement. Read-only Excerpt query does not silently waive existing page/log tests. |
+| `LWP-17..20`, `LWP-GATE-01` | EXC-02/06 cover explicit supported guardrail and edition outcomes; separately test host authorization, artifact admission and feature licensing. Pattern checks alone are not authorization or injection isolation. |
+| `LWP-INT-01..04`, `LWP-WIKI-01..02` | Root requests real RocksDB integration and Wikipedia gate evidence. The similarly named [integration test](../../tests/llm/test_llm_wiki_phase_b_integration.cpp#L1-L15) declares an inline mock with no RocksDB; it cannot satisfy the live-backend gate by its name alone. Establish actual implementation, test registration and configured outcomes. |
+| `LWP-PERF-01` and Phase B performance targets | EXC-06 retains corpus, source revision, hardware, configuration and measured results for each root workload/threshold; synthetic fixtures or successful build discovery do not satisfy these measurements. |
+
+The root roadmap references `plugins/themisdb_llm_wiki/ROADMAP.md` for the
+full individual LWP list, but that path is absent in this worktree. Obtain the
+authorized source and owner decision before mapping individual cases or
+declaring equivalence. Root checked historical implementation/metrics claims
+also cannot be inferred for the core implementation: its
+[`stats()`](../../src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp#L508-L512)
+delegates to [workspace statistics](../../src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp#L791-L821)
+without populating evaluation metrics. Verify each supported implementation
+and preserve the existing root gate until its owner resolves the discrepancy.
 
 Factory names, plugin IDs, feature/license keys, install names and persisted
 formats require a coordinated cutover decision. Private implementation remains
@@ -506,6 +614,11 @@ Roles below are proposed accountabilities, not named approvals. A gate closes
 only when its owner records an actual decision and links reproducible evidence;
 documentation and an empty checklist alone are not runtime evidence.
 
+The user's 2026-11-30 authorization to proceed is recorded in
+[Proceeding authorization and baseline](#proceeding-authorization-and-baseline).
+It does not fill in undecided protocol details or replace the required
+inventory, configured baseline and gate evidence.
+
 | Gate | Decision owner roles | Required input / exit evidence |
 |---|---|---|
 | G1 / EXC-01 | Product, module and security maintainers | Approved glossary, names, edition boundary, entity cardinality and classified consumer/data inventory; unresolved external/private consumers tracked. |
@@ -519,6 +632,107 @@ Gates may require different artifacts at design review and actual release:
 G2 specifies the guarantees and test cases; runtime gates later prove them.
 No date or named approver is assumed. The maintainer must resolve the open
 decisions below before the affected contract is implemented or cut over.
+
+### Decision packet for design review
+
+The table separates the user's required direction (dedicated domain/personal
+knowledge base and host-coordinated, separate skill module) from unresolved
+design details. The user has authorized proceeding with the proposed
+architecture; the first-slice choices are the starting direction, not
+evidence that every listed alternative or operational parameter has been
+decided. Each row remains **open** for its missing specifics and evidence.
+Roles are proposed, not named or appointed approvers.
+
+| Decision / review owners | Proposed first-slice choice | Alternatives and decision evidence |
+|---|---|---|
+| D1: identity and cardinality — product, entity and storage owners | One tenant and one explicitly associated workspace per entity; one matching profile; multiple entities per workspace/owner/domain. Host assigns responsible owner and personal subject independently. | Decide ID encoding/uniqueness, transfer and sphere relationship. Review creation, wrong-kind, owner departure and cross-workspace migration examples; no ID is an authorization token. |
+| D2: sharing and review — product, security and privacy owners | Personal-private and domain-deny by default; source use, draft, review, publication and cross-entity transfer each require their own decisions. | Approve reviewer eligibility, human-review requirements, allowed exports and retention/deletion rules. Demonstrate denial for shared source/skill, private annotation exclusion and legal-retention conflicts; do not assume owner equals subject. |
+| D3: publication and revocation — storage, policy and security owners | Publish only an exact reviewed revision fenced against all contributing entity, source, policy and skill state. Define a disclosure boundary for cached and streaming reads. | Choose one transaction covering the full dependency set, or a separately proven equivalent fencing protocol; independent prechecks are insufficient. Document policy-store consistency, revocation bound and unavailable-policy behavior; race and crash tests must validate the chosen mechanism. |
+| D4: retries and recovery — storage and operations owners | Tenant/operation/resource-scoped retry identity tied to a request digest and durable outcome; ambiguous commits are resolved before replay. | Approve retention window, behavior after expiry, transaction/recovery boundary and reconciliation for post-cutover writes. Provide lost-ack, changed-payload, interruption and restore scenarios; no unsupported exactly-once claim. |
+| D5: skill revision and delegated execution — skill, host and security owners | Host resolves an admitted binding and verifies the actual instruction/resource snapshot; Excerpt stores only the reference. Exact grants and finite budgets are attenuated per operation. | Approve canonical manifest/digest coverage, snapshot and concurrent-change handling, resource identity and admission. Define budget scope for retries, workers and restarts; current registry and in-process delegation do not supply these guarantees. |
+| D6: SDK, provider and data cutover — SDK, build, operations and consumer owners | Coordinated breaking cutover with explicit versioned mapping, offline conversion and tested restore; no silent alias, dual-write or legacy fallback. Developer Wiki model migration is separate. | Inventory real consumers and deployed formats, choose exact names/version pairs and supported source adapters, and approve private plugin ownership, placement and edition packaging. A temporary compatibility path needs separate human approval, owner and removal target. |
+| D7: source rights and evidence — product, domain and security owners | Preserve source revision and precise locator; distinguish quotation, paraphrase and annotation; generated output is draft-only. | Approve source types, locator stability, licensing/usage checks, reviewer rules and handling of missing originals. Exercise changed/revoked sources, unsupported formats, contradictory evidence and attribution after restart. |
+| D8: limits, disclosure and evaluation — host, security, operations and test owners | No implicit external model transfer; require separate provider/destination authorization and bounded work. Keep quality, security and latency evidence distinct. | Select actual finite limits, timeouts, supported hardware/corpus and telemetry retention. Record whether limits are per request or shared across jobs; measure the existing root thresholds without treating estimates or fixtures as passing evidence. |
+
+For each decision record: selected option and scope, responsible human
+approver(s), date/reference, contract version, affected consumers/editions,
+security and operational consequences, rejected alternatives, concrete tests
+and evidence links, and rollback or change procedure. Record unresolved
+dependencies and exceptions explicitly; no row is accepted merely because
+its proposed choice appears above.
+
+Review order: classify consumers and ownership for G1; prepare D1–D8 and
+EXC-E01's **contract design** with EXC-02 for G2. The user's continuation
+approval permits the standalone version-1 codec described below; it does not
+close the other G2 decisions or authorize their implementation by inference.
+G3–G6 separately require coordinated cutover, migration
+rehearsal, runtime integration and release evidence. G2 approval does not
+itself authorize migration, deployment or release. If a necessary owner or
+consistency guarantee is unavailable, the affected gate remains open.
+
+### Proceeding authorization and baseline
+
+The user explicitly authorized continuation on 2026-11-30. The standalone
+EXC-E01 version-1 base/profile codec has been started under that approval,
+with bounded local contract choices documented in the
+[data contract](EXCERPT_DATA_CONTRACTS.md#implemented-version-1-shape).
+This does not itself specify the remaining identity allocation, policy,
+fencing, retention, skill snapshot or budget details. In particular,
+do not record an automatic G1/G2 pass, individual owner sign-offs, legal
+ownership, permission for a compatibility path, or a G3–G6 cutover from this
+single statement.
+
+An inspection on 2026-11-30 of the existing
+`build-msvc-windows-bench` cache found Ninja, Release, COMMUNITY,
+`THEMIS_BUILD_MODULAR=ON`, `THEMIS_BUILD_TESTS=ON` and
+`THEMIS_ENABLE_LLM=ON`. The command below discovered four CTest registrations;
+discovery does not verify their binaries:
+
+```powershell
+ctest --test-dir build-msvc-windows-bench -N -R 'test_llm_wiki_(core|edge_cases|llm_integration)_focused_LlmWikiFocusedTests|test_skill_registry_LlmFocusedTests'
+```
+
+The existing binaries were then run directly without rebuilding or invoking
+the CTest auto-build wrapper. The core, edge-case and edition/LLM-integration
+Wiki executables each exited zero but reported **zero tests from zero suites**;
+their sources contain tests, so these results are not passes for those suites.
+The existing skill-registry executable ran
+`SkillRegistryTest.DiscoversAndLoadsShippedSkillsAndReference`: **1 passed**,
+including explicit loading of the Excerpt guidance and reference. This is not
+evidence of entity runtime or authorization. The Wiki executables were dated
+2026-11-27 and the skill executable 2026-11-30; binary provenance and freshness
+relative to all linked inputs were not established.
+
+Reproduce the direct binary observations from the repository root, using the
+installed runtime DLL paths appropriate for the build:
+
+```powershell
+$base = (Resolve-Path 'build-msvc-windows-bench').Path
+$env:PATH = "$base\bin;$base\bin\Release;$base\lib;$base\lib\Release;$PWD\vcpkg_installed\x64-windows\bin;$env:PATH"
+& "$base\bin\tests_by_module\llm_wiki\Release\module_llm_wiki_test_llm_wiki_core_focused_focused.exe" --gtest_brief=1
+& "$base\bin\tests_by_module\llm_wiki\Release\module_llm_wiki_test_llm_wiki_edge_cases_focused_focused.exe" --gtest_brief=1
+& "$base\bin\tests_by_module\llm_wiki\Release\module_llm_wiki_test_llm_wiki_llm_integration_focused_focused.exe" --gtest_brief=1
+& "$base\bin\tests_by_module\llm\Release\module_llm_test_skill_registry_focused.exe" --gtest_filter=SkillRegistryTest.DiscoversAndLoadsShippedSkillsAndReference --gtest_brief=1
+```
+
+As an independent source check, a fresh **ad-hoc**, not CMake/CTest, MSVC
+14.44.35207 x64 Release-style build used `/std:c++20 /utf-8 /MD /O2`,
+the installed vcpkg Google Test, spdlog and fmt libraries, and an isolated
+test main calling `InitGoogleTest` and `RUN_ALL_TESTS`. Its source pairings
+were the corresponding test file plus `workspace_state_manager.cpp` for
+core and edge cases, and the integration test plus `edition_gate.cpp` for
+the default Community path. Results: core **7/7**, edge cases **7/7** and
+edition-gate tests **8/8** passed. These tests exercise workspace and edition
+helpers, not the plugin ingest/query path, Excerpt or a private edition. They
+do not establish why the existing executables contain zero tests, nor do they
+validate the repository's configured target/link graph.
+
+G2 baseline evidence requires a fresh, isolated configured build, inspection
+of its selected translation units and link inputs, and execution confirming a
+nonzero expected test count. The current zero-test observations do not prove
+the cause or imply a failure in a fresh build. Private-enabled and additional
+edition configurations, deployed consumers and data remain unverified. C++
+semantic reference discovery also reported parsing in progress.
 
 ## Acceptance scenarios and rollout gates
 

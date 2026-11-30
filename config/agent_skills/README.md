@@ -68,9 +68,12 @@ exposed to MCP automatically. To use them, a host application must:
    `/usr/bin/config/agent_skills`); Windows installs and ZIP packages use
    `config/agent_skills` beneath their install/package root.
 2. Construct a `SkillRegistry` and call `refresh()`, handling any error.
+   Include `agent_skills/skill_registry.h` and link `themis_agent_skills`;
+   the public namespace remains `themis::llm`.
 3. Use `list()` and `load(name)`, or explicitly call `registerSkillTools()` on
    its `ToolRegistry` and permit the required skill tools in the active
-   `ModeSpec`. `read_skill_resource` is optional and separately allowlisted.
+   `ModeSpec`. The adapter declaration is in `llm/skill_tool_adapter.h`.
+   `read_skill_resource` is optional and separately allowlisted.
 4. Provide any separate retrieval, query, graph, or time-series tools only when
    configured and authorized for the caller. In particular,
    `asset-impact-analysis` requires a separately registered

@@ -68,6 +68,125 @@ and job-specific cancellation alongside existing capability, security, replay
 and representative performance work; no throughput or durability is inferred
 from a fixture.
 
+## Source-to-consumer contracts (selected source analysis, 2026-11-30)
+
+The following are implementation observations, not the stronger replay and
+visibility rules declared in `importers_api_contract.h`. They cover three
+representative paths, not all formats or deployment wiring.
+
+### Flat-file CSV/TSV and JSONL
+
+[`FlatFileImporter::importData`](flatfile_importer.cpp#L264) selects a format,
+then takes the configured table name or filename stem and applies
+`table_mappings` **before** table filtering. CSV/TSV is read one physical line
+at a time: header names are mapped, or `col_0`, ... are generated without a
+header; fields are strings, short rows are padded with empty strings and excess
+fields are discarded. The parser handles doubled quotes within a line, not
+quoted multiline records. Optional sampled schema detection emits warnings,
+not typed conversion; optional UTF-8 checking applies to data lines.
+See [CSV parsing and mapping](flatfile_importer.cpp#L717).
+JSONL instead parses one JSON **object** per nonempty line and preserves JSON
+null, boolean, numeric, string, array and object values; mapped key collisions
+overwrite an earlier value ([JSONL path](flatfile_importer.cpp#L1157)).
+The callback receives `(mapped_table, JSON object)`, not a storage key or
+tenant. Neither path derives a primary key or persisted version; a host sink
+must choose those and tenant isolation explicitly.
+
+The [row callback contract](../../include/importers/importer_interface.h#L279)
+is a synchronous boolean continuation, not a commit acknowledgement. Without
+a callback the flat-file path still increments `imported_records`; dry-run
+also increments it without calling the callback. A `false` callback returns
+success from the file loop before incrementing that row; earlier callback side
+effects remain. Progress is based on the count and an unknown total, not a
+durable checkpoint; these paths do not consume `checkpoint_file` or provide
+source identity/replay coordination. The loops synchronously wait for a slow
+callback, but there is no queue budget or cancellation while a callback blocks.
+The [server handler](../server/import_api_handler.cpp#L243) creates options from
+JSON and launches an injected importer, but installs no row-writing callback.
+This only implies the above behavior **if** that importer is a flat-file
+implementation; deployment injection is not established by this inspection.
+
+### SQLite SQL dump
+
+[`SQLiteImporter`](sqlite_importer.cpp#L475) reads a textual dump, stores parsed
+`CREATE TABLE` column lists in importer state, and parses `INSERT ... VALUES`
+tuples. Explicit insert columns override the remembered list. The callback
+receives the original table name and a JSON object with `_type` equal to that
+name; column values are strings. SQL `NULL` and an empty string both become
+`""`, numerics remain textual, and `X'...'` becomes its hex text rather than
+binary ([value parser](sqlite_importer.cpp#L1150)). Table and column mappings,
+tenant, destination key and version are not applied by this path. Unrecognized
+or absent schema can produce only `_type`; count mismatch is a failed tuple.
+
+The outer reader counts INSERT **statements**, while `imported_records` counts
+processed tuples even when no callback is installed; dry-run skips
+`parseInsert` entirely. It ignores
+`parseInsert`'s return and SQL `BEGIN`, `COMMIT`, and `CREATE INDEX`; a failed
+tuple or statement therefore does not imply rollback or prevent later
+statements, even with `continue_on_error=false`. Callback `false` sets the
+importer's cancellation flag after prior tuples may have been emitted; no
+checkpoint or idempotency key is used here
+([reader](sqlite_importer.cpp#L643), [tuple loop](sqlite_importer.cpp#L1010)).
+No destination transaction or secondary-index effect is established.
+
+### Wikipedia XML pipeline
+
+[`WikipediaIngestionPlugin`](wikipedia_plugin.cpp#L112) passes a dump path as
+both source path and source ID and selects full or incremental processing.
+The [line-oriented reader](wikipedia_dump_reader.cpp#L25) accumulates a page
+block; the [parser](wikipedia_xml_parser.cpp#L64) extracts page ID/title,
+namespace, first revision ID/text/timestamp and selected XML entities. Missing
+revision ID falls back to page ID; missing SHA1 is replaced by a text checksum.
+The [transform](wikipedia_transform.cpp#L292) keys its in-memory page and
+revision maps by their numeric IDs, emits JSON page, revision, link, category
+and redirect rows, and uses revision ID or page checksum for in-memory duplicate
+checks. These IDs are not tenant-scoped destination keys or a durable version
+protocol.
+
+One page can emit multiple callbacks. Their boolean results are ignored, even
+after a sink requests stop; the page and derived rows are already partly in the
+in-memory snapshot. `imported_records` counts pages, not committed rows.
+`dry_run` skips projection rebuilding but still mutates that snapshot, emits
+callbacks and saves checkpoints. The pipeline holds its mutex across parsing
+and callbacks; a slow or re-entrant callback can delay or deadlock it. Page
+blocks and the snapshot grow with input, and no page-byte budget is enforced
+in this reader. These are source-based risks, not measured performance.
+
+Incremental resume skips `processed_pages` based on **path equality**, not
+source ID, content/version, tenant or committed sink position. Best-effort
+failure followed by a later successful page can advance past the failed page.
+The checkpoint is a separately written JSON file, its save result is ignored,
+and the snapshot is not restored from that file; a fresh process can skip
+pages while its snapshot is empty. The checkpoint may be saved after
+cancellation or partial processing
+([execution](wikipedia_pipeline.cpp#L103),
+[checkpoint store](wikipedia_checkpoint.cpp#L39)). None of this proves
+atomicity with a callback's destination.
+
+### Persistence ownership and wiring
+
+For these paths the external caller owns callback behavior, authorization,
+tenant/table/key/version mapping, conflict handling and any destination commit.
+The scoped production-source search found no storage-writing
+`streaming_row_callback` installed for them. The
+[`ImportWizard`](gui_import_wizard.cpp#L318) counts accepted rows but explicitly
+does not call storage, discards import stats and marks completion; its preview
+uses dry-run, so flat-file and SQLite callbacks do not populate it. Its
+connection JSON is passed as the source argument; whether a particular factory
+accepts that is connector-specific. The existing `llm_wiki` entry point is not
+wired to the Wikipedia pipeline, as noted above.
+
+An eventual relational persistence consumer must explicitly create a storage
+`BaseEntity` with a stable primary key and call an appropriate indexed write
+owner, for example [`SecondaryIndexManager::put`](../index/secondary_index.cpp#L1800)
+when its semantics fit; that method creates a per-call RocksDB write batch.
+This is a candidate responsibility boundary, **not an observed caller** or
+evidence of an import-wide transaction, durable checkpoint, vector/graph index
+update, or correct tenant isolation. Raw RocksDB puts are not a substitute for
+the selected index and transaction contract. No universal sink or result
+envelope is implied; the [existing roadmap waves](ROADMAP.md) contain bounded
+connector-specific acceptance refinements.
+
 ## Main Execution Planes
 
 1. Connector and source plane

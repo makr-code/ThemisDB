@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,8 @@ Human_Author: "ThemisDB Team"
 ## Purpose and evidence
 
 This page tracks material gaps verified against current module source. It does not assert that every item is a release blocker; release decisions belong to the root [`ROADMAP.md`](../../ROADMAP.md) and maintainer sign-off.
+The [Excerpt traceability crosswalk](../../docs/architecture/ADR-excerpt-knowledge-entities.md#existing-gap-and-acceptance-traceability)
+maps these gaps to proposed migration work without closing or replacing them.
 
 ## Implementation gaps
 

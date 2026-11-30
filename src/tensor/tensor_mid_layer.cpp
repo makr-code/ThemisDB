@@ -55,7 +55,7 @@ TensorLayerPlan TensorMidLayer::plan(const TensorLayerContext& context) const no
             plan.reason = "package scope routed through adapter repository";
             break;
         case TensorLayerKind::ShardSummary:
-            plan.reason = "shard summary routed through ANN fan-out and tensor summarization";
+            plan.reason = "shard scopes summarized in-process; remote fan-out is host-owned";
             break;
         case TensorLayerKind::FingerprintSummary:
             plan.reason = "fingerprint summary routed through TensorFingerprintGraph";
@@ -127,24 +127,17 @@ FederatedTensorSummary TensorMidLayer::summarizeFederatedShards(
         shard_context.shard_scope_ids.clear();
 
         auto shard_summary = summarize(shard_context);
-        // Diagnostic: log shard-level similar adapter counts to aid debugging
-        // Emit a small stderr diagnostic so focused test runners capture it reliably.
-        try {
-            std::fprintf(stderr, "[TFML] shard='%s' similar_adapters=%llu candidates=%llu\n",
-                         shard_scope_id.c_str(),
-                         static_cast<unsigned long long>(shard_summary.similar_adapters.size()),
-                         static_cast<unsigned long long>(shard_summary.candidate_count));
-        } catch (...) {
-        }
         shard_summary.federated = true;
-        shard_summary.participating_shards = context.shard_scope_ids.size();
+        shard_summary.participating_shards =
+            shard_summary.candidate_count > 0 ? 1u : 0u;
         summary.shard_summaries.push_back(std::move(shard_summary));
     }
 
     summary.merged_similar_adapters = mergeSimilarityResults(
         summary.shard_summaries,
         context.top_k);
-    summary.routing_reason = "federated shard summaries merged through tensor mid-layer";
+    summary.routing_reason =
+        "in-process shard-scope summaries merged; remote transport is not provided by the tensor module";
     return summary;
 }
 

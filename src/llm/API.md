@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,11 +25,27 @@ The canonical public interfaces are defined in:
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
 
+### Wiki index reader and RAG adapter
+
+[`IWikiIndexReader`](../../include/llm/wiki_index_store.h#L141-L152) returns
+only a chunk vector, not completeness or backend status. Current
+`WikiIndexStore` may report ready after index initialization errors, and its
+query builds candidates from IDs/scores without reloading stored chunk text.
+`WikiRagSource` copies that text into the RAG result and cannot distinguish a
+silent partial index failure from a complete result. Treat this as a
+source-observed contract gap, not an assurance of usable citations or
+entity-scoped authorization. The [architecture](ARCHITECTURE.md#wiki-index-to-rag-source-traced-boundary)
+and [roadmap](ROADMAP.md#wiki-secondary-index--phase-a-2026-07-27) distinguish
+this separate reader path from the current Wiki plugin query.
+
 ## `InferenceRequest` tenant, trace, and cancellation context
 
-`InferenceRequest::tenant_id` scopes inference-cache isolation and must come
-from trusted caller context. `trace_id` and `span_id` are optional validated
-trace identifiers. The cancellation token is a shared read-only signal to the
+`InferenceRequest::tenant_id` must come from trusted caller context. The
+`LlamaWrapper` rejects `enable_response_cache=true`: its request interface does
+not yet establish trusted tenant identity and model/adapter lifecycle fencing.
+The standalone semantic cache has no such partitions and requires external
+isolation; see the [publication and consumption boundary](ARCHITECTURE.md#adalora-publication-and-consumption-boundary).
+`trace_id` and `span_id` are optional validated trace identifiers. The cancellation token is a shared read-only signal to the
 inference consumer; the caller owns the mutable atomic and may set it to request
 cancellation; additional signals may be supplied independently. A finite
 deadline and cancellation are checked by the llama.cpp plugin before model

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-29
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -898,11 +898,76 @@ open/in-progress work here.
     their intermittent failures remain unexplained.
   - Implementation update (2026-11-24): `RaftTwoPhaseCommitDecisionStore` supplies the canonical writer/lookup callbacks from a durable Raft instance. It requires leader/quorum/journal health, serializes writes for stores sharing the same instance, rejects conflicting committed or retained-uncommitted entries, and fails closed on compacted history. The coordinator gates local decision WAL and phase two; recovery reconciles only committed authority decisions, including the MVCC timestamp. Focused source tests use the production adapter through both the canonical coordinator and CrossShard facade, and cover the local-WAL crash window, idempotency, conflicting retained tails, unavailable authority, decision visibility before participant apply, and compaction recovery. Raft snapshots now support named, checksummed extensions in a versioned format while retaining legacy-format reads and writes when no extensions are supplied. The decision store can capture committed decisions through a snapshot boundary and restore them against the installed boundary, including retained-log conflict checks. Its snapshot-aware constructor loads the snapshot at the journal's installed boundary and restores the decision extension before returning; a missing snapshot or extension fails startup. `RaftShardManager::createTwoPhaseCommitDecisionStore()` now creates that snapshot-aware adapter for an initialized group, and CrossShard configuration accepts the shared store and installs its callbacks as one unit. The public CrossShard configuration removes the direct writer/lookup fields for v3.0.0; the lower-level `TwoPhaseCommitCoordinator::Config` callback seam remains available. Snapshot creation remains explicit; the factory and callback injection must still be called by the application, and follower installation remains unwired. A Windows test-registration issue caused by linking the unused GMock DLL was fixed using the same GTest-only link set as the Raft persistence focused target. DIS-05 remains open: leader routing is external, and multi-node crash/failover plus runtime test evidence remain required.
   - Snapshot operation update (2026-11-24): `RaftTwoPhaseCommitDecisionStore::createAndInstallSnapshot()` captures the decision extension, persists it with the application snapshot, compacts the matching Raft state, and advances shared in-memory snapshot state in one serialized call. Callers still choose the committed boundary and supply complete application state. `RaftState::installSnapshotFromLeader()` atomically replaces the receiver's durable journal boundary and hard state, preserving a matching suffix and rejecting conflicts with committed history. `RaftSnapshotManager::installTransferredSnapshot()` validates and atomically installs the complete snapshot file; its chunk overload checks ordered framing, aggregate size and per-chunk SHA-256. `InstallRaftSnapshot` now streams those chunks over mTLS, validates peer/group/deadline/limits, and only acknowledges after an explicitly configured installer restores application/2PC state and the durable Raft boundary matches. `RaftShardManager` can trigger this transfer when follower progress is behind compaction, then resume AppendEntries. The production application must still wire a crash-recoverable installer and refresh any active decision-store instance; default configuration remains fail-closed. Multi-process snapshot/crash-recovery runtime evidence and leader routing remain open; the gate is tracked in [#8348](https://github.com/makr-code/ThemisDB/issues/8348).
-- [~] hardening distributed failure-path behavior under shard outage and quorum stress (Target: Q3 2026)
+- [~] hardening distributed failure-path behavior under shard outage and quorum stress (Target: Q3 2026); routing/read sub-scope: [SH-READ-01–03](#routing-and-read-result-hardening)
 - [~] improving diagnostics consistency across routing/transaction/repair stages (Target: Q3 2026)
 - [~] stabilizing benchmark-backed release guardrails for sharding hot paths (Target: Q3 2026)
 - [x] Real AWS S3, Azure Storage, and Google Cloud Storage SDK integrations for cloud backup (Target: Q4 2026)
   - Source revalidation 2026-08-31 + implementation update: `cloud_backup.cpp` now bootstraps provider callbacks via `cloud_sdk_integration.cpp` from `CloudBackupConfig`; providers still fail closed when SDKs/config are unavailable, but no longer depend on a synthetic placeholder path
+
+### Routing and read-result hardening
+
+These refine the existing distributed failure-path item, not DIS-03 cutover,
+DIS-06/2PC or replica lifecycle work. The inherited Q3 2026 target is a
+roadmap target, not evidence of completion. Actual conditional chains and
+their wiring limits are in [architecture](ARCHITECTURE.md#routing-and-read-result-boundaries-source-inspection-2026-11-30).
+No build, network or deployment evidence was obtained for this analysis.
+
+- [ ] **SH-READ-01 — Bind route identity to the actual data consumer**
+  (Owner: sharding, with query/server/storage; Target: Q3 2026).
+  `src/sharding/urn_resolver.cpp`, `src/sharding/urn.cpp`,
+  `src/sharding/shard_router.cpp`, `src/query/query_federation.cpp`,
+  `src/server/api_gateway.cpp`, and the actual server/query/storage admission
+  paths must agree on trusted tenant, collection, key representation and hash
+  algorithm. UUID-only routing differs from raw-key FNV routing, and hashing
+  lexical range endpoints cannot establish all owners of that range.
+  Remove unsupported pruning or broadcast to the complete authoritative owner
+  set until equivalence is proven; replace the local fabricated read/query
+  success with direct composition of actual storage/query services, or fail
+  closed. Establish the exact remote endpoint, authorization and receiver
+  binding rather than assuming an RPC declaration is wired. Input: authorized
+  principal plus collection/key or query and snapshot request; output: the
+  matching stored entity/query rows or an explicit error. Accept only with
+  real-storage tests for same UUID/key across tenants and collections, point
+  and interior range keys, hash/build differences, unauthorized identity,
+  absent consumer, requested snapshot, concurrent topology change and restart.
+  Coordinate read placement with the existing DIS-03 work, without changing its
+  migration cutover task.
+- [ ] **SH-READ-02 — Preserve ownership and complete-result semantics**
+  (Owner: sharding, with query/server; Target: Q3 2026).
+  In `src/sharding/shard_router.cpp`, `src/sharding/remote_executor.cpp`,
+  `src/sharding/mtls_client.cpp`, `src/query/query_federation.cpp` and
+  `src/server/api_gateway.cpp`, bind selected owners and responses to a
+  coherent authoritative placement version and authenticated target; health
+  is not ownership. Input: query plus required owners/version and explicit
+  consistency/partial policy; output: complete rows or an explicit typed
+  failure/partial outcome with missing shard identities. Do not silently drop
+  unavailable, unknown or failed owners, map transport errors to not-found,
+  or advertise the process-generated merge token as a storage snapshot.
+  Specify retry-safe read identity and duplicate handling, including ambiguous
+  delivery and topology changes; do not assume POST is retry-safe merely
+  because it contains a query. Acceptance: empty topology, stale epoch,
+  wrong owner/peer, unhealthy or removed shard, timeout after dispatch,
+  duplicate delivery, concurrent ownership change and restart all preserve
+  explicit completeness and never fabricate success; test actual wired
+  local/remote consumers and errors, not simulation responses.
+- [ ] **SH-READ-03 — Execute global query semantics within request budgets**
+  (Owner: query with sharding/server; Target: Q3 2026).
+  In `src/query/query_federation.cpp`, `src/sharding/shard_router.cpp`,
+  `include/sharding/shard_router.h` and actual request/transport adapters,
+  either implement or explicitly reject unsupported global ORDER BY, LIMIT,
+  OFFSET, joins and aggregate reduction; shard-local LIMIT must not truncate
+  candidates needed by the global result. Input: parsed query, request
+  cancellation/deadline and configured resource budget; output: correctly
+  ordered/reduced rows or explicit unsupported, budget, cancellation or
+  timeout outcome. Validate concurrency settings, bound in-flight work and
+  buffered bytes before full materialization, propagate cancellation to local
+  and remote consumers and join tasks without claiming that `wait_for` cancels
+  them. Acceptance: unequal per-shard top-k, ties, offset, weighted AVG,
+  duplicates, partial failures, zero concurrency, slow and nonresponsive
+  shards, cancellation at dispatch/merge, concurrent requests and restart;
+  compare with a single authoritative dataset. Set limits from the existing
+  request/configuration contract, not arbitrary new caps. Measure representative
+  latency and peak memory separately; no performance result is asserted here.
 
 ## Planned Features
 
