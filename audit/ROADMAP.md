@@ -595,6 +595,11 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Das Inventar enthält `compiled`/`not_in_profile`, CMake-Targets und Prüfdispositionen. Quellen ohne
     Compilation-Database-Eintrag sind `requires_review`; dies ist keine pauschale Ausschlussfreigabe.
     Kompilierte Quellen ohne auflösbares Target sind `target_unresolved`.
+  - [x] 2026-11-30: Vor Dependency-Setup und Konfiguration wird ein quellbasiertes Fallback-Inventar erzeugt,
+    das alle Testquellen bis zur Profilkonfiguration als `profile_unverified`/`requires_review` markiert.
+    Nach erfolgreicher Konfiguration wird es durch das Profilinventar ersetzt. Ein dediziertes
+    Always-Run-Artefakt schlägt fehl, falls das Manifest fehlt; eine fehlgeschlagene oder gesperrte
+    PR-Ausführung gilt weiterhin nicht als Linux-Evidenz.
   - [ ] Erstes erfolgreiches Ubuntu-PR-Artefakt und Release-Critical-Lauf auf dem aktualisierten Gate abwarten;
     Workflow-Konfiguration und lokales Lint allein sind keine Linux-Laufzeitevidenz.
   - [x] 2026-11-30: Regression prüft die tatsächlichen TST-03-Registrierungen erneut. `tests/test_auto_failover_recovery.cpp`

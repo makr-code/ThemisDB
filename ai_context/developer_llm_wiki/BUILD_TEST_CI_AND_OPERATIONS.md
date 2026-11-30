@@ -37,9 +37,13 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   not compile the source and does not approve an exclusion. Compiled sources
   without resolvable CMake target metadata are `target_unresolved`.
 - The Ubuntu PR build-components gate generates the JSON inventory from the
-  `community-release` compilation database after configure and uploads it with
-  the release-critical triage logs. The new wiring is not runtime evidence until
-  a successful PR run produces that artifact.
+  `community-release` compilation database after configure. Before dependency
+  setup, it also writes a source-only fallback with `profile_configured: false`
+  and `profile_unverified` status; that manifest is replaced by configured
+  evidence only after successful configuration. A dedicated artifact upload
+  runs even after earlier step failures and errors if the manifest is absent.
+  The fallback records unknown registration, not a pass or exclusion. Workflow
+  wiring is not runtime evidence until a successful PR run produces the artifact.
 - Inventory and compilation-database checks are profile-specific. Unreviewed
   sources outside the inspected profile union and missing Linux PR evidence
   remain open; do not infer a platform pass from static registration or local

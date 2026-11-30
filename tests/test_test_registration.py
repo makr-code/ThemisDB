@@ -17,6 +17,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 from tools.ci.check_test_registration import (
     find_added_test_source_guards,
     build_test_source_inventory,
+    build_unconfigured_test_source_inventory,
     find_deregistered_sources,
     find_duplicate_target_sources,
     find_unregistered_sources,
@@ -271,6 +272,7 @@ class TestRegistrationGuardTests(unittest.TestCase):
                 "total_test_sources": 2,
                 "compiled_sources": 1,
                 "not_in_profile_sources": 1,
+                "profile_unverified_sources": 0,
                 "unknown_target_sources": 0,
                 "multiple_focused_target_sources": 1,
                 "sources_requiring_review": 1,
@@ -301,6 +303,7 @@ class TestRegistrationGuardTests(unittest.TestCase):
         self.assertEqual(
             inventory["build_profile"], self.compilation_database.parent.name
         )
+        self.assertTrue(inventory["profile_configured"])
         self.assertIsInstance(inventory["platform"], str)
 
     def test_inventory_distinguishes_compiled_sources_without_target_metadata(self) -> None:
@@ -319,6 +322,7 @@ class TestRegistrationGuardTests(unittest.TestCase):
                 "total_test_sources": 1,
                 "compiled_sources": 1,
                 "not_in_profile_sources": 0,
+                "profile_unverified_sources": 0,
                 "unknown_target_sources": 1,
                 "multiple_focused_target_sources": 0,
                 "sources_requiring_review": 1,
@@ -328,6 +332,90 @@ class TestRegistrationGuardTests(unittest.TestCase):
         self.assertEqual(inventory["sources"][0]["targets"], [])
         self.assertEqual(inventory["sources"][0]["review_status"], "target_unresolved")
         self.assertIn("target metadata is unresolved", inventory["sources"][0]["review_note"])
+
+    def test_unconfigured_inventory_marks_registration_as_unknown(self) -> None:
+        inventory = build_unconfigured_test_source_inventory(self.root)
+
+        self.assertFalse(inventory["profile_configured"])
+        self.assertIsNone(inventory["compilation_database"])
+        self.assertIsNone(inventory["build_profile"])
+        self.assertEqual(
+            inventory["summary"],
+            {
+                "total_test_sources": 1,
+                "compiled_sources": 0,
+                "not_in_profile_sources": 0,
+                "profile_unverified_sources": 1,
+                "unknown_target_sources": 0,
+                "multiple_focused_target_sources": 0,
+                "sources_requiring_review": 1,
+            },
+        )
+        self.assertEqual(inventory["sources"][0]["status"], "profile_unverified")
+        self.assertEqual(inventory["sources"][0]["targets"], [])
+        self.assertEqual(inventory["sources"][0]["review_status"], "requires_review")
+        self.assertIn("registration is unknown", inventory["sources"][0]["review_note"])
+
+    def test_unconfigured_inventory_allows_an_empty_test_tree(self) -> None:
+        self.test_source.unlink()
+
+        inventory = build_unconfigured_test_source_inventory(self.root)
+
+        self.assertFalse(inventory["profile_configured"])
+        self.assertEqual(inventory["summary"]["total_test_sources"], 0)
+        self.assertEqual(inventory["summary"]["profile_unverified_sources"], 0)
+        self.assertEqual(inventory["sources"], [])
+
+    def test_inventory_cli_generates_unconfigured_manifest_without_compile_database(self) -> None:
+        report = self.root / "evidence" / "inventory.json"
+        script = str(REPOSITORY_ROOT / "tools" / "ci" / "check_test_registration.py")
+        result = subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--repository-root",
+                str(self.root),
+                "--inventory-report",
+                str(report),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("registration is unverified", result.stderr)
+        inventory = json.loads(report.read_text(encoding="utf-8"))
+        self.assertFalse(inventory["profile_configured"])
+        self.assertEqual(inventory["sources"][0]["status"], "profile_unverified")
+
+        self.write_compilation_database([self.test_source])
+        diff = self.root / "empty-cmake.diff"
+        diff.write_text("", encoding="utf-8")
+        configured = subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--repository-root",
+                str(self.root),
+                "--compile-commands",
+                str(self.compilation_database),
+                "--changed-files",
+                str(self.changed_files),
+                "--cmake-diff",
+                str(diff),
+                "--inventory-report",
+                str(report),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(configured.returncode, 0, configured.stderr)
+        configured_inventory = json.loads(report.read_text(encoding="utf-8"))
+        self.assertTrue(configured_inventory["profile_configured"])
+        self.assertEqual(configured_inventory["sources"][0]["status"], "compiled")
 
     def test_tst03_wal_and_failover_sources_have_focused_registrations(self) -> None:
         cmake_lists = REPOSITORY_ROOT / "tests" / "CMakeLists.txt"

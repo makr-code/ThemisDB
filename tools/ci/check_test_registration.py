@@ -193,16 +193,57 @@ def build_test_source_inventory(
     return {
         "compilation_database": str(compilation_database.resolve()),
         "build_profile": compilation_database.parent.name,
+        "profile_configured": True,
         "platform": sys.platform,
         "summary": {
             "total_test_sources": len(test_sources),
             "compiled_sources": len(test_sources) - not_in_profile,
             "not_in_profile_sources": not_in_profile,
+            "profile_unverified_sources": 0,
             "unknown_target_sources": unknown_target_sources,
             "multiple_focused_target_sources": multiple_focused_targets,
             "sources_requiring_review": sources_requiring_review,
         },
         "sources": sources,
+    }
+
+
+def build_unconfigured_test_source_inventory(
+    repository_root: Path,
+) -> dict[str, object]:
+    """Describe test sources without implying registration in an unconfigured profile."""
+    root = repository_root.resolve()
+    test_sources = sorted(
+        (source for source in (root / "tests").rglob("test_*.cpp") if source.is_file()),
+        key=lambda source: source.relative_to(root).as_posix(),
+    )
+    return {
+        "compilation_database": None,
+        "build_profile": None,
+        "profile_configured": False,
+        "platform": sys.platform,
+        "summary": {
+            "total_test_sources": len(test_sources),
+            "compiled_sources": 0,
+            "not_in_profile_sources": 0,
+            "profile_unverified_sources": len(test_sources),
+            "unknown_target_sources": 0,
+            "multiple_focused_target_sources": 0,
+            "sources_requiring_review": len(test_sources),
+        },
+        "sources": [
+            {
+                "path": source.relative_to(root).as_posix(),
+                "status": "profile_unverified",
+                "targets": [],
+                "review_status": "requires_review",
+                "review_note": (
+                    "No configured build profile or compilation database is available; "
+                    "source registration is unknown."
+                ),
+            }
+            for source in test_sources
+        ],
     }
 
 
@@ -309,15 +350,40 @@ def find_deregistered_sources(
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository-root", type=Path, default=Path.cwd())
-    parser.add_argument("--compile-commands", type=Path, required=True)
-    parser.add_argument("--changed-files", type=Path, required=True)
-    parser.add_argument("--cmake-diff", type=Path, required=True)
+    parser.add_argument("--compile-commands", type=Path)
+    parser.add_argument("--changed-files", type=Path)
+    parser.add_argument("--cmake-diff", type=Path)
     parser.add_argument(
         "--inventory-report",
         type=Path,
-        help="write a JSON inventory of all tests/ test_*.cpp files for this build profile",
+        help=(
+            "write a JSON inventory of all tests/ test_*.cpp files; without "
+            "--compile-commands, profile registration is marked unverified"
+        ),
     )
     args = parser.parse_args(argv)
+
+    if args.compile_commands is None:
+        if not args.inventory_report:
+            parser.error("--compile-commands is required unless generating an inventory")
+        try:
+            inventory = build_unconfigured_test_source_inventory(args.repository_root)
+            args.inventory_report.parent.mkdir(parents=True, exist_ok=True)
+            args.inventory_report.write_text(
+                json.dumps(inventory, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            print(f"test registration inventory failed: {exc}", file=sys.stderr)
+            return 2
+        print(
+            "Wrote an unconfigured source inventory; test registration is unverified.",
+            file=sys.stderr,
+        )
+        return 0
+
+    if args.changed_files is None or args.cmake_diff is None:
+        parser.error("--changed-files and --cmake-diff are required with --compile-commands")
 
     try:
         if args.inventory_report:

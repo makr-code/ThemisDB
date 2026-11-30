@@ -25,6 +25,13 @@ jobs:
       contains(fromJSON('["develop","community","enterprise","hyperscaler","military"]'), github.base_ref)
     steps:
       - uses: actions/checkout@v5
+      - name: Initialize Linux C++ test registration inventory
+        run: |
+          set -euo pipefail
+          inventory="build-community-release/test-registration-evidence/test-source-inventory-linux.json"
+          python3 tools/ci/check_test_registration.py \
+            --repository-root . \
+            --inventory-report "$inventory"
       - name: Setup C++ build dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -43,7 +50,6 @@ jobs:
         run: |
           set -euo pipefail
           inventory="build-community-release/test-registration-evidence/test-source-inventory-linux.json"
-          mkdir -p "$(dirname "$inventory")"
           : > /tmp/tst03-changed-files.txt
           : > /tmp/tst03-cmake.diff
           python3 tools/ci/check_test_registration.py \
@@ -69,9 +75,17 @@ jobs:
               output.write(f"- Review required: {summary['sources_requiring_review']} "
                            "(profile omissions or unresolved target metadata)\n")
               output.write("- Per-source details are retained in the "
-                           "`release-critical-triage` artifact. `requires_review` "
+                           "`linux-test-registration-inventory` artifact. `requires_review` "
                            "does not approve an exclusion.\n")
           PY
+      - name: Upload Linux test registration inventory
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: linux-test-registration-inventory-${{ github.run_number }}
+          path: build-community-release/test-registration-evidence/test-source-inventory-linux.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Build release-critical targets
         run: |
@@ -115,7 +129,6 @@ jobs:
         with:
           name: release-critical-triage-${{ github.run_number }}
           path: |
-            build-community-release/test-registration-evidence/test-source-inventory-linux.json
             /tmp/release-critical-configure.log
             /tmp/release-critical-build.log
             /tmp/release-critical-ctest.log
