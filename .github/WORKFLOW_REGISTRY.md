@@ -96,8 +96,10 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
   PR run is limited to 45 minutes.
 - The scheduled/manual ASan+UBSan suite and TSan suite for transaction,
   sharding, and LLM are unchanged. GitHub execution, artifact retention, and
-  required branch-protection status remain to be verified; this entry is not
-  execution or merge-protection evidence.
+  required branch-protection status remain to be verified. The PR run for
+  `ceb454c98cedf2d8047b1149eeeadb0297ab2b3d` ended `action_required` with zero
+  jobs ([run 46432991448](https://github.com/makr-code/ThemisDB/actions/runs/46432991448));
+  it proves the trigger was reached, not sanitizer execution or merge protection.
 
 ### Build-Cache-Aktualisierung (2026-11-23)
 
