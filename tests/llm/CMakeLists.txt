@@ -217,9 +217,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         endif()
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
-            ${THEMIS_ROOT_DIR}/src/llm/skill_registry.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_tool_adapter.cpp
             ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp
         )
+        target_link_libraries(${_target} PRIVATE themis_agent_skills)
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
         endif()
@@ -569,6 +570,7 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_lora_adapters"
         OR _stem STREQUAL "test_real_embeddings"
         OR _stem STREQUAL "test_training_data_iterator"
+        OR _stem STREQUAL "test_lora_training_snapshot_provenance"
         OR _stem STREQUAL "test_gpu_lora_integration")
        AND NOT _stem IN_LIST _llm_legacy_focused_stems
        AND TARGET themis_llm)

@@ -53,8 +53,8 @@ public:
     explicit ResultQueue(size_t capacity = kDefaultResultQueueCapacity);
 
     /**
-     * @brief Push.
-     * @param[in] item Input parameter.
+     * @brief Enqueue a result unless this queue has been cancelled.
+     * @param[in] item Result to enqueue; the oldest item is dropped at capacity.
      */
     void push(CQResult item);
 
@@ -66,8 +66,8 @@ public:
     std::optional<CQResult> pop(std::chrono::milliseconds timeout);
 
     /**
-     * @brief Cancel.
-     * @note Exception safety: noexcept.
+     * @brief Cancel the queue and wake waiting consumers.
+     * @note Buffered results remain readable; later pushes are ignored.
      */
     void cancel() noexcept;
 
@@ -180,7 +180,6 @@ private:
 
     std::thread               loop_thread_;
     std::atomic<bool>         running_{false};
-    std::atomic<bool>         loop_stop_complete_{false};
     std::mutex                loop_mutex_;
     std::condition_variable   loop_cv_;
 };

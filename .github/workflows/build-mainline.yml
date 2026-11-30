@@ -4,6 +4,9 @@ name: "Build: Mainline"
 # macOS kqueue suite are delegated to reusable validation gates.
 
 on:
+  push:
+    branches:
+      - develop
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:

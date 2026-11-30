@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -73,7 +74,7 @@ TEST_F(ParallelExecutorDeadlockTest, ParallelScanWithQuickCompletion) {
     for (int i = 0; i < 1000; ++i) {
         input.push_back(createTestEntity("id_" + std::to_string(i), i));
     }
-    
+
     // Filter: accept only even values
     auto filter = [](const BaseEntity& e) {
         const auto val = e.getFieldAsInt("value");
@@ -89,6 +90,18 @@ TEST_F(ParallelExecutorDeadlockTest, ParallelScanWithQuickCompletion) {
     ASSERT_TRUE(result.has_value()) << "Parallel scan should succeed";
     EXPECT_EQ(result->size(), 500u) << "Should have 500 even values";
     EXPECT_LT(elapsed.count(), 5000) << "Should complete within 5 seconds (no timeout/deadlock)";
+}
+
+TEST_F(ParallelExecutorDeadlockTest, ThrowingParallelFilterDoesNotLeaveWatchdogRunning) {
+    ParallelExecutor executor(defaultConfig());
+    ParallelExecutor::Table input;
+    for (int i = 0; i < 201; ++i) {
+        input.push_back(createTestEntity("id_" + std::to_string(i), i));
+    }
+
+    EXPECT_THROW(executor.parallelScan(input, [](const BaseEntity&) -> bool {
+        throw std::runtime_error("filter failed");
+    }, 4), std::runtime_error);
 }
 
 /**

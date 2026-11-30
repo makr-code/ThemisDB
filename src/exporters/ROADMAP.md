@@ -126,10 +126,10 @@ benchmark entry points with published format and security guidance:
 - No production CSV exporter was verified in the scoped source inventory.
   Spreadsheet-safe CSV must remain out of scope until a supported implementation
   and security contract are confirmed.
-- The generated developer wiki was last refreshed 2026-11-02 and has no
-  `EXPORTERS.md` context page. It is an operational summary, not a source of
-  exporters status; this roadmap follows the module code/docs and root
-  governance precedence.
+- The developer wiki status reports an incremental refresh on 2026-11-30
+  (8,122 sources; 1,057 changed and 1,462 removed in that delta). This is
+  not proof that its summaries reflect the current worktree; module source and
+  root governance take precedence.
 
 ## Release Roadmap and Wave Plan
 
@@ -143,9 +143,28 @@ Each wave is conditional on its dependencies and measured evidence.
 - **Goal:** make current format and option behavior measurable without changing
   the 2.x public contract.
 - **Tasks:**
-  - [ ] Build a tested matrix for JSONL, Parquet, Arrow IPC, and Hugging Face
+  - [ ] **EX-SOURCE-1 — source and mapping contract.** Exporters owner with
+    server, storage and index owners: in
+    [`export_api_handler.cpp`](../server/export_api_handler.cpp), use the
+    existing collection/entity read boundary and its typed decode rather than
+    treating every raw RocksDB value as JSON; preserve the real entity ID and
+    surface scan/decode errors rather than treating them as EOF or silent
+    omissions. Define cap/truncation and predicate behavior in the response.
+    In [`streaming_exporter.cpp`](streaming_exporter.cpp) and
+    [`incremental_exporter.cpp`](incremental_exporter.cpp), define and test
+    `_id` collision, empty entity, null versus missing, binary encoding and
+    selected-field behavior; distinguish the deliberate training projection
+    from lossless entity export. Input: collection/key plus typed entity
+    fields; output: explicitly described JSONL rows, counts and completion or
+    error. Extend the existing matrix for JSONL, Parquet, Arrow IPC, and Hugging Face
     paths covering null/missing fields, projection, filters, schema errors,
-    determinism, build-feature availability, and failure-before-output
+    determinism, build-feature availability, and failure-before-output.
+    Acceptance: mixed binary/JSON records and unrelated keys, malformed data,
+    absent/wrong-typed predicates, exact cap and cap+1, `_id` collision,
+    null/missing, Unicode and binary-versus-text fixtures verify exact rows,
+    IDs, encodings and counts; concurrent mutations must meet the chosen
+    upstream read-view contract or report that consistency is unsupported.
+    Exercise cancellation and scan fault without successful partial response
     (Target: v2.5.0).
   - [ ] Resolve Arrow filter behavior by implementing parity or documenting a
     typed unsupported-operation result; do not silently ignore the filter
@@ -170,9 +189,56 @@ Each wave is conditional on its dependencies and measured evidence.
 - **Goal:** demonstrate that a failed or resumed export cannot be reported as a
   complete artifact or advance progress beyond successfully written records.
 - **Tasks:**
-  - [ ] Add process/write-failure and restart tests around streaming checkpoints,
-    incremental watermarks, and partial output; define operator action for an
-    incomplete artifact (Target: v2.5.0).
+  - [ ] **EX-PUBLISH-2 — checked publication.** Exporters owner with server
+    owner: in [`stream_writer.cpp`](stream_writer.cpp),
+    [`jsonl_llm_exporter.cpp`](jsonl_llm_exporter.cpp), and
+    [`export_api_handler.cpp`](../server/export_api_handler.cpp), propagate
+    write/flush/close/read failures and incomplete stats; publish a completed
+    local artifact through checked staging and replacement, and return a
+    non-success HTTP result when the exporter or file read failed. Define
+    whether byte counts refer to input, encoded or published bytes. The
+    existing `ExportStats` and HTTP result must not claim completion for
+    partial output. Acceptance: injected short write, flush/close/read and
+    rename faults, cancellation, pre-existing destination, concurrent readers
+    and process termination at each publication step never expose a partial
+    file as complete or return HTTP 200; prior committed output remains
+    intact where replacement semantics support it. Record platform-specific
+    durability guarantees rather than assuming rename implies fsync
+    (Target: v2.5.0).
+  - [ ] **EX-CURSOR-3 — checkpoint acknowledgement.** Exporters owner with
+    storage and caller owners: refine
+    [`streaming_exporter.cpp`](streaming_exporter.cpp) and
+    [`streaming_exporter.h`](../../include/exporters/streaming_exporter.h)
+    so a checkpoint cannot advance past a fully processed and acknowledged
+    output boundary. Input: ordered page and caller-owned read-view/cursor;
+    output: completion or explicit failure plus restart state tied to the
+    output, source view and config, with checksum where supported. Do not
+    truncate a prefix that a resumed offset depends on; reject stale,
+    unseekable or incompatible state rather than silently proceeding.
+    Preserve ownership and transaction lifetime at the caller boundary; no
+    snapshot guarantee is implied where the source cannot hold one. Acceptance:
+    restart before/after page write, flush, acknowledgement and checkpoint;
+    max-error break inside a page, failed seek, corrupted state, sink failure,
+    cancellation, concurrent insert/delete and expired snapshot must yield
+    either exact ordered replay at the documented boundary or explicit failure,
+    never a silently missing prefix/row. Record peak page, line and sink
+    buffering and test slow-sink backpressure without an arbitrary cap
+    (Target: v2.5.0; incompatible interface changes require v3.0.0 review).
+  - [ ] **EX-WATERMARK-4 — safe delta advancement.** Exporters owner with
+    storage/caller owners: in
+    [`incremental_exporter.cpp`](incremental_exporter.cpp), ensure continued
+    row errors cannot advance `last_sequence` past a failed eligible row;
+    surface watermark persistence failure and bind advancement to the
+    successfully published artifact. Input: complete caller-supplied vector,
+    sequence and prior watermark; output: JSONL plus committed watermark or
+    an explicit incomplete/failure result. Specify monotonicity, uniqueness,
+    tie and missing/fractional-sequence rules, or reject unsupported inputs
+    rather than claiming CDC semantics. Acceptance: later valid row after an
+    earlier failure, equal and fractional sequences, missing sequence, late
+    lower sequence, incomplete input, concurrent runs, cancellation and
+    crashes around output/rename/watermark must not silently lose records;
+    test invalid state and failed state replacement, including Windows
+    destination-exists behavior (Target: v2.5.0).
   - [ ] Verify configured policy denial produces no output activity, encrypted
     artifact tampering is rejected, and secrets/PII test canaries do not appear
     in audit or error logs (Target: v2.5.0).
@@ -229,7 +295,9 @@ Each wave is conditional on its dependencies and measured evidence.
     provenance (Target: v3.0.0).
   - [ ] Specify cancellation, retry, checkpoint acknowledgement, output
     finalization, and idempotent replay semantics; distinguish source snapshot
-    guarantees from exporter guarantees (Target: v3.0.0).
+    guarantees from exporter guarantees. Incorporate EX-CURSOR-3's concrete
+    borrowed lifetime, error/EOF and source-view requirements without assuming
+    a universal interface (Target: v3.0.0).
   - [ ] Propose a canonical cursor/sink contract for streaming and incremental
     exports and publish 2.x-to-3.0 migration examples and deprecation decisions
     (Target: v3.0.0).

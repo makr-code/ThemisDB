@@ -155,8 +155,10 @@ TEST_F(FederatedTensorSummariesTest, FS_03_FederatedAggregation) {
     // Verify: Federated summary aggregates all shard summaries
     EXPECT_EQ(federated.shard_summaries.size(), 3);
     EXPECT_FALSE(federated.routing_reason.empty());
-    EXPECT_THAT(federated.routing_reason, 
-                ::testing::HasSubstr("federated shard summaries"));
+    EXPECT_THAT(federated.routing_reason,
+                ::testing::HasSubstr("in-process"));
+    EXPECT_THAT(federated.routing_reason,
+                ::testing::HasSubstr("remote transport is not provided"));
 }
 
 // ============================================================================
@@ -180,7 +182,7 @@ TEST_F(FederatedTensorSummariesTest, FS_04_ShardMetadataInFederated) {
     EXPECT_EQ(federated.shard_summaries.size(), context.shard_scope_ids.size());
     for (const auto& summary : federated.shard_summaries) {
         EXPECT_TRUE(summary.federated);
-        EXPECT_EQ(summary.participating_shards, context.shard_scope_ids.size());
+        EXPECT_EQ(summary.participating_shards, 0u);
         EXPECT_TRUE(std::find(context.shard_scope_ids.begin(),
                               context.shard_scope_ids.end(),
                               summary.scope_key) != context.shard_scope_ids.end());
@@ -246,6 +248,9 @@ TEST_F(FederatedTensorSummariesTest, FS_06_MergingShardResults) {
     // Verify: shard-level summaries exist and merged output is deduplicated + top-k bounded
     ASSERT_EQ(federated.shard_summaries.size(), context.shard_scope_ids.size());
     ASSERT_EQ(federated.merged_similar_adapters.size(), context.top_k);
+    for (const auto& summary : federated.shard_summaries) {
+        EXPECT_EQ(summary.participating_shards, 1u);
+    }
     std::unordered_set<std::string> unique_adapter_keys = {};
 
     for (const auto& candidate : federated.merged_similar_adapters) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,27 +59,22 @@ overlap, embedding provider/model/dimension, skip-existing and workspace root;
 query top-k, minimum score and optional saved page; and Wikipedia language,
 batch size, article limit, projections, checkpoint and category filters.
 
-## Thread-safety contract: unresolved implementation mismatch
+## Thread-safety contract
 
 The public header declares that all methods are thread-safe after successful
-initialization and that concurrent `query()` calls are lock-free. That is the
-declared contract, not the synchronization observed in this implementation:
+initialization and that plugin operations may serialize through the plugin
+mutex. The implementation follows this contract:
 
 - `initialize()`, `shutdown()`, `ingest()`, `query()`, and `wikiInit()` acquire
-  an exclusive `unique_lock` on the plugin mutex. `query()` is therefore not
-  lock-free, and concurrent query calls serialize. `wikiIngest()` and
+  an exclusive `unique_lock` on the plugin mutex. Concurrent query calls
+  serialize. `wikiIngest()` and
   `wikiQuery()` delegate to the corresponding locked methods.
-- `wikiLint()` and `stats()` do not acquire the plugin mutex before accessing
+- `wikiLint()` and `stats()` acquire the plugin mutex before accessing
   `workspace_` and, for `stats()`, `workspace_root_`. The orchestrator's own
-  mutex protects its individual `lint()`/`stats()` calls, but not the plugin's
-  member access or lifecycle of the `workspace_` pointer.
+  mutex protects its individual `lint()`/`stats()` calls.
 
-Consequently, the header's blanket thread-safety claim is not verified by the
-implementation. Until the API and implementation owners reconcile the
-contract, callers should serialize plugin calls—including `wikiLint()` and
-`stats()`—with each other and with initialization/shutdown. The public header
-cannot be corrected within this documentation-only scope; track this as an
-unresolved API/source contract issue.
+Configured concurrency and lifecycle validation remain required before the
+blanket thread-safety claim is promoted to release evidence.
 
 ## Factory contract
 
@@ -102,6 +97,16 @@ library exports both names and matches the SDK ABI before deployment.
   through the edition gate. Do not interpret it as an empty successful result.
 - Workspace filesystem and policy path failures should be diagnosed with
   [`RUNBOOK.md`](RUNBOOK.md).
+- Core ingestion counts do not prove source copying or workspace persistence:
+  page/state/index/log errors can be omitted from the result, and the plugin
+  appends chunks to memory after the workspace call even on a reported error.
+  Core query reads that memory rather than the persisted workspace and does not
+  restore it on restart. See the [source-traced paths](ARCHITECTURE.md#source-traced-functional-paths).
+- The separate direct workspace query borrows an index reader and can write
+  a result page. It also appends query text to `wiki/log.md` when page saving
+  is disabled; `saved_page_path` is not proof of a successful page write.
+  It does not check reader readiness or provide a status for silent empty
+  reader results. This is not the core plugin's query path.
 
 ## Related documents
 

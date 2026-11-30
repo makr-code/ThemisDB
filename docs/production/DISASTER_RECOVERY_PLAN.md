@@ -1,9 +1,38 @@
+---
+Author: "ThemisDB Operations"
+Created: "2026-01-24"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Disaster Recovery Plan (DRP)
 
-**Version:** 1.0  
-**Last Updated:** April 2026  
+**Version:** 1.1 (documentation review; operator approval pending)
+**Last Updated:** 2026-11-30
 **Document Owner:** Operations Team  
 **Review Cycle:** Quarterly
+
+> **Evidence status (2026-11-30):** This plan's recovery figures are proposals,
+> not approved service objectives. The repository contains no current executed
+> restore/failover drill record or authorized RPO/RTO approval. The review of
+> this document does not constitute operational approval or drill evidence;
+> RUN-01 remains open until both are recorded.
+>
+> **Operational limitation:** the recovery procedures and `themisdb-cli`
+> examples in this document are not validated executable instructions. The
+> in-tree [`themisctl`](../../tools/themisctl.cpp) dispatch has no backup,
+> restore, or failover subcommands. The
+> [storage roadmap](../../src/storage/ROADMAP.md#in-progress) also records
+> unresolved destructive restore behavior. Do not execute these examples or
+> restore over production data; use only a separately validated,
+> deployment-specific procedure after explicit authorization.
 
 ---
 
@@ -14,21 +43,21 @@
 3. [Backup Strategy](#backup-strategy)
 4. [Recovery Procedures](#recovery-procedures)
 5. [Disaster Scenarios](#disaster-scenarios)
-6. [Testing & Validation](#testing--validation)
+6. [Testing & Validation](#testing-validation)
 7. [Communication Plan](#communication-plan)
-8. [Roles & Responsibilities](#roles--responsibilities)
+8. [Roles & Responsibilities](#roles-responsibilities)
 
 ---
 
 ## Executive Summary
 
-This Disaster Recovery Plan (DRP) defines procedures to restore ThemisDB operations in the event of a disaster. The plan establishes Recovery Time Objectives (RTO) and Recovery Point Objectives (RPO) for different failure scenarios and provides step-by-step recovery procedures.
+This Disaster Recovery Plan (DRP) describes recovery procedures and proposed Recovery Time Objective (RTO) and Recovery Point Objective (RPO) values for different failure scenarios. An authorized operator must approve objectives for the deployed topology before they are used as service commitments or drill acceptance gates.
 
 ### Critical Success Factors
 
 - **Automated Backups**: Continuous incremental backups with point-in-time recovery
 - **Geographic Redundancy**: Multi-region replication for critical data
-- **Regular Testing**: Quarterly DR drills to validate recovery procedures
+- **Regular Testing**: Quarterly review and planned drills; execution evidence is required and is not currently recorded in this repository
 - **Clear Communication**: Defined escalation paths and stakeholder notifications
 
 ---
@@ -37,7 +66,9 @@ This Disaster Recovery Plan (DRP) defines procedures to restore ThemisDB operati
 
 ### Recovery Time Objective (RTO)
 
-RTO defines the maximum acceptable time to restore service after a disaster.
+RTO is the elapsed time from the recorded start of the failure scenario to the
+recorded point at which the recovery validation criteria pass. The values below
+are proposals only; they are not approved objectives or measured results.
 
 | Disaster Scenario | Target RTO | Maximum Acceptable RTO |
 |-------------------|------------|------------------------|
@@ -49,7 +80,9 @@ RTO defines the maximum acceptable time to restore service after a disaster.
 
 ### Recovery Point Objective (RPO)
 
-RPO defines the maximum acceptable data loss measured in time.
+RPO is the time difference between the latest acknowledged write before the
+failure and the latest such write verified after recovery. The values below are
+proposals only; they are not approved objectives or measured results.
 
 | Disaster Scenario | Target RPO | Maximum Acceptable RPO |
 |-------------------|------------|------------------------|
@@ -60,6 +93,8 @@ RPO defines the maximum acceptable data loss measured in time.
 | Ransomware Attack | 1 hour | 24 hours |
 
 ### Service Level Targets
+
+The values below are unapproved planning proposals, not measured service levels.
 
 | Metric | Target | Measurement |
 |--------|--------|-------------|
@@ -73,6 +108,10 @@ RPO defines the maximum acceptable data loss measured in time.
 ## Backup Strategy
 
 ### Backup Types
+
+The frequencies, methods, retention, and RPO values below are proposed policy,
+not evidence that these backup paths are implemented, configured, or exercised
+in a deployment.
 
 #### 1. Continuous Replication
 - **Frequency**: Real-time
@@ -121,7 +160,11 @@ Cold Storage Archive:
 
 ### Backup Verification
 
-All backups are automatically verified:
+This is a required operational control, not a verified capability or result for
+all deployed backups.
+
+The following command is an unverified example, not a supported in-tree CLI
+interface:
 
 ```bash
 # Automated backup verification (runs after each backup)
@@ -146,7 +189,8 @@ themisdb-cli backup verify \
 ### Procedure 1: Single Node Failure Recovery
 
 **Scenario**: One database node fails in a multi-node cluster  
-**RTO**: 5 minutes | **RPO**: 0 seconds
+**Proposed RTO**: 5 minutes | **Proposed RPO**: 0 seconds  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -204,7 +248,8 @@ ALERT NodeDown
 ### Procedure 2: Data Center Outage Recovery
 
 **Scenario**: Complete data center loss  
-**RTO**: 30 minutes | **RPO**: 5 seconds
+**Proposed RTO**: 30 minutes | **Proposed RPO**: 5 seconds  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -285,7 +330,8 @@ ALERT DataCenterDown
 ### Procedure 3: Point-in-Time Recovery (PITR)
 
 **Scenario**: Data corruption or logical error detected  
-**RTO**: 2 hours | **RPO**: 15 minutes
+**Proposed RTO**: 2 hours | **Proposed RPO**: 15 minutes  
+Both values are unapproved and unmeasured.
 
 #### Use Cases
 - Accidental data deletion
@@ -374,7 +420,8 @@ ALERT DataCenterDown
 ### Procedure 4: Ransomware Recovery
 
 **Scenario**: Ransomware attack detected  
-**RTO**: 6 hours | **RPO**: 1 hour
+**Proposed RTO**: 6 hours | **Proposed RPO**: 1 hour  
+Both values are unapproved and unmeasured.
 
 #### Detection
 ```bash
@@ -474,7 +521,10 @@ ALERT RansomwareSuspected
 
 ### Scenario Matrix
 
-| Scenario | Likelihood | Impact | RTO | RPO | Primary Response |
+All timing and recovery-point values in this matrix are unapproved planning
+proposals, not measured results or acceptance gates.
+
+| Scenario | Likelihood | Impact | Proposed RTO | Proposed RPO | Primary Response |
 |----------|-----------|--------|-----|-----|------------------|
 | Single node failure | High | Low | 5 min | 0 sec | Auto-failover |
 | AZ failure | Medium | Medium | 30 min | 5 sec | Region failover |
@@ -489,99 +539,37 @@ ALERT RansomwareSuspected
 
 ## Testing & Validation
 
-### DR Testing Schedule
+No generic `themisdb-cli` DR-drill, failure-simulation, or recovery-measurement
+command is established by this repository. Do not run the former example
+commands as if they were supported. Operators must use the deployment's
+documented backup, restore, failover, and monitoring controls, and record the
+exact commands or actions actually used.
 
-#### Monthly Tests (30 minutes)
-- Backup verification
-- Restore test (non-production)
-- Failover simulation
-- Monitoring validation
+Before any drill, obtain operations and architecture approval, confirm the
+scenario, approved RPO/RTO objectives, isolated recovery environment, rollback
+plan, and evidence retention location. Never inject failure into production
+solely to produce drill evidence. Use the [restore runbook](RUNBOOKS/RESTORE_RUNBOOK.md)
+or [failover runbook](RUNBOOKS/FAILOVER_RUNBOOK.md), then complete the
+[drill record template](RUNBOOKS/DRILL_RECORD_TEMPLATE.md).
 
-#### Quarterly Tests (4 hours)
-- Full DR drill
-- Cross-region failover
-- Complete restore test
-- Team readiness assessment
+Record UTC timestamps from synchronized clocks for scenario start, last
+acknowledged pre-failure write, service restoration, and latest recovered
+acknowledged write. Calculate RTO as service-restoration time minus scenario
+start, and RPO as the pre-failure write time minus the latest recovered write
+time (zero only when all acknowledged writes are verified). If a timestamp,
+write history, or validation result is unavailable, report the metric as
+**not measured**, not zero. Compare measurements with approved objectives only;
+without approval, results are observations and do not pass an acceptance gate.
 
-#### Annual Tests (Full Day)
-- Disaster simulation exercise
-- Multi-scenario testing
-- Communication plan validation
-- Documentation review
+### Review and drill cadence
 
-### Test Procedures
-
-#### Monthly Backup Test
-```bash
-#!/bin/bash
-# Monthly backup verification script
-
-# 1. List recent backups
-themisdb-cli backup list --last 30-days
-
-# 2. Select random backup
-BACKUP_ID=$(themisdb-cli backup list --last 30-days --format json | jq -r '.[0].id')
-
-# 3. Verify backup
-themisdb-cli backup verify --backup-id $BACKUP_ID
-
-# 4. Test restore to staging
-themisdb-cli restore \
-  --backup-id $BACKUP_ID \
-  --target staging \
-  --verify
-
-# 5. Run validation queries
-themisdb-cli test queries \
-  --environment staging \
-  --suite smoke-tests
-
-# 6. Generate report
-themisdb-cli test report \
-  --output /reports/dr-test-$(date +%Y%m%d).html
-```
-
-#### Quarterly DR Drill
-```bash
-#!/bin/bash
-# Quarterly full DR drill
-
-echo "=== DR DRILL: $(date) ==="
-
-# 1. Simulate disaster
-echo "Step 1: Simulating data center failure..."
-themisdb-cli test simulate-disaster \
-  --type datacenter-failure \
-  --region us-east-1
-
-# 2. Activate DR procedures
-echo "Step 2: Activating DR procedures..."
-themisdb-cli failover promote \
-  --region us-west-2 \
-  --test-mode
-
-# 3. Validate recovery
-echo "Step 3: Validating recovery..."
-themisdb-cli test synthetic-transactions \
-  --duration 15m \
-  --target dr-region
-
-# 4. Measure metrics
-echo "Step 4: Measuring RTO/RPO..."
-themisdb-cli test measure-recovery \
-  --output /reports/dr-drill-metrics.json
-
-# 5. Restore to normal
-echo "Step 5: Restoring to normal operations..."
-themisdb-cli failover restore \
-  --region us-east-1
-
-# 6. Generate report
-echo "Step 6: Generating report..."
-themisdb-cli test report \
-  --type dr-drill \
-  --output /reports/dr-drill-$(date +%Y%m%d).pdf
-```
+- Review this plan and its deployment-specific contacts, dependencies, and
+  recovery controls quarterly; record reviewer, date, decisions, and actions.
+- Exercise the approved restore/failover scenario at least quarterly in an
+  isolated, representative environment; retain the completed drill record,
+  logs, metrics, and verification results.
+- Review the annual multi-scenario and communication-plan scope with the
+  operations owner. No cadence entry is evidence that an exercise occurred.
 
 ---
 
@@ -724,6 +712,7 @@ Access Credentials:
 
 | Version | Date | Author | Changes |
 |---------|------|--------|---------|
+| 1.1 | 2026-11-30 | ThemisDB Operations | Clarified proposed objectives and drill evidence requirements; execution and approval remain pending |
 | 1.0 | 2026-01-24 | Operations Team | Initial version |
 
 ---

@@ -113,8 +113,8 @@ struct GlobalTxnOutcome {
 enum class GlobalTxnState {
     ACTIVE,          ///< Coordinator created; Phase 1 not yet sent
     PREPARING,       ///< Phase 1 in progress
-    COMMIT_DECIDED,  ///< All voted COMMIT; Phase 2 in progress
-    ABORT_DECIDED,   ///< At least one voted ABORT; Phase 2 in progress
+    COMMIT_DECIDED,  ///< COMMIT selected; check decision_durable before assuming persistence.
+    ABORT_DECIDED,   ///< ABORT selected or recovery is undecided; check decision_durable.
     COMPLETED,       ///< Phase 2 complete; transaction finished
     FAILED           ///< Unrecoverable error
 };
@@ -135,6 +135,7 @@ struct GlobalTxnRecord {
     std::map<std::string, RegionTxnRecord> region_records;
 
     int64_t commit_timestamp_ns = 0;
+    bool decision_durable = false; ///< Confirmed by WAL flush or reconstructed from WAL replay.
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -250,6 +251,8 @@ public:
      *         applies to completed transactions. No replayed Phase-2 calls are
      *         made for validation errors; callers must not report service ready
      *         after an exception.
+     * @note Callers must serialize recovery with transaction lifecycle calls;
+     *       it is not an online recovery or admission gate.
      */
     size_t recoverInDoubtTransactions() override;
 
@@ -257,6 +260,14 @@ public:
 
     [[nodiscard]] std::string recoveryBackendName() const override;
 
+    /**
+     * @brief Snapshot non-final transactions for recovery reporting.
+     * @return Non-final states; a decision transition without confirmed WAL
+     *         durability is UNKNOWN and has decision_recorded == false. False
+     *         means unconfirmed, not proof that no record reached storage.
+     * @note Callers must serialize recovery with transaction lifecycle calls;
+     *       this snapshot does not gate service or enforce quiescence.
+     */
     [[nodiscard]] std::vector<RecoverableTwoPhaseTransaction>
     getRecoverableTransactions() const override;
 

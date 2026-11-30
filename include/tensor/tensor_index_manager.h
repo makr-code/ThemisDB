@@ -40,8 +40,14 @@ struct IndexHandle {
     storage::TensorRouter::Route route; ///< TENSOR_TRAIN, HNSW, or HYBRID
     ITensorIndex* index = nullptr;       ///< Owned by TensorIndexManager
 
+    /**
+     * @brief Return an unambiguous registry key for this index scope.
+     * @return Length-prefixed tenant, collection, and field identity.
+     */
     [[nodiscard]] std::string key() const {
-        return "__ttmgr__:" + tenant_id + ":" + collection + ":" + field;
+        return "__ttmgr__:" + std::to_string(tenant_id.size()) + ":" + tenant_id +
+               ":" + std::to_string(collection.size()) + ":" + collection +
+               ":" + std::to_string(field.size()) + ":" + field;
     }
 };
 
@@ -101,9 +107,10 @@ public:
      * @brief Create (or open existing) TT index for a collection field.
      *
      * Always creates a linear-scan `FlatTensorIndex`; routing to HNSW is the
-     * caller's responsibility via routeFor(). If a data directory is set and
-     * `<data_dir>/<escaped_key>.ttidx` exists, it is loaded; a corrupt file is
-     * logged and the index starts empty.
+     * caller's responsibility via routeFor(). If a data directory is set, the
+     * versioned scope-specific snapshot is loaded. Corrupt snapshots and
+     * snapshots in the ambiguous pre-v2 flat layout cause creation to fail
+     * rather than exposing an empty index.
      *
      * @param tenant_id  Tenant namespace.
      * @param collection Collection / table name.
@@ -115,7 +122,8 @@ public:
      * @param epsilon    TT-SVD relative tolerance; must be finite and in (0, 1).
      * @return Pointer to the ITensorIndex (owned by this manager, valid until
      *         dropIndex()/dropTenantIndexes() or manager destruction), or
-     *         nullptr if @p epsilon is invalid. If the index already exists,
+     *         nullptr if parameters are invalid or persisted data cannot be
+     *         restored. If the index already exists,
      *         the existing instance is returned and @p max_rank / @p epsilon
      *         are ignored.
      * @note Thread-safe. At most 256 creations run concurrently; further
@@ -140,16 +148,27 @@ public:
     /**
      * @brief Drop an index and delete its persisted data.
      *
-     * @return true on success, false if not found.
+     * @return true on success; false if not found or persisted-file deletion
+     *         failed. On deletion failure the live index remains registered.
      */
     bool dropIndex(const std::string& tenant_id,
                    const std::string& collection,
                    const std::string& field);
 
     /**
-     * @brief Drop all indexes belonging to a tenant.
+     * @brief Drop all indexes and persisted state belonging to a tenant.
+     * @param tenant_id Tenant namespace.
      */
     void dropTenantIndexes(const std::string& tenant_id);
+
+    /**
+     * @brief Drop tenant indexes and report whether persistent cleanup succeeded.
+     * @param tenant_id Tenant namespace.
+     * @return true when file and database state was removed; false when
+     *         filesystem or database deletion failed.
+     * @throws std::runtime_error if the backing database scan fails.
+     */
+    [[nodiscard]] bool tryDropTenantIndexes(const std::string& tenant_id);
 
     // ------------------------------------------------------------------
     // Introspection
@@ -178,12 +197,15 @@ public:
      *
      * Clients should store the bridge object alive as long as any pointer
      * from `bridge->slices()` is being used (e.g. by a GGML graph node).
+     * The lookup and copy are serialized against manager drop operations;
+     * the returned bridge remains valid after its source index is dropped.
      *
      * @param tenant_id   Tenant namespace.
      * @param collection  Collection name.
      * @param field       Field name.
      * @param id          Vector ID.
-     * @return            Owning bridge; nullptr if the vector does not exist.
+     * @return            Owning bridge; nullptr if the index or vector does not
+     *                    exist.
      *
      * @note STUB #176 — currently uses MAP_ANONYMOUS + memcpy.
      *   Real zero-copy (MAP_SHARED on RocksDB SST pages) is deferred to
@@ -231,11 +253,16 @@ public:
     /**
      * @brief Configure the directory used to persist index files.
      *
-     * When set, `createIndex()` attempts to restore an existing index from
-     * `<data_dir>/<escaped_key>.ttidx`, and `dropIndex()` removes that file.
-     * Call `flushAll()` to persist all in-memory indexes to disk.
+     * When set, `createIndex()` restores an index from the versioned
+     * `<data_dir>/v2/<tenant>/<collection>/<field>.ttidx` layout and
+     * `dropIndex()` removes that file. Components are encoded independently,
+     * so punctuation and tenant boundaries cannot alias. Snapshots from the
+     * previous flat layout are not migrated because their scope cannot be
+     * established safely; rebuild those indexes from source data.
+     * Call `flushAll()` to atomically replace all in-memory index snapshots.
      *
-     * @param dir  Absolute or relative path to an existing directory.
+     * @param dir  Absolute or relative base path; snapshot subdirectories are
+     *             created by `flushAll()`.
      */
     void setDataDir(const std::string& dir);
 
@@ -249,12 +276,18 @@ public:
 private:
     explicit TensorIndexManager(std::shared_ptr<RocksDBWrapper> db);
 
-    /// Derive a safe filesystem path for an index with the given registry key.
-    std::string indexFilePath(const std::string& key) const;
+    /// Derive the versioned, collision-free path for an index.
+    std::string indexFilePath(const IndexHandle& handle) const;
+    /// Locate an old flat-layout snapshot only to reject unsafe implicit restore.
+    std::string legacyIndexFilePath(const IndexHandle& handle) const;
+    /// Return the versioned directory containing all snapshots for a tenant.
+    std::string tenantDataDir(const std::string& tenant_id) const;
 
     std::shared_ptr<RocksDBWrapper> db_;
     std::string                     data_dir_;
 
+    // Serializes restore, atomic snapshot replacement, data-dir changes and drops.
+    mutable std::mutex persistence_mutex_;
     mutable std::shared_mutex registry_mutex_;
     std::unordered_map<std::string, std::unique_ptr<ITensorIndex>> indexes_;
     std::unordered_map<std::string, IndexHandle>                    handles_;

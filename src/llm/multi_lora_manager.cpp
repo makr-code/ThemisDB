@@ -13,6 +13,7 @@
 #include "llm/gguf_loader.h"
 #include "llm/lora_security_validator.h"
 #include "utils/error_registry.h"
+#include "utils/checksum_utils.h"
 #include "utils/thread_join_utils.h"
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
@@ -522,7 +523,9 @@ bool MultiLoRAManager::loadLoRA(
     const std::string& base_model_id,
     float scale
 ) {
-    return loadLoRA(lora_id, lora_path, base_model_id, config_.quantization.enabled, scale);
+    std::lock_guard<std::mutex> lock(mutex_);
+    return loadLoRALocked(lora_id, lora_path, base_model_id,
+                          config_.quantization.enabled, GPUPlacement::SINGLE_GPU, scale);
 }
 
 /**
@@ -542,53 +545,8 @@ bool MultiLoRAManager::loadLoRA(
     bool quantize,
     float scale
 ) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    
-    // Check if already loaded
-    auto it = loras_.find(lora_id);
-    if (it != loras_.end()) {
-        spdlog::debug("LoRA cache hit: {}", lora_id);
-        cache_hits_++;
-        auto* const slot = it->second.get();
-        if (!slot) {
-            spdlog::warn("LoRA cache entry {} is empty (null slot), reloading", lora_id);
-            loras_.erase(it);
-            cache_misses_++;
-            if (loras_.size() >= config_.max_lora_slots) {
-                spdlog::info("LoRA cache full, evicting LRU");
-                evictLRU();
-                if (loras_.size() >= config_.max_lora_slots) {
-                    spdlog::error("Cannot reload {}: no LoRA slot could be evicted", lora_id);
-                    return false;
-                }
-            }
-            auto* lora = loadLoRAInternal(lora_id, lora_path, base_model_id, scale, quantize, GPUPlacement::SINGLE_GPU);
-            return lora != nullptr;
-        }
-        
-        // Update usage
-        slot->last_used = std::chrono::system_clock::now();
-        slot->use_count++;
-        
-        return true;
-    }
-    
-    spdlog::info("LoRA cache miss: {} - loading lazily", lora_id);
-    cache_misses_++;
-    
-    // Check if we need to evict
-    if (loras_.size() >= config_.max_lora_slots) {
-        spdlog::info("LoRA cache full, evicting LRU");
-        evictLRU();
-        if (loras_.size() >= config_.max_lora_slots) {
-            spdlog::error("Cannot load {}: no LoRA slot could be evicted", lora_id);
-            return false;
-        }
-    }
-    
-    // Load LoRA (default to single GPU placement)
-    auto* lora = loadLoRAInternal(lora_id, lora_path, base_model_id, scale, quantize, GPUPlacement::SINGLE_GPU);
-    return lora != nullptr;
+    return loadLoRA(lora_id, lora_path, base_model_id, quantize,
+                    GPUPlacement::SINGLE_GPU, scale);
 }
 
 /**
@@ -650,20 +608,11 @@ bool MultiLoRAManager::unloadLoRA(const std::string& lora_id, bool force) {
 
 namespace {
 
-/// Identity of an adapter file on disk for handle reuse: id | canonical path | size | mtime.
-[[nodiscard]] std::string adapterFileKey(const std::string& lora_id, const std::string& path) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path canonical = fs::weakly_canonical(fs::path(path), ec);
-    std::string key = lora_id + "|" + (ec ? path : canonical.string());
-    std::error_code size_ec;
-    const auto size = fs::file_size(path, size_ec);
-    key += "|" + (size_ec ? std::string("?") : std::to_string(size));
-    std::error_code time_ec;
-    const auto mtime = fs::last_write_time(path, time_ec);
-    key += "|" + (time_ec ? std::string("?")
-                          : fmt::format("{}", mtime.time_since_epoch().count()));
-    return key;
+/// Length-prefix variable fields to avoid collisions between ids and paths.
+[[nodiscard]] std::string adapterFileKey(const LoRASlot& slot) {
+    return fmt::format("{}:{}{}:{}{}", slot.lora_id.size(), slot.lora_id,
+                       slot.artifact_canonical_path.size(), slot.artifact_canonical_path,
+                       slot.artifact_sha256);
 }
 
 } // namespace
@@ -808,6 +757,16 @@ bool MultiLoRAManager::initializeLoRAWithModel(const std::string& lora_id,
         return false;
     }
     
+    // The path is not a snapshot: require trusted immutable files throughout binding.
+    std::error_code path_ec;
+    const auto canonical = std::filesystem::canonical(lora->path, path_ec);
+    const auto digest = utils::calculateSHA256(lora->path);
+    if (path_ec || canonical.string() != lora->artifact_canonical_path ||
+        digest.empty() || digest != lora->artifact_sha256) {
+        spdlog::error("LoRA {} artifact changed or is unreadable since registration", lora_id);
+        return false;
+    }
+
     // Idempotent per (adapter, model instance).
     if (lora->adapter_handle && lora->bound_model == model &&
         lora->bound_model_generation == identity.generation) {
@@ -843,7 +802,7 @@ bool MultiLoRAManager::initializeLoRAWithModel(const std::string& lora_id,
     }
     lora->gguf_metadata = meta.kv;
     
-    const std::string file_key = adapterFileKey(lora_id, lora->path);
+    const std::string file_key = adapterFileKey(*lora);
     llama_adapter_lora* handle = nullptr;
     for (const auto& entry : bound_adapter_handles_) {
         if (entry.model == model && entry.generation == identity.generation &&
@@ -1170,9 +1129,19 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
     for (const auto& [lora_id, indices] : lora_to_requests) {
         spdlog::debug("Processing {} requests with LoRA {}",indices.size(), lora_id);
 
-        // Verify LoRA is loaded
-        auto* lora = getLoRA(lora_id);
-        if (!lora) {
+        // Match getLoRA's lookup accounting without retaining its borrowed pointer.
+        std::optional<std::string> base_model_id;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = loras_.find(lora_id);
+            if (it != loras_.end() && it->second) {
+                auto& slot = *it->second;
+                base_model_id = slot.base_model_id;
+                slot.last_used = std::chrono::system_clock::now();
+                ++slot.use_count;
+            }
+        }
+        if (!base_model_id) {
             spdlog::warn("LoRA {} not loaded, skipping {} requests", lora_id,indices.size());
             for (size_t idx : indices) {
                 responses[idx].success       = false;
@@ -1199,7 +1168,7 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
                 auto& response = responses[idx];
                 response.success = false;
                 response.error_message = "Failed to apply LoRA adapter: " + lora_id;
-                response.model_used = lora->base_model_id;
+                response.model_used = *base_model_id;
                 response.request_id = request.request_id;
                 response.trace_id = request.trace_id;
                 response.span_id = request.span_id;
@@ -1213,7 +1182,7 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
             auto wall_start = std::chrono::steady_clock::now();
 
             InferenceResponse response = InferenceResponse();
-            response.model_used  = lora->base_model_id;
+            response.model_used  = *base_model_id;
             response.lora_used   = lora_id;
             response.request_id  = request.request_id;
             response.trace_id    = request.trace_id;
@@ -1338,9 +1307,16 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
         if (lora_applied)
             removeLoRA(lora_id, model_context);
 
-        // Update usage statistics
-        lora->last_used = std::chrono::system_clock::now();
-        lora->use_count += indices.size();
+        // Lifecycle must be externally serialized as documented; do not retain
+        // a slot pointer across inference or the manager mutex.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = loras_.find(lora_id);
+            if (it != loras_.end() && it->second) {
+                it->second->last_used = std::chrono::system_clock::now();
+                it->second->use_count += indices.size();
+            }
+        }
     }
 
     spdlog::info("Multi-LoRA batch inference completed: {} responses",responses.size());
@@ -2405,12 +2381,25 @@ bool MultiLoRAManager::loadLoRA(
     float scale
 ) {
     std::lock_guard<std::mutex> lock(mutex_);
+    return loadLoRALocked(lora_id, lora_path, base_model_id, quantize, placement, scale);
+}
+
+bool MultiLoRAManager::loadLoRALocked(
+    const std::string& lora_id,
+    const std::string& lora_path,
+    const std::string& base_model_id,
+    bool quantize,
+    GPUPlacement placement,
+    float scale
+) {
+    if (!std::isfinite(scale)) {
+        spdlog::error("Cannot load LoRA {} with a non-finite scale", lora_id);
+        return false;
+    }
     
     // Check if already loaded
     auto it = loras_.find(lora_id);
     if (it != loras_.end()) {
-        spdlog::debug("LoRA cache hit: {}", lora_id);
-        cache_hits_++;
         auto* const slot = it->second.get();
         if (!slot) {
             spdlog::warn("LoRA cache entry {} is empty (null slot), reloading", lora_id);
@@ -2427,6 +2416,32 @@ bool MultiLoRAManager::loadLoRA(
             auto* lora = loadLoRAInternal(lora_id, lora_path, base_model_id, scale, quantize, placement);
             return lora != nullptr;
         }
+        std::error_code ec;
+        const auto canonical = std::filesystem::canonical(lora_path, ec);
+        const auto& original_quant = slot->registration_quantization;
+        const auto& current_quant = config_.quantization;
+        const bool quantization_changed = quantize &&
+            (original_quant.enabled != current_quant.enabled ||
+             original_quant.mode != current_quant.mode ||
+             original_quant.calibration_samples != current_quant.calibration_samples ||
+             original_quant.per_channel != current_quant.per_channel ||
+             original_quant.group_size != current_quant.group_size);
+        if (ec || !isLoRAPathTrusted(lora_path) ||
+            canonical.string() != slot->artifact_canonical_path ||
+            base_model_id != slot->base_model_id || scale != slot->scale ||
+            quantize != slot->requested_quantization || quantization_changed ||
+            placement != slot->requested_placement ||
+            slot->artifact_sha256.empty()) {
+            spdlog::warn("LoRA {} conflicts with the existing registration", lora_id);
+            return false;
+        }
+        const auto digest = utils::calculateSHA256(lora_path);
+        if (digest.empty() || digest != slot->artifact_sha256) {
+            spdlog::warn("LoRA {} artifact differs from its existing registration", lora_id);
+            return false;
+        }
+        spdlog::debug("LoRA cache hit: {}", lora_id);
+        cache_hits_++;
         slot->last_used = std::chrono::system_clock::now();
         slot->use_count++;
         return true;
@@ -2964,6 +2979,11 @@ LoRASlot* MultiLoRAManager::loadLoRAInternal(
     GPUPlacement placement
 ) {
     // Already locked by caller
+
+    if (!std::isfinite(scale)) {
+        spdlog::error("Cannot load LoRA {} with a non-finite scale", lora_id);
+        return nullptr;
+    }
     
     // F1-1 fix: reject LoRA paths that escape the trusted base directory.
     if (!isLoRAPathTrusted(lora_path)) {
@@ -3000,6 +3020,14 @@ LoRASlot* MultiLoRAManager::loadLoRAInternal(
         return nullptr;
     }
     file_check.close();
+
+    std::error_code path_ec;
+    const auto canonical = std::filesystem::canonical(lora_path, path_ec);
+    const auto digest = utils::calculateSHA256(lora_path);
+    if (path_ec || digest.empty()) {
+        spdlog::error("Cannot establish file identity for LoRA {}", lora_id);
+        return nullptr;
+    }
     
     spdlog::info("Loading LoRA: {} from {} (placement: {})", 
                  lora_id, lora_path, placement == GPUPlacement::MULTI_GPU ? "MULTI_GPU" : "SINGLE_GPU");
@@ -3008,6 +3036,11 @@ LoRASlot* MultiLoRAManager::loadLoRAInternal(
     lora->lora_id = lora_id;
     lora->path = lora_path;
     lora->base_model_id = base_model_id;
+    lora->artifact_canonical_path = canonical.string();
+    lora->artifact_sha256 = digest;
+    lora->requested_quantization = quantize;
+    lora->registration_quantization = config_.quantization;
+    lora->requested_placement = placement;
     lora->scale = scale;
     lora->loaded_at = std::chrono::system_clock::now();
     lora->last_used = std::chrono::system_clock::now();

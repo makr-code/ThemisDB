@@ -37,6 +37,11 @@ class LLMMetricsCollector;
 namespace themis {
 namespace llm {
 
+/**
+ * Semantic prompt cache. This API has no tenant, model, adapter, generation
+ * or authorization partition: embedding identifiers in prompts does not
+ * enforce isolation. Callers must provide isolation externally.
+ */
 class LLMResponseCache {
 public:
     struct Config {

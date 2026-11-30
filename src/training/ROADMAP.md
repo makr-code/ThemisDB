@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-26"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,10 +36,26 @@ The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint ha
 
 - [ ] Qualify bounded source-neutral AdaLoRA training -> evaluated/versioned
   GGUF artifact -> explicit Multi-LoRA promotion and rollback; retain actual
-  `output.weight` training scope (Target: Q2 2027 proposal).
+  `output.weight` training scope until the separate Attention/MLP work lands
+  (Target: Q2 2027 proposal).
+  - Providers/consumers: source provider and native pipeline to orchestrator
+    backend and artifact admission. Invariant: only an authorized tenant's
+    fenced owner produces a publishable artifact; explicit cancellation or
+    failed load cannot masquerade as promotion. Connect the existing pipeline
+    to the existing backend seam without a parallel source reader. Test
+    wrong-tenant, stale-owner, cancellation, incompatible model, partial
+    export/load failure and restart before and after checkpoint publication.
 - [ ] Bind sample/snapshot provenance, base/tokenizer, adaptive rank schedule,
   target shapes/scaling and artifact trust; test real-GGUF serving outcomes
   rather than equate export/load success with quality (Target: Q2 2027 proposal).
+  - Provider/consumer: MVCC snapshot reader to orchestrator. Invariant: a
+    successful fingerprint covers the complete authorized tenant-scoped
+    selection, never an undetected partial scan. Checked key/version scans
+    propagate storage failures; focused corruption testing exposed an
+    intermittent pin-release failure that remains under investigation.
+    Enforce a bounded scan/materialization budget; distinguish
+    pin-unavailable from a pinned snapshot. Test scan failure after partial
+    progress, concurrent writes/GC, selector mismatch, pin failure and restart.
 - [ ] Qualify optional AdaLoRA-to-TT round-trip and serving bridges with
   measured scaled-update error and held-out task quality; compare native,
   RAG and adapter/tensor variants under shared resource budgets

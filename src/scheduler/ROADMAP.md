@@ -5,7 +5,7 @@ Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: GitHub Copilot; OpenAI API assistant
+AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Team
 Source level: 1
@@ -147,9 +147,47 @@ components rather than skipped/simulated scenarios.
 - [ ] Replace simulated burst/retention cases with tests of actual
   `TaskResultStore` and `HybridRetentionManager` behavior, including configured
   capacity boundaries and failure reporting (Target: v2.5.0).
-- [ ] Add regression coverage for concurrent registration, execution, and
-  lifecycle changes against the real scheduler where the public contract
-  permits concurrency (Target: v2.5.0).
+- [ ] **SCHED-LIFE-1 — occurrence and mutation contract.** Scheduler/API
+  owners, `task_scheduler.cpp`, `task_scheduler.h`, `cron_parser.cpp`, and
+  focused scheduler/API tests: replace the broad concurrent-lifecycle test
+  item with a defined claim boundary. Input: task ID, descriptor/revision,
+  trigger and due wall time; output: an observable admitted occurrence or
+  explicit skip, with specified disable/update/delete behavior. Today cron
+  checks the current matching minute rather than claiming `next_run`, interval
+  advances after completion, and selected shared tasks can outlive removal.
+  Decide local-time/DST, misfire, late-tick and same-minute semantics without
+  assuming exactly-once; implement only the approved minimal local claim and
+  snapshot/mutation rules. Acceptance: fast completion within one minute,
+  missed minute, clock/DST movement, capacity delay, and disable/update/delete
+  before and during dispatch, including restart; assert occurrence identity,
+  effects and returned state (Target: v2.5.0;
+  [observed paths](ARCHITECTURE.md#functional-lifecycle-observed-host-paths)).
+- [ ] **SCHED-LIFE-2 — domain outcome versus callback return.** Scheduler and
+  maintenance owners, `task_scheduler.cpp`,
+  `database_maintenance_orchestrator.cpp`, `task_scheduler_api_handler.cpp`,
+  and focused integration tests: agree a direct typed outcome at this specific
+  callback boundary, not a global envelope. Input: schedule ID, job ID and
+  handler result; output: distinguish success, failure, skip and cancellation
+  for scheduler accounting/retry and HTTP consumers. Currently non-throwing
+  failed/skip JSON is scheduler success while the HTTP handler separately
+  interprets an `error` field. Preserve intentional no-retry outcomes and
+  require an idempotency decision for retry after a side effect. Acceptance:
+  missing schedule, failed/skipped/cancelled handler, normal error-shaped
+  JSON, exception before/after effect, cancellation during the final handler,
+  and restart/retry; assert both domain and scheduler state and effect count
+  (Target: v2.5.0).
+- [ ] **SCHED-LIFE-3 — CDC worker ownership and admission.** Scheduler owner,
+  `task_scheduler.cpp`, `event_trigger.cpp`, and focused CDC lifecycle tests:
+  define transfer and joining of each worker before cleanup; do not destroy a
+  joinable thread on its own completion. Input: changefeed sequence and task
+  ID; output: admitted, skipped, or failed dispatch plus owned worker
+  completion. Specify how CDC admission relates to tick slots and stop;
+  current CDC workers bypass tick active count and self-erase a potentially
+  joinable map entry. Test fast and blocked callbacks, insertion/completion
+  race, repeated events, disabled/deleted task, overlap, full capacity,
+  concurrent stop and restart, with no process termination, leaked worker or
+  unreported drop. Keep the existing event-delivery semantics explicit rather
+  than inventing an arbitrary capacity (Target: v2.5.0).
 - [ ] Define scheduler stop/destruction and dependency lifetime semantics for
   blocked tasks: the current 30-second polling window is followed by joins.
   Test a controlled blocked function and release, concurrent stop, and
@@ -205,9 +243,22 @@ hardware/CI provisioning and owner review.
 **Goal:** Decide whether distributed/durable task execution is a supported
 product requirement before committing to a new architecture.
 
-- [ ] Specify task delivery semantics (loss, duplicate execution, retry,
-  cancellation, ordering, and result visibility) for restart and coordinator
-  failover; obtain API and operations approval (Target: v3.0.0).
+- [ ] **SCHED-LIFE-4 — persisted definition, effect and result boundary.**
+  Scheduler/storage/maintenance/API owners, `task_scheduler.cpp`,
+  `task_result_store.cpp`, `maintenance_schedule_store.cpp`, server composition
+  and focused recovery tests: refine delivery/recovery semantics for the
+  actual hosts before choosing a durable design. Input: task/schedule ID,
+  revision, occurrence/attempt, domain outcome and storage result; output:
+  explicit persisted/failed acknowledgement and recoverable state under the
+  approved contract. Today server task and maintenance definitions are
+  in-memory, optional task JSON save errors are logged, and result-store
+  rejection is ignored after effects; result keys use millisecond timestamps.
+  Select minimal direct persistence/identity changes and migration only after
+  owner approval, without claiming atomicity across unrelated domain effects.
+  Acceptance: save/write failure, retention-full, same-millisecond results,
+  crash before/after effect and result write, retry, cancellation, disabled or
+  deleted schedule at restart, and coordination loss; verify reported outcome,
+  duplicates/loss and recovery against the agreed policy (Target: v3.0.0).
 - [ ] Evaluate durable schedule/attempt state, lease or fencing protection,
   recovery/reconciliation, and migration requirements against the approved
   workload; implement only the selected design (Target: v3.0.0).

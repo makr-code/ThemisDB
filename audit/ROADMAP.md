@@ -223,7 +223,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - Kompatibilität: Breaking Change (siehe [Breaking Changes](#breaking-changes)); Storage-README korrigieren (WS9).
 ~~~~
 - [ ] **P0 · STO-07 – Prozess-Crash-Harness** (Target: M1 · 2027-01-31)
-  - [~] 2026-11-02: The registered subprocess harness now covers coordinator decision boundaries, participant crashes before PREPARE/after durable PREPARE/during apply/after ACK, replica-WAL crashes across prepare/decision/commit boundaries, and a combined coordinator/participant/replica restart scenario. Build/test execution and CI artifact publication are pending; these WAL-process tests do not establish network replication, RocksDB, backup/restore, or randomized storage-fault coverage.
+  - [~] 2026-11-02: The registered subprocess harness now covers coordinator decision boundaries, participant crashes before PREPARE/after durable PREPARE/during apply/after ACK, replica-WAL crashes across prepare/decision/commit boundaries, and a combined coordinator/participant/replica restart scenario. Build/test execution and CI artifact publication are pending; the added RocksDB test covers primary-store recovery only, not index consistency or backup/restore.
   - Kindprozess schreibt bestätigte Commits; Elternprozess beendet ihn per `SIGKILL`/`TerminateProcess` an zufälligen
     Punkten (inkl. während `fsync`, Segment-Rotation, Checkpoint, Backup). Danach Neustart und Prüfung:
     jeder bestätigte Commit sichtbar, keine uncommitteten Transaktionen sichtbar, Indizes konsistent.
@@ -231,20 +231,24 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
     ein bereits vollständig persistierter Commit darf nach Neustart sichtbar sein.
   - Abdeckung: RocksDB-Primärspeicher, `WALStorage` (Sharding/Replikation), Backup/Restore.
   - Umfang: ≥ 50 Iterationen auf PRs mit Storage-Änderungen, ≥ 1.000 Iterationen nightly; Ergebnis als Artefakt.
-  - **Teilweise implementiert, bei der Prüfung 2026-11-02 nicht ausgeführt:** `tests/storage/test_wal_process_crash.cpp` startet einen separaten
+  - **Teilweise implementiert, Ausführung weiterhin nicht nachgewiesen:** `tests/storage/test_wal_process_crash.cpp` startet einen separaten
     WAL-Worker mit `fsync_on_write=true`, hält ihn zwischen Operationen an und sendet `SIGKILL` nach bestätigten
     Appends an Rotations- und Checkpoint-Grenzen. Nach dem Neustart prüft der Test, dass genau die bestätigten PUTs
-    wiederhergestellt werden. Er beweist keine Kills innerhalb eines laufenden write/fsync/rotate/checkpoint-Aufrufs
-    und deckt weder Backup/Restore noch RocksDB-Indizes ab.
+    wiederhergestellt werden. Derselbe Test startet zusätzlich einen RocksDB-Worker mit synchronen WAL-Schreibvorgängen,
+    beendet ihn nach vier ACKs per `SIGKILL` und prüft nach zwei unabhängigen Opens exakt die vier bestätigten
+    Primärspeicher-Einträge. Zusätzlich erstellt der Worker einen echten RocksDB-Checkpoint und wird nach dem
+    `CHECKPOINT`-Marker beendet; der Test öffnet den Checkpoint danach erneut und prüft die vier bestätigten Einträge.
+    Dieser Boundary-Test beweist keinen Kill innerhalb des Checkpoint-Aufrufs. Insgesamt beweist der Harness keine Kills innerhalb eines laufenden write/fsync/rotate/checkpoint-Aufrufs
+    und deckt weder Backup/Restore noch Indexkonsistenz ab.
   - **Offen:** Testausführung und Artefakte; in-syscall-Kill-Punkte, Backup/Restore, Indexkonsistenz sowie ≥ 50
     PR- und ≥ 1.000 Nightly-Iterationen. Die geforderten STO-07-Gates bleiben bis zu diesen Nachweisen offen.
   - **Historische Python-Harness-Ergebnisse (2026-11-04):** keine Ausführung dieses Merge-Stands;
     damalige CI-Verdrahtung ist durch den aktuellen Workflow ersetzt.
   - [~] Erste echte Prozess-Crash-Stufe für `WALStorage`: `tests/storage/test_wal_process_crash.py` beendet den schreibenden Kindprozess nach zufällig ausgewählten, vom Elternprozess beobachteten ACKs; der Kindprozess wartet zwischen ACK und nächstem Append. Der Neustart prüft exakt die bestätigten PUTs. `ctest --test-dir build-msvc-windows-debug -R '^WALProcessCrashRecoveryTests$' --output-on-failure` bestand mit 50/50 Iterationen; 44 Iterationen durchliefen Segmentrotation. Die Prüfung deckt damit keine Unterbrechung innerhalb eines laufenden `fsync` oder einer unbestätigten Append-Operation ab.
   - [x] Lokaler Skalierungsnachweis: 1.000/1.000 Prozessabbrüche an ACK-Grenzen bestanden, davon 783 mit Segmentrotation (272,695 s). Befehl: `python tests/storage/test_wal_process_crash.py --worker build-msvc-windows-debug/bin/test_wal_process_crash_worker.exe --iterations 1000 --report build-msvc-windows-debug/test-results/wal-process-crash-1000.json` (Windows-Runtime-PATH mit Build- und vcpkg-bin). JSON enthält Szenario, Seed, Status, Laufzeit und pro Iteration ACK-/Segmentanzahl; Fehler werden als `failed` protokolliert und weitergereicht. Der reguläre 50er-CTest schreibt `test-results/wal-process-crash.json` im Build-Verzeichnis.
-  - [~] Aktuelle CI-Verdrahtung: PR-Preflight prüft Registrierungs- und Report-Verträge; der geplante/manuelle Sanitizer-Workflow startet 1.000 Iterationen und deklariert sekundäre Artefakte. Erfolgreiche Linux-/Sanitizer-Läufe und tatsächliche GitHub-Uploads bleiben nachzuweisen.
+  - [~] Aktuelle CI-Verdrahtung: Der pfad-gefilterte PR- sowie der geplante/manuelle Sanitizer-Workflow startet Linux-ASan/UBSan für Storage-Änderungen; beide WAL-Crash-Szenarien werden mit je 1.000 Iterationen angefordert und JSON-/Fehlerartefakte deklariert. Der geplante Lauf [46341243007](https://github.com/makr-code/ThemisDB/actions/runs/46341243007) scheiterte am 2026-11-30 bei der Konfiguration, weil `SPIRV-Headers` für den Vulkan-Build fehlte; CTest und sekundärer WAL-Report-Upload wurden übersprungen. Diese Änderung ergänzt `spirv-headers` in beiden Linux-Sanitizer-Setups; ein erfolgreicher Folgelauf bleibt erforderlich. Der hochgeladene allgemeine Konfigurations-Log ist kein STO-07-Testbericht. Der lokale Linux-Konfigurationsversuch vom 2026-11-30 (`cmake --preset community-debug -B /tmp/themis-sto07-build -DTHEMIS_BUILD_TESTS=ON`) endete vor dem Build, weil RocksDB fehlte; daraus wird kein CTest-PASS abgeleitet.
   - Lokale CI-Vertragsprüfung: `actionlint` für die drei geänderten Workflows, Bash-Syntaxprüfung der vier Caller-Befehle, direkte Workflow-Boundary-Prüfung sowie 24 fokussierte Workflow-/Report-/Metadaten-Regressionen bestanden; der 50er-CTest bestand erneut. Die breitere bestehende Workflow-Suite läuft unter Windows nicht vollständig: Standard-Decoding, Bash-Pfad-/Umgebungsübergabe und ein Benchmark-Pfadvergleich scheitern dort; keine vollständige Suite-PASS-Aussage.
-  - Offen: In-flight-`fsync`/Rotation, RocksDB-Primärspeicher und Index-Konsistenz, Checkpoint und Backup/Restore sowie verifizierte PR-/Nightly-CI-Ausführung und Artefakt-Publikation.
+  - Offen: In-flight-`fsync`/Rotation, RocksDB-Index-Konsistenz, Checkpoint und Backup/Restore sowie verifizierte PR-/Nightly-CI-Ausführung und Artefakt-Publikation. Das RocksDB-Primärspeicher-Szenario ist neu ergänzt, aber noch nicht ausgeführt.
   - [~] Zusätzliches Szenario `--scenario unobserved-append`: Nach N beobachteten ACKs wird genau ein weiterer Append freigegeben und der Kindprozess ohne Warten auf dessen ACK mit variiertem Delay beendet. Replay muss exakt N oder N+1 vollständige PUTs mit korrekten Sequenzen/Schlüsseln/Werten liefern. Nur der erwartete Count-Mismatch bei erfolgreichem Replay erlaubt eine erneute Inhaltsprüfung mit N+1; Korruption oder verlorene ACKs scheitern sofort. Ein gezielter Abbruch innerhalb eines konkreten Syscalls ist damit nicht bewiesen.
   - [x] Lokaler Nachweis für dieses zusätzliche Szenario: 1.000/1.000 Läufe bestanden (356,806 s), 764 mit Rotation; 762 mit vollständig erhaltenem Zusatz-PUT, 238 nur mit dem bestätigten Präfix. Bericht: `build-msvc-windows-debug/test-results/wal-unobserved-append-1000.json`. Beide 50er-CTest-Szenarien und 24 Report-/Workflow-/Metadaten-Tests (plus vier Subtests) bestanden. `actionlint` und `git diff --check` bestanden. Ein erster paralleler Build scheiterte an einer durch die Testprozesse geladenen DLL (`LNK1104`); der sequenzielle Wiederholungsbuild bestand.
   - Bestehende In-Process-Tests (`tests/test_crash_recovery_direct.cpp`, `tests/test_wal_chaos.cpp`) bleiben als Unit-Ebene.
@@ -456,6 +460,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - [x] 2026-11-01: Direktparser zentralisiert, unbekannte Produktionsmodus-Werte fail-closed behandelt und
     Shard-RPC-Client/Server im Produktionsmodus gegen mTLS- oder Zertifikatsprüfungs-Bypass abgesichert.
   - [x] 2026-11-01: Windows-Debug-Build mit aktivem Shard-gRPC; 52 Produktionsmodus-/mTLS-Tests bestanden.
+  - [x] 2026-11-30: `ProductionModeSecurityFocusedTests` ergänzt eine Regression über alle dokumentierten
+    Produktionsmodus-Aliase an Parser, Transport-Checker und Shard-RPC-Client sowie am gRPC-Server;
+    unbekannte Werte werden ebenfalls gegen Plaintext-Auswahl geprüft. Die neuen Tests sind noch nicht
+    ausgeführt und gelten nicht als Laufzeit- oder Release-Profil-Evidenz.
   - [ ] Linux-/Release-Build und Release-Gate-Evidenz ergänzen (Target: M1).
   - Alle Direktparser von `THEMIS_PRODUCTION_MODE`/`THEMIS_ENVIRONMENT` (`src/sharding/shard_rpc_server.cpp:330`,
     `src/sharding/shard_rpc_client.cpp:224-226`, `src/storage/storage_engine.cpp:39-50`,
@@ -560,6 +568,15 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     (`ninja: … Permission denied`).
   - Maßnahme: Alle Testziele vor `ctest` bauen; On-Demand-Build in CI deaktivieren (fehlendes Executable =
     sofortiger, eindeutiger Fehler) oder per Lock serialisieren.
+  - Teilstand: Linux- und Windows-Mainline-Gates bauen vor CTest, deaktivieren
+    On-Demand-Builds, schließen keine Test-Labels aus und validieren JUnit gegen
+    das aktivierte Inventar; `Build: Mainline` startet auf jedem `develop`-Push.
+    Beide commit-keyed Artefakte sind mit 90 Tagen Retention konfiguriert und
+    werden täglich auf Existenz und Ablauf geprüft. Der Release-Evidenzketten-
+    Workflow verlangt beide Artefakte. Ein erfolgreicher GitHub-Volllauf und
+    damit gültige Plattformnachweise sind noch nicht belegt. Kryptografische
+    Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen;
+    der Retention-Monitor setzt keine zusätzliche Frischefrist.
   - Exit: CTest-Volllauf auf `develop` für Linux und Windows mit JUnit-Artefakt, Pass-Rate je Modul, Retention ≥ 90 Tage,
     eingebunden in `.github/workflows/release-evidence-chain.yml`.
 - [ ] **P0 · OPS-01/CI-03 – Gate-Workflows ohne stille Toleranz** (Target: M0 · 2026-11-20)
@@ -993,6 +1010,10 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     der geprüften Profilunion liegenden Quellen und erfolgreiche Linux-PR-Evidenz bleiben davon unberührt offen.
 - [ ] **P0 · OPS-07 – Fuzz-Smoke auf PRs** (Target: M1 · 2027-01-31) – 5 min je Parser-Fuzzer (AQL, HTTP, Wire-Protokoll, Importer)
   bei Änderungen in den jeweiligen Pfaden; Korpus-Pflege in `security-fuzzing.yml`.
+  - [#8219](https://github.com/makr-code/ThemisDB/issues/8219): PR-Lane ergänzt 60 Sekunden AFL++ je betroffenem Parser
+    und PR-isolierten Korpus-Cache zusätzlich zum bestehenden deterministischen Seed-Replay. Der ursprüngliche
+    Audit-Zielwert von fünf Minuten bleibt abweichend; Abschluss und Maintainer-Freigabe erst nach erfolgreicher
+    Linux-PR-Laufzeitevidenz und Klärung dieser Abweichung.
 - [ ] **P1 · TST-01 – Skip-/Assert-Budget** (Target: v2.5.0 M1 · 2027-03-31) – Baseline v1: 2.871 `GTEST_SKIP`, 976
   ohne same-statement Literal-Grund, 346
   konservative lexikalische Assertions-Kandidaten (manuelle Prüfung), 1.018 C++-Quellen unter `tests/legacy/` ohne Einzel-Disposition
@@ -1031,12 +1052,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 ### WS8 – Backup/DR & Runbooks
 
 - [ ] **P0 · RUN-01 – Geübte Runbooks mit gemessener RPO/RTO** (Target: M1 · 2027-02-28)
-  - Runbooks unter `docs/production/RUNBOOKS/` auf 2.4/2.5 aktualisieren und aus `QUICKSTART.md` bzw. dem Betriebsindex verlinken.
-  - Zielwerte (Vorschlag, Human-Entscheid): Single-Node RPO ≤ 5 min, RTO ≤ 30 min bei 100 GB; Multi-Node RPO 0 für
-    bestätigte Writes, RTO ≤ 5 min.
-  - Quartalsweise Restore-Übung mit Protokoll unter `audit/evidence/` (erste Übung vor M1).
+  - [x] Redaktionellen DRP-/Betriebsindex-Status und Onboarding-Verlinkungen in `QUICKSTART.md` und den Betriebsindizes aktualisiert (2026-11-30); siehe [RUN-01 drill evidence status](evidence/waves/operability_wave_d_run01_drill_status.md). Dies ist keine autorisierte Quartalsprüfung, Freigabe oder Übungsevidenz.
+  - [x] DRP- und Restore-/Failover-Runbook-Ansprüche gegen den aktuellen `themisctl`-Befehlssatz und die offenen Restore-Sicherheitslücken abgeglichen; nicht belegte CLI-Schritte und Zielwerte sind als nicht ausführbar/unbestätigt gekennzeichnet (2026-11-30). Keine operative Validierung oder Freigabe.
+  - [ ] RPO/RTO-Zielwerte (Vorschlag, Human-Entscheid): Single-Node RPO ≤ 5 min, RTO ≤ 30 min bei 100 GB; Multi-Node RPO 0 für bestätigte Writes, RTO ≤ 5 min. Autorisierte Operations-/Architekturfreigabe dokumentieren.
+  - [ ] Quartalsweise, genehmigte Restore-/Failover-Übung in repräsentativer isolierter Umgebung mit Zeitstempeln, gemessener RPO/RTO und Verifikationsprotokoll unter `audit/evidence/` (erste Übung vor M1).
 - [ ] **P1 · Automatisierte Restore-Verifikation** (Target: M1) – nightly Backup → Restore in frischer Instanz → Checksummen-/Zeilenvergleich.
-- [ ] **P1 · DRP-Review** (Target: M0) – `docs/production/DISASTER_RECOVERY_PLAN.md` überfälliges Quartalsreview nachholen.
+- [ ] **P1 · DRP-Review** (Target: M0) – autorisiertes Operations-/Architektur-Quartalsreview des `docs/production/DISASTER_RECOVERY_PLAN.md` mit dokumentierten Entscheiden und Verantwortlichen; redaktionelles KI-Update allein erfüllt dieses Gate nicht.
 
 ### WS9 – Documentation Truth
 

@@ -843,6 +843,7 @@ set(THEMIS_QUERY_SOURCES
 
     # Model Serving and Online Inference Pipeline (Issue #1477)
     ../src/analytics/model_serving.cpp
+    ../src/analytics/model_artifact_store.cpp
     ../src/analytics/distributed_analytics.cpp
 
     # Arrow Flight RPC support for remote analytics (Issue #1472)
@@ -1265,7 +1266,7 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/ai_orchestrator.cpp
-    ../src/llm/skill_registry.cpp
+    ../src/llm/skill_tool_adapter.cpp
     # Prompt Engineering Module (all components)
     ../src/prompt_engineering/prompt_manager.cpp
     ../src/prompt_engineering/prompt_engineering_metrics.cpp
@@ -1951,6 +1952,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/cache_api_handler.cpp
     ../src/server/admin_api_handler.cpp
     ../src/server/vector_api_handler.cpp
+    $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/model_artifact_api_handler.cpp>
     ../src/server/spatial_api_handler.cpp
     ../src/server/openapi_route_registry.cpp
     ../src/server/monitoring_api_handler.cpp
@@ -2988,6 +2990,7 @@ function(themis_build_modular)
                 themis_security
                 themis_query
         )
+        target_link_libraries(themis_llm PUBLIC themis_agent_skills)
         if(THEMIS_MODULE_LLM_SPLIT AND THEMIS_LLM_EXT_SOURCES)
             themis_add_module(llm_ext
                 STATIC_MODULE

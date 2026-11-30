@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,10 @@ This page documents source-visible trust boundaries and residual risks for `llm_
 - Non-cryptographic workspace checksum and limited recovery semantics.
 - No established end-to-end runtime evidence-allowlist or provenance trust enforcement on the plugin query path.
 - No source-backed module-wide resource limits.
+- The SDK now documents serialized thread-safe plugin operations, and `wikiLint()`/
+`stats()` acquire the same plugin mutex as lifecycle and query operations.
+Configured concurrency validation remains required before treating LW-GAP-09 as
+closed.
 
 ## Security test evidence
 

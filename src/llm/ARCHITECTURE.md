@@ -5,7 +5,7 @@ Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot coding agent, GitHub Copilot"
+AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -19,7 +19,8 @@ Canonical_References:
   - "../../include/llm/model_router.h"
   - "../../include/llm/prompt_policy.h"
   - "../../include/llm/streaming_handler.h"
-  - "../../include/llm/skill_registry.h"
+  - "../../include/agent_skills/skill_registry.h"
+  - "../../include/llm/skill_tool_adapter.h"
   - "../../include/llm/lora_framework/training_snapshot.h"
   - "../../include/llm/lora_framework/adapter_provenance.h"
   - "../../include/storage/mvcc_snapshot_pins.h"
@@ -64,6 +65,159 @@ Exact model backend not verifiable from final document text alone.
 - **Target:** use direct typed dependencies and composition rather than a common
   base for unrelated providers; the [roadmap](ROADMAP.md) tracks independent
   compilation, backend contracts, fault tests and representative measurements.
+
+### Inference request-to-result chains: observed source
+
+The following are distinct callers, not a single universal pipeline:
+
+1. The built-in [`HttpServer`](../server/http_server.cpp#L6089-L6112)
+   authorizes `/api/v1/llm/` and its
+   [inference branch](../server/http_server.cpp#L6360-L6451) sends
+   `prompt`, `model` (default `default`), `max_tokens` (default 256), and
+   `temperature` to the singleton manager. It does not populate adapter,
+   system prompt, tenant or deadline in this branch. A configured default
+   model may bootstrap the direct `LlamaWrapper`; the
+   [factory](llm_plugin_manager.cpp#L943-L1067) requires a real path outside
+   test-only stub mode. This is separate from the
+   [`LLMApiHandler`](../server/llm_api_handler.cpp#L164-L245), whose direct
+   `handleRequest` dispatch and OpenAI chat endpoint are exercised by
+   [handler tests](../../tests/llm/test_openai_compat_adapter.cpp#L689-L737);
+   their publication through the built-in server is not established by those
+   tests. Its [chat adapter](openai_compat_adapter.cpp#L73-L194) flattens
+   messages to `User:`/`Assistant:` text plus a separate system prompt and
+   passes sampling, stop and tools fields. The handler checks its policy engine
+   only when configured and does not populate a tenant on this request.
+2. The [manager](llm_plugin_manager.cpp#L392-L415) validates byte and sampling
+   limits, admits work, then selects the default, an exact plugin name, or a
+   plugin whose current model info matches the requested model. Its shared
+   handle pins the plugin object through synchronous `generate`, not an
+   immutable model generation. The [request and response](../../include/llm/llm_plugin_interface.h#L150-L299)
+   carry prompt, model ID, optional system/adapter, sampling, stop, tools,
+   cancellation and deadline, and response text, model, token counts,
+   `success` and error; there is no finish-reason field. The manager returns
+   the plugin result as-is. [Load/unload](llm_plugin_manager.cpp#L614-L626)
+   uses the default plugin; [unload](llm_plugin_manager.cpp#L654-L672) uses
+   the supplied ID for VRAM accounting but calls that plugin's unqualified
+   unload. Neither the plugin handle nor logical ID alone proves a pinned
+   model/tokenizer/adapter generation.
+3. A direct caller can submit a copied `InferenceRequest` to
+   [`AsyncInferenceEngine`](async_inference_engine.cpp#L215-L329), getting a
+   future-backed handle and cancellation token. Private workers or an injected
+   shared pool invoke a snapshot plugin; raw-pointer constructors use a
+   non-owning shared pointer, whereas shared-pointer constructors retain
+   ownership ([constructors](async_inference_engine.cpp#L47-L155)).
+   [Tests](../../tests/llm/test_llm_single_model_integration.cpp#L175-L194)
+   establish a direct test caller using a mock, not a deployed model-backed
+   host. The separately injected enhanced engine is not this queue.
+
+The modular build includes these sources under its LLM configuration
+([sources](../../cmake/ModularBuild.cmake#L1309-L1326),
+[server gate](../../cmake/ModularBuild.cmake#L1554-L1558)); the disabled build
+and test-only paths do not demonstrate live inference. The
+[`LlamaCppPlugin`](../llama_cpp/llama_cpp_plugin.cpp#L627-L638) advertises
+chat, streaming, batching, LoRA and function calls, but flags are not proof
+that a particular loaded model or request implements each behavior.
+The [compiled API summary](../../ai_context/api_contracts/llm.md) describes
+queued generation, interrupt and old-model completion guarantees more broadly
+than these paths establish. The 2026-11-30 incremental developer-wiki snapshot
+is not proof of current worktree behavior; source is authoritative here.
+
+**Observed gaps, not completed guarantees:** regular
+[`LlamaWrapper` generation](llama_wrapper.cpp#L3260-L3395) tokenizes
+`request.prompt` only; the separate system prompt is sanitized earlier but is
+not rendered into that input. The loop does not apply request stop sequences,
+top-k, repetition penalty, tools or grammar; zero temperature/top-p are
+replaced by defaults. The sampler
+([source](llama_wrapper.cpp#L2505-L2600)) sorts only when `0 < top_p < 1`
+and then picks the first candidate; it is not evidence of stochastic
+temperature sampling. The reported prompt count is the actual tokenized
+prompt, not a count for the omitted system text. Per-token vocabulary scanning
+and sorting, and buffered HTTP streaming, are source-level cost risks, not
+measured performance.
+
+The wrapper returns an explicit failed response if required LoRA binding fails,
+but the `THEMIS_LLM_ENABLED` [LlamaCppPlugin bridge](../llama_cpp/llama_cpp_plugin.cpp#L385-L405)
+unconditionally sets `success = true` after a non-throwing wrapper return.
+Both built-in HTTP inference and direct OpenAI handling serialize results without
+checking `success`; OpenAI streaming discards the returned result and emits
+`stop` plus `[DONE]`. The OpenAI non-stream formatter reports `stop` unless
+tool calls exist, even for token-limit completion
+([formatter](openai_compat_adapter.cpp#L207-L265),
+[stream](../server/llm_api_handler.cpp#L2443-L2478)).
+Thus exceptions and status-bearing failures are not equivalent, and the
+response contract cannot currently distinguish EOS, length and decode error.
+
+Async timeout monitoring can resolve a future while the plugin still runs
+([monitor](async_inference_engine.cpp#L1350-L1383)); the
+[callback wrapper](async_inference_engine.cpp#L1014-L1047) drops later
+stream tokens rather than interrupting backend work, and does not attach its
+own token or deadline to the copied request. With optional dedup enabled, its
+[lookup](async_inference_engine.cpp#L1049-L1071) precedes prompt policy and
+plugin snapshot and keys only prompt, model ID and adapter ID: tenant, system
+text, generation parameters, policy revision and plugin/model generation are
+absent. A cache hit can therefore bypass a newly installed block/redaction
+policy or reuse a result across those changes. These observations are separate
+from the enhanced-engine cache audit. See
+[INF-C1–INF-C4](ROADMAP.md#inference-chain-contract-reconciliation) for
+proposed bounded corrections and fault tests; no runtime validation is implied.
+
+### Wiki index to RAG: source-traced boundary
+
+This is the separate `llm`-owned index path, not the current core LLM Wiki
+plugin's in-memory query. A caller constructs
+[`WikiIndexStore`](wiki_index_store.cpp#L109-L190) with borrowed secondary
+index, vector index and embedding-provider references; all must outlive the
+store and its in-flight calls. An optional
+[`WikiRagSource`](wiki_rag_source.cpp#L63-L121) borrows an index reader and
+can be supplied to a modular RAG host. The
+[Phase B tests](../../tests/llm/test_wiki_index_store_phase_b.cpp#L83-L157)
+construct real RocksDB/index managers with a deterministic embedding callback;
+they skip when RocksDB cannot open. This does not establish deployed host
+wiring or model-backed performance.
+
+On writes, [`chunkToEntity`](wiki_index_store.cpp#L85-L99) maps chunk ID,
+content, document/source metadata, line bounds and optional vector into a
+generic `BaseEntity`. `SecondaryIndexManager::put` writes a relational key
+derived from the configured table and chunk ID and commits its per-entity
+primary/index batch ([source](../index/secondary_index.cpp#L1800-L1823),
+[mapping](../index/secondary_index.cpp#L1864-L1903)). Wiki batch writes
+perform those commits one chunk at a time; the subsequent vector update is
+separate and failures are logged. The default table is `wiki_chunks`; this
+contract contains no tenant or knowledge-entity scope. A table prefix or
+chunk ID does not authenticate a caller.
+
+On reads, BM25 and KNN supply candidate IDs and scores to fusion. The
+[`WikiIndexStore` query](wiki_index_store.cpp#L368-L511) constructs fusion
+documents with only those fields and does not reload the stored primary
+entity. The [RRF fusion](../rag/hybrid_retriever.cpp#L213-L289) copies these
+documents rather than fetching content; the query's in-process metadata maps
+can fill document ID, section and path but not text or line bounds. Therefore
+this path can return a matching chunk with empty text, including to
+`WikiRagSource`, which copies `chunk.text` into the RAG candidate. After
+restart the metadata maps are also empty until populated by new writes;
+whether any particular deployment's data remains attributable needs actual
+restart testing. The focused BM25 test
+[checks ID and score](../../tests/llm/test_wiki_index_store_phase_b.cpp#L222-L242),
+not returned content or source location.
+
+The constructor logs index initialization failures before setting `ready_`
+true ([source](wiki_index_store.cpp#L128-L190)); `isReady()` therefore does not
+prove every selected backend initialized. Read failures may be logged and
+fused as empty/partial input, while the RAG adapter reports success for the
+resulting vector. The write and query interfaces lack entity authorization,
+deadline and cancellation inputs. Status-bearing readiness, complete evidence
+hydration and consistent index publication are proposed acceptance work,
+not current guarantees.
+
+Embedding-cache identity is derived from `doc_id` and content, not a model or
+adapter revision ([source](wiki_index_store.cpp#L57-L61),
+[cache key](wiki_index_store.cpp#L683-L695)). With persistent caching enabled,
+the same material can reuse an embedding after a model change; optional legacy
+lookup uses chunk ID alone. The query cache uses query text alone and has no
+configured size bound; the chunk embedding cache's byte limit is disabled by
+default ([configuration](../../include/llm/wiki_index_store.h#L120-L135)).
+The query embedding lock covers the model call on a miss. These are
+source-level correctness/resource risks, not measured regressions.
 
 ## Komponenten
 
@@ -123,7 +277,7 @@ query optimizer or authorization checks.
 
 ### Optional Agent Skill packages
 
-The current LLM module provides `SkillRegistry` read-only discovery from
+The `agent_skills` module provides `SkillRegistry` read-only discovery from
 explicitly configured filesystem roots. Refresh reads bounded `SKILL.md` YAML
 frontmatter; `list()` returns only name/description metadata, while `load()`
 and `readResource()` return instruction/resource content only after explicit
@@ -145,14 +299,14 @@ paired with separately registered native tools; `asset-impact-analysis` uses
 the opt-in `analyze_asset_impact` executor, which requires host-bound graph,
 edge-type, metric, and caller-scope configuration. The skill itself grants no
 access. See [the Agent Skills catalog](../../config/agent_skills/README.md).
-See the [skill interface contract](../../include/llm/skill_registry.h) and
+See the [skill interface contract](../../include/agent_skills/skill_registry.h) and
 [LLM API contract](../../ai_context/api_contracts/llm.md).
 
 The [Agent Skills extraction plan](ROADMAP.md#agent-skills-module-extraction)
-places package discovery, validation and explicit loading in a planned,
-independently buildable `agent_skills` module; the optional ToolRegistry adapter
-remains in `llm`. The current registry is still compiled in `llm`, and this
-target module does not yet exist.
+places package discovery, validation and explicit loading in the separate
+`themis_agent_skills` target; the optional ToolRegistry adapter remains in
+`llm`. The existing C++ namespace is retained, but the registry and adapter
+have separate header paths. Build matrix and release qualification remain open.
 
 The [proposed Excerpt integration](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
 defines two separate modules coordinated by the trusted host. Excerpt may store
@@ -226,12 +380,12 @@ invalidate/re-prefill or demonstrate backend-specific equivalence. Pin loaded
 artifacts until in-flight use ends, reject incompatible/revoked adapters, and
 partition caches by the actual model/adapter composition. Required-adapter
 application failure is not permission to silently use the base model.
-**Observed path-specific exception:** `MultiLoRAManager::batchInference()`
-currently logs a failed `applyLoRA()` and continues with base-model inference;
-the response still records the requested adapter ID and can be marked
-successful ([implementation](multi_lora_manager.cpp#L1157)). Do not treat this
-batch path as enforcing the required-adapter rule until its failure semantics
-are corrected and covered by a focused test.
+The current `batchInferenceMultiLoRA()` marks requests failed when an adapter
+is missing or `applyLoRA()` fails
+([implementation](multi_lora_manager.cpp#L1174),
+[model-dependent test](../../tests/llm/test_lora_adapters.cpp)).
+This source-level failure branch does not prove cache invalidation or safe
+concurrent unload and inference.
 
 Training runs separately from latency-sensitive request threads and competes
 under shared admission budgets; the current pipeline requires a dedicated
@@ -243,6 +397,61 @@ Use the [training plan](../training/FUTURE_ENHANCEMENTS.md) and
 [tensor plan](../tensor/FUTURE_ENHANCEMENTS.md) for missing end-to-end gates.
 RAG, adapters and tensor representations are complementary; compare them in
 controlled ablations instead of assuming their gains add up.
+
+### AdaLoRA publication and consumption boundary
+
+The direct HTTP POST and job-status routes in
+[HttpServer](../server/http_server.cpp) now return 503 instead of inventing a
+queued job. Four focused loopback HTTP tests passed in an independently linked
+binary using existing libraries; a clean CTest build remains outstanding.
+The separate [LoRAApiHandler](../server/lora_api_handler.cpp#L448) can call
+an injected orchestrator with a snapshot dataset or inline records; its
+construction and dependency wiring were not found in the inspected `src`
+server composition. A handler declaration is not evidence that the route is
+published. Neither inspected snapshot selector nor native provider enforces the
+required tenant/domain owner identity.
+
+The [orchestrator](lora_framework/lora_orchestrator.cpp#L778) owns local
+versioned artifact files and in-memory job/version maps. Its injected backend
+returns GGUF and safetensors paths; validation, optional snapshot re-verification
+and policy-controlled signing precede local completion. Registration failure is
+reported as `registered=false` even when the job is completed. This means
+local artifact completion, runtime residency and cluster activation are
+different outcomes. Its worker count is bounded, but the inspected enqueue path
+has no queue-capacity check and queued items retain training data.
+
+[MultiLoRAManager](multi_lora_manager.cpp) rejects same-ID registration
+conflicts using canonical path, SHA-256, base, scale and load options. It hashes
+the file under its mutex, including at model binding; the files and parent
+directories must remain immutable and trusted, and latency impact is unmeasured.
+Batch inference now copies adapter information instead of retaining a raw slot,
+but does not pin the adapter or model while inference runs. Callers must
+serialize lifecycle and context operations through backend quiescence. Safe
+concurrent unload/use therefore needs evidence. In
+[LlamaWrapper](llama_wrapper.cpp) now rejects response-cache enablement until
+trusted tenant identity and model/adapter lifecycle fencing are established.
+The standalone [response cache](llm_response_cache.cpp) performs semantic
+similarity without an exact tenant/model/adapter metadata partition and
+requires external isolation. Cache-hit authorization and freshness across
+revoke/replacement remain requirements before wrapper caching can be restored.
+
+The standalone [AdapterSyncManager](lora_framework/adapter_sync_manager.cpp#L148)
+loads complete weights, sends a copied payload to peers, and counts successful
+transfers; it is not a Raft publication protocol. All peers fail when transport
+is unavailable rather than counting a localhost no-op as a successful sync.
+On shutdown timeout a detached join watcher may still be waiting for the worker
+that captured `this`, so worker lifetime after owner destruction needs
+verification. A successful transfer is not a cluster durability guarantee.
+No production construction was found in the inspected `src` references.
+The sharding [distribution manager](../sharding/lora_artifact_distribution.cpp#L421)
+records receipts, while `TransferBlob`/`VerifyBlob` are proto declarations with
+no implementation found in the inspected RPC client/server. Raft now has an
+optional DB committed-prefix callback
+([composition](../sharding/raft_shard_manager.cpp#L104)); this does not
+establish a LoRA manifest state machine or consumer reconciliation.
+The owner fencing, verified blob pull, activation and restart protocol remains
+the [roadmap](ROADMAP.md) target, not a deployed distributed knowledge path.
+No multi-node, restart, or throughput result is implied by this inspection.
 
 ## Schnittstellen
 
@@ -312,7 +521,9 @@ submit through it.
 ## Fehlerpfade und Resilienz
 
 - Invalid prompt-rule regex/configuration is rejected when rules are installed.
-- Missing model/plugin, model-load errors, and backend inference errors are distinct from successful empty output.
+- Missing model/plugin, model-load errors, backend failures and successful empty
+  output should be distinguishable; some current consumers do not preserve
+  the provider status (see INF-C2 above).
 - Async queue, deadline, cancellation, and resource exhaustion affect request completion; callers must inspect the result/status.
 - `EmbeddedLLM` propagates missing-model, callback, and invalid-vector failures; it never substitutes synthetic embeddings.
 
@@ -348,6 +559,14 @@ itself is never written into adapter metadata.
 - **GC retention** (`include/storage/mvcc_snapshot_pins.h`).
   - `MVCCSnapshotPinRegistry` stores leases durably under
     `__mvcc_snapshot_pin__:<lease>`.
+  - Pin recovery fails if its storage scan fails, rather than exposing a
+    partial registry. Snapshot scan failures return no rows or fingerprint.
+    If a failed capture or verification cannot release its newly acquired
+    pin, its lease ID is returned and the orchestrator records it as
+    `snapshot_unreleased_lease_id` for operator follow-up. Admission and
+    worker failures also report an unconfirmed release before the job becomes
+    terminal. Jobs retain the reader that acquired the pin even when the
+    configured reader is replaced.
   - When the registry is attached through
     `MVCCStore::setSnapshotPinRegistry()` (the HTTP server does this), all
     GC paths keep the version visible at every pinned timestamp:

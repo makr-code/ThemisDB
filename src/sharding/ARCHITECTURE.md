@@ -86,6 +86,84 @@ applying the artifacts. The [roadmap](ROADMAP.md) tracks independent shard
 capture, durable catalog and verified restore; provider wiring alone does not
 establish a recoverable distributed backup.
 
+### Routing and read-result boundaries (source inspection 2026-11-30)
+
+These are implemented **conditional call chains**, not proof of an exposed
+deployment. [`APIGateway`](../server/api_gateway.cpp) needs an injected shared
+router and sharding/federation enabled; its HTTP source is built only with
+`THEMIS_ENABLE_HTTP_SERVER` ([CMake](../../cmake/CMakeLists.txt)). The
+inspected server startup does not establish an `APIGateway` or
+`QueryFederation` registration. A host must construct and inject these objects;
+RPC declarations, test fixtures and the compiled source list do not establish
+an active service. The router holds shared resolver/executor dependencies,
+and its asynchronous work captures the router and query; the caller must keep
+them alive until the call completes.
+
+1. **Entity route:** gateway authentication runs only when an enabled
+   `AuthMiddleware` is supplied; `/entities/{urn}` is parsed as
+   `urn:themis:{model}:{namespace}:{collection}:{uuid}`. The gateway calls
+   `ShardRouter::get`, which sends the full URN in `/api/v1/data/{urn}` and
+   optionally a `snapshot_ts` query parameter. The resolver selects a ring
+   owner using **only UUID** (`URN::hash`: xxHash64 seed 0 when available,
+   otherwise `std::hash`) and looks up `ShardInfo` in topology. The local
+   branch calls `executeLocal`, which returns fabricated `found: true` URN
+   metadata rather than reading RocksDB or honoring the snapshot; the remote
+   branch uses `RemoteExecutor` mTLS HTTP GET. The inspected
+   [`HttpServer`](../server/http_server.cpp) does not register that exact
+   `/api/v1/data/{urn}` route, so the remote storage consumer is not
+   established. The gateway maps both missing entity and routing errors to
+   HTTP 404. See [`urn.cpp`](urn.cpp), [`urn_resolver.cpp`](urn_resolver.cpp),
+   [`shard_router.cpp`](shard_router.cpp), and
+   [`remote_executor.cpp`](remote_executor.cpp).
+2. **Federated predicate query:** an explicitly constructed
+   [`QueryFederation`](../query/query_federation.cpp) analyzes query text with
+   regex; when pushdown is enabled and no join or aggregation takes priority,
+   it optionally asks an injected sharding manager, otherwise asks
+   `URNResolver::getShardForKey(collection, key)` or the range variant.
+   The resolver ignores collection, hashes raw `_key` using ring FNV-1a/mix64,
+   and range routing hashes only the endpoints; it is not the UUID placement
+   algorithm and a lexical interval is not a hash interval. Selected IDs go to
+   `executeOnShards`, which skips unknown/unhealthy IDs. Local query execution
+   returns an empty success; remote execution posts `{"query": query}` to
+   `/api/v1/query`, whose exact registration is not established in the
+   inspected HTTP server. `QueryFederation` sorts shard results by ID, skips
+   failures, appends arrays or entire JSON objects, then uses a stable JSON
+   comparator rather than the requested ORDER BY expression before global
+   offset/limit. Its separate aggregation routine retains the first successful
+   shard value without combining subsequent partials. Neither a correct
+   global query result nor a storage-backed local execution follows from this.
+3. **Gateway collection scatter:** enabled sharding routes a GET containing
+   `/collections/` to a JSON request body containing `query`; `scatterGather`
+   sends the unchanged query to each *healthy* topology entry. Its same local
+   placeholder and conditional HTTP remote path return `ShardResult`s. The
+   gateway appends successful `data` values to `{"results":[...]}`, logs
+   failures, and returns HTTP 200 without partial/error information. In
+   contrast, `ShardRouter::executeQuery` concatenates rows and includes
+   per-shard errors and counts, while its generated `mergeVersion` is derived
+   from observed JSON numbers and a process-local clock/counter, not a
+   cluster snapshot or placement epoch. Neither path deduplicates results.
+
+Ring and topology are separately synchronized, with no placement epoch carried
+or checked by the selected request consumer. Health filtering is not proof of
+complete ownership, and a topology refresh alone does not fence an old owner.
+The existing typed DIS-03 descriptor/snapshot is not wired into these read
+paths. `RemoteExecutor` selects the topology endpoint, optionally wraps a
+signed body, and uses `MTLSClient`; the inspected client notes that it does
+not bind the peer certificate to the expected shard ID. Network exceptions
+can retry POST as well as GET without a read request identity or receiver-side
+deduplication contract. The router's non-context overloads do not propagate
+tenant authorization, cancellation or a deadline to these calls.
+
+Fanout batches use `max_concurrent_shards`, but zero is not rejected in the
+router loop. Waits are sequential per future; timeout does not cancel its
+`std::async` task and future destruction can wait for completion. Query
+federation applies its configured JSON size check during merge, after remote
+responses have already materialized, and copies/sorts results. These are
+source-based resource risks, not measured performance claims. Required
+identity/ownership, complete-result and bounded-execution work is tracked in
+[routing/read hardening](ROADMAP.md#routing-and-read-result-hardening);
+cutover and 2PC remain separate.
+
 ## Komponenten
 
 | Component | Public interface | Source-backed responsibility |

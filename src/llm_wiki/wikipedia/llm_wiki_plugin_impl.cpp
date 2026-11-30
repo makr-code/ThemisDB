@@ -475,6 +475,7 @@ WikiLintResult LLMWikiPluginImpl::wikiLint(
     const std::string& workspace_root,
     int max_staleness_days)
 {
+    std::unique_lock<std::shared_mutex> lock(mutex_);
     if (!workspace_) {
       workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
     }
@@ -506,6 +507,7 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
  * @details Calls: empty().
  */
 WikiWorkspaceStats LLMWikiPluginImpl::stats(const std::string& workspace_root) {
+    std::unique_lock<std::shared_mutex> lock(mutex_);
     if (!workspace_) return {};
     return workspace_->stats(workspace_root.empty() ? workspace_root_ : workspace_root);
 }

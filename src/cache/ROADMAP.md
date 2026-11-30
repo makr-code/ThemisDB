@@ -26,6 +26,68 @@ Implementation and focused test coverage are substantial, but release-validation
 
 ## In Progress
 
+### Functional cache contracts
+
+These are refinements of Wave 2 and Wave 5, not new claims of implementation.
+Owners identify the modules that must agree on direct typed boundaries; no
+universal cache service or result envelope is required. Evidence and
+activation limits are in the [functional paths](ARCHITECTURE.md#functional-cache-paths-and-publication-boundaries-source-review-2026-11-30).
+
+- [ ] **CACHE-FUNC-01 — Isolate semantic-cache storage and cleanup** (Target:
+  v2.5.0; owners: cache and storage/server; files:
+  `src/cache/semantic_cache.cpp`, `include/cache/semantic_cache.h`,
+  `src/server/http_server.cpp`, `tests/cache/`). Give cache records an
+  unambiguous owned namespace or dedicated CF, with a reviewed migration for
+  existing entries; never scan/delete unrelated primary records. Fence
+  scan/delete against a newer same-key put; check iterator and batch-write
+  outcomes and report partial/failure truthfully. Bound cleanup work with
+  configurable, observable budgets and shutdown/cancellation behavior.
+  Acceptance: real RocksDB default-CF unrelated valid and invalid/binary data
+  survive background expiry and clear; force overwrite between scan and
+  delete, iterator/write failures, large scans, shutdown and restart; no
+  success count claims failed deletes.
+- [ ] **CACHE-FUNC-02 — Define explicit response-cache scope and freshness**
+  (Target: v2.5.0; owners: cache and server/calling application; files:
+  `src/cache/semantic_cache.cpp`, `include/cache/semantic_cache.h`,
+  `src/server/cache_api_handler.cpp`, `tests/cache/`). Define a
+  versioned/unambiguous key and caller-authoritative tenant, model, parameters
+  and source-revision identity appropriate to each use; document a migration
+  or intentional cold miss. Specify whether cached responses are complete and
+  successful, distinguish backend failure from miss through the existing
+  integration contract, and define source-owner invalidation versus TTL.
+  Acceptance: vary every applicable scope component; test ambiguous
+  concatenation, malformed/backend errors, zero/negative TTL, write/delete,
+  concurrent stale fill versus mutation/clear, and restart without reusing an
+  obsolete generation. No blanket inference-cache wiring is assumed.
+- [ ] **CACHE-FUNC-03 — Fence prefix-response reuse by effective request**
+  (Target: v2.5.0; owners: llm and cache; files:
+  `src/llm/inference_engine_enhanced.cpp`, `src/llm/llm_prefix_cache.cpp`,
+  `include/llm/llm_plugin_interface.h`, `tests/llm/`, `tests/cache/`).
+  Bind reuse to effective tenant, selected model and revision, adapter
+  generation and all output-affecting settings/context, or bypass reuse when
+  equivalence cannot be established; a similarity threshold alone is not
+  equivalence. Preserve the full documented response contract. Define
+  successful complete-response admission, cancellation/timeout and a
+  generation fence around fill, clear, swap and adapter changes. Coordinate
+  prefix/embedding removal and account for failed index insertion and
+  dimension mismatch. Bound bytes as well as entries with configurable,
+  observable admission, without imposing an arbitrary fixed cap.
+  Acceptance: different tenants/models/settings/revisions and similar prompts
+  cannot produce an incompatible hit; failed/partial/cancelled responses and
+  in-flight old fills cannot repopulate after clear/swap; test model selection,
+  adapter change, index failure, expiry/eviction and restart.
+- [ ] **CACHE-FUNC-04 — Make embedding lookup concurrency and index state
+  coherent** (Target: v2.5.0; owners: cache and index; files:
+  `src/cache/embedding_cache.cpp`, `include/cache/embedding_cache.h`,
+  `src/llm/llm_prefix_cache.cpp`, `tests/cache/`). Protect mutable entries and
+  statistics across parallel readers and statistics snapshots; define index
+  candidate visibility, failure/fallback, invalidation and restart semantics
+  together with the authoritative in-memory entries. Acceptance: concurrent
+  query/store/clear/stats and expiry under a race detector; stale nearest
+  candidate, index insertion/search failure, dimension mismatch, capacity
+  eviction and restart yield documented safe outcomes. Expose configured
+  memory/work budgets and measure rather than promise latency.
+
 - [ ] **P0: Repair cache-admin authentication wiring and verify ingress**
   (Target: v2.5.0). `HttpServer` constructs `CacheAdminApiHandler` with
   `auth_` before initializing `auth_`; the handler retains that null pointer
@@ -167,6 +229,15 @@ The v2.5.0 plan prioritizes proving existing behavior and closing evidence/opera
 - [ ] Trace tenant context through supported query/server/LLM cache call paths; document where isolation is enabled, unsupported, or caller-enforced, and reject unsafe missing-context use on paths that require isolation (Target: v2.5.0).
 - [ ] Extend the focused test matrix across tenant-scoped get/put/invalidation, expiry, and L1/L2/L3 availability; retain the current public default unless a separately reviewed compatibility decision changes it (Target: v2.5.0).
 - [ ] Record the source-data owner's freshness and invalidation-ordering responsibility at each integration boundary; test cache state after a successful write and failed/partial invalidation (Target: v2.5.0).
+  - Refine using CACHE-FUNC-01–04 above. For `QueryCacheManager`, first
+    establish a real owner: adaptive mode uses the global tenant, does not
+    retain dependencies or apply the calculated TTL, and its dependency
+    invalidation is a no-op. Specify mutation/delete/rebuild and in-flight fill
+    ordering before activation; test basic and adaptive paths separately.
+    For async jobs, establish whether snapshots are intended for recovery:
+    reads currently use the registry, writes ignore cache admission, and
+    cancelled/failed snapshots remain distinct from successful results. Test
+    cache failure, cancellation, pruning and restart without claiming recovery.
 - **Dependencies:** Wave 1 test/build environment and downstream integration owners for `query`, `server`, and `llm`.
 - **Risk / trade-off:** enforcing tenant context may expose integrations that intentionally use the global namespace; separate those explicitly from sensitive data paths rather than weakening checks.
 - **Success metrics:** zero cross-tenant hits in the enabled-isolation negative-path matrix; every integration path is classified as tenant-scoped or explicitly global; all invalidation outcomes distinguish local completion from remote delivery.
@@ -212,7 +283,7 @@ The v3.0.0 strategy may introduce incompatible contract changes only with an app
 
 - No representative production cache traces, tenant-count distribution, freshness SLO, or application-approved embedding false-reuse budget were present in the inspected cache artifacts; obtain these before selecting policy or semantic thresholds.
 - The manifest's index-stub note conflicts with the inspected HNSW initialization path; verify actual build flags/backend and benchmark results before removing the caveat or treating indexed performance as available.
-- The current Developer LLM Wiki status is generated 2026-11-02 and reports substantial source removals; it does not provide curated cache-module context. Rebuild/synchronize that wiki separately rather than treating it as cache SOT.
+- The Developer LLM Wiki status is an incremental snapshot generated 2026-11-30 with substantial deltas, not verified against this dirty worktree; it does not provide curated cache-module context. Synchronize separately rather than treating it as cache SOT.
 - The person-week estimates are planning ranges, not committed delivery dates; they assume existing test infrastructure and access to the named backends and hardware.
 
 ## Production Readiness Checklist

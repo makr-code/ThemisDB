@@ -39,6 +39,9 @@ ResultQueue::ResultQueue(size_t capacity) : capacity_(capacity) {}
  */
 void ResultQueue::push(CQResult item) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (cancelled_.load(std::memory_order_acquire)) {
+        return;
+    }
     if (queue_.size() >= capacity_) {
         // Drop oldest to prevent unbounded growth
         queue_.pop_front();
@@ -69,7 +72,10 @@ std::optional<CQResult> ResultQueue::pop(std::chrono::milliseconds timeout) {
 }
 
 void ResultQueue::cancel() noexcept {
-    cancelled_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        cancelled_.store(true, std::memory_order_release);
+    }
     cv_.notify_all();
 }
 
@@ -124,27 +130,16 @@ size_t CQResultStreamImpl::queueDepth() const noexcept {
 ContinuousQueryEngineImpl::ContinuousQueryEngineImpl(
     std::chrono::milliseconds tick_interval)
     : tick_interval_(tick_interval) {
-    loop_stop_complete_.store(false, std::memory_order_relaxed);
     startLoop();
 }
 
 ContinuousQueryEngineImpl::~ContinuousQueryEngineImpl() {
     stopLoop();
 
-    // Clean shutdown is identified solely by loop_stop_complete_: it is set to true
-    // only when the worker loop exits normally and is left false when stopLoop()
-    // times out and detaches the watcher. That keeps the destructor from acquiring
-    // registry_mutex_ while the loop thread may still be running and holding it.
-    if (loop_stop_complete_.load(std::memory_order_acquire)) {
-        std::lock_guard<std::mutex> lock(registry_mutex_);
-        for (auto& [name, entry] : registry_) {
-            for (auto& q : entry.subscribers) {
-                q->cancel();
-            }
+    for (auto& [name, entry] : registry_) {
+        for (auto& q : entry.subscribers) {
+            q->cancel();
         }
-    } else {
-        THEMIS_WARN("ContinuousQueryEngineImpl destructor: loop thread still running, "
-                    "skipping registry cleanup to avoid deadlock");
     }
 }
 
@@ -154,78 +149,34 @@ ContinuousQueryEngineImpl::~ContinuousQueryEngineImpl() {
  */
 void ContinuousQueryEngineImpl::startLoop() {
     running_.store(true, std::memory_order_release);
-    loop_stop_complete_.store(false, std::memory_order_release);
     loop_thread_ = std::thread([this] {
         while (running_.load(std::memory_order_acquire)) {
             {
                 std::unique_lock<std::mutex> lock(loop_mutex_);
-                loop_cv_.wait_for(lock, tick_interval_);
+                loop_cv_.wait_for(lock, tick_interval_, [this] {
+                    return !running_.load(std::memory_order_acquire);
+                });
             }
             if (running_.load(std::memory_order_acquire)) {
                 tickOnce();
             }
         }
-        loop_stop_complete_.store(true, std::memory_order_release);
     });
 }
 
 /**
  * @brief Stop Loop.
- * @details Calls: store(), notify_all(), joinable(), std::move(), watcher(), join(), lk(), notify_one().
+ * @details Wakes the loop and joins it before engine state is destroyed.
  */
 void ContinuousQueryEngineImpl::stopLoop() {
-    // [WAVE3B-FIX: blocking_no_timeout — continuous_query_engine.cpp:143]
-    //
-    // Signal the evaluation loop to exit, then wait with a 5-second deadline.
-    // If the loop thread has not finished by the deadline (e.g. a subscriber
-    // callback is stuck), we detach rather than deadlock the destructor. The
-    // loop_stop_complete_ flag must remain false in that timeout path so the
-    // destructor never treats the detached thread as a clean exit.
-    running_.store(false, std::memory_order_release);
-    loop_cv_.notify_all();
-
-    if (!loop_thread_.joinable()) {
-        // A non-joinable thread is already stopped or was detached on timeout.
-        // In both cases we must not treat it as a clean shutdown path: the
-        // destructor may still need to avoid registry cleanup while the detached
-        // loop remains alive elsewhere.
-        return;
-    }
-
-    std::thread loop_thread = std::move(loop_thread_);
-    bool joined = false;
-    std::mutex join_mutex = {};
-    std::condition_variable join_cv = {};
-
-    std::thread watcher([loop = std::move(loop_thread), &join_mutex, &join_cv, &joined]() mutable noexcept {
-        if (loop.joinable()) {
-            loop.join();
-        }
-        std::lock_guard<std::mutex> lk(join_mutex);
-        joined = true;
-        join_cv.notify_one();
-    });
-
     {
-        std::unique_lock<std::mutex> lk(join_mutex);
-        constexpr auto kStopDeadline = std::chrono::seconds(5);
-        if (!join_cv.wait_for(lk, kStopDeadline, [&joined] { return joined; })) {
-            THEMIS_ERROR(
-                "ContinuousQueryEngineImpl::stopLoop: evaluation loop did not "
-                "terminate within 5 s — detaching watcher to avoid destructor deadlock. "
-                "This indicates a blocking subscriber callback or a hung tickOnce().");
-            watcher.detach();
-            // Detached watchers may keep running in the background; leave the flag
-            // false so the destructor never treats that path as a clean shutdown.
-            return;
-        }
+        std::lock_guard<std::mutex> lock(loop_mutex_);
+        running_.store(false, std::memory_order_release);
     }
-
-    if (watcher.joinable()) {
-        watcher.join();
+    loop_cv_.notify_all();
+    if (loop_thread_.joinable()) {
+        loop_thread_.join();
     }
-
-    loop_stop_complete_.store(true, std::memory_order_release);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -284,17 +235,20 @@ ContinuousQueryEngineImpl::registerQuery(ContinuousQuerySpec spec) {
  * @details Calls: lock(), find(), end(), ErrVoid(), cancel(), erase(), OkVoid().
  */
 Result<void> ContinuousQueryEngineImpl::dropQuery(const std::string& name) {
-    std::lock_guard<std::mutex> lock(registry_mutex_);
-    auto it = registry_.find(name);
-    if (it == registry_.end()) {
-        return ErrVoid(errors::ErrorCode::ERR_QUERY_INVALID,
-                       "continuous query not found: " + name);
+    std::vector<std::shared_ptr<ResultQueue>> subscribers;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        auto it = registry_.find(name);
+        if (it == registry_.end()) {
+            return ErrVoid(errors::ErrorCode::ERR_QUERY_INVALID,
+                           "continuous query not found: " + name);
+        }
+        subscribers = std::move(it->second.subscribers);
+        registry_.erase(it);
     }
-    // Cancel all subscriber queues
-    for (auto& q : it->second.subscribers) {
+    for (auto& q : subscribers) {
         q->cancel();
     }
-    registry_.erase(it);
     return OkVoid();
 }
 
@@ -320,20 +274,20 @@ ContinuousQueryEngineImpl::subscribe(const std::string& name,
 
 std::vector<ContinuousQueryInfo>
 ContinuousQueryEngineImpl::listQueries() const {
-    /**
-     * @brief Lock.
-     * @param[in] registry_mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::mutex> lock(registry_mutex_);
-    std::vector<ContinuousQueryInfo> result = {};
-
-    result.reserve(registry_.size());
-    for (const auto& [name, entry] : registry_) {
-        auto info = entry.info;
-        // Update live depth across all subscriber queues
+    std::vector<std::pair<ContinuousQueryInfo,
+                          std::vector<std::shared_ptr<ResultQueue>>>> entries;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        entries.reserve(registry_.size());
+        for (const auto& [name, entry] : registry_) {
+            entries.emplace_back(entry.info, entry.subscribers);
+        }
+    }
+    std::vector<ContinuousQueryInfo> result;
+    result.reserve(entries.size());
+    for (auto& [info, subscribers] : entries) {
         size_t total_depth = 0;
-        for (const auto& q : entry.subscribers) {
+        for (const auto& q : subscribers) {
             total_depth += q->depth();
         }
         info.result_queue_depth = total_depth;
@@ -384,6 +338,15 @@ void ContinuousQueryEngineImpl::tickOnce() {
         }
     }  // Release inject_mutex_ before acquiring registry_mutex_
 
+    std::unordered_map<std::shared_ptr<ResultQueue>, std::deque<CQResult>> deliveries;
+    auto stage = [&deliveries](const std::shared_ptr<ResultQueue>& queue,
+                               const CQResult& result) {
+        auto& pending = deliveries[queue];
+        if (pending.size() >= kDefaultResultQueueCapacity) {
+            pending.pop_front();
+        }
+        pending.push_back(result);
+    };
     // Step 2: Process injections and run evaluation (requires only registry_mutex_)
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -401,7 +364,7 @@ void ContinuousQueryEngineImpl::tickOnce() {
                             entry.spec.result_mode == ResultMode::CHANGES) {
                             CQResult r{incoming.payload, false};
                             for (auto& q : entry.subscribers) {
-                                q->push(r);
+                                stage(q, r);
                             }
                         }
                         entry.info.tuples_processed++;
@@ -435,26 +398,18 @@ void ContinuousQueryEngineImpl::tickOnce() {
             entry.plan.evaluate(state, tick_results);
 
             entry.info = state.info;
-            // guard destructor restores entry.synopsis / entry.watermark here
-
             // Push results to all subscriber queues
             for (const auto& r : tick_results) {
                 for (auto& q : entry.subscribers) {
-                    q->push(r);
+                    stage(q, r);
                 }
             }
 
-            // For SNAPSHOT mode push current synopsis every tick
-            if (entry.spec.result_mode == ResultMode::SNAPSHOT) {
-                // guard has already restored entry.synopsis at this point
-                auto snap = entry.synopsis->snapshot();
-                for (const auto& t : snap) {
-                    CQResult r{t.payload, false};
-                    for (auto& q : entry.subscribers) {
-                        q->push(r);
-                    }
-                }
-            }
+        }
+    }
+    for (auto& [queue, results] : deliveries) {
+        for (auto& result : results) {
+            queue->push(std::move(result));
         }
     }
 }

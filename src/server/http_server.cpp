@@ -93,6 +93,7 @@
 #include "analytics/diff_engine.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cctype>
 #include <cstdint>
 
@@ -108,6 +109,7 @@
 // Now include http_server.h which has forward declarations
 #include "server/http_server.h"
 #include "server/http_shutdown_manager.h"
+#include "server/model_artifact_api_handler.h"
 #include "server/api_key_mgmt_handler.h"
 #include "server/pki_api_handler.h"
 #include "server/classification_api_handler.h"
@@ -943,9 +945,13 @@ HttpServer::HttpServer(
         themis::AuthMiddleware::TokenConfig cfg;
         cfg.token = *t;
         cfg.user_id = "admin";
+        if (auto tenant = themis_get_env("THEMIS_TOKEN_ADMIN_TENANT")) {
+            cfg.tenant_id = *tenant;
+        }
         cfg.scopes = {
             "admin","config:read","config:write","cdc:read","cdc:admin",
             "metrics:read","data:read","data:write","audit:read",
+            "analytics:artifacts:read","analytics:artifacts:write",
             // PII feature scopes
             "pii:read","pii:write","pii:reveal"
         };
@@ -961,7 +967,13 @@ HttpServer::HttpServer(
         themis::AuthMiddleware::TokenConfig cfg;
         cfg.token = *t;
         cfg.user_id = "readonly";
-    cfg.scopes = {"metrics:read","config:read","data:read","cdc:read","audit:read","pii:read"};
+        if (auto tenant = themis_get_env("THEMIS_TOKEN_READONLY_TENANT")) {
+            cfg.tenant_id = *tenant;
+        }
+        cfg.scopes = {
+            "metrics:read","config:read","data:read","cdc:read","audit:read","pii:read",
+            "analytics:artifacts:read"
+        };
         auth_->addToken(cfg);
         THEMIS_INFO("Auth: READONLY token configured via env");
     }
@@ -970,7 +982,12 @@ HttpServer::HttpServer(
         themis::AuthMiddleware::TokenConfig cfg;
         cfg.token = *t;
         cfg.user_id = "analyst";
-    cfg.scopes = {"metrics:read","data:read","cdc:read","pii:read"};
+        if (auto tenant = themis_get_env("THEMIS_TOKEN_ANALYST_TENANT")) {
+            cfg.tenant_id = *tenant;
+        }
+        cfg.scopes = {
+            "metrics:read","data:read","cdc:read","pii:read","analytics:artifacts:read"
+        };
         auth_->addToken(cfg);
         THEMIS_INFO("Auth: ANALYST token configured via env");
     }
@@ -2532,6 +2549,31 @@ HttpServer::HttpServer(
             }
         }
         THEMIS_INFO("Max request body set to {} bytes", max_body_bytes_);
+
+        constexpr std::size_t kDefaultArtifactPageLimit = 100;
+        std::size_t artifact_page_limit = kDefaultArtifactPageLimit;
+        if (const char* configured_limit =
+                std::getenv("THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE")) {
+            const std::string_view value(configured_limit);
+            const auto [end, error] = std::from_chars(
+                value.data(), value.data() + value.size(), artifact_page_limit);
+            if (error != std::errc{} || end != value.data() + value.size() ||
+                artifact_page_limit == 0) {
+                throw std::invalid_argument(
+                    "THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE must be a positive integer");
+            }
+        }
+        if (max_body_bytes_ > 0 && storage_ && storage_->isOpen()) {
+            model_artifact_api_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
+                storage_, auth_, static_cast<uint64_t>(max_body_bytes_), artifact_page_limit);
+            THEMIS_INFO(
+                "Analytics model artifact API initialized (max_payload_bytes={}, max_page_size={})",
+                max_body_bytes_, artifact_page_limit);
+        } else {
+            THEMIS_WARN(
+                "Analytics model artifact API is unavailable because storage is not open or "
+                "THEMIS_MAX_BODY_BYTES is zero");
+        }
     }
 
     // ----------------------------------------------------------------------------
@@ -3458,6 +3500,10 @@ namespace {
         VectorSearchPost,
     VectorBatchInsertPost,
     VectorDeleteByFilterDelete,
+        ModelArtifactCollectionGet,
+        ModelArtifactItemGet,
+        ModelArtifactItemPut,
+        ModelArtifactItemDelete,
         // Beta endpoints
         CacheQueryPost,
         CachePutPost,
@@ -4023,6 +4069,20 @@ namespace {
     }
         if (target == "/vector/search" && method == http::verb::post) {
           return Route::VectorSearchPost;
+        }
+        if (path_only == "/api/v1/ml/artifacts" && method == http::verb::get) {
+          return Route::ModelArtifactCollectionGet;
+        }
+        if (path_only.rfind("/api/v1/ml/artifacts/", 0) == 0) {
+          if (method == http::verb::get) {
+            return Route::ModelArtifactItemGet;
+          }
+          if (method == http::verb::put) {
+            return Route::ModelArtifactItemPut;
+          }
+          if (method == http::verb::delete_) {
+            return Route::ModelArtifactItemDelete;
+          }
         }
     if (target == "/vector/batch_insert" && method == http::verb::post) {
       return Route::VectorBatchInsertPost;
@@ -7015,47 +7075,18 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
 
                 if (path_only == "/api/v1/llm/lora/adapters" && method == http::verb::post) {
-                    json payload;
-                    try {
-                        payload = json::parse(req.body());
-                    } catch (const json::exception& e) {
-                        auto response = makeErrorResponse(http::status::bad_request,
-                            std::string("invalid JSON: ") + e.what(), req);
-                        applyGovernanceHeaders(req, response);
-                        return response;
-                    }
-
-                    const std::string adapter_id = payload.value("adapter_id", std::string{});
-                    const std::string base_model = payload.value("base_model", std::string{});
-
-                    if (adapter_id.empty() || base_model.empty()) {
-                        auto response = makeErrorResponse(http::status::bad_request,
-                            "adapter_id and base_model are required", req);
-                        applyGovernanceHeaders(req, response);
-                        return response;
-                    }
-
-                    // Generate a unique job_id for this training task
-                    std::string job_id = "lora-job-" + adapter_id + "-" +
-                        std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
-
-                    json body = {
-                        {"job_id", job_id},
-                        {"adapter_id", adapter_id},
-                        {"status", "queued"},
-                        {"base_model", base_model},
-                        {"rank", payload.value("rank", 8)},
-                        {"alpha", payload.value("alpha", 16.0)}
-                    };
-
-                    http::response<http::string_body> response = makeResponse(
-                        http::status::accepted,  // 202 Accepted
-                        body.dump(), req);
+                    // The standalone orchestrator and snapshot keys are not tenant-scoped.
+                    // Do not submit until identity, dataset and job ownership are fenced.
+                    auto response = makeErrorResponse(http::status::service_unavailable,
+                        "LoRA training is unavailable on this HTTP server", req);
                     applyGovernanceHeaders(req, response);
-                    auto end = std::chrono::steady_clock::now();
-                    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-                    recordLatency(duration);
-                    span.setStatus(true);
+                    return response;
+                }
+                if (path_only.rfind("/api/v1/llm/lora/jobs/", 0) == 0 &&
+                    method == http::verb::get) {
+                    auto response = makeErrorResponse(http::status::service_unavailable,
+                        "LoRA job status is unavailable on this HTTP server", req);
+                    applyGovernanceHeaders(req, response);
                     return response;
                 }
             } catch (const std::exception& e) {
@@ -7193,6 +7224,17 @@ http::response<http::string_body> HttpServer::routeRequest(
                         "Monitoring API handler not initialized", req);
                 }
             break;
+        case Route::ModelArtifactCollectionGet:
+        case Route::ModelArtifactItemGet:
+        case Route::ModelArtifactItemPut:
+        case Route::ModelArtifactItemDelete:
+                 if (model_artifact_api_) {
+                     response = model_artifact_api_->handle(req);
+                 } else {
+                     response = makeErrorResponse(http::status::service_unavailable,
+                         "Analytics model artifact API is not initialized", req);
+                 }
+                 break;
         case Route::HealthLive:
             if (monitoring_api_snap) {
                 response = monitoring_api_snap->handleLiveness(req);
@@ -16896,6 +16938,13 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"PUT",  "/vector/index/config",      "Update vector index config"});
     endpoints.push_back({"GET",  "/vector/index/stats",       "Vector index statistics"});
     endpoints.push_back({"POST", "/vector/index/incremental-reindex", "Incremental vector reindex"});
+    endpoints.push_back({"GET", "/api/v1/ml/artifacts", "List tenant-scoped ML artifacts"});
+    endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
+                         "Read a tenant-scoped ML artifact"});
+    endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
+                         "Store an immutable ML artifact"});
+    endpoints.push_back({"DELETE", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
+                         "Tombstone an ML artifact"});
 
     // RoPE API (Relative Position Encoding)
     endpoints.push_back({"POST", "/api/v1/vector-index/{name}/rope/config",      "RoPE configuration"});

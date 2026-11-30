@@ -19,6 +19,8 @@ std::chrono::milliseconds waitForTaskGroup(
     std::thread watchdog([&]() noexcept {
         std::unique_lock<std::mutex> lock(mutex);
         if (!wake.wait_for(lock, timeout, [&] { return done; })) {
+            // Cancellation may acquire task-group locks; never nest them here.
+            lock.unlock();
             cancel();
         }
     });

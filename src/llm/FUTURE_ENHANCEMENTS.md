@@ -238,16 +238,17 @@ The `asset-impact-analysis` package can be paired with a separately registered,
 host-authorized graph and time-series executor. This plan is not a release
 commitment.
 
-### Planned module boundary
+### Module boundary
 
-The current registry and its ToolRegistry adapter are compiled in `llm`. The
-target is an independent `agent_skills` module (`themis_agent_skills`) owning
-portable package discovery, validation and explicit loading. `llm` retains the
+The registry core resides in the independent `agent_skills` module
+(`themis_agent_skills`), owning portable package discovery, validation and
+explicit loading. `llm` retains the
 optional dispatch adapter; the host retains authorization and execution
 coordination. The future `excerpt` module owns entity/evidence records and may
 reference an admitted skill revision, but neither module directly depends on
-the other. This is a migration plan, not an existing target or release
-commitment; the exact public namespace and compatibility policy require review.
+the other. The C++ namespace remains `themis::llm`, while registry and adapter
+headers have moved; revision identity, integration evidence and release
+qualification remain open.
 
 ### Design Constraints
 

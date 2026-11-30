@@ -409,6 +409,22 @@ Related issues: #7093, #7167
 - `HttpServer` enables JWT validation when `THEMIS_JWT_JWKS_URL` is set. Both `THEMIS_JWT_EXPECTED_ISSUER` and `THEMIS_JWT_EXPECTED_AUDIENCE` are required; incomplete configuration fails server construction. `THEMIS_JWT_TENANT_CLAIM` optionally selects the signed claim mapped to `AuthResult.tenant_id` (default `tenant_id`). Without the JWKS URL, JWT validation is not enabled by this bootstrap.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
+- The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
+  `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
+  requires `analytics:artifacts:read` for GET and
+  `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
+  authorized token result, and ignores `X-Tenant-ID`. Static admin, readonly
+  and analyst role tokens receive the matching artifact scopes; optional
+  `THEMIS_TOKEN_ADMIN_TENANT`, `THEMIS_TOKEN_READONLY_TENANT` and
+  `THEMIS_TOKEN_ANALYST_TENANT` bind those configured tokens to a tenant.
+  JWT callers use the verified tenant claim. Payloads are buffered under
+  `THEMIS_MAX_BODY_BYTES`; the list cap is
+  `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Responses are
+  `no-store`. List cursors can be reused as URL-encoded query values; malformed
+  escapes, duplicate decoded parameters and cross-tenant cursors return 400.
+  This API stores opaque bytes only and does not validate model
+  formats or enforce per-tenant storage quotas; it does not make artifacts
+  available for inference.
 - Query masking processes serialized JSON object/array result rows as structured
   values before re-serializing them. Masked rows remain valid JSON strings and
   field-based masking applies within them; scalar rows retain their existing form.

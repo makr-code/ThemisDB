@@ -2,8 +2,11 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -63,6 +66,120 @@ def evaluate_sarif_upload_condition(
 
 
 class WorkflowDryRunContractTests(unittest.TestCase):
+    def test_mainline_full_suite_runs_for_each_develop_push(self) -> None:
+        triggers = load_workflow("build-mainline.yml").get(
+            True, load_workflow("build-mainline.yml").get("on", {})
+        )
+        self.assertIn("push", triggers)
+        self.assertEqual(triggers["push"]["branches"], ["develop"])
+
+    def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
+        workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(triggers["schedule"], [{"cron": "30 4 * * *"}])
+        self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
+        job = workflow["jobs"]["inspect-latest-develop-evidence"]
+        script = job["steps"][0]["run"]
+        self.assertIn("current develop commit", script)
+        self.assertIn(".head_sha == $sha", script)
+        self.assertIn("Missing required CTest evidence artifact", script)
+        self.assertIn("expired or has no expiry metadata", script)
+        self.assertIn("for platform in linux windows", script)
+
+    def test_mainline_windows_ctest_produces_strict_full_suite_evidence(self) -> None:
+        workflow = load_workflow("reusable-mainline-validation-gates.yml")
+        lane = workflow["jobs"]["windows-ctest"]["with"]
+        self.assertEqual(lane["runs_on"], "windows-latest")
+        self.assertEqual(lane.get("ctest_preset", ""), "")
+        self.assertEqual(lane["artifact_retention_days"], "90")
+        self.assertEqual(
+            lane["artifact_name"],
+            "ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}",
+        )
+        self.assertIn("cmake --build --preset windows-debug", lane["build_command"])
+        self.assertIn("THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1", lane["validation_command"])
+        self.assertIn("--no-tests=error", lane["validation_command"])
+        self.assertIn("--output-junit", lane["validation_command"])
+
+        evidence_chain = load_workflow("release-evidence-chain.yml")
+        artifact_check = next(
+            step["run"]
+            for step in evidence_chain["jobs"]["capture-evidence"]["steps"]
+            if step.get("name") == "Resolve artifact and SBOM digests"
+        )
+        self.assertIn("for platform in linux windows", artifact_check)
+
+        cmake_workflow = load_workflow("reusable-cmake-build.yml")
+        summary_step = next(
+            step
+            for step in cmake_workflow["jobs"]["build"]["steps"]
+            if step.get("name") == "Validate and summarize full CTest evidence"
+        )
+        self.assertEqual(
+            summary_step["env"]["PYTHON"],
+            "${{ runner.os == 'Windows' && 'python' || 'python3' }}",
+        )
+        self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
+
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
+        "requires bash, CMake, Ninja, a C compiler and CTest",
+    )
+    def test_linux_full_ctest_gate_builds_before_running_all_registered_labels(self) -> None:
+        gate = load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["linux-ctest"]["with"]
+        runner = (ROOT / "tests" / "cmake" / "RunRegisteredTest.cmake").as_posix()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "runner.c"
+            source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(evidence_fixture C)\n"
+                "enable_testing()\n"
+                "add_executable(runner runner.c)\n"
+                "foreach(name IN ITEMS normal benchmark)\n"
+                '  add_test(NAME "${name}" COMMAND "${CMAKE_COMMAND}"\n'
+                '    "-DTARGET_NAME=runner" "-DTARGET_FILE=$<TARGET_FILE:runner>"\n'
+                f'    "-DBUILD_DIR=${{CMAKE_BINARY_DIR}}" -P "{runner}")\n'
+                "endforeach()\n"
+                'set_tests_properties(benchmark PROPERTIES LABELS "tier:benchmark")\n',
+                encoding="utf-8",
+            )
+            build_dir = root / "build-mainline-ctest"
+            subprocess.run(
+                ["cmake", "-S", str(root), "-B", str(build_dir), "-G", "Ninja"],
+                check=True, capture_output=True, text=True,
+            )
+            env = os.environ.copy()
+            env["GITHUB_WORKSPACE"] = str(root)
+
+            def run(command: str) -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["bash", "-c", command], cwd=root, env=env, capture_output=True, text=True,
+                )
+
+            built = run(gate["build_command"])
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            tested = run(gate["validation_command"])
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            junit = build_dir / "ctest-results.xml"
+            self.assertEqual(
+                {case.attrib["name"] for case in ET.parse(junit).iter("testcase")},
+                {"normal", "benchmark"},
+            )
+
+            executable = build_dir / "runner"
+            executable.unlink()
+            missing = run(gate["validation_command"])
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertRegex(missing.stdout + missing.stderr, r"On-demand builds are\s+disabled")
+            self.assertFalse(executable.exists())
+
+            source.write_text("this is not valid C\n", encoding="utf-8")
+            failed_build = run(gate["build_command"])
+            self.assertNotEqual(failed_build.returncode, 0)
+            self.assertFalse(executable.exists())
+
     def test_run_summary_jobs_cover_all_workflow_jobs(self) -> None:
         expected = {
             "build-content-regression.yml": {"content-regression", "wave-d-soak"},
@@ -202,7 +319,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("inputs.dry_run", preview["if"])
         self.assertIn("$GITHUB_STEP_SUMMARY", preview["run"])
         self.assertEqual(mainline_jobs["build"]["uses"], "./.github/workflows/reusable-cmake-build.yml")
-        self.assertTrue(mainline_jobs["macos-kqueue-validation"]["steps"])
+        self.assertTrue(
+            load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["macos-kqueue"]["steps"]
+        )
 
         llm = load_workflow("build-llm-inference.yml")
         llm_triggers = llm.get(True, llm.get("on"))

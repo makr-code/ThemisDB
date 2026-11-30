@@ -38,7 +38,7 @@ MVCCSnapshotPinRegistry::MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper>
     : db_(std::move(db)) {
     if (!db_) return;
     std::string error;
-    db_->scanPrefix(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
+    auto scan = db_->scanPrefixChecked(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
         std::string_view id = key.substr(kKeyPrefix.size());
         if (!isHexLeaseId(id) || value.size() < 8) {
             error = "MVCCSnapshotPinRegistry: malformed persisted pin record";
@@ -53,6 +53,10 @@ MVCCSnapshotPinRegistry::MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper>
     });
     if (!error.empty()) {
         throw std::runtime_error(error);
+    }
+    if (!scan) {
+        throw std::runtime_error("MVCCSnapshotPinRegistry: failed to load persisted pins: " +
+                                 scan.error().context());
     }
 }
 

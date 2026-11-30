@@ -230,8 +230,8 @@ execution unless a result is explicitly recorded.
 
 | Evidence ID | File | Scope | What It Proves | Status |
 |---|---|---|---|---|
-| E1 | `include/llm/skill_registry.h:25-142` | Registry contract | Explicit roots, bounded content, read-only loading, untrusted-content and TOCTOU caveats, optional mode-gated tools | Source verified |
-| E2 | `src/llm/skill_registry.cpp:476-785`; `config/agent_skills/README.md` | Discovery, loading, resource tools, shipped packages | Registry operations and opt-in host setup are implemented/documented; package presence alone does not activate tools | Source/doc verified |
+| E1 | `include/agent_skills/skill_registry.h`; `include/llm/skill_tool_adapter.h` | Registry contract | Explicit roots, bounded content, read-only loading, untrusted-content and TOCTOU caveats, optional mode-gated tools | Source verified |
+| E2 | `src/agent_skills/skill_registry.cpp`; `src/llm/skill_tool_adapter.cpp`; `config/agent_skills/README.md` | Discovery, loading, resource tools, shipped packages | Registry operations and opt-in host setup are implemented/documented; package presence alone does not activate tools | Source/doc verified |
 | E3 | `include/llm/skill_delegation_context.h:116-260` | Root authorization, attenuation, shared budget | Exact grants, fixed identity, monotonic expiry, fail-closed authorization, and synchronized aggregate accounting | Source verified |
 | E4 | `include/llm/ai_orchestrator.h:210-310`; `src/llm/ai_orchestrator.cpp:430-540` | Delegated ToolRegistry dispatch | Delegated handler registration and dispatch gate on context, mode, exact tool grant, and shared tool-call budget | Source verified |
 | E5 | `include/llm/asset_impact_analysis_tool.h:25-55,110-225,350-450` | Native delegated graph/time-series executor | Bound resources, exact graph/time-series grants, bounded work metering, and delegated registration | Source verified |
