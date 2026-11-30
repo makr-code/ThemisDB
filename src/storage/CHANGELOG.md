@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,7 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- WAL writes now use versioned v2 frames with a header CRC checked before lengths and a separately checksummed commit boundary. Legacy v1 frames remain readable, ambiguous full-header v1 tails fail closed without truncation, and rollback after v2 append requires restoring a pre-upgrade WAL/data backup. Focused regression source is added; execution evidence remains pending.
 - Audited scoped storage Markdown against current headers, implementations, tests, and CMake registration; replaced unsupported end-to-end durability/performance assertions with component boundaries and explicit evidence limits (#7383).
 - Documentation governance sync: README, ARCHITECTURE, SECURITY, ROADMAP, FUTURE_ENHANCEMENTS, AUDIT, and PERFORMANCE_EXPECTATIONS aligned to source-verifiable module behavior.
 - Performance expectations updated to explicit verified benchmark symbols from storage-performance and user-storage-mount benchmark suites.

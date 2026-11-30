@@ -65,6 +65,37 @@ static int themis_open_fd(const char* path, int flags, int mode) {
     return _open(path, flags | _O_BINARY, mode);
 }
 /**
+ * @brief Truncate an open WAL segment to a previously recorded append offset.
+ * @param[in] fd Open segment descriptor.
+ * @param[in] size Target byte length.
+ * @return Zero on success, or -1 with errno set on failure.
+ */
+static int themis_truncate_fd(int fd, uint64_t size) {
+    if (size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        errno = EFBIG;
+        return -1;
+    }
+    const auto rc = _chsize_s(fd, static_cast<int64_t>(size));
+    if (rc != 0) {
+        errno = static_cast<int>(rc);
+        return -1;
+    }
+    return 0;
+}
+
+#if defined(THEMIS_TEST_BUILD)
+static bool themis_test_flag_once(const char* name) {
+    const char* value = std::getenv(name);
+    if (value == nullptr || value[0] == '\0' ||
+        (value[0] == '0' && value[1] == '\0')) {
+        return false;
+    }
+    _putenv_s(name, "");
+    return true;
+}
+#endif
+
+/**
  * @brief Themis close fd.
  * @param[in] fd Input parameter.
  * @return Return value.
@@ -133,6 +164,26 @@ static int themis_open_fd(const char* path, int flags, int mode) {
  * @details Calls: close().
  */
 static int themis_close_fd(int fd) { return ::close(fd); }
+/**
+ * @brief Truncate an open WAL segment to a previously recorded append offset.
+ * @param[in] fd Open segment descriptor.
+ * @param[in] size Target byte length.
+ * @return Zero on success, or -1 with errno set on failure.
+ */
+static int themis_truncate_fd(int fd, uint64_t size) {
+    for (;;) {
+        if (size > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) {
+            errno = EFBIG;
+            return -1;
+        }
+        if (::ftruncate(fd, static_cast<off_t>(size)) == 0) {
+            return 0;
+        }
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+}
 /**
  * @brief Themis fsync fd.
  * @param[in] fd Input parameter.
@@ -307,8 +358,13 @@ static bool write_all_fd(int fd, const void* data, size_t len) {
 // Constants
 // ──────────────────────────────────────────────────────────────────────────────
 
-static constexpr uint32_t WAL_MAGIC    = 0xDBAB1234u;
-static constexpr size_t   HEADER_SIZE  = 4 + 8 + 1 + 4 + 4; // magic+seq+type+klen+vlen
+static constexpr uint32_t WAL_MAGIC_V1 = 0xDBAB1234u;
+static constexpr uint32_t WAL_MAGIC_V2 = 0xDCAB1234u;
+static constexpr uint32_t WAL_COMMIT_MAGIC_V2 = 0xC04D17EDu;
+static constexpr size_t   HEADER_SIZE_V1 = 4 + 8 + 1 + 4 + 4;
+static constexpr size_t   HEADER_SIZE_V2 = HEADER_SIZE_V1 + 4;
+static constexpr size_t   COMMIT_SIZE_V2 = 4 + 8 + 8 + 4;
+static constexpr size_t   PAYLOAD_CRC_SIZE = 4;
 
 static std::string_view recoveryStatusName(WALStorage::RecoveryStatus status) {
     switch (status) {
@@ -837,9 +893,9 @@ Result<void> WALStorage::replaySegment(const std::string& path,
     uint64_t offset = 0;
 
     auto contains_complete_record_after = [&](uint64_t scan_start) {
-        std::vector<uint8_t> buffer(SCAN_CHUNK_SIZE + HEADER_SIZE - 1);
+        std::vector<uint8_t> buffer(SCAN_CHUNK_SIZE + HEADER_SIZE_V2 - 1);
         uint64_t chunk_start = scan_start;
-        while (chunk_start + HEADER_SIZE <= file_size) {
+        while (chunk_start + HEADER_SIZE_V1 <= file_size) {
             if (timed_out()) {
                 return false;
             }
@@ -850,13 +906,25 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                 std::min<uint64_t>(buffer.size(), file_size - chunk_start));
             f.read(reinterpret_cast<char*>(buffer.data()), bytes_to_read);
             const auto bytes_read = static_cast<std::size_t>(f.gcount());
-            if (bytes_read < HEADER_SIZE) {
+            if (bytes_read < HEADER_SIZE_V1) {
                 return false;
             }
 
-            for (std::size_t i = 0; i + HEADER_SIZE <= bytes_read; ++i) {
+            for (std::size_t i = 0; i + HEADER_SIZE_V1 <= bytes_read; ++i) {
                 const auto* candidate = buffer.data() + i;
-                if (decode_u32(candidate) != WAL_MAGIC) {
+                const auto candidate_magic = decode_u32(candidate);
+                const bool candidate_v2 = candidate_magic == WAL_MAGIC_V2;
+                if (!candidate_v2 && candidate_magic != WAL_MAGIC_V1) {
+                    continue;
+                }
+                const auto candidate_header_size =
+                    candidate_v2 ? HEADER_SIZE_V2 : HEADER_SIZE_V1;
+                if (i + candidate_header_size > bytes_read) {
+                    continue;
+                }
+                if (candidate_v2 &&
+                    decode_u32(candidate + HEADER_SIZE_V1) !=
+                        crc32_update(0, candidate, HEADER_SIZE_V1)) {
                     continue;
                 }
 
@@ -867,17 +935,18 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                 }
 
                 const uint64_t candidate_size =
-                    static_cast<uint64_t>(HEADER_SIZE) +
+                    static_cast<uint64_t>(candidate_header_size) +
                     decode_u32(candidate + 13) +
                     decode_u32(candidate + 17) +
-                    FRAME_TRAILER_SIZE;
+                    PAYLOAD_CRC_SIZE +
+                    (candidate_v2 ? COMMIT_SIZE_V2 : 0);
                 const uint64_t candidate_offset = chunk_start + i;
                 if (candidate_size <= file_size - candidate_offset) {
                     return true;
                 }
             }
 
-            if (bytes_read <= HEADER_SIZE - 1) {
+            if (bytes_read <= HEADER_SIZE_V1 - 1) {
                 return false;
             }
             chunk_start += SCAN_CHUNK_SIZE;
@@ -909,9 +978,10 @@ Result<void> WALStorage::replaySegment(const std::string& path,
     };
 
     auto has_valid_partial_magic = [&](uint64_t remaining) {
-        constexpr uint8_t MAGIC_BYTES[] = {0x34, 0x12, 0xAB, 0xDB};
-        std::array<uint8_t, sizeof(MAGIC_BYTES)> partial{};
-        const auto prefix_size = std::min<uint64_t>(remaining, sizeof(MAGIC_BYTES));
+        constexpr uint8_t MAGIC_V1_BYTES[] = {0x34, 0x12, 0xAB, 0xDB};
+        constexpr uint8_t MAGIC_V2_BYTES[] = {0x34, 0x12, 0xAB, 0xDC};
+        std::array<uint8_t, sizeof(MAGIC_V1_BYTES)> partial{};
+        const auto prefix_size = std::min<uint64_t>(remaining, partial.size());
         f.clear();
         f.seekg(static_cast<std::streamoff>(offset));
         f.read(reinterpret_cast<char*>(partial.data()),
@@ -919,7 +989,11 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         if (f.gcount() != static_cast<std::streamsize>(prefix_size)) {
             return false;
         }
-        return std::equal(partial.begin(), partial.begin() + prefix_size, MAGIC_BYTES);
+        const auto matches_magic = [prefix_size, &partial](const auto& magic) {
+            return std::equal(partial.begin(), partial.begin() + prefix_size,
+                              magic);
+        };
+        return matches_magic(MAGIC_V1_BYTES) || matches_magic(MAGIC_V2_BYTES);
     };
 
     while (offset < file_size) {
@@ -930,9 +1004,9 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                             path);
         }
 
-        uint8_t hdr[HEADER_SIZE];
+        uint8_t hdr[HEADER_SIZE_V2];
         const uint64_t remaining = file_size - offset;
-        if (remaining < HEADER_SIZE) {
+        if (remaining < HEADER_SIZE_V1) {
             if (!allow_incomplete_tail) {
                 return fail(RecoveryStatus::Corrupted,
                             errors::ErrorCode::ERR_STORAGE_CORRUPTION,
@@ -950,20 +1024,56 @@ Result<void> WALStorage::replaySegment(const std::string& path,
 
         f.clear();
         f.seekg(static_cast<std::streamoff>(offset));
-        f.read(reinterpret_cast<char*>(hdr), HEADER_SIZE);
-        if (f.gcount() != static_cast<std::streamsize>(HEADER_SIZE)) {
+        f.read(reinterpret_cast<char*>(hdr), HEADER_SIZE_V1);
+        if (f.gcount() != static_cast<std::streamsize>(HEADER_SIZE_V1)) {
             return fail(RecoveryStatus::Failed,
                         errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                         "I/O error reading WAL record header at byte " +
                             std::to_string(offset) + " in " + path);
         }
 
-        uint32_t magic = decode_u32(hdr);
-        if (magic != WAL_MAGIC) {
+        const uint32_t magic = decode_u32(hdr);
+        const bool version2 = magic == WAL_MAGIC_V2;
+        if (!version2 && magic != WAL_MAGIC_V1) {
             return fail(RecoveryStatus::Corrupted,
                         errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                         "invalid WAL record magic at byte " +
                             std::to_string(offset) + " in " + path);
+        }
+
+        const size_t header_size = version2 ? HEADER_SIZE_V2 : HEADER_SIZE_V1;
+        if (version2) {
+            if (remaining < HEADER_SIZE_V2) {
+                if (!allow_incomplete_tail) {
+                    return fail(RecoveryStatus::Corrupted,
+                                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                                "incomplete versioned WAL header in non-final segment at byte " +
+                                    std::to_string(offset) + " in " + path);
+                }
+                if (contains_complete_record_after(offset + HEADER_SIZE_V1)) {
+                    return fail(RecoveryStatus::Corrupted,
+                                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                                "incomplete versioned WAL header precedes another complete record at byte " +
+                                    std::to_string(offset) + " in " + path);
+                }
+                return truncate_incomplete_tail(offset);
+            }
+            f.read(reinterpret_cast<char*>(hdr + HEADER_SIZE_V1),
+                   static_cast<std::streamsize>(HEADER_SIZE_V2 - HEADER_SIZE_V1));
+            if (f.gcount() !=
+                static_cast<std::streamsize>(HEADER_SIZE_V2 - HEADER_SIZE_V1)) {
+                return fail(RecoveryStatus::Failed,
+                            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                            "I/O error reading versioned WAL header at byte " +
+                                std::to_string(offset) + " in " + path);
+            }
+            if (decode_u32(hdr + HEADER_SIZE_V1) !=
+                crc32_update(0, hdr, HEADER_SIZE_V1)) {
+                return fail(RecoveryStatus::Corrupted,
+                            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                            "versioned WAL header checksum mismatch at byte " +
+                                std::to_string(offset) + " in " + path);
+            }
         }
 
         uint64_t seq   = decode_u64(hdr + 4);
@@ -979,7 +1089,8 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         }
 
         const uint64_t frame_size =
-            static_cast<uint64_t>(HEADER_SIZE) + klen + vlen + FRAME_TRAILER_SIZE;
+            static_cast<uint64_t>(header_size) + klen + vlen +
+            PAYLOAD_CRC_SIZE + (version2 ? COMMIT_SIZE_V2 : 0);
         if (frame_size > remaining) {
             if (!allow_incomplete_tail) {
                 return fail(RecoveryStatus::Corrupted,
@@ -987,7 +1098,13 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                             "incomplete WAL record in non-final segment at byte " +
                                 std::to_string(offset) + " in " + path);
             }
-            if (contains_complete_record_after(offset + HEADER_SIZE)) {
+            if (!version2) {
+                return fail(RecoveryStatus::Corrupted,
+                            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                            "ambiguous incomplete legacy WAL record; bytes preserved at byte " +
+                                std::to_string(offset) + " in " + path);
+            }
+            if (contains_complete_record_after(offset + header_size)) {
                 return fail(RecoveryStatus::Corrupted,
                             errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                             "incomplete WAL record precedes another complete record at byte " +
@@ -1034,7 +1151,7 @@ Result<void> WALStorage::replaySegment(const std::string& path,
         }
 
         uint32_t stored_crc = decode_u32(crc_buf);
-        uint32_t computed   = crc32_update(0, hdr, HEADER_SIZE);
+        uint32_t computed   = crc32_update(0, hdr, header_size);
         computed = crc32_update(computed, key.data(), klen);
         computed = crc32_update(computed, value.data(), vlen);
 
@@ -1043,6 +1160,27 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                         errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                         "WAL checksum mismatch at byte " +
                             std::to_string(offset) + " in " + path);
+        }
+
+        if (version2) {
+            uint8_t commit[COMMIT_SIZE_V2];
+            f.read(reinterpret_cast<char*>(commit), COMMIT_SIZE_V2);
+            if (f.gcount() != static_cast<std::streamsize>(COMMIT_SIZE_V2)) {
+                return fail(RecoveryStatus::Failed,
+                            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                            "I/O error reading WAL commit boundary at byte " +
+                                std::to_string(offset) + " in " + path);
+            }
+            const auto commit_crc = crc32_update(0, commit, COMMIT_SIZE_V2 - 4);
+            if (decode_u32(commit) != WAL_COMMIT_MAGIC_V2 ||
+                decode_u64(commit + 4) != seq ||
+                decode_u64(commit + 12) != frame_size ||
+                decode_u32(commit + 20) != commit_crc) {
+                return fail(RecoveryStatus::Corrupted,
+                            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                            "WAL commit boundary mismatch at byte " +
+                                std::to_string(offset) + " in " + path);
+            }
         }
 
         if (seq == std::numeric_limits<uint64_t>::max()) {
@@ -1140,11 +1278,23 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
     // POSIX `struct stat` is a plain system struct with no resources — the
     // missing-destructor scanner alert on this line is a false positive.
     struct stat st{};
-    if (::fstat(next_fd.get(), &st) == 0) {
-        segment_bytes_ = static_cast<uint64_t>(st.st_size);
-    } else {
-        segment_bytes_ = 0;
+#if defined(THEMIS_TEST_BUILD)
+    const bool inject_stat_failure =
+        themis_test_flag_once("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE");
+    if (inject_stat_failure) {
+        errno = EIO;
     }
+    const int stat_result = inject_stat_failure ? -1 : ::fstat(next_fd.get(), &st);
+#else
+    const int stat_result = ::fstat(next_fd.get(), &st);
+#endif
+    if (stat_result != 0) {
+        const int stat_error = errno;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                       "cannot determine WAL segment size for '" + path +
+                           "': " + std::strerror(stat_error));
+    }
+    segment_bytes_ = static_cast<uint64_t>(st.st_size);
 
     current_segment_ = segment_id;
     if (std::find(segments_.begin(), segments_.end(), segment_id) == segments_.end()) {
@@ -1161,6 +1311,11 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
  * @details Calls: OkVoid(), openNewSegment().
  */
 Result<void> WALStorage::rotateIfNeeded() {
+    if (append_blocked_) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                       "WAL append disabled after failed partial-write rollback");
+    }
+
     if (segment_bytes_ < config_.rotation_threshold_bytes) {
         return OkVoid();
     }
@@ -1212,37 +1367,82 @@ Result<uint64_t> WALStorage::appendEntry(EntryType type,
 Result<uint64_t> WALStorage::appendEntryLocked(EntryType type,
                                                  std::string_view key,
                                                  std::string_view value) {
+    if (append_blocked_) {
+        return Err<uint64_t>(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                             "WAL append disabled after failed partial-write rollback");
+    }
+
     uint64_t seq  = next_seq_++;
     uint32_t klen = static_cast<uint32_t>(key.size());
     uint32_t vlen = static_cast<uint32_t>(value.size());
 
     // Build header.
-    uint8_t hdr[HEADER_SIZE];
-    encode_u32(hdr,      WAL_MAGIC);
+    uint8_t hdr[HEADER_SIZE_V2];
+    encode_u32(hdr,      WAL_MAGIC_V2);
     encode_u64(hdr + 4,  seq);
     hdr[12] = static_cast<uint8_t>(type);
     encode_u32(hdr + 13, klen);
     encode_u32(hdr + 17, vlen);
+    encode_u32(hdr + HEADER_SIZE_V1,
+               crc32_update(0, hdr, HEADER_SIZE_V1));
 
     // Compute CRC32.
-    uint32_t crc = crc32_update(0, hdr, HEADER_SIZE);
+    uint32_t crc = crc32_update(0, hdr, HEADER_SIZE_V2);
     crc = crc32_update(crc, key.data(), klen);
     crc = crc32_update(crc, value.data(), vlen);
 
     uint8_t crc_buf[4];
     encode_u32(&crc_buf[0], crc);
 
-    // Write header, key, value and CRC in sequence.
-    themis_ssize_t total = static_cast<themis_ssize_t>(HEADER_SIZE + klen + vlen + 4);
-    if (!write_all_fd(fd_, hdr, HEADER_SIZE) ||
+    const uint64_t total = HEADER_SIZE_V2 + static_cast<uint64_t>(klen) + vlen +
+                           PAYLOAD_CRC_SIZE + COMMIT_SIZE_V2;
+    uint8_t commit[COMMIT_SIZE_V2];
+    encode_u32(commit, WAL_COMMIT_MAGIC_V2);
+    encode_u64(commit + 4, seq);
+    encode_u64(commit + 12, total);
+    encode_u32(commit + 20, crc32_update(0, commit, COMMIT_SIZE_V2 - 4));
+
+    // The independently checksummed footer marks a complete v2 frame boundary.
+    themis_ssize_t total_written = static_cast<themis_ssize_t>(total);
+#if defined(THEMIS_TEST_BUILD)
+    bool header_written = write_all_fd(fd_, hdr, HEADER_SIZE_V2);
+    const bool inject_partial_write_failure =
+        header_written && themis_test_flag_once(
+                              "THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE");
+    if (inject_partial_write_failure) {
+        errno = EIO;
+    }
+#else
+    const bool header_written = write_all_fd(fd_, hdr, HEADER_SIZE_V2);
+#endif
+    if (!header_written ||
+#if defined(THEMIS_TEST_BUILD)
+        inject_partial_write_failure ||
+#endif
         !write_all_fd(fd_, key.data(), klen) ||
         !write_all_fd(fd_, value.data(), vlen) ||
-        !write_all_fd(fd_, crc_buf, 4)) {
+        !write_all_fd(fd_, crc_buf, PAYLOAD_CRC_SIZE) ||
+        !write_all_fd(fd_, commit, COMMIT_SIZE_V2)) {
+        const int write_error = errno;
+        if (themis_truncate_fd(fd_, segment_bytes_) == 0) {
+            next_seq_ = seq;
+        } else {
+            const int rollback_error = errno;
+            append_blocked_ = true;
+            return Err<uint64_t>(
+                errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                "WAL write failed and rollback to byte " +
+                    std::to_string(segment_bytes_) + " failed (write errno " +
+                    std::to_string(write_error) + ", rollback errno " +
+                    std::to_string(rollback_error) + "); appends disabled");
+        }
         return Err<uint64_t>(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
-                             "WAL write failed (expected " + std::to_string(total) +
-                                 " bytes)");
+                             "WAL write failed (expected " +
+                                 std::to_string(total_written) +
+                                 " bytes); partial frame rolled back (errno " +
+                                 std::to_string(write_error) + ")");
     }
-    segment_bytes_ += static_cast<uint64_t>(total);
+    segment_bytes_ += total;
     return Ok(seq);
 }
 

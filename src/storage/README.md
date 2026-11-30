@@ -129,10 +129,16 @@ RocksDB wrapper, while replication uses the separate WAL API. See
 - A WAL operation reports errors through `Result`; `fsync_on_write` defaults
   to true but is configurable. See [`API.md`](API.md) and
   [`IMPLEMENTATION.md`](IMPLEMENTATION.md).
-- A corrupted final-frame length can appear to be an incomplete WAL tail and
-  be truncated before CRC verification; this case is not fail-closed. See
+- New WAL writes use v2 frames with a header CRC validated before lengths and
+  an independent commit boundary. Legacy v1 frames remain readable, but
+  ambiguous full-header v1 tails fail closed without truncation. New writes
+  can follow legacy frames in a segment; downgrading to a v1 binary after the
+  first v2 append requires restoring a pre-upgrade WAL/data backup. See
   [`wal_storage.h`](../../include/storage/wal_storage.h) and the
-  [recovery limitation](API.md#known-recovery-limitation).
+  [recovery contract](API.md#known-recovery-limitation).
+- The all-64 length-bit, mixed-version, legacy-preservation, and incomplete-v2
+  tail regressions are registered in source but are not yet execution evidence
+  for this change.
 - MVCC timestamp reads and the WAL's recovery callback are separate contracts;
   neither implies a transaction-isolation or recovery guarantee for all module
   components.
