@@ -22,7 +22,8 @@
  *
  * ## Thread safety
  * - `std::shared_mutex mutex_` guards all state
- * - `query()` takes a shared lock (concurrent reads allowed)
+ * - all public operations take the plugin lock before accessing workspace or
+ *   index state; this intentionally serializes query and lifecycle operations
  * - `ingest()`, `initialize()`, `shutdown()` take an exclusive lock
  *
  * @version 0.1.0

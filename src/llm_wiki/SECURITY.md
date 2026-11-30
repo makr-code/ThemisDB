@@ -45,7 +45,10 @@ This page documents source-visible trust boundaries and residual risks for `llm_
 - Non-cryptographic workspace checksum and limited recovery semantics.
 - No established end-to-end runtime evidence-allowlist or provenance trust enforcement on the plugin query path.
 - No source-backed module-wide resource limits.
-- The SDK's thread-safety claim is not established by the plugin implementation; concurrent lifecycle, lint, or stats calls can access plugin state without its mutex. Serialize calls externally pending LW-GAP-09 and concurrency validation.
+- The SDK now documents serialized thread-safe plugin operations, and `wikiLint()`/
+`stats()` acquire the same plugin mutex as lifecycle and query operations.
+Configured concurrency validation remains required before treating LW-GAP-09 as
+closed.
 
 ## Security test evidence
 

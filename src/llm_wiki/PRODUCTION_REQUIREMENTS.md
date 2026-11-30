@@ -25,7 +25,10 @@ These are release-readiness requirements for integrators and maintainers. They d
 - **Workspace integrity:** Do not treat the `sha256:`-prefixed FNV-1a checksum as cryptographic integrity or tamper evidence. Restrict write access and maintain protected backups.
 - **Policy configuration:** If a process-policy path is configured, validate the file and schema during deployment. Hot reload is opt-in. Do not assume the YAML's full scheduling, ML rollout, telemetry, or governance behavior is active in plugin requests.
 - **Resource limits:** Apply input-size, concurrency, timeout, disk, and memory limits in the integrating service; the module does not establish a complete enforceable limit set.
-- **Concurrency:** Serialize plugin calls externally, including lifecycle, `wikiLint()` and `stats()`, until the public thread-safety contract and implementation agree; see LW-GAP-09 in [`MODULE_GAPS.md`](MODULE_GAPS.md).
+- **Concurrency:** The public contract and implementation now serialize lifecycle,
+  query, `wikiLint()` and `stats()` access through the plugin mutex. A configured
+  concurrency run remains required before LW-GAP-09 can be closed; see
+  [`MODULE_GAPS.md`](MODULE_GAPS.md).
 - **Persistence:** Confirm the configured workspace root is writable and backed up. Confirm RocksDB build/runtime availability separately; the optional store wrapper alone does not establish end-to-end persistence.
 
 ## Required behavior before release
