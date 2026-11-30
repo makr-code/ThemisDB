@@ -1,36 +1,11 @@
----
-Author: "ThemisDB Team"
-Created: "2026-08-12"
-Last Updated: "2026-11-30"
-Status: "active"
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "ThemisDB Team"
----
-
-Exact model backend not verifiable from final document text alone.
-
 # Developer LLM Wiki — Governance and Roadmap
 
 Datum: 2026-11-30
 Status: Active
 
-Inventory hashes below are historical snapshot values, not verified hashes of
-the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
-
-The [module documentation contract](../../.github/MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries)
-requires source-backed provider/consumer boundaries and distinguishes actual
-wiring from targets. Transport servers and plugins use the same role model;
-artifact admission is separate from operation authorization and publication.
-The [server plan](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
-tracks a phased documentation and implementation rollout; it is not release
-or implementation evidence.
-
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
 - Kategorie: governance_and_docs
-- Hash: `34faaeee0bd6b2fe`
+- Hash: `a6450150f1ccc21a`
 - Titel: AI Wiki Integration Playbook fuer ThemisDB
 - Auszug:
   - ---
@@ -48,7 +23,7 @@ or implementation evidence.
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `03c4276f0fc91508`
+- Hash: `509253f02e55f877`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -57,7 +32,7 @@ or implementation evidence.
 
 ## DOCUMENTATION_GOVERNANCE.md
 - Kategorie: governance_and_docs
-- Hash: `012844c2433c76e1`
+- Hash: `14f40a49c5839f5a`
 - Titel: ThemisDB Documentation Governance
 - Auszug:
   - > Author: ThemisDB Contributors
@@ -84,7 +59,7 @@ or implementation evidence.
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `84ba2d2f1cc633e6`
+- Hash: `f526784fc71e4ae1`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -93,16 +68,16 @@ or implementation evidence.
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `2950fdd7042f43ce`
+- Hash: `4759a97bdfd4c8a3`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
   - **Version:** 2.4.0-alpha
-  - **Last Updated:** 2026-11-19 (Portable Agent Skill package proposal and module interface/acceptance plan added; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
+  - **Last Updated:** 2026-11-30 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
-- Hash: `8c0ee234ed4b0393`
+- Hash: `c1b80d9f69110cb9`
 - Titel: ThemisDB — Versioning Policy
 - Auszug:
   - > **Status:** Active
@@ -147,12 +122,12 @@ or implementation evidence.
 
 ## ai_context/COPILOT_INSTRUCTIONS.md
 - Kategorie: governance_and_docs
-- Hash: `5867157d91092118`
+- Hash: `7befc25aca90dabc`
 - Titel: Copilot Instructions (Repository-wide)
 - Auszug:
-  - Datum: 2026-10-29
-  - Status: Active
-  - Bezug: Repository-weite AI-/Copilot-Arbeitsregeln fuer Dokumentation, Governance und Release-Sync; Module-Klassifizierung (T0–T5) aktualisiert
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-03-09"
 
 ## ai_context/DEVELOPER_LLM_WIKI_FRAMEWORK.md
 - Kategorie: governance_and_docs
@@ -372,7 +347,7 @@ or implementation evidence.
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `9c5f8f5fd7673d9d`
+- Hash: `c92a8250d778b772`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -381,7 +356,7 @@ or implementation evidence.
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `33f10dce97bb256c`
+- Hash: `3c1693ca83977614`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -417,7 +392,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `654559b4c2be87b5`
+- Hash: `22fcb55e019639f6`
 - Titel: Distributed Tensor — Developer LLM Wiki
 - Auszug:
   - ---
@@ -444,7 +419,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
-- Hash: `826bacf256d509b2`
+- Hash: `9365dba805905d81`
 - Titel: Graph — Developer LLM Wiki
 - Auszug:
   - ---
@@ -453,7 +428,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/IMPORTERS.md
 - Kategorie: governance_and_docs
-- Hash: `a911a66ac898123d`
+- Hash: `fd667d05ecaf77da`
 - Titel: Importers — Developer LLM Wiki
 - Auszug:
   - ---
@@ -462,7 +437,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `438bb6e2ad06b3eb`
+- Hash: `19f601c2c784b721`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -561,7 +536,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `9e150e038ef494bd`
+- Hash: `78d2d47536fb7284`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -588,7 +563,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/UPDATES.md
 - Kategorie: governance_and_docs
-- Hash: `78ab134dbfecd1cb`
+- Hash: `2ecd227b5751dfb9`
 - Titel: Updates — Developer LLM Wiki
 - Auszug:
   - ---
@@ -597,7 +572,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md
 - Kategorie: governance_and_docs
-- Hash: `e70d576660a2478a`
+- Hash: `52626cc8841c8a0c`
 - Titel: User Storage Encrypted — Developer LLM Wiki
 - Auszug:
   - ---
@@ -606,7 +581,7 @@ or implementation evidence.
 
 ## ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md
 - Kategorie: governance_and_docs
-- Hash: `296677c22768dde5`
+- Hash: `ba728be00d35605a`
 - Titel: Vector index write validation
 - Auszug:
   - ---
@@ -747,12 +722,3 @@ or implementation evidence.
   - **Date**: 2026-08-07T15:42:27Z
   - **Status**: IMPLEMENTATION IN PROGRESS
   - **Phase**: Phase 2 A2 Remediation (Aug 15-21)
-
-## docs/ARCHIVED/ai-working-history/ACCELERATION_MODULE_FIX_SUMMARY.md
-- Kategorie: governance_and_docs
-- Hash: `ed44d3c15be4aa60`
-- Titel: Acceleration Module Fix Summary
-- Auszug:
-  - **Date**: 2026-07-19
-  - **Objective**: Complete acceleration module production readiness per user request "fix all. Fehlende Implementierung ergänzen"
-  - 1. **f9894e30**: epic3_distributed_tensor/CMakeLists.txt - Added missing `endforeach()` after foreach loop (line 17)

@@ -1,7 +1,21 @@
+---
+Author: "ThemisDB Operations"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Operations Guide
 
 **Version:** 1.8.0-rc1  
-**Last Updated:** April 2026  
+**Last Updated:** 2026-11-30
 **Purpose:** Master index for production operations documentation
 
 ---
@@ -40,6 +54,8 @@ This operations guide provides comprehensive documentation for deploying, managi
   - [Restore Runbook](production/RUNBOOKS/RESTORE_RUNBOOK.md) - Backup restoration procedures
   - [Failover Runbook](production/RUNBOOKS/FAILOVER_RUNBOOK.md) - Failover and recovery procedures
   - [Scaling Runbook](production/RUNBOOKS/SCALING_RUNBOOK.md) - Horizontal and vertical scaling
+- [Disaster Recovery Plan](production/DISASTER_RECOVERY_PLAN.md) - Proposed recovery objectives and approved-drill requirements
+- [Restore/failover drill record template](production/RUNBOOKS/DRILL_RECORD_TEMPLATE.md) - Blank evidence form; no current drill is recorded
 - [Monitoring Guide](production/MONITORING.md) - Metrics, dashboards, and alerting
 - [Troubleshooting Guide](production/TROUBLESHOOTING.md) - Common issues and solutions
 - [CDC Operations Runbook](CDC_OPERATIONS_RUNBOOK.md) - Change Data Capture operational procedures
@@ -68,7 +84,7 @@ This operations guide provides comprehensive documentation for deploying, managi
 - [Load Balancer Integration](production/LOAD_BALANCER_INTEGRATION.md) - Load balancer configuration and setup
 
 ### Disaster Recovery
-- [Disaster Recovery Plan](production/DISASTER_RECOVERY_PLAN.md) - Complete DR plan with RTO/RPO targets
+- [Disaster Recovery Plan](production/DISASTER_RECOVERY_PLAN.md) - DR procedures, proposed RTO/RPO values, and drill protocol
 
 ---
 
@@ -302,7 +318,9 @@ For production incidents:
 - RAID scrub (if applicable)
 - Security patching
 - Performance tuning review
-- Disaster recovery test
+
+**Quarterly:**
+- Review the DR plan and, after required approvals, run an isolated restore/failover drill; retain its completed [evidence record](production/RUNBOOKS/DRILL_RECORD_TEMPLATE.md)
 
 See [Runbooks - Maintenance Windows](production/RUNBOOKS.md#maintenance-windows)
 

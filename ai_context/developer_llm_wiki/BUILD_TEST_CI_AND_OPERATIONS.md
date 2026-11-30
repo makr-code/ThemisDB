@@ -17,9 +17,6 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-11-30
 Status: Active
 
-Inventory hashes below are historical snapshot values, not verified hashes of
-the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
-
 ## Windows benchmark measurement and execution boundary
 
 - `themis_benchmarks_all_eligible` builds benchmark executables without the
@@ -348,6 +345,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - On the corresponding downstream issue, use the standalone command `/publish-winget`, `/publish-docker`, `/publish-linux`, or `/publish-windows` (the `/approve-` and `@publish-` forms also work). Then approve the protected environment and monitor the separate downstream workflow. Hold, pause, reject, cancel, and rollback commands do not dispatch. An approval comment or wrapper summary confirms neither downstream success nor publication.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
+
 ## Isolated local Gemma 4 DevDB
 
 - The local Gemma 4 GGUF is copied once into an isolated Docker model volume by [`scripts/start-devdb-gemma4.ps1`](../../scripts/start-devdb-gemma4.ps1), which resolves the already-installed Ollama model, validates its GGUF header and SHA-256, and never downloads it. [`docker/docker-compose.devdb-gemma4.yml`](../../docker/docker-compose.devdb-gemma4.yml) mounts that volume read-only.
@@ -408,7 +406,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `ed65f0eca6070be6`
+- Hash: `b0673b55f807cc34`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -503,7 +501,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `ca290ddda4457344`
+- Hash: `b37b304fd7c21a29`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
@@ -593,7 +591,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/gate-release-benchmark-validation.yml
 - Kategorie: build_test_ci
-- Hash: `1fccc8ad4a941593`
+- Hash: `2deb76aec25f573f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-wave-closure.yml
@@ -683,7 +681,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `476944f56a7b73e3`
+- Hash: `520474af229e3280`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml

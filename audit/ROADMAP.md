@@ -1037,12 +1037,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 ### WS8 – Backup/DR & Runbooks
 
 - [ ] **P0 · RUN-01 – Geübte Runbooks mit gemessener RPO/RTO** (Target: M1 · 2027-02-28)
-  - Runbooks unter `docs/production/RUNBOOKS/` auf 2.4/2.5 aktualisieren und aus `QUICKSTART.md` bzw. dem Betriebsindex verlinken.
-  - Zielwerte (Vorschlag, Human-Entscheid): Single-Node RPO ≤ 5 min, RTO ≤ 30 min bei 100 GB; Multi-Node RPO 0 für
-    bestätigte Writes, RTO ≤ 5 min.
-  - Quartalsweise Restore-Übung mit Protokoll unter `audit/evidence/` (erste Übung vor M1).
+  - [x] Redaktionellen DRP-/Betriebsindex-Status und Onboarding-Verlinkungen in `QUICKSTART.md` und den Betriebsindizes aktualisiert (2026-11-30); siehe [RUN-01 drill evidence status](evidence/waves/operability_wave_d_run01_drill_status.md). Dies ist keine autorisierte Quartalsprüfung, Freigabe oder Übungsevidenz.
+  - [x] DRP- und Restore-/Failover-Runbook-Ansprüche gegen den aktuellen `themisctl`-Befehlssatz und die offenen Restore-Sicherheitslücken abgeglichen; nicht belegte CLI-Schritte und Zielwerte sind als nicht ausführbar/unbestätigt gekennzeichnet (2026-11-30). Keine operative Validierung oder Freigabe.
+  - [ ] RPO/RTO-Zielwerte (Vorschlag, Human-Entscheid): Single-Node RPO ≤ 5 min, RTO ≤ 30 min bei 100 GB; Multi-Node RPO 0 für bestätigte Writes, RTO ≤ 5 min. Autorisierte Operations-/Architekturfreigabe dokumentieren.
+  - [ ] Quartalsweise, genehmigte Restore-/Failover-Übung in repräsentativer isolierter Umgebung mit Zeitstempeln, gemessener RPO/RTO und Verifikationsprotokoll unter `audit/evidence/` (erste Übung vor M1).
 - [ ] **P1 · Automatisierte Restore-Verifikation** (Target: M1) – nightly Backup → Restore in frischer Instanz → Checksummen-/Zeilenvergleich.
-- [ ] **P1 · DRP-Review** (Target: M0) – `docs/production/DISASTER_RECOVERY_PLAN.md` überfälliges Quartalsreview nachholen.
+- [ ] **P1 · DRP-Review** (Target: M0) – autorisiertes Operations-/Architektur-Quartalsreview des `docs/production/DISASTER_RECOVERY_PLAN.md` mit dokumentierten Entscheiden und Verantwortlichen; redaktionelles KI-Update allein erfüllt dieses Gate nicht.
 
 ### WS9 – Documentation Truth
 
