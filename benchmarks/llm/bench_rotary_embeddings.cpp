@@ -4,23 +4,27 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include <exception>
+#include <memory>
 #include <numeric>
 #include <filesystem>
 
 using namespace themis;
 
-class BenchmarkDirectoryCleanup {
-public:
-    explicit BenchmarkDirectoryCleanup(const std::filesystem::path& path) : path_(path) {}
+namespace {
 
-    ~BenchmarkDirectoryCleanup() {
-        std::error_code cleanup_error;
-        themis::bench::removeBenchmarkDirectory(path_, cleanup_error);
+std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> makeBenchmarkDirectory(
+    benchmark::State& state, const char* prefix) {
+    try {
+        return std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), prefix);
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return nullptr;
     }
+}
 
-private:
-    std::filesystem::path path_;
-};
+} // namespace
 
 // ============================================================================
 // Single Rotation Benchmarks
@@ -153,15 +157,9 @@ BENCHMARK(BM_RotaryEmbedding_RelationalRotation)
 // ============================================================================
 
 static void BM_VectorIndex_AddWithoutRotation(benchmark::State& state) {
-    // Setup
-    auto test_dir = std::filesystem::temp_directory_path() / "themis_rope_bench_no_rot";
-    std::error_code cleanup_error;
-    if (!themis::bench::removeBenchmarkDirectory(test_dir, cleanup_error)) {
-        state.SkipWithError(("Failed to clear test directory: " + cleanup_error.message()).c_str());
-        return;
-    }
-    BenchmarkDirectoryCleanup cleanup(test_dir);
-    std::filesystem::create_directories(test_dir);
+    auto directory = makeBenchmarkDirectory(state, "themis_rope_bench_no_rot");
+    if (!directory) return;
+    const auto& test_dir = directory->path();
     
     RocksDBWrapper::Config config;
     config.db_path = test_dir.string();
@@ -202,15 +200,9 @@ BENCHMARK(BM_VectorIndex_AddWithoutRotation)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_VectorIndex_AddWithRotation(benchmark::State& state) {
-    // Setup
-    auto test_dir = std::filesystem::temp_directory_path() / "themis_rope_bench_with_rot";
-    std::error_code cleanup_error;
-    if (!themis::bench::removeBenchmarkDirectory(test_dir, cleanup_error)) {
-        state.SkipWithError(("Failed to clear test directory: " + cleanup_error.message()).c_str());
-        return;
-    }
-    BenchmarkDirectoryCleanup cleanup(test_dir);
-    std::filesystem::create_directories(test_dir);
+    auto directory = makeBenchmarkDirectory(state, "themis_rope_bench_with_rot");
+    if (!directory) return;
+    const auto& test_dir = directory->path();
     
     RocksDBWrapper::Config db_config;
     db_config.db_path = test_dir.string();
@@ -270,15 +262,9 @@ BENCHMARK(BM_VectorIndex_AddWithRotation)
 // ============================================================================
 
 static void BM_VectorIndex_SearchWithRotation(benchmark::State& state) {
-    // Setup
-    auto test_dir = std::filesystem::temp_directory_path() / "themis_rope_bench_search";
-    std::error_code cleanup_error;
-    if (!themis::bench::removeBenchmarkDirectory(test_dir, cleanup_error)) {
-        state.SkipWithError(("Failed to clear test directory: " + cleanup_error.message()).c_str());
-        return;
-    }
-    BenchmarkDirectoryCleanup cleanup(test_dir);
-    std::filesystem::create_directories(test_dir);
+    auto directory = makeBenchmarkDirectory(state, "themis_rope_bench_search");
+    if (!directory) return;
+    const auto& test_dir = directory->path();
     
     RocksDBWrapper::Config db_config;
     db_config.db_path = test_dir.string();

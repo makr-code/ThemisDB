@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot coding agent"
+AI_Contributor: "GitHub Copilot coding agent, GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -38,6 +38,32 @@ Exact model backend not verifiable from final document text alone.
 ## Kontext
 
 `src/llm/` owns model-backed inference runtime surfaces: embedded and asynchronous requests, model/backend selection, prompt policy, streaming response helpers, model/adapter lifecycle, and inference resource support. The module does not own client protocol endpoints, search ranking, or durable database storage.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ILLMPlugin`](../../include/llm/llm_plugin_interface.h) and
+  [`LLMPluginManager`](llm_plugin_manager.cpp) expose typed inference; the
+  [server inference handler](../server/llm_api_handler.cpp) calls the manager.
+  `AsyncInferenceEngine` additionally accepts an injected plugin and returns
+  handles; this is not the HTTP stream route's execution path.
+- **Consumes:** the manager owns registered plugin handles and dispatches to a
+  selected plugin; `LlamaWrapper` and the `llama_cpp` adapter are distinct
+  implementations. In the [modular build](../../cmake/ModularBuild.cmake),
+  `THEMIS_ENABLE_LLM` controls inclusion of llama-backed sources; the disabled
+  build includes an [`EmbeddedLLM` stub](embedded_llm_stub.cpp), not proof of
+  model inference.
+- **Contract:** manager generation keeps a shared plugin handle during the call;
+  async constructors accept either a raw or shared plugin, so raw-pointer callers
+  must manage lifetime. Queue limits, deadlines and cancellation apply to that
+  engine, not automatically to other routes. Backend failure and policy handling
+  vary by path. Host authentication/authorization, native artifact admission and
+  process isolation are distinct from an `ILLMPlugin` interface; an in-process
+  backend shares the host failure domain. See
+  [plugin boundary](../llama_cpp/ARCHITECTURE.md#provider--consumer-boundary)
+  and [streaming boundary](../llm_streaming/ARCHITECTURE.md#provider--consumer-boundary).
+- **Target:** use direct typed dependencies and composition rather than a common
+  base for unrelated providers; the [roadmap](ROADMAP.md) tracks independent
+  compilation, backend contracts, fault tests and representative measurements.
 
 ## Komponenten
 
@@ -97,10 +123,11 @@ query optimizer or authorization checks.
 
 ### Optional Agent Skill packages
 
-`SkillRegistry` provides read-only discovery from explicitly configured
-filesystem roots. Refresh reads bounded `SKILL.md` YAML frontmatter; `list()`
-returns only name/description metadata, while `load()` and `readResource()`
-return instruction/resource content only after explicit requests. The stream
+The current LLM module provides `SkillRegistry` read-only discovery from
+explicitly configured filesystem roots. Refresh reads bounded `SKILL.md` YAML
+frontmatter; `list()` returns only name/description metadata, while `load()`
+and `readResource()` return instruction/resource content only after explicit
+requests. The stream
 used for discovery may read ahead into the instruction body, so zero body-byte
 I/O has not been established. `registerSkillTools()` optionally
 adds `list_skills`, `load_skill`, and `read_skill_resource` to an existing
@@ -120,6 +147,22 @@ edge-type, metric, and caller-scope configuration. The skill itself grants no
 access. See [the Agent Skills catalog](../../config/agent_skills/README.md).
 See the [skill interface contract](../../include/llm/skill_registry.h) and
 [LLM API contract](../../ai_context/api_contracts/llm.md).
+
+The [Agent Skills extraction plan](ROADMAP.md#agent-skills-module-extraction)
+places package discovery, validation and explicit loading in a planned,
+independently buildable `agent_skills` module; the optional ToolRegistry adapter
+remains in `llm`. The current registry is still compiled in `llm`, and this
+target module does not yet exist.
+
+The [proposed Excerpt integration](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
+defines two separate modules coordinated by the trusted host. Excerpt may store
+an admitted skill identity/revision reference, but does not depend on the
+registry; skills do not confer entity access. Loaded revisions, delegated
+executor enforcement and shared provenance remain proposed. Existing RAG
+handlers are not automatically constrained by delegation. The
+[host-integration roadmap gate](ROADMAP.md#proposed-excerpt-and-skill-integration)
+does not authorize package execution, generated package installation or
+automatic knowledge publication.
 
 ### Locality, lifecycle, and failure domains
 

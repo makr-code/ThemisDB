@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,6 +19,26 @@ Related_Reference: "makr-code/ThemisDB#7426"
 > Exact model backend not verifiable from final document text alone.
 
 # Importers Module Roadmap
+
+## Provider / consumer follow-up (proposed)
+
+- [ ] Resolve async worker ownership and cancellation routing:
+  [`FlatFileImporter::importDataAsync`](flatfile_importer.cpp) detaches a
+  worker capturing `this`, while its destructor only signals cancellation;
+  [`ImportApiHandler`](../server/import_api_handler.cpp) signals the default
+  importer even for other registered job types. Define shutdown/join and
+  per-job routing without assuming rollback. **Validation:** focused tests
+  destroy the caller during a blocked async import and cancel concurrent
+  default/S3/plugin jobs independently; run with a memory/race sanitizer where
+  supported and assert terminal outcomes and no access after destruction.
+  Target: proposed v2.5.0; coordinate with the existing cancellation wave.
+- [ ] With the `llm_wiki` owner, decide whether to wire the actual
+  [`WikipediaIngestionPipeline`](../../include/importers/wikipedia_pipeline.hpp)
+  to the [dump entry point](../llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp)
+  or explicitly report it unsupported; the current method ignores its inputs
+  and returns fixed counts. **Validation:** a small real XML fixture must
+  change the pipeline snapshot and produce input-derived counts; a nonexistent
+  dump must not report successful ingestion. Target: proposed v2.5.0.
 
 ## Current source/configuration snapshot (2026-11-06)
 

@@ -1,7 +1,7 @@
 ---
 Author: unknown (original author not verified)
 Created: 2026-10-31
-Last Updated: 2026-11-19
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -59,6 +59,7 @@ References:
 **Priority:** P0, correctness and supportability before breadth. Do not claim a new backend is supported until its build, contract, integration, and security checks pass.
 
 - [ ] Reconcile the enabled CMake source/test/benchmark wiring with the files actually present locally and in the selected external CHIMERA checkout; record the supported build/driver matrix. (Target: v2.5.0)
+- [ ] Define and enforce adapter, prepared-statement and async-worker shutdown ownership: [`themisdb_adapter.cpp`](themisdb_adapter.cpp) captures `this` and statements hold a non-owning adapter pointer. Validate outstanding query and statement futures during shutdown with focused lifetime tests and a supported sanitizer; no destructor drain is currently established. (Proposed target: v2.5.0)
 - [~] Classify retries by concrete result error, validate policy, require explicit idempotency, and bound attempts/backoff; add an operation deadline/cancellation contract and complete GTest evidence. (Target: v2.5.0)
 - [ ] State the actual transaction contract and test its local state transitions; do not describe transaction metadata as cross-database atomicity. (Target: v2.5.0)
 - [ ] Review each initially supported adapter configuration for authentication, TLS, secret redaction, dependency provenance, unsupported operations, and fail-closed behavior. (Target: v2.5.0)

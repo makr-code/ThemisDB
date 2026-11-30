@@ -17,17 +17,15 @@ using namespace themis::transaction;
 namespace {
 
 struct ConcurrentSnapshotManagerResources {
-    std::string db_path = "./data/themis_snapshot_manager_concurrent_bench";
+    themis::bench::ScopedBenchmarkDirectory directory{
+        std::filesystem::temp_directory_path(),
+        "themis_snapshot_manager_concurrent_bench"};
+    std::string db_path = directory.path().string();
     std::unique_ptr<RocksDBWrapper> db;
     std::unique_ptr<Changefeed> changefeed;
     std::unique_ptr<SnapshotManager> snapshot_manager;
 
     ConcurrentSnapshotManagerResources() {
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(db_path, cleanup_error)) {
-            throw std::runtime_error("Failed to clear concurrent snapshot benchmark DB: " + cleanup_error.message());
-        }
-
         RocksDBWrapper::Config config;
         config.db_path = db_path;
         config.enable_wal = true;
@@ -47,12 +45,6 @@ struct ConcurrentSnapshotManagerResources {
             db->close();
         }
         db.reset();
-
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(db_path, cleanup_error)) {
-            std::fprintf(stderr, "Concurrent snapshot benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
-        }
     }
 };
 
@@ -66,12 +58,9 @@ ConcurrentSnapshotManagerResources& concurrentSnapshotManagerResources() {
 class SnapshotManagerBenchmark : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        test_db_path_ = "./data/themis_snapshot_manager_bench_" +
-                        std::to_string(state.thread_index());
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear snapshot manager benchmark DB: " + cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_snapshot_manager_bench");
+        test_db_path_ = directory_->path().string();
         
         RocksDBWrapper::Config config;
         config.db_path = test_db_path_;
@@ -98,12 +87,7 @@ public:
             db_->close();
         }
         db_.reset();
-        
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            std::fprintf(stderr, "Snapshot manager benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
-        }
+        directory_.reset();
     }
     
     void populateTags(int64_t num_tags) {
@@ -128,6 +112,7 @@ public:
     }
     
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::string test_db_path_ = {};
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<Changefeed> changefeed_;

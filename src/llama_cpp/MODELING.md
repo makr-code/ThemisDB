@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -49,7 +49,10 @@ Run real-backend tests and stub tests separately. The focused test suites establ
 
 ## Limits
 
-- `loadModel()` catches wrapper construction/load exceptions and falls through to the plugin's fallback state; a true return is not sufficient proof of usable model inference.
+- `loadModel()` catches wrapper construction/load exceptions. A nonempty
+  configured path returns false without a loaded wrapper in non-stub builds;
+  empty paths and stub builds can still report loaded without one. A true
+  return is not sufficient proof of usable model inference.
 - Plugin configuration does not expose a selectable model method or training/evaluation pipeline.
 - GPU capability detection in the validation helper is a compile-time/macro-based placeholder in this source; it is not evidence of device enumeration or measured acceleration.
 - `validateTokenLimits()` is defined as a helper but has no call site in the plugin implementation. Do not assume it clamps every live request.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -238,6 +238,17 @@ The `asset-impact-analysis` package can be paired with a separately registered,
 host-authorized graph and time-series executor. This plan is not a release
 commitment.
 
+### Planned module boundary
+
+The current registry and its ToolRegistry adapter are compiled in `llm`. The
+target is an independent `agent_skills` module (`themis_agent_skills`) owning
+portable package discovery, validation and explicit loading. `llm` retains the
+optional dispatch adapter; the host retains authorization and execution
+coordination. The future `excerpt` module owns entity/evidence records and may
+reference an admitted skill revision, but neither module directly depends on
+the other. This is a migration plan, not an existing target or release
+commitment; the exact public namespace and compatibility policy require review.
+
 ### Design Constraints
 
 - Follow the open Agent Skills directory convention: one package directory
@@ -260,6 +271,9 @@ commitment.
 - Discovery roots are explicit configuration. Reject ambiguous package names
   and paths that escape a canonical package root; bound metadata and resource
   sizes before reading them.
+- Keep the planned `agent_skills` core independent of LLM, ToolRegistry and
+  Excerpt headers/libraries. Put tool registration in the one-way LLM adapter;
+  entity bindings and execution grants remain host concerns.
 
 ### Required Interfaces
 
@@ -340,6 +354,9 @@ handlers, and a legacy call rejects delegated handlers.
   skill bodies or resource contents.
 - Preserve compatibility: existing mode packs, tool plugins, MCP bridging,
   and inference call signatures require no changes to use the registry.
+- Build and test the extracted package core without linking `themis_llm`; test
+  the LLM adapter separately for mode allowlists, delegated dispatch and error
+  propagation.
 
 ### Test Strategy
 
@@ -396,6 +413,8 @@ handlers, and a legacy call rejects delegated handlers.
 
 - [Agent Skills open format](https://github.com/agentskills/agentskills)
 - [Anthropic: Equipping agents with Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills)
+- [Separate Agent Skills and Excerpt module boundaries](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries)
+- [Agent Skills extraction roadmap](ROADMAP.md#agent-skills-module-extraction)
 - ThemisDB mode and tool contracts: `include/llm/ai_orchestrator.h`
 - ThemisDB LLM trust and authority boundaries: `ARCHITECTURE.md`
 

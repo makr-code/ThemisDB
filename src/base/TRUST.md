@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -73,6 +73,20 @@ later `NDEBUG` assignments do not create the intended debug/release split until
 a setter updates the verifier. Do not claim that unsigned modules are accepted
 by default in development builds. A caller can still change signature/unsigned
 settings through the exposed loader setters.
+
+The current [`ModuleSecurityVerifier`](../themis/module_security.cpp) starts
+with an empty signer-fingerprint list and exposes no signer-pin setter in
+[`module_loader.h`](../../include/themis/base/module_loader.h). Unlike
+`PluginManager`, this path does not read
+`THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS` in the inspected adapter/host.
+The underlying verifier requires a pinned signer, so a valid signature alone
+cannot pass that path without a pin-provisioning integration. Additionally,
+when a `modules` configuration block is present,
+[`main_server.cpp`](../main_server.cpp) defaults `require_signature` to
+`false` and passes it to the verifier, which rejects disabled signature
+verification. These source-level findings are not a runtime test result;
+resolution and supported-profile tests are tracked in the
+[themis roadmap](../themis/ROADMAP.md).
 
 The normal path does not call `checkCRL()` or `checkOCSP()`. Those calls appear
 in the separate `EnhancedPluginSecurityVerifier` path only when a caller

@@ -10,6 +10,7 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include <memory>
 #include <vector>
 #include <string>
@@ -136,12 +137,11 @@ public:
 class LatencyBenchFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = std::filesystem::temp_directory_path() / ("bench_latency_" + std::to_string(reinterpret_cast<uintptr_t>(this)));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_latency");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_.string();
+        cfg.db_path = directory_->path().string();
         cfg.memtable_size_mb = 256;
         cfg.block_cache_size_mb = 512;
         cfg.disable_wal_for_benchmark = true;
@@ -158,11 +158,15 @@ public:
 
     void TearDown(const ::benchmark::State& state) override {
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        std::error_code error;
+        if (!directory_->cleanup(error)) {
+            throw std::runtime_error("Latency benchmark DB cleanup failed: " +
+                                     error.message());
+        }
     }
 
 protected:
-    std::filesystem::path db_path_;
+    std::unique_ptr<bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     LatencyTracker latency_tracker_;
 

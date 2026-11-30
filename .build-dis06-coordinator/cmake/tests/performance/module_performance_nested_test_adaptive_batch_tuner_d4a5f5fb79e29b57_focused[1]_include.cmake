@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/performance/module_performance_nested_test_adaptive_batch_tuner_d4a5f5fb79e29b57_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/performance/module_performance_nested_test_adaptive_batch_tuner_d4a5f5fb79e29b57_focused[1]_tests.cmake")
+else()
+  add_test(module_performance_nested_test_adaptive_batch_tuner_d4a5f5fb79e29b57_focused_NOT_BUILT module_performance_nested_test_adaptive_batch_tuner_d4a5f5fb79e29b57_focused_NOT_BUILT)
+endif()

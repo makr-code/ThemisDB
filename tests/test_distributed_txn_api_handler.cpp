@@ -24,6 +24,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -497,6 +498,42 @@ TEST(DistributedTransactionCoordinatorRecoveryTest,
         DistributedTransactionCoordinator::Config cfg;
         cfg.wal_directory = wal_dir;
         EXPECT_THROW(DistributedTransactionCoordinator(truetime, cfg), std::runtime_error);
+    }
+}
+
+TEST(DistributedTransactionCoordinatorRecoveryTest,
+     CommitTimestampBoundsAndMalformedWalRejectStartup) {
+    using json = nlohmann::json;
+    for (const char* key : {"commit_timestamp_ns", "commit_time"}) {
+        for (const auto& value : std::vector<json>{
+                 nullptr, 0, -1, true, "12", 12.75,
+                 uint64_t{(std::numeric_limits<int64_t>::max)()} + 1,
+                 (std::numeric_limits<uint64_t>::max)()}) {
+            SCOPED_TRACE(std::string(key) + "=" + value.dump());
+            const auto directory = (std::filesystem::temp_directory_path() /
+                ("distributed_timestamp_wal_" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+            struct Guard {
+                const std::string& path;
+                ~Guard() { std::filesystem::remove_all(path); }
+            } guard{directory};
+            {
+                WALManagerConfig cfg;
+                cfg.wal_directory = directory;
+                WALManager wal(cfg);
+                WALEntry decision;
+                decision.transaction_id = "txn";
+                decision.type = WALEntryType::COMMIT_TX;
+                decision.data = {{"phase", "decision"}, {key, value}};
+                ASSERT_GT(wal.append(decision).offset, 0u);
+                ASSERT_TRUE(wal.flushDurable());
+            }
+            auto truetime = std::make_shared<TrueTime>(TrueTime::Config{});
+            DistributedTransactionCoordinator::Config cfg;
+            cfg.wal_directory = directory;
+            EXPECT_THROW(DistributedTransactionCoordinator(truetime, cfg),
+                         std::runtime_error);
+        }
     }
 }
 

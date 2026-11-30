@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot coding agent"
+AI_Contributor: "GitHub Copilot coding agent; GitHub Copilot"
 Human_Review: false
 Human_Author: "unknown"
 ---
@@ -27,7 +27,7 @@ Exact model backend not verifiable from final document text alone.
   `VectorIndexManager`, but the repository does not yet retain complete,
   repeatable quality/latency/resource evidence for release claims.
 - **Maturity assessment:** substantial shared runtime and optional ANN paths,
-  with useful persistence, reindexing, fusion, and focused index tests; evidence
+  with restricted persistence/reindex APIs, fusion, and focused index tests; evidence
   and contract gaps prevent a release-grade claim for ANN quality, supported
   backends, filtered/multi-field behavior, or distributed availability.
 - This roadmap tracks documentation and evidence; it does not claim a
@@ -97,8 +97,9 @@ approval; they are planning ranges, not schedule commitments.
 - **Goal:** make vector validation and multi-field/configuration behavior
   explicit and consistent before publishing performance claims.
 - **Tasks:**
-  - [ ] Apply and test dimension validation consistently across direct-commit,
-    batch, and MVCC entity-write overloads (Target: v2.5.0).
+  - [ ] Retain regression evidence for direct and manager-owned batch dimension
+    and finite-value validation, and external batch/MVCC rejection; revisit
+    those paths only with commit-aware publication (Target: v2.5.0; proposed).
   - [ ] Verify and test the policy for NaN/Inf vectors and search results,
     malformed vectors, invalid `k`, and dimension mismatch; fail with the
     existing status/result contracts (Target: v2.5.0).
@@ -106,6 +107,12 @@ approval; they are planning ranges, not schedule commitments.
     field-specific routing; implement and test the selected contract, including
     `require_all_fields`, `index_name`, and `ef_search`, or narrow the API
     contract rather than leaving advertised options ambiguous (Target: v2.5.0).
+  - [ ] Define cancellation and shared-instance concurrency for fusion: its
+    current calls omit request context and its statistics are unsynchronized
+    ([implementation](../index/multi_vector_search.cpp)). Validate stop during
+    multi-query/batch work, discarded partial results and concurrent search,
+    statistics reads and reset with deterministic tests and TSan where
+    supported (Target: v2.5.0; proposed, pending owner review).
 - **Dependencies:** review of `include/index/vector_index.h` and
   `include/index/multi_vector_search.h`; API changes require normal compatibility
   review.
@@ -113,8 +120,9 @@ approval; they are planning ranges, not schedule commitments.
   previously; implementing real field routing may require distinct index and
   schema contracts. Do not introduce undocumented compatibility paths.
 - **Effort:** 2–4 person-weeks.
-- **Success metrics:** every write overload rejects wrong dimensions; finite
-  value behavior is covered by explicit tests; every documented configuration
+- **Success metrics:** supported write paths reject wrong dimensions and
+  rejected external paths remain unchanged; finite-value behavior is covered
+  by explicit tests; every documented configuration
   field has a tested effect or is no longer represented as active behavior.
 - **Validation:** focused unit tests for each mutation overload, numeric edge
   cases, field routing/fusion and configuration; run the registered shared
@@ -332,8 +340,8 @@ approved by this roadmap.
   selection (Target: Q4 2026).
 - [~] Define the deployment and recovery contract for distributed indexing
   separately from the current in-process sharding implementation (Target: Q1 2027).
-- [~] Resolve the direct-commit `addEntity()` dimension-validation gap and
-  define actual multi-field routing and `SearchConfig` field behavior (Target: Q4 2026).
+- [~] Verify current write validation and define actual multi-field routing and
+  `SearchConfig` field behavior (Target: Q4 2026).
 
 ## Implementation Phases
 
@@ -358,8 +366,8 @@ approved by this roadmap.
   paths using the public `Status` contract.
 - [ ] Verify and document numeric-value validation behavior from the actual
   runtime before making finite-value guarantees.
-- [ ] Resolve the direct-commit `addEntity()` dimension-validation gap and
-  define actual behavior for multi-field routing and currently unused
+- [ ] Retain validation regression evidence and define actual behavior for
+  multi-field routing and currently unused
   `SearchConfig` fields.
 - [ ] Document recovery behavior for persisted index load failures and
   encryption configuration failures.
@@ -400,8 +408,8 @@ approved by this roadmap.
 - [ ] Focused vector-search CTest evidence is attached from a configured preset.
 - [ ] Production-runtime benchmark evidence meets agreed release gates.
 - [ ] Maintainer release sign-off is recorded.
-- [ ] Direct-commit input validation and multi-field routing/configuration
-  behavior are verified by source and focused tests.
+- [ ] Current write validation and multi-field routing/configuration behavior
+  are verified by focused tests.
 
 ## Known Issues & Limitations
 
@@ -414,8 +422,9 @@ approved by this roadmap.
 - `ai_working/sourcecode_graph.json` is absent in this checkout. The generated
   compliance report at `ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json`
   has a stale module-doc inventory.
-- The direct-commit `addEntity()` overload does not check vector dimension;
-  finite-value validation is unverified.
+- Direct writes call `validateVectorWrite` for dimensions and finite values;
+  external batch/MVCC adds are rejected. Test execution remains to be verified
+  ([source](../index/vector_index.cpp), [header](../../include/index/vector_index.h)).
 - `searchMultiField()` does not perform field-specific routing, and the
   `SearchConfig::index_name` and `ef_search` fields are unused.
 - The `windows-release` configure preset disables tests in this checkout;

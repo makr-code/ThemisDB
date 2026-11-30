@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,7 @@ This is the authoritative cross-reference between research sources (papers, best
 
 | Source | Type | ThemisDB Module(s) | Version | Status | Links |
 |--------|------|--------------------|---------|--------|-------|
+| Excerpt knowledge entities and bounded skills | Research draft | `src/llm_wiki/`, `src/llm/`, `src/rag/` | Unscheduled | Proposed design; implementation and evaluation pending | [draft](../EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md), [backlog](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal) |
 | Vaswani et al. (2017) — Attention Is All You Need | Paper | `src/llm/` | v1.3.0+ | ✅ Implemented | [ref](../LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS.md#2-transformer-architecture--foundation-models) |
 | Devlin et al. (2019) — BERT | Paper | `src/vector/`, `src/rag/` | v1.0.0+ | ✅ Implemented | [ref](../LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS.md#31-contextual-word-representations-bert) |
 | Reimers & Gurevych (2019) — Sentence-BERT | Paper | `src/vector/`, `src/rag/` | v1.0.0+ | ✅ Implemented | [ref](../LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS.md#32-sentence-embeddings-sbert) |

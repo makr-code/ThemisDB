@@ -16,6 +16,7 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "performance/allocator.h"
 #include "performance/huge_pages.h"
 #include "performance/rcu.h"
@@ -26,6 +27,7 @@
 #include <cstring>
 #include <thread>
 #include <chrono>
+#include <cstdio>
 #include <rocksdb/write_batch.h>
 #include <rocksdb/utilities/transaction_db.h>
 
@@ -557,15 +559,13 @@ namespace {
 // ── Fixture helpers ──────────────────────────────────────────────────────────
 
 struct SustainedWriteFixture {
-    std::string path = {};
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::unique_ptr<themis::RocksDBWrapper> db;
 
     explicit SustainedWriteFixture(themis::RocksDBWrapper::Config cfg) {
-        path = (std::filesystem::temp_directory_path() /
-                ("themis_swbench_" + std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count())))
-               .string();
-        cfg.db_path = path;
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_swbench");
+        cfg.db_path = directory->path().string();
         cfg.enable_statistics = false;   // reduce micro-benchmark overhead
         db = std::make_unique<themis::RocksDBWrapper>(cfg);
         if (!db->open()) {
@@ -576,7 +576,10 @@ struct SustainedWriteFixture {
     ~SustainedWriteFixture() {
         db.reset();
         std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
+        if (!directory->cleanup(ec)) {
+            std::fprintf(stderr, "SustainedWriteFixture cleanup failed: %s\n",
+                         ec.message().c_str());
+        }
     }
 };
 
@@ -715,13 +718,11 @@ BENCHMARK(BM_Storage_SustainedWrite_FullSync)
 static void BM_WAL_GroupCommit_Batch(benchmark::State& state) {
     const int kBatchSize = static_cast<int>(state.range(0));
 
-    auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::string dir = (std::filesystem::temp_directory_path() /
-                       ("themis_wal_gc_" + std::to_string(ts))).string();
-    std::filesystem::create_directories(dir);
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "themis_wal_gc");
 
     themis::WALStorage::Config cfg;
-    cfg.dir                     = dir;
+    cfg.dir                     = directory.path().string();
     cfg.fsync_on_write          = true;   // make the group-commit benefit visible
     cfg.rotation_threshold_bytes = 64 * 1024 * 1024;
 
@@ -757,7 +758,10 @@ static void BM_WAL_GroupCommit_Batch(benchmark::State& state) {
 
     wal.reset();
     std::error_code ec = {};
-    std::filesystem::remove_all(dir, ec);
+    if (!directory.cleanup(ec)) {
+        state.SkipWithError(("WAL group-commit benchmark cleanup failed: " +
+                             ec.message()).c_str());
+    }
 }
 BENCHMARK(BM_WAL_GroupCommit_Batch)
     ->Arg(16)

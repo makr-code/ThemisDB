@@ -1,6 +1,6 @@
 # Distributed Tensor Module Roadmap
 
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-11-30
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/local_projection_publisher.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `proto/sharding/shard_rpc.proto`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
@@ -9,7 +9,7 @@
 <!--
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: GitHub Copilot Coding Agent
+AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: unknown
 Exact model backend not verifiable from final document text alone.
@@ -173,6 +173,12 @@ pending.
 - [ ] no unconditional GPU dependency on any tensor path (Target: 2027)
 
 ### Short-term (3-6 months)
+- [ ] Define and enforce the concurrency and shutdown contract for
+  [`TensorTrainingCoordinator`](tensor_training_coordinator.cc): its worker,
+  job and result containers are accessed without internal locking. Add tests
+  for concurrent submit/run/cancel and worker teardown, including a blocked
+  or failing callback; run under TSan where supported. Specify whether
+  cancellation can affect an in-flight callback (Target: v2.5.0).
 - [x] implement phase-3 runtime failure and degraded-mode semantics (Target: Q4 2026)
 - [x] deliver phase-4 distributed contract and fault-path tests (Target: Q4 2026)
 - [x] establish phase-5 distributed benchmark and hardening baselines (Wave D: bench_distributed_tensor_dedicated_gates.cpp — DT-BM-01..04 delivered 2026-09-16)
@@ -311,7 +317,7 @@ are not established module capabilities.
 
 | Area | Source evidence | Gap and consequence |
 |---|---|---|
-| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Trusted artifact discovery, revocation, freshness, multi-shard publication and distributed manifest consensus remain open. The mapping is not a `TensorNetworkStorageEngine` field mapping, arbitrary tensor bytes are not projectable, and none of the new paths has runtime evidence. |
+| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Trusted artifact discovery, revocation, freshness, multi-shard publication and distributed manifest consensus remain open. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Focused fixture and minimal-profile smoke evidence is limited as described above; production configuration remains unverified. |
 | Integrity and security | The active target includes `src/distributed_tensor/integrity_verification.cc`, which now uses OpenSSL EVP SHA-256 conditionally and fails closed without it. The nested implementation remains outside the target. See `CMakeLists.txt` and `SECURITY.md`. | Hashing does not authenticate a producer; the manifest's separate `compute_manifest_hash()` remains non-cryptographic. New code/tests are unbuilt and untested; no production trust claim is established. |
 | Recovery and resilience | `recovery_manager.cc` creates in-memory jobs with timestamp-based IDs and heuristic recovery-time estimates; `recovery_manager.h` describes retries and degraded modes. | Durable job state, real shard transfer/reconstruction, idempotency, and observed recovery objectives are not established by this module source. |
 | Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. | Registration is not execution evidence. The latest recorded configure attempt in `TEST_EVIDENCE_COLLECTION.md` stopped before generating targets because `fmt` was unavailable; current pass status is unverified. |
@@ -355,6 +361,10 @@ criterion to be checked against a recorded baseline.
   - [~] Specify manifest/receipt versioning, shard identity and ordering, freshness, graph-truth fallback, and failure semantics in the module contracts; the adapter-similarity projection and fail-closed planner path are now specified in source/docs, while runtime evidence remains open (Target: v2.5.0).
   - [x] Select ShardRPC gRPC/mTLS as the optional fragment transport and add the manifest-bound adapter; host storage and opt-in startup are source-implemented, while durable-job-state ownership remains unresolved (Target: v2.5.0).
   - [~] Integrate fragment writes into the owner-side artifact publication path and validate the production startup/storage composition; source registration alone is not acceptance evidence (Target: v2.5.0).
+  - [ ] Define and test the publication commit/recovery contract across payload fragment, local manifest, and manifest fragment writes; inject failure after each stage and verify retry/cleanup behavior (Target: v2.5.0).
+  - [ ] Bind the configured publisher principal to the configured tenant using an approved host authorization policy; reject mismatches rather than treating identity-binding presence as tenant authorization (Target: v2.5.0).
+  - [ ] Bind `source_snapshot_id` to a verifiable source revision or explicitly keep it an operator label; define snapshot consistency while adapter keys are listed and loaded (Target: v2.5.0).
+  - [ ] Define trusted artifact discovery, freshness/expiry, and revocation for consumers; test unknown, stale, and revoked artifacts without relying on an out-of-band artifact ID (Target: v2.5.0).
 - **Risk / trade-off:** premature API commitments can create compatibility debt; limit changes to additive/versioned contracts and record unresolved integration ownership.
 - **Exit metrics:** 100% of public distributed operations have a documented owner, input/validation rule, failure outcome, and test target; every current performance claim is either linked to a raw result or marked as a target/unverified.
 - **Validation:** review CMake inventories and call paths; run focused tests after the required dependencies are available; retain exact configure/build/CTest output and mark unavailable runs as blocked, not passed.
@@ -393,6 +403,7 @@ criterion to be checked against a recorded baseline.
 - **Dependencies:** Waves 1–3 and a provisioned representative multi-process or multi-node environment.
 - **Tasks:**
   - [~] Add end-to-end tests that exercise placement → fetch → integrity check → fallback/recovery with the selected adapter, including a failed node and stale summary; the passing fixture case composes local graph-summary publication, RocksDB reopen, mTLS, manifest-bound fetch and conditional graph validation, but does not cover distributed recovery (Target: v2.5.0).
+  - [ ] Exercise the configured host startup publisher and remote consumer together, including tenant-principal mismatch, concurrent source mutation, partial publication failure, restart, and stale/discovery behavior; keep fixture-only evidence distinct from host acceptance (Target: v2.5.0).
   - [ ] Replace any release decision based on DT-BM-01..04 stub thresholds with measurements from the real execution path; retain the stubs only as isolated microbenchmarks (Target: v2.5.0).
   - [ ] Capture p50/p95/p99 latency, throughput, bytes transferred, resource use, and recovery time for 1/2/4-node profiles and 1 MiB/64 MiB/1 GiB artifacts; run each profile at least three times and archive raw outputs with topology/build metadata (Target: v2.5.0).
 - **Risk / trade-off:** representative hardware and network variability may block or dominate results; publish environment and variance, and do not generalize a single topology’s result.
@@ -444,7 +455,7 @@ criterion to be checked against a recorded baseline.
 ### Open assumptions and decision points
 
 - The root roadmap currently identifies v2.4.0-alpha as the current release; v2.5.0 and v3.0.0 are planning targets in this issue, not release dates or approved compatibility commitments.
-- The ShardRPC transport and manifest-verifying adapter, a canonical principal/shard/artifact RocksDB mapping, and opt-in host startup are implemented in source but unbuilt/unvalidated. Owner-side payload publication, durable recovery store, authorization/key-management ownership beyond configured principals, and representative cluster evidence remain open. Waves depending on those gaps remain blocked.
+- The ShardRPC adapter, principal/shard/artifact mapping and opt-in startup have the focused build, fixture and minimal-profile smoke evidence described above, not production-profile validation. Continuous owner-side publication, durable recovery jobs, authorization/key-management ownership beyond configured principals, and representative cluster evidence remain open. Waves depending on those gaps remain blocked.
 - The target hash library, receipt migration policy, supported topology matrix, workload mix, and deployment SLOs require maintainer decisions. Numeric performance targets above are proposed gates, not measured baselines.
 - Research papers report results for their own systems and hardware. Reproduce relevant comparisons using ThemisDB’s real execution path before adopting algorithmic or performance claims.
 

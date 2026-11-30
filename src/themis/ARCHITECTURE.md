@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Architecture - Themis Core Module
 
 <!-- Status: current | validated: 2026-05-31 -->
@@ -6,6 +20,33 @@
 ## Overview
 
 The themis core module composes build/runtime identity behavior, license and edition gating, secure module load/verification, dependency resolution, and wire protocol runtime behavior into a bounded foundation subsystem.
+
+## Provider / consumer boundary
+
+**Current:** The canonical [`ModuleLoader`](module_loader.cpp) provides module
+activation to host code including [`main_server.cpp`](../main_server.cpp) and
+consumes [`ModuleSecurityVerifier`](module_security.cpp), which delegates to
+the acceleration plugin verifier. The host owns the loader lifetime; its
+normal path does not establish process isolation or universal revocation
+checking. Signer-pin provisioning and configuration inconsistencies are
+described in [base trust](../base/TRUST.md); source presence and
+[`tests/themis`](../../tests/themis/) registrations do not prove a passing
+deployment.
+
+The [`themis::wire` server](wire_protocol_server.cpp) is a distinct
+Protobuf-aware implementation from the JSON server in
+[`src/network`](../network/wire_protocol_server.cpp), despite an old source
+comment describing the implementations as the same. In the Protobuf handler,
+a nonempty client-supplied username sets `authenticated_`; no credential is
+verified on that path. An authenticated session can reach injected AQL
+callbacks. Build inclusion does not establish an active listener or accessible
+backend. Do not rely on this session flag as an identity guarantee; the
+[roadmap](ROADMAP.md) tracks fail-closed remediation.
+
+**Target:** Align artifact identity, trusted pins, policy and fail-closed
+activation with [ROADMAP.md](ROADMAP.md), independently of per-operation
+authorization and explicit protocol exposure in the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed).
 
 ## Main Execution Planes
 

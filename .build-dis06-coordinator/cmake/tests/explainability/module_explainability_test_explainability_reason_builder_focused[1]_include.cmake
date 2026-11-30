@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/explainability/module_explainability_test_explainability_reason_builder_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/explainability/module_explainability_test_explainability_reason_builder_focused[1]_tests.cmake")
+else()
+  add_test(module_explainability_test_explainability_reason_builder_focused_NOT_BUILT module_explainability_test_explainability_reason_builder_focused_NOT_BUILT)
+endif()

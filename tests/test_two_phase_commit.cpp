@@ -33,6 +33,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -1125,6 +1126,126 @@ protected:
 namespace {
 
 constexpr std::string_view kRaft2PCDecisionPrefix = "themisdb.2pc.decision.v1:";
+
+TEST(RaftTwoPhaseCommitTimestampTest, CommittedLogReplayChecksTimestamp) {
+    using json = nlohmann::json;
+    struct Case { json value; bool valid; };
+    const std::vector<Case> cases = {
+        {nullptr, true}, {1, true}, {(std::numeric_limits<int64_t>::max)(), true},
+        {0, false}, {-1, false}, {true, false}, {"12", false}, {12.75, false},
+        {uint64_t{(std::numeric_limits<int64_t>::max)()} + 1, false},
+        {(std::numeric_limits<uint64_t>::max)(), false}
+    };
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.value.dump());
+        TemporaryTransactionLog log("2pc_timestamp_raft_log");
+        themisdb::sharding::RaftConsensus::Config cfg;
+        cfg.raft_config.node_id = "coord";
+        cfg.raft_config.cluster_members = {"coord"};
+        cfg.raft_config.persistence_path =
+            (log.logPath().parent_path() / "raft.journal").string();
+        cfg.enable_partition_detection = false;
+        const json payload = {
+            {"schema", "themisdb.2pc.decision.v1"}, {"raft_group_id", "group"},
+            {"coordinator_id", "coord"}, {"transaction_id", "txn"},
+            {"decision", "commit"}, {"commit_timestamp_ns", test.value}
+        };
+        {
+            auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(cfg);
+            raft->getRaftState().becomeCandidate();
+            raft->getRaftState().becomeLeader();
+            ASSERT_TRUE(raft->proposeWithIndex(
+                std::string(kRaft2PCDecisionPrefix) + payload.dump()).has_value());
+        }
+        auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(cfg);
+        raft->getRaftState().becomeCandidate();
+        raft->getRaftState().becomeLeader();
+        RaftTwoPhaseCommitDecisionStore store(raft, "group");
+        if (!test.valid) {
+            EXPECT_THROW((void)store.lookup()("coord", "txn"), std::runtime_error);
+        } else {
+            const auto decision = store.lookup()("coord", "txn");
+            ASSERT_TRUE(decision.has_value());
+            EXPECT_TRUE(decision->commit);
+            if (test.value.is_null()) {
+                EXPECT_FALSE(decision->commit_timestamp_ns);
+            } else {
+                ASSERT_TRUE(decision->commit_timestamp_ns);
+                EXPECT_EQ(*decision->commit_timestamp_ns, test.value.get<int64_t>());
+            }
+        }
+    }
+}
+
+TEST(RaftTwoPhaseCommitTimestampTest, SnapshotRestoreChecksTimestamp) {
+    using json = nlohmann::json;
+    TemporaryTransactionLog log("2pc_timestamp_raft_snapshot");
+    themisdb::sharding::RaftConsensus::Config cfg;
+    cfg.raft_config.node_id = "coord";
+    cfg.raft_config.cluster_members = {"coord"};
+    cfg.raft_config.persistence_path =
+        (log.logPath().parent_path() / "raft.journal").string();
+    cfg.enable_partition_detection = false;
+    auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(cfg);
+    raft->getRaftState().becomeCandidate();
+    raft->getRaftState().becomeLeader();
+    const auto index = raft->proposeWithIndex("snapshot-anchor");
+    ASSERT_TRUE(index.has_value());
+    const auto boundary = raft->getRaftState().getLog().getEntry(*index);
+    ASSERT_TRUE(boundary.has_value());
+    themisdb::sharding::RaftSnapshotManager::Config snapshot_cfg;
+    snapshot_cfg.snapshot_directory =
+        (log.logPath().parent_path() / "snapshots").string();
+    themisdb::sharding::RaftSnapshotManager manager(snapshot_cfg);
+    ASSERT_TRUE(manager.createAndInstall(
+        raft->getRaftState(), *index, boundary->term, {'a'}));
+    auto payloadFor = [&](const json& value, const char* decision = "commit") {
+        const json payload = {
+            {"schema", "themisdb.2pc.decision-state.v1"},
+            {"raft_group_id", "group"}, {"snapshot_index", *index},
+            {"snapshot_term", boundary->term},
+            {"decisions", json::array({{
+                {"coordinator_id", "coord"}, {"transaction_id", "txn"},
+                {"decision", decision}, {"commit_timestamp_ns", value}
+            }})}
+        };
+        const auto text = payload.dump();
+        return std::vector<uint8_t>(text.begin(), text.end());
+    };
+    RaftTwoPhaseCommitDecisionStore invalid_store(raft, "group");
+    EXPECT_THROW(invalid_store.restoreSnapshotState(
+        *index, boundary->term, payloadFor(1, "abort")), std::runtime_error);
+    for (const auto& value : std::vector<json>{
+             0, -1, true, "12", 12.75,
+             uint64_t{(std::numeric_limits<int64_t>::max)()} + 1,
+             (std::numeric_limits<uint64_t>::max)()}) {
+        SCOPED_TRACE(value.dump());
+        EXPECT_THROW(invalid_store.restoreSnapshotState(
+            *index, boundary->term, payloadFor(value)), std::runtime_error);
+    }
+    for (const auto& value : std::vector<json>{
+             nullptr, 1, (std::numeric_limits<int64_t>::max)()}) {
+        SCOPED_TRACE(value.dump());
+        RaftTwoPhaseCommitDecisionStore store(raft, "group");
+        ASSERT_NO_THROW(store.restoreSnapshotState(
+            *index, boundary->term, payloadFor(value)));
+        const auto decision = store.lookup()("coord", "txn");
+        ASSERT_TRUE(decision.has_value());
+        if (value.is_null()) {
+            EXPECT_FALSE(decision->commit_timestamp_ns);
+        } else {
+            ASSERT_TRUE(decision->commit_timestamp_ns);
+            EXPECT_EQ(*decision->commit_timestamp_ns, value.get<int64_t>());
+        }
+    }
+    RaftTwoPhaseCommitDecisionStore abort_store(raft, "group");
+    ASSERT_NO_THROW(abort_store.restoreSnapshotState(
+        *index, boundary->term, payloadFor(nullptr, "abort")));
+    const auto abort = abort_store.lookup()("coord", "txn");
+    ASSERT_TRUE(abort.has_value());
+    EXPECT_FALSE(abort->commit);
+    EXPECT_FALSE(abort->commit_timestamp_ns);
+}
 
 } // namespace
 
@@ -3145,6 +3266,117 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, ContradictoryDecisionWalBlocksStartu
                  std::runtime_error);
 }
 
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, CommitTimestampValidationOnWalReplay) {
+    using json = nlohmann::json;
+    const std::vector<json> invalid = {
+        0, -1, true, "12", 12.75,
+        uint64_t{(std::numeric_limits<int64_t>::max)()} + 1,
+        (std::numeric_limits<uint64_t>::max)()
+    };
+    for (const char* key : {"commit_timestamp_ns", "commit_time"}) {
+        auto values = invalid;
+        if (std::string_view(key) == "commit_timestamp_ns") {
+            values.emplace_back(nullptr);
+        }
+        for (const auto& value : values) {
+            SCOPED_TRACE(std::string(key) + "=" + value.dump());
+            TemporaryTransactionLog log("2pc_invalid_wal_timestamp");
+            const auto directory = log.logPath().parent_path().string();
+            {
+                WALManagerConfig cfg;
+                cfg.wal_directory = directory;
+                WALManager wal(cfg);
+                WALEntry entry;
+                entry.transaction_id = "txn";
+                entry.type = WALEntryType::BEGIN_TX;
+                entry.data = {{"shards", json::array({"shard-1"})}};
+                ASSERT_GT(wal.append(entry).offset, 0u);
+                entry.type = WALEntryType::COMMIT_TX;
+                entry.data = {{"phase", "decision"}, {key, value}};
+                ASSERT_GT(wal.append(entry).offset, 0u);
+            }
+            TwoPhaseCommitCoordinator::Config cfg;
+            cfg.wal_directory = directory;
+            EXPECT_THROW(TwoPhaseCommitCoordinator("coord", cfg), std::runtime_error);
+        }
+    }
+
+    for (const json& value : {json(1), json((std::numeric_limits<int64_t>::max)())}) {
+        for (const char* key : {"commit_timestamp_ns", "commit_time"}) {
+            SCOPED_TRACE(std::string(key) + "=" + value.dump());
+            TemporaryTransactionLog log("2pc_valid_wal_timestamp");
+            const auto directory = log.logPath().parent_path().string();
+            {
+                WALManagerConfig cfg;
+                cfg.wal_directory = directory;
+                WALManager wal(cfg);
+                WALEntry entry;
+                entry.transaction_id = "txn";
+                entry.type = WALEntryType::BEGIN_TX;
+                entry.data = {{"shards", json::array({"shard-1"})}};
+                ASSERT_GT(wal.append(entry).offset, 0u);
+                entry.type = WALEntryType::COMMIT_TX;
+                entry.data = {{"phase", "decision"}, {key, value}};
+                ASSERT_GT(wal.append(entry).offset, 0u);
+            }
+            TwoPhaseCommitCoordinator::Config cfg;
+            cfg.wal_directory = directory;
+            TwoPhaseCommitCoordinator coordinator("coord", cfg);
+            const auto recovered = coordinator.getTransactionRecord("txn");
+            ASSERT_TRUE(recovered.has_value());
+            ASSERT_TRUE(recovered->commit_timestamp_ns.has_value());
+            EXPECT_EQ(*recovered->commit_timestamp_ns, value.get<int64_t>());
+        }
+    }
+}
+
+TEST(TwoPhaseCommitWALRecoveryTimestampTest, OptionalAndMalformedValues) {
+    using json = nlohmann::json;
+    WALEntry entry;
+    entry.transaction_id = "txn";
+    entry.type = WALEntryType::COMMIT_TX;
+    entry.data = {{"phase", "decision"}};
+    using Recovery = themis::transaction::TwoPhaseCommitWALRecovery;
+    EXPECT_FALSE(Recovery::reconstruct({entry}).at("txn").commit_timestamp_ns);
+    entry.data["commit_time"] = nullptr;
+    EXPECT_FALSE(Recovery::reconstruct({entry}).at("txn").commit_timestamp_ns);
+    entry.data["commit_timestamp_ns"] = nullptr;
+    entry.data["commit_time"] = 1;
+    EXPECT_EQ(Recovery::reconstruct({entry}).at("txn").commit_timestamp_ns, 1);
+    entry.data.erase("commit_timestamp_ns");
+    for (const auto& value : std::vector<json>{
+             0, -1, true, "12", 12.75,
+             uint64_t{(std::numeric_limits<int64_t>::max)()} + 1,
+             (std::numeric_limits<uint64_t>::max)()}) {
+        SCOPED_TRACE(value.dump());
+        entry.data["commit_time"] = value;
+        EXPECT_THROW((void)Recovery::reconstruct({entry}), std::runtime_error);
+    }
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, ConflictingCommitTimeBlocksReplay) {
+    TemporaryTransactionLog log("2pc_conflicting_wal_timestamp");
+    const auto directory = log.logPath().parent_path().string();
+    {
+        WALManagerConfig cfg;
+        cfg.wal_directory = directory;
+        WALManager wal(cfg);
+        WALEntry entry;
+        entry.transaction_id = "txn";
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.data = {{"shards", nlohmann::json::array({"shard-1"})}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.data = {{"phase", "decision"}, {"commit_timestamp_ns", 1}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.data = {{"phase", "decision"}, {"commit_time", 2}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+    }
+    TwoPhaseCommitCoordinator::Config cfg;
+    cfg.wal_directory = directory;
+    EXPECT_THROW(TwoPhaseCommitCoordinator("coord", cfg), std::runtime_error);
+}
+
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, MalformedParticipantMetadataFailsRecoveryClosed) {
     TemporaryTransactionLog log("2pc_coord_invalid_participants");
     const auto wal_directory = log.logPath().parent_path().string();
@@ -3552,16 +3784,28 @@ public:
         , after_(after) {}
 
     size_t recoverInDoubtTransactions() override {
+        if (throw_on_recovery_) {
+            throw std::runtime_error("synthetic recovery failure");
+        }
         recovered_ = true;
         ++recovery_calls_;
         return resolved_;
     }
 
-    std::string recoveryCoordinatorName() const override { return name_; }
+    std::string recoveryCoordinatorName() const override {
+        if (throw_on_name_) {
+            throw 42;
+        }
+        return name_;
+    }
     std::string recoveryBackendName() const override { return backend_; }
 
     std::vector<themis::transaction::RecoverableTwoPhaseTransaction>
     getRecoverableTransactions() const override {
+        ++snapshot_calls_;
+        if (snapshot_calls_ == fail_snapshot_call_) {
+            throw std::runtime_error("synthetic snapshot failure");
+        }
         const auto count = recovered_ ? after_ : before_;
         std::vector<themis::transaction::RecoverableTwoPhaseTransaction> txns;
         txns.reserve(count);
@@ -3577,6 +3821,10 @@ public:
     }
 
     size_t recoveryCalls() const { return recovery_calls_; }
+    size_t snapshotCalls() const { return snapshot_calls_; }
+    void failRecovery() { throw_on_recovery_ = true; }
+    void failName() { throw_on_name_ = true; }
+    void failSnapshotOn(size_t call) { fail_snapshot_call_ = call; }
 
 private:
     std::string name_;
@@ -3586,6 +3834,10 @@ private:
     size_t after_;
     mutable bool recovered_{false};
     size_t recovery_calls_{0};
+    mutable size_t snapshot_calls_{0};
+    size_t fail_snapshot_call_{0};
+    bool throw_on_recovery_{false};
+    bool throw_on_name_{false};
 };
 
 } // namespace
@@ -3602,10 +3854,95 @@ TEST(GlobalTwoPhaseCommitRecoveryManagerTest, AggregatesCrossCoordinatorRecovery
     EXPECT_EQ(report.in_doubt_before, 5u);
     EXPECT_EQ(report.resolved, 3u);
     EXPECT_EQ(report.in_doubt_after, 2u);
+    EXPECT_TRUE(report.in_doubt_before_known);
+    EXPECT_TRUE(report.resolved_known);
+    EXPECT_TRUE(report.in_doubt_after_known);
     EXPECT_TRUE(report.startupBlocked());
     ASSERT_EQ(report.coordinators.size(), 2u);
     EXPECT_EQ(report.coordinators[0].coordinator_name, "coord-a");
     EXPECT_EQ(report.coordinators[1].backend_name, "WAL/snapshot");
+}
+
+TEST(GlobalTwoPhaseCommitRecoveryManagerTest, RecoveryExceptionBlocksReadyAndIsReported) {
+    FakeRecoverableCoordinator coordinator(
+        "failing-coord", "WAL", 1, 0, 1);
+    coordinator.failRecovery();
+    coordinator.failSnapshotOn(2);
+
+    const auto report =
+        themis::transaction::GlobalTwoPhaseCommitRecoveryManager::recoverAll(
+            {&coordinator});
+
+    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_FALSE(report.ready_for_service);
+    EXPECT_TRUE(report.startupBlocked());
+    ASSERT_EQ(report.coordinators.size(), 1u);
+    EXPECT_TRUE(report.coordinators.front().recovery_failed);
+    EXPECT_EQ(report.coordinators.front().recovery_error,
+              "synthetic recovery failure");
+    EXPECT_TRUE(report.in_doubt_before_known);
+    EXPECT_FALSE(report.resolved_known);
+    EXPECT_FALSE(report.in_doubt_after_known);
+    EXPECT_EQ(coordinator.snapshotCalls(), 1u);
+}
+
+TEST(GlobalTwoPhaseCommitRecoveryManagerTest, NonStandardMetadataExceptionBlocksAndContinues) {
+    FakeRecoverableCoordinator failing("failing", "WAL", 1, 0, 1);
+    FakeRecoverableCoordinator healthy("healthy", "WAL", 0, 0, 0);
+    failing.failName();
+
+    const auto report =
+        themis::transaction::GlobalTwoPhaseCommitRecoveryManager::recoverAll(
+            {&failing, &healthy});
+
+    ASSERT_EQ(report.coordinators.size(), 2u);
+    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_EQ(report.coordinators[0].recovery_error, "unknown coordinator exception");
+    EXPECT_FALSE(report.in_doubt_before_known);
+    EXPECT_EQ(failing.recoveryCalls(), 0u);
+    EXPECT_EQ(healthy.recoveryCalls(), 1u);
+}
+
+TEST(GlobalTwoPhaseCommitRecoveryManagerTest, FailedBeforeSnapshotBlocksAndContinues) {
+    FakeRecoverableCoordinator failing("failing", "WAL", 1, 0, 1);
+    FakeRecoverableCoordinator healthy("healthy", "WAL", 2, 2, 0);
+    failing.failSnapshotOn(1);
+
+    const auto report =
+        themis::transaction::GlobalTwoPhaseCommitRecoveryManager::recoverAll(
+            {&failing, &healthy});
+
+    ASSERT_EQ(report.coordinators.size(), 2u);
+    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_EQ(report.coordinators[0].recovery_error, "synthetic snapshot failure");
+    EXPECT_FALSE(report.in_doubt_before_known);
+    EXPECT_FALSE(report.resolved_known);
+    EXPECT_FALSE(report.in_doubt_after_known);
+    EXPECT_EQ(failing.recoveryCalls(), 0u);
+    EXPECT_EQ(healthy.recoveryCalls(), 1u);
+    EXPECT_TRUE(report.coordinators[1].in_doubt_after_known);
+}
+
+TEST(GlobalTwoPhaseCommitRecoveryManagerTest, FailedAfterSnapshotPreservesKnownResults) {
+    FakeRecoverableCoordinator coordinator("coord", "WAL", 2, 1, 1);
+    coordinator.failSnapshotOn(2);
+
+    const auto report =
+        themis::transaction::GlobalTwoPhaseCommitRecoveryManager::recoverAll(
+            {&coordinator});
+
+    ASSERT_EQ(report.coordinators.size(), 1u);
+    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_TRUE(report.startupBlocked());
+    EXPECT_EQ(report.coordinators[0].recovery_error, "synthetic snapshot failure");
+    EXPECT_TRUE(report.in_doubt_before_known);
+    EXPECT_TRUE(report.resolved_known);
+    EXPECT_FALSE(report.in_doubt_after_known);
+    EXPECT_EQ(report.in_doubt_before, 2u);
+    EXPECT_EQ(report.resolved, 1u);
+    EXPECT_EQ(coordinator.snapshotCalls(), 2u);
 }
 
 TEST(GlobalTwoPhaseCommitRecoveryManagerTest, EmptyRecoveryPassDoesNotBlockStartup) {
@@ -3621,6 +3958,9 @@ TEST(GlobalTwoPhaseCommitRecoveryManagerTest, MissingCoordinatorBlocksStartup) {
 
     EXPECT_FALSE(report.ready_for_service);
     EXPECT_TRUE(report.startupBlocked());
+    EXPECT_FALSE(report.in_doubt_before_known);
+    EXPECT_FALSE(report.resolved_known);
+    EXPECT_FALSE(report.in_doubt_after_known);
 }
 
 TEST(GlobalTwoPhaseCommitRecoveryManagerTest, DisabledBackendWithUnresolvedTransactionsBlocksStartup) {

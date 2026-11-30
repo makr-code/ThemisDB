@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -27,8 +27,8 @@ For security reviewers, integrators and operators. This is a source-grounded bou
 | Caller prompts, RAG documents and model output | Passed to generation/context assembly; an optional `PolicyFn` can reject generation and RAG dispatch. | The callback is unset by default and is not built-in identity authentication, authorization, prompt sanitization, output safety or tenant isolation. Integrators own policy enforcement and output handling. |
 | Model files and runtime parser | `LlamaWrapper` receives the configured model path when compiled with `THEMIS_LLM_ENABLED`. A separate exported validator checks path existence, size ≥100 MiB and `GGUF` magic. | The inspected `loadModel()` path does not call that validator. Header/magic checks do not establish provenance or parser safety. The wrapper's file parser remains an attack surface; deploy trusted artifacts and keep dependencies/builds reviewed. |
 | Optional model digest | Plugin's `verify_model_digest` plus `expected_model_digest` comparison fails closed on mismatch when expected value is nonempty. | `computeFileDigest()` is FNV-64, explicitly a CI-safe placeholder, not SHA-256 or cryptographic authenticity. Do not use it as a production signature or supply it from an untrusted source. |
-| LoRA import bytes | Rejects payloads under 8 bytes, over 2 GiB, or without GGUF magic before possible wrapper delegation. | This is format/size screening only. No signer, digest, provenance, malware scan or semantic adapter validation is implemented here. Stub acceptance after the checks does not load weights. |
-| LoRA path registration | `loadLoRA()` stores/replaces `{id,path,scale}` in a registry. | It does not load/verify weights through the wrapper in this plugin implementation; do not represent registry membership as active adapter state. |
+| LoRA import bytes | Rejects payloads under 8 bytes, over 2 GiB, or without GGUF magic before possible wrapper delegation. | This is format/size screening only. No signer, digest, provenance, malware scan or semantic adapter validation is implemented here. Acceptance without a wrapper does not load weights. |
+| LoRA path registration | `loadLoRA()` and `unloadLoRA()` delegate to a live wrapper; without one only empty-path test-stub mode uses a metadata registry. | Stub registry membership is not active adapter state. Verify artifact trust and actual backend loading independently. |
 | Resource exhaustion | Validation helper has a coarse GPU memory estimate; generation exposes request cancellation pre-check; caller can install policy. | No module-level rate limiter or authentication control. The model-size estimate is not a runtime memory guarantee, and cancellation check here is before dispatch. Callers/deployments must enforce quotas, backpressure and timeouts. |
 | Diagnostics and callbacks | Stats expose operational counters and model metadata; callback exceptions are caught in generation path. | Avoid logging prompts, secrets or sensitive file locations. Stats may contain model path/id; restrict access at the host/API layer. |
 

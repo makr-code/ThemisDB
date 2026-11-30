@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,25 @@ Human_Author: "ThemisDB Team"
 `IRPCPlugin` and `IRPCServer` from
 [`include/plugins/rpc_plugin_interface.h`](../../include/plugins/rpc_plugin_interface.h).
 It is separate from the built-in API gRPC server in `src/api`.
+
+## Provider / consumer boundary
+
+**Current:** `GRPCPlugin` provides a `GRPCServer` to its embedding host; the
+server consumes externally owned service pointers and provides a gRPC listener
+to clients. The host serializes lifecycle calls and keeps services alive.
+`auth_required` is a client-certificate requirement, not application-level
+authorization; the optional admin listener uses insecure credentials. Build,
+host wiring, error and streaming limits remain distinct from built-in gRPC.
+Registration of a `grpc::Service` pointer does not by itself establish which
+schema or metadata operations the host publishes.
+[`tests/rpc_grpc`](../../tests/rpc_grpc/) contains test sources, not a current
+release-profile pass.
+
+**Target:** This plugin server is a peer of HTTP/MCP/wire and built-in RPC;
+artifact admission alone neither publishes a service nor authorizes callers.
+Require explicit registration, policy/context and safe lifetime before
+exposure. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 When `THEMIS_PLUGIN_RPC_GRPC` is enabled and CMake finds gRPC, the module builds
 the `themis_rpc_grpc` shared library and plugin manifest. Protobuf is required

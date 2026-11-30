@@ -4,9 +4,9 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include "../benchmark_cleanup.h"
+
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -20,15 +20,6 @@ namespace {
 
 constexpr int kCategoryCount = 10;
 constexpr int kEdgeFanout = 4;
-std::atomic<uint64_t> next_run_id{0};
-
-std::string makeDatabasePath() {
-    const auto run_id = next_run_id.fetch_add(1, std::memory_order_relaxed);
-    const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return (std::filesystem::temp_directory_path() /
-            ("themis_bench_mmdb_" + std::to_string(timestamp) + "_" +
-             std::to_string(run_id))).string();
-}
 
 class MMDBFixture : public benchmark::Fixture {
 public:
@@ -38,9 +29,9 @@ public:
 
     void SetUp(const benchmark::State& state) override {
         product_count_ = static_cast<int>(state.range(0));
-        db_path_ = makeDatabasePath();
-        std::error_code error;
-        std::filesystem::remove_all(db_path_, error);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_mmdb");
+        db_path_ = directory_->path().string();
 
         themis::RocksDBWrapper::Config config;
         config.db_path = db_path_;
@@ -147,14 +138,12 @@ protected:
     void release() noexcept {
         secondary_.reset();
         db_.reset();
-        if (!db_path_.empty()) {
-            std::error_code error;
-            std::filesystem::remove_all(db_path_, error);
-            db_path_.clear();
-        }
+        directory_.reset();
+        db_path_.clear();
     }
 
     int product_count_ = 0;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::string db_path_;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;

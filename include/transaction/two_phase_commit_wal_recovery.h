@@ -29,13 +29,38 @@
 
 #include "sharding/wal_manager.h"
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 
 namespace themis::transaction {
+
+namespace detail {
+// Persisted 2PC timestamps are positive signed nanoseconds. Check unsigned
+// JSON values before conversion: nlohmann accepts unsigned as integer too.
+inline int64_t positive2PCCommitTimestamp(const nlohmann::json& value) {
+    if (value.is_number_unsigned()) {
+        const auto timestamp = value.get<uint64_t>();
+        if (timestamp == 0 ||
+            timestamp > static_cast<uint64_t>((std::numeric_limits<int64_t>::max)())) {
+            throw std::runtime_error("invalid 2PC commit timestamp");
+        }
+        return static_cast<int64_t>(timestamp);
+    }
+    if (!value.is_number_integer()) {
+        throw std::runtime_error("invalid 2PC commit timestamp");
+    }
+    const auto timestamp = value.get<int64_t>();
+    if (timestamp <= 0) {
+        throw std::runtime_error("invalid 2PC commit timestamp");
+    }
+    return timestamp;
+}
+} // namespace detail
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Canonical WAL replay result for one 2PC transaction
@@ -71,6 +96,8 @@ public:
      * @param entry The next WAL entry in physical sequence order.
      * @note Callers may stream records through this method to keep recovery
      *       memory proportional to transaction state rather than WAL history.
+     *       A present non-null decision timestamp must be an integer in
+     *       [1, INT64_MAX]; malformed values throw instead of being converted.
      */
     static void applyEntry(
         RecoveredTransactions& result,
@@ -113,9 +140,10 @@ public:
      * @param entries WAL entries in physical sequence order; callers must reject
      *        corruption before invoking recovery.
      * @return Recovered transaction states; an empty input produces an empty map.
-     * @note Entries without a transaction ID are ignored. Unsupported entry
-     *       types with a transaction ID leave a default recovered record and
-     *       do not change its 2PC state.
+     * @note Malformed non-null decision timestamps throw. Entries without a
+     *       transaction ID are ignored. Unsupported entry types with a
+     *       transaction ID leave a default recovered record and do not change
+     *       its 2PC state.
      */
     [[nodiscard]] static std::map<std::string, RecoveredTwoPhaseCommitTransaction>
     reconstruct(const std::vector<themis::sharding::WALEntry>& entries) {
@@ -175,7 +203,7 @@ private:
      * @param[in,out] rec Input/output parameter.
      * @param[in] data Input parameter.
      * @param[in] is_commit Input parameter.
-     * @details Calls: contains(), is_string(), is_number().
+     * @details Present, non-null decision timestamps must be positive int64 values.
      */
     static void applyDecisionOrComplete(
         RecoveredTwoPhaseCommitTransaction& rec,
@@ -200,13 +228,13 @@ private:
         // Capture optional commit timestamp (GlobalTransactionManager TrueTime).
         if (is_commit) {
             if (data.contains("commit_timestamp_ns") &&
-                data["commit_timestamp_ns"].is_number()) {
-                rec.commit_timestamp_ns =
-                    data["commit_timestamp_ns"].get<int64_t>();
+                !data["commit_timestamp_ns"].is_null()) {
+                rec.commit_timestamp_ns = detail::positive2PCCommitTimestamp(
+                    data["commit_timestamp_ns"]);
             } else if (data.contains("commit_time") &&
-                       data["commit_time"].is_number()) {
-                rec.commit_timestamp_ns =
-                    data["commit_time"].get<int64_t>();
+                       !data["commit_time"].is_null()) {
+                rec.commit_timestamp_ns = detail::positive2PCCommitTimestamp(
+                    data["commit_time"]);
             }
         }
     }

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,6 +19,27 @@ primary native path is the manifest-backed `PluginManager`; the typed
 `PluginRegistry`, signed catalog, OCI client, health monitor, hot-plug monitor,
 RPC registry, and optional WASM loader are separate components. Public
 declarations are in [`../../include/plugins/`](../../include/plugins/).
+
+## Provider / consumer boundary
+
+**Current:** [`PluginManager`](../../include/plugins/plugin_manager.h)
+provides discovery and lifecycle operations; plugin instances provide
+their own domain interfaces. The manager consumes the acceleration binary
+verifier and edition/license services. As concrete examples,
+[`ToolRegistry`](../llm/ai_orchestrator.cpp) loads tool plugins and
+[`ExportApiHandler`](../server/export_api_handler.cpp) requests an exporter
+from the manager; these source paths do not establish that either is enabled
+in every deployment. Instances returned by the manager are manager-owned.
+Capability snapshots and escalation checks are not per-invocation sandboxing.
+
+**Target:** Plugin-provided operations follow the same provider/consumer
+contract as statically linked operations and server modules. Artifact admission
+does not publish an operation or authenticate its caller. The host explicitly
+composes and authorizes capabilities at each transport, coordinates in-flight
+work and destroys instances before unloading their libraries. Untrusted native
+code needs an enforced process boundary; a C++ interface or valid signature
+does not confine it. See the [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+and [ROADMAP.md](ROADMAP.md).
 
 ## Native manifest load dataflow
 
@@ -86,11 +107,10 @@ tracing, JSON, OpenSSL, and platform shared-library APIs. OCI retrieval uses
 libcurl, JSON, and OpenSSL. This is a source-visible dependency summary, not a
 complete link graph.
 
-**TODO — downstream integration inventory:** This source review did not
-establish a complete set of server or domain-module callers of
-`PluginManager`. Do not rely on older claims that transaction, LLM, or server
-modules consume this manager through specific interfaces without verifying
-their actual call sites.
+The examples above and [`bindSagaOrchestratorFromPlugin`](../transaction/saga_plugin_bridge.cpp)
+show specific consumers, not an exhaustive production-wiring inventory.
+Verify host construction, build gates and invocation before claiming any of
+these paths is active in a deployment.
 
 ## Build, test, and benchmark boundaries
 

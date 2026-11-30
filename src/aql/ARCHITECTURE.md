@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,6 +69,27 @@ embedding is unavailable. `LLMAQLEmbeddingBridge` adapts
 handler exceptions.
 
 ## Integration boundary
+
+### Provider / consumer boundary
+
+**Provides:** [`LLMAQLHandler`](../../include/aql/llm_aql_handler.h)
+offers translation and explanation to explicit callers. For example,
+[`LLMApiHandler`](../server/llm_api_handler.cpp) constructs a handler for
+streamed explanation; [`HttpServer`](../server/http_server.cpp) also
+constructs one in a RAG route. These are separate integration paths, not a
+claim that every assistance operation is remotely published.
+
+**Consumes:** The handler uses a configured or factory-created
+[`AQLParserService`](../../include/query/aql_parser_service.h) when available
+and an LLM/provider path. Parser absence can result in the weaker validation
+described above. The host owns request authorization and the lifetime of
+injected query dependencies; generation or parser acceptance does not
+authorize execution. [Focused tests](../../tests/aql/) are test sources, not
+evidence of a current pass.
+
+**Target:** Preserve the query-module and host-authorization boundaries when
+designing the typed interface; explicit fallback, provider failure, timeouts
+and adversarial cases remain open in the [roadmap](ROADMAP.md).
 
 - Public types and configuration: [`include/aql/`](../../include/aql/).
 - Parser service contract and execution: [`include/query/`](../../include/query/)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,6 +65,27 @@ Exact model backend not verifiable from final document text alone.
 
 `src/sharding/` owns partition topology, shard routing, distributed coordination/consensus adapters, cross-shard transaction orchestration, shard WAL integration, and migration/rebalance/repair operations. It does not own the underlying storage engine or the separate replication module's replica lifecycle.
 
+## Provider / consumer boundary
+
+**Current:** [`ShardRouter`](../../include/sharding/shard_router.h) provides
+routing to consumers such as query federation; shard WAL coordination consumes
+storage WAL facilities. The entity server's write-concern path uses the
+sharding coordinator, not `replication::ReplicationManager`. Coordinator,
+transport and store lifetimes and ACK identity must be established on each
+wired path; the current ACK limitations below preclude inferring replica
+durability. [`tests/sharding`](../../tests/sharding/) provides focused test
+sources, not a current pass.
+
+**Target:** Domain operations exposed through the
+[server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain
+the explicit shard/ACK and recovery contracts in [ROADMAP.md](ROADMAP.md).
+
+The cloud backup coordinator currently uploads one local checkpoint under
+each requested shard identifier and its restore path downloads without
+applying the artifacts. The [roadmap](ROADMAP.md) tracks independent shard
+capture, durable catalog and verified restore; provider wiring alone does not
+establish a recoverable distributed backup.
+
 ## Komponenten
 
 | Component | Public interface | Source-backed responsibility |
@@ -76,6 +97,16 @@ Exact model backend not verifiable from final document text alone.
 | Durability and operations | [`WALManager`](../../include/sharding/wal_manager.h), [`WALApplier`](../../include/sharding/wal_applier.h), [`AutoRebalancer`](../../include/sharding/auto_rebalancer.h), [`DataMigrator`](../../include/sharding/data_migrator.h) | Record/apply shard WAL state and manage rebalance/migration work. |
 
 The source contains multiple consensus adapters (including Raft, Paxos, and Gossip); this architecture does not treat one adapter as the only supported implementation.
+
+The entity HTTP write-concern path uses `sharding::WALShipper` and
+`ReplicationCoordinator`, not `replication::ReplicationManager`. The shipper
+tracks `last_confirmed_lsn`, while `recordAcknowledgment` increments a pending
+counter for each nonempty replica ID; it does not itself deduplicate IDs or
+verify membership. In the inspected `src/` implementation there is no call
+to that method from the shipper. A disabled or missing shipper is treated as
+local success by the coordinator. These are implementation boundaries, not
+proof that a requested multi-replica concern has been met. The required wiring,
+identity and durability work is tracked in [ROADMAP.md](ROADMAP.md).
 
 ## Schnittstellen
 

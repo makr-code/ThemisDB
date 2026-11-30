@@ -1,11 +1,11 @@
 ---
 Author: unknown (original author not verified)
 Created: 2026-10-31
-Last Updated: 2026-11-19
+Last Updated: 2026-11-30
 Status: active
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: AI documentation assistant
+AI_Contributor: AI documentation assistant, GitHub Copilot
 Human_Review: false
 Human_Author: unknown
 ---
@@ -33,6 +33,13 @@ Exact model backend not verifiable from final document text alone.
 4. Retry, batch, and transaction helpers are separate surfaces, not an implicit guarantee that every operation is retried, batched, or coordinated transactionally.
 
 Connection and runtime state is held in adapter instances; persistence, complete backend parity, and production security configuration are not established by this module documentation.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ThemisDBAdapter`](../../include/chimera/themisdb_adapter.hpp) offers typed query, vector, async, snapshot-stream and prepared-statement operations to in-process callers; its translation unit registers a factory only when linked. [`tests/chimera/test_themisdb_adapter.cpp`](../../tests/chimera/test_themisdb_adapter.cpp) and the stream/prepared tests are concrete consumers, not proof of a server publication.
+- **Consumes:** optional, non-owning query/vector/graph engine pointers; engine dispatch requires `THEMISDB_ENGINE_AVAILABLE`. The default adapter uses instance-local stores. `THEMIS_BUILD_CHIMERA` is off by default; the enabled [source list](../../cmake/ChimeraAdapters.cmake) uses external adapters and does not establish that local vendor drivers are loaded or connected.
+- **Contract:** caller keeps injected engines and adapter alive; prepared statements retain a non-owning adapter pointer, and async lambdas capture `this`, so outstanding operations and asynchronous statement execution must finish before their objects are destroyed. No destructor drain is established. Cancellation checks occur before synchronous work and between progress-callback batch chunks, not inside a running backend call; earlier chunks can remain after an error. Streams materialize a full result before iteration, not bounded backend streaming. Retry requires caller-asserted idempotency. Local connection state does not authenticate a principal or isolate tenants; the embedding caller and enabled backend own authorization, credentials and TLS. Do not infer persistence or backend transaction guarantees from local stores.
+- **Target (proposed):** preserve direct typed adapter dependencies while addressing lifetime and cancellation evidence in the [roadmap](ROADMAP.md#planned-features). [Focused CMake](../../tests/chimera/CMakeLists.txt) normally selects the real local adapter when present; its fallback is a fixture, and test registration is not an executed live-backend test.
 
 ## Build boundary
 

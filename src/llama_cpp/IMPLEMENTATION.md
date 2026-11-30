@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -32,7 +32,7 @@ The module CMake target is static C++17. The optional wrapper path is enabled by
 ## State and inference invariants
 
 - `loadModel()` updates path/id/context under `mutex_`. Context comes from numeric `context_length`, else numeric `n_ctx`, else the default. The wrapper receives selected config keys; response cache and continuous batching are disabled by this plugin.
-- A wrapper load exception or false load result leaves `wrapper_` empty, but the function later sets `model_loaded_ = true` and returns true unless the optional digest comparison explicitly fails. Therefore `isModelLoaded()` alone does not prove a usable backend.
+- A wrapper load exception or false result leaves `wrapper_` empty. In non-stub builds a nonempty configured path then returns false; empty paths and stub builds can still set `model_loaded_` without a wrapper. The registrar ignores the load result. `isModelLoaded()` alone does not prove a usable backend.
 - `unloadModel()` clears loaded state, identifiers, path, LoRA registry and wrapper. `getModelInfo()` returns no value only when `model_loaded_` is false; fallback metadata can therefore exist without a live wrapper.
 - `generate()` checks the optional `PolicyFn` and cancellation before dispatch. It calls a live wrapper, then injected generator, then test-only echo/tool behavior where enabled; otherwise it returns a failure response. Inference runs outside the plugin mutex after state snapshot.
 - `generateBatch()` calls `generate()` serially and preserves request order; it is not concurrent batching.
@@ -44,7 +44,7 @@ The validator source defines a 128–131072 context range, checks non-empty mode
 
 `validateTokenLimits()` warns on some sampling/token inputs but is not called from `generate()` here. Do not describe those checks as guaranteed runtime sanitization.
 
-`loadLoRA()` only replaces/adds an in-memory `{id,path,scale}` record; it does not load adapter weights. `importLoRA()` checks minimum/maximum byte size and GGUF magic before delegating to a live wrapper, but with no wrapper returns true after the byte checks. See [`TRUST.md`](TRUST.md) before treating these methods as an adapter authenticity or activation control.
+`loadLoRA()`, `unloadLoRA()` and `listLoRAs()` delegate to a live wrapper. Without one, non-stub load/unload return false and list is empty; only empty-path stub mode uses the metadata-only registry. `importLoRA()` checks minimum/maximum byte size and GGUF magic before delegating to a live wrapper, but with no wrapper returns true after the byte checks. See [`TRUST.md`](TRUST.md) before treating these methods as an adapter authenticity or activation control.
 
 ## Test and implementation workflow
 

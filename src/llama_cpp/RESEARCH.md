@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -29,9 +29,9 @@ The relevant implementation is [`llama_cpp_plugin.cpp`](llama_cpp_plugin.cpp), w
 ## Method and assumptions
 
 1. Establish the exact build mode (`THEMIS_LLM_ENABLED`, and whether `THEMIS_LLAMA_CPP_STUB_MODE` is enabled), model artifact identity, runtime configuration, and hardware. Keep these fixed for comparisons.
-2. Verify a real model load independently: inspect `isModelLoaded()`, `getModelInfo()`, and whether the wrapper exists through real inference behavior. `loadModel()` returning true alone is insufficient because wrapper-load exceptions are caught and can leave the plugin in fallback mode.
+2. Verify a real model load independently: inspect `hasRealRuntimeLoaded()` and exercise actual inference. A nonempty configured path fails without a wrapper in non-stub builds, but empty-path or stub states can report loaded without one; `loadModel()` returning true alone is insufficient.
 3. Use a fixed prompt set and generation parameters. Record request errors, output, latency and token counts from `InferenceResponse`; report repeated-run distributions (including p50/p95/p99) and the model/configuration alongside each result.
-4. Evaluate embeddings separately: record output dimension, finite-value checks, L2 norm, and task-level retrieval quality on a documented corpus/query set. Do not count the zero-vector fallback as a model embedding.
+4. Evaluate embeddings separately: record output dimension, finite-value checks, L2 norm, failures and task-level retrieval quality on a documented corpus/query set. Empty, all-zero and non-finite results are rejected; distinguish injected callbacks from real model output.
 5. Separate stub, injected-backend, and real-wrapper runs. They answer different questions and are not comparable as model evaluations.
 
 These are recommended evaluation controls, not evidence that a model has been evaluated. The focused contract tests use stub fixtures; the llama_cpp soak test explicitly simulates queue, loader and acceleration behavior rather than running model inference.

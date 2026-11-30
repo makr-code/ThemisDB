@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Architecture - GPU Module
 
 <!-- Source-reviewed: 2026-10-31; no runtime validation performed -->
@@ -68,6 +82,37 @@ for its return, rollback, and error-reporting behavior.
 | backend contract | explicit capability-aware backend selection and execution |
 | acceleration contract | backend-specific execution; fallback behavior depends on the caller-supplied path |
 | operations contract | explicit telemetry/profiling/admin/coordination behavior |
+
+## Provider / consumer boundary
+
+- **Provides:** [GPUQueryAccelerator](../../include/themis/gpu/query_accelerator.h)
+  offers query operations; [OLAP](../analytics/olap.cpp) owns an instance
+  when configured and calls aggregate for supported functions at or above its row
+  threshold. [GPUMemoryManager](../../include/themis/gpu/memory_manager.h)
+  provides accounting to the selected LLM/LoRA callers described above, not
+  physical allocation.
+- **Consumes:** [GPUModule](gpu_module.cpp) accepts a launcher backend and a
+  separate CPU fallback callback; launcher, policy and audit behavior are
+  feature-flag dependent. In the [modular build](../../cmake/ModularBuild.cmake)
+  discovery and safe-fail are included for geo, while additional GPU sources
+  are gated by `THEMIS_ENABLE_GPU`. The
+  [non-modular build](../../cmake/CMakeLists.txt) selects
+  [CUDA operations](cuda_operations.cpp) or the
+  [stub](cuda_operations_stub.cpp) by `THEMIS_ENABLE_CUDA`.
+- **Contract:** Accounting is mutex-protected, may reject a reservation, and
+  leaves physical memory lifetime and rollback to the caller. Tenant quotas
+  require tenant IDs; tags alone are not tenant isolation. Safe-fail invokes
+  a supplied CPU callback only when enabled and returns failure if it is absent
+  or fails ([source](safe_fail.cpp)). Its `reset()` writes configuration under
+  a mutex but execution and memory checks read fields outside it: concurrent
+  reconfiguration is not established safe. The
+  [P2P CPU path](p2p_transfer.cpp) simulates transfer with host `memcpy`;
+  the CUDA stub has no-op operations. Neither proves device execution.
+  The [WASM-named sandbox](wasm_kernel_sandbox.cpp) currently simulates
+  execution and does not establish isolation of untrusted kernels.
+- **Target:** Resolve the reconfiguration race and validate real failure paths,
+  tenant enforcement and hardware results in the [roadmap](ROADMAP.md);
+  registered [tests](../../tests/gpu/CMakeLists.txt) are not execution proof.
 
 ## Failure Semantics
 

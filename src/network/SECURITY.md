@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,11 @@ Exact model backend not verifiable from final document text alone.
 - Security behavior depends on runtime deployment configuration and enabled transport surfaces.
 - Some policy depth (for example, network-specific IPv6 CIDR governance) remains roadmap work and is not treated as fully enforced in this module documentation.
 - Authentication is configuration-dependent: the wire server enforces its credential checks only when `require_auth` is enabled. Startup requires the `SCRAM-SHA-256` configuration label and a non-empty secret; the current AUTH handler compares a pre-shared JSON token rather than performing a SCRAM challenge-response exchange.
+- The JSON server accepts a client-supplied username after its shared-token
+  check; its inspected GET path does not independently authorize the requested
+  collection. A separate Protobuf-aware `themis::wire` server has a different
+  authentication gap; see [themis security](../themis/SECURITY.md). Neither
+  finding establishes whether a particular deployment exposes a listener.
 - Transport encryption is not authorization. QUIC pins TLS 1.3, but other listeners and TLS enablement depend on their transport configuration and deployment certificates.
 - Treat authentication tokens, private keys, and certificate files as secrets; restrict their provisioning and filesystem permissions and never log or commit their contents.
 

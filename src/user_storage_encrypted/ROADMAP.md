@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-08-08
-Last Updated: 2026-11-07
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -59,8 +59,8 @@ No release dates are inferred.
 - Evidence limitations: Vault E2E cases unconditionally skip;
   `test_user_storage_encrypted_phase1_hardening.cpp` is not registered;
   high-cardinality stress uses stubs. Benchmark sources include placeholders or
-  stubs, and `bench_user_storage_mount_latency.cpp` is not registered in the
-  module benchmark CMake file. No measured baseline or enforceable performance
+  stubs; `bench_user_storage_mount_latency.cpp` has a non-Windows target in
+  the parent benchmark CMake file, not the module file. No measured baseline or enforceable performance
   gate is established. See the exact evidence map under
   [Known Issues & Limitations](#known-issues--limitations).
 
@@ -88,7 +88,10 @@ v2.5.0.
      - [ ] Obtain owner decisions on the normative operational contract and lifecycle error semantics (Target: v2.5.0; proposal).
      - [ ] Specify partial-mount cleanup, per-level unmount error aggregation, and rotation failure/rollback behavior (Target: v2.5.0; proposal).
      - [ ] Implement only approved lifecycle decisions and add regression tests for each approved error path (Target: v2.5.0; proposal).
+     - [ ] Define child-process timeout and cleanup semantics for the POSIX gocryptfs path; inject a child that does not exit after I/O timeout and verify bounded teardown and reaping without leaking resources (Target: v2.5.0; proposal). The current read-timeout branch calls `waitpid` ([source](gocryptfs_backend.cpp)).
      - [ ] Align contract/API documentation with approved behavior in a separately scoped change (Target: v2.5.0; proposal).
+     - [ ] Define and enforce user/group identifier confinement and the integrating caller's tenant/level authorization, including symlinks and unknown levels; validate traversal, cross-tenant denial and direct-handler versus server authorization with real filesystem tests (Target: v2.5.0; proposal). `getUserPath`/`getGroupPath` concatenate IDs; the handler's unknown scope maps to `OFFEN` ([source](multi_level_storage.cpp), [handler](../server/encrypted_storage_api_handler.cpp)).
+     - [ ] Decide initialization ownership for the server-created instance and explicit incomplete-list outcomes; test failed initialization, unreadable/malformed records and iteration errors without reporting a complete list (Target: v2.5.0; proposal). The current server constructs without initializing it, and list operations skip read failures ([server](../server/http_server.cpp), [storage](multi_level_storage.cpp)).
    - **Dependencies:** Maintainer/API owner decisions on compatibility and
      error semantics; access to controlled gocryptfs/FUSE test environment for
      lifecycle cases. No implementation approach is preselected.
@@ -149,7 +152,7 @@ v2.5.0.
    - **Concrete tasks:**
      - [ ] Replace unconditional Vault E2E skips with a deliberately configured integration path or clearly scoped alternative (Target: v2.5.0; proposal).
      - [ ] Register and maintain hardening tests in CMake, and label stub coverage separately from real FUSE/provider coverage (Target: v2.5.0; proposal).
-     - [ ] Register the mount-latency benchmark only if maintainers approve its workload as suitable (Target: v2.5.0; proposal).
+     - [ ] Review the parent-registered non-Windows mount-latency benchmark and its workload before using it as evidence or a gate (Target: v2.5.0; proposal).
      - [ ] Define a reproducible hardware/workload manifest and decide whether any measured threshold should be enforceable (Target: v2.5.0; proposal).
    - **Dependencies:** Waves 2.5-A/B for stable semantics; available CI or
      controlled host resources with gocryptfs/FUSE and any selected provider.
@@ -458,7 +461,8 @@ on the repository evidence above.
   percentile reporting; meaningful percentiles require declared workload,
   sample/measurement conditions, and environment. **Evidence:** existing
   module benchmarks include simulation/stub workloads; the mount-latency
-  source is unregistered, so these do not constitute real encrypted-I/O
+  target is conditionally registered by the parent CMake file, but no execution
+  baseline is established, so these do not constitute real encrypted-I/O
   baselines. **Gap → proposed wave:** define reproducible real workloads and
   report distributions (for example p50/p95/p99 with environment and sample
   context) in **2.5-C** before considering thresholds. No measured result or

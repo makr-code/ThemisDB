@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,6 +32,106 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
 
 ## In Progress
 
+- [ ] **P1: Align transport adapters with the modular server migration**
+  (Target: v3.0.0). Coordinate with the
+  [server implementation plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
+  inventory transport-specific exposure and errors, propagate trusted
+  principal/tenant, deadline and cancellation context across the selected
+  operation, and verify policy parity and protocol-specific behavior on real
+  enabled transports, including built-in gRPC and its distinct plugin-hosted
+  RPC counterpart. Existing optional or unwired adapters must remain
+  explicitly unavailable until their own gates pass.
+- [ ] **P0: Make GraphQL subscription callbacks lifetime-safe**
+  (Target: v2.5.0). `GraphQLWsHandler` captures a raw `this`; a callback may
+  pass `alive_` before `reset()` destroys the handler. `Changefeed` snapshots
+  callbacks and unsubscribe does not join them. Use shared callback-owned
+  state or a proven teardown barrier without blocking under a lock needed by
+  the callback. Verify controlled callback/reset/destruction interleavings
+  against real Changefeed/RocksDB with sanitizer-enabled tests; the existing
+  flag-only tests are not lifetime evidence.
+- [ ] **P0: Make GraphQL subscription binding and output explicit**
+  (Target: v2.5.0). `extractOnChangeCollection` accepts a literal string only:
+  a valid `$collection` variable or a null feed can register without a CDC
+  callback. Resolve validated variables or return an explicit unsupported/
+  unavailable error; never register a silent nonfunctional subscription.
+  Bound queued frames by bytes and count, define overflow/close/replay, and
+  wake the transport for outbound events without requiring a client frame.
+  Test literal and variable collections, absent feed, idle client, slow
+  consumer, `complete`, disconnect and subscription reuse with real feed
+  events. Include GraphQL transport protocol close/error semantics.
+- [ ] **P1: Establish GraphQL WebSocket host wiring**
+  (Target: v2.5.0). The inspected `src/` server paths do not instantiate or
+  dispatch `GraphQLWsHandler`; its compile-time inclusion and direct unit
+  tests are not a live endpoint. Decide and document the supported route and
+  capability profile; if enabled, wire a single owned handler per connection,
+  authentication/tenant authorization, outbound wakeup, bounded teardown and
+  protocol negotiation. Prove with actual HTTP/TLS WebSocket clients and
+  enabled/disabled build profiles; otherwise report unavailable explicitly.
+- [ ] **P0: Enforce CDC authorization for every WebSocket route**
+  (Target: v2.5.0). `WsChangeHandler` checks `cdc:subscribe` for dedicated
+  change-stream upgrades, but the generic server WebSocket upgrade checks
+  token validity only and its session also accepts `cdc`/`changefeed`
+  subscribe frames. Coordinate with [server ROADMAP](../server/ROADMAP.md)
+  to enforce the same action and tenant/collection authorization at every
+  subscription boundary, including revocation and auth-disabled policy.
+  Verify dedicated and generic TCP/TLS routes with valid tokens lacking or
+  possessing the scope, cross-tenant filters and reconnect.
+- [ ] **P0: Propagate transactional document outcomes over gRPC**
+  (Target: v2.5.0). `src/api/themisdb_grpc_service.cpp` maps an empty
+  `readEntityJson` result to 404 and returns mutation errors without deciding
+  the later transaction outcome. Adopt the status and failed-operation policy
+  specified by [transaction ROADMAP](../transaction/ROADMAP.md).
+  Acceptance: real gRPC tests distinguish missing entity, inactive transaction
+  and injected storage failure, and verify a failed entity/index mutation
+  followed by commit cannot persist partial changes. Preserve defined response
+  compatibility and do not claim readiness from mock-only tests.
+- [ ] **P0: Reconcile gRPC transactional batch outcomes**
+  (Target: v2.5.0). `BatchWrite` continues after a failed transactional item
+  and returns partial counts without resolving the transaction; the caller
+  can later attempt commit, while `putEntity/eraseEntity` may have staged part
+  of a failed item. Coordinate the [transaction failed-operation
+  contract](../transaction/ROADMAP.md) and [index uniqueness
+  contract](../index/ROADMAP.md). Test real gRPC batch, explicit commit and
+  rollback with an index conflict or injected staging failure between valid
+  items; verify counts and actual persisted entity/index state after reopen.
+  Distinguish staged success from committed success and document the chosen
+  whole-transaction or per-item semantics.
+- [ ] **P0: Reconcile gRPC document keyspaces and read failures**
+  (Target: v2.5.0). Non-transactional `GetDocument` probes `collection/key`
+  before `entity:collection:key`, while transactional reads use the
+  transaction's namespaced `entity:` key and HTTP entity GET uses
+  `rel:table:pk`. Two existing values can therefore yield different answers;
+  boolean storage reads also collapse errors into misses and can advance to
+  the second probe after a read failure. Inventory actual producers, stored
+  data and supported model/tenant semantics; agree canonical operation,
+  conflict and migration behavior before changing paths. Do not introduce
+  another compatibility fallback. Test real gRPC and HTTP paths with direct-
+  only, entity-only and relational-only records, conflicting values, active
+  transactions, missing keys, corrupt payloads, injected read errors and
+  restart. Include committed transactional create followed by HTTP update
+  or delete, then non-transactional gRPC GET, plus the reverse path and a
+  conflicting direct gRPC key. Explicitly classify whether each surface
+  promises the same logical document before deciding expected compatibility;
+  prevent stale/deleted values from reappearing wherever that promise applies.
+  Verify response, index and access-policy compatibility with the
+  [storage](../storage/ROADMAP.md), [transaction](../transaction/ROADMAP.md)
+  and [server](../server/ROADMAP.md) owners.
+- [ ] **P0: Honor gRPC conditional mutation and version contracts**
+  (Target: v2.5.0). `DeleteDocumentRequest.expected_version` declares
+  conditional deletion, but `DeleteDocument` does not inspect it. The
+  transactional update path also calls `putEntity` without checking
+  `create_if_missing`, and reports version 0. Direct create/update write the
+  document and `__ver/` counter separately, ignore counter-write failure,
+  and update the counter by an unsynchronized read/increment/write; create
+  resets it to 1. Direct delete removes only `collection/key`, while a
+  subsequent direct GET may find the separate `entity:` representation.
+  Define atomic conditional mutation, version ownership, missing-key and
+  transaction semantics with a migration for existing conflicting records.
+  Fail explicit conditions on mismatch; do not claim atomicity from a
+  successful document write alone. Test live gRPC with matching/stale versions,
+  concurrent writers, existing/missing records, both transaction modes,
+  counter write/read failures, delete/recreate, both key representations and
+  restart; preserve protocol-compatible error and retry semantics.
 - [x] protocol hardening and consistency pass for advanced API transport behaviors (Target: Q3 2026)
   - Evidence: test_api_transport_hardening.cpp (13 tests validating fail-closed behavior, version negotiation, bounded resources)
 - [x] benchmark and release-gate consolidation for API transport paths (Target: Q3 2026)
@@ -112,7 +212,8 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
 - transport surfaces remain configuration/capability dependent by deployment profile.
 - some API surfaces may require feature flags for optional protocol support (WebSocket, gRPC reflection).
 - `benchmarks/benchmark_target_mapping.json` currently assigns several API target labels to unrelated cases; do not use those entries as direct release evidence until reconciled.
-- remaining medium-severity cleanup is tracked in MODULE_GAPS.md Wave A/B/C backlog; no open critical API transport blocker remains.
+- remaining transport and integration blockers are tracked in the open P0 tasks
+  above; medium-severity cleanup remains in MODULE_GAPS.md Wave A/B/C.
 
 ## Research Assessment and v2.5.0 / v3.0.0 Wave Plan
 

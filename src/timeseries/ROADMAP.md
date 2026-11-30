@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,69 @@ readiness or end-to-end integration.
 - [~] stabilizing benchmark-backed release guardrails for timeseries hot paths (Target: Q3 2026)
 
 ## Planned Features
+
+- [ ] **[TS-PUB-01]** Define one acknowledged-write contract for direct and
+  buffered ingestion (Owner: `timeseries` TSStore/TSAutoBuffer and the `server`
+  ingress; Target: v2.5.0, proposed). Reconcile `TimeSeriesApiHandler`'s
+  success response with `TSAutoBuffer::push`/`add` queue acceptance:
+  document whether a response means queued or durable, propagate or expose
+  later flush failure, and order buffer stop/destruction before its borrowed
+  TSStore. The current server constructs a separate BufferAPIHandler buffer
+  only if a host instantiates that handler; no `TSStore::setAutoBuffer` call
+  or production buffer-handler registration was found in `src/`. Do not
+  describe this as a wired production path until a real owner is identified.
+  Add registered tests for direct write failure, batch-flush failure,
+  concurrent producers during stop, final-flush failure, and restart both
+  with and without explicit WAL persistence; verify caller-visible outcomes,
+  retained/replayed points, the approved caller/tenant gate, and
+  configured/observable memory and time bounds. Verify a failed storage write
+  cannot move an enabled late-arrival watermark past data that was not
+  committed.
+  Preserve existing HTTP responses unless compatibility is explicitly
+  approved.
+
+- [ ] **[TS-DATA-01]** Make series identity and representation semantics
+  unambiguous (Owner: `timeseries` TSStore and Gorilla codec; Target: v2.5.0,
+  proposed). Specify the canonical identity `(metric, entity, timestamp_ms)`,
+  timestamp units/boundaries, the numeric value type (`double`), unit/sample
+  kind semantics, and whether tags/metadata are per-sample. Ensure accepted
+  names cannot alias through the current colon-joined raw, buffer, and
+  compressed keys or `metric:entity` batch grouping. Define raw-versus-chunk
+  authority and same-identity upsert/read behavior; compressed round trips
+  must not silently apply the first point's tags/metadata to heterogeneous
+  samples. Add tests for delimiter-bearing metric/entity pairs, two distinct
+  series in one Gorilla batch, repeated timestamps, mixed raw/chunk copies,
+  heterogeneous labels/metadata, zero/negative and boundary timestamps, and
+  query results by entity and time range.
+
+- [ ] **[TS-AGG-01]** Make aggregate publication and progress fail-visible
+  (Owner: `timeseries` continuous aggregates/downsampling and their query
+  consumers; Target: v2.5.0, proposed). Specify whether raw samples or
+  materialized metrics are authoritative, the source-series/entity scope,
+  millisecond window boundaries, output metric identity, value/unit meaning,
+  and reader behavior for stale or incomplete materialization. Make query,
+  derived-point write, and watermark outcomes observable; a progress boundary
+  must not advance when output is missing or its persistence fails. Persist
+  and restore downsampling policy/progress or explicitly require a full
+  rebuild after restart; do not report estimated windows as verified writes.
+  Add restart/fault tests for source-query failure, a failed derived write,
+  failure between output and watermark, repeated refresh, and retention
+  before/after refresh. Enforce configurable work/window budgets and
+  cancellation across query, decode, and materialization without claiming
+  unmeasured latency targets.
+
+- [ ] **[TS-RET-01]** Align retention with both storage encodings and derived
+  readers (Owner: `timeseries` TSStore/RetentionManager and aggregate
+  consumers; Target: v2.5.0, proposed). `deleteOldDataForMetric` currently
+  scans raw `ts:` keys, so define and implement correct expiration behavior
+  for `tsc:` chunks (including chunks crossing the cutoff) and separately
+  configured derived metrics. Specify whether deleted raw ranges remain
+  readable from aggregates, may be rebuilt, or invalidate a watermark; avoid
+  presenting expired/incomplete rollups as authoritative. Add tests for raw
+  and Gorilla expiration, cutoff equality, chunk split/retention failure,
+  aggregate rebuild after source deletion, restart, and reader results during
+  cleanup. Bound deletion batches and expose partial progress/errors so large
+  metric histories do not require one unobservable unbounded batch.
 
 ### Short-term (3-6 months)
 - [x] tighten deterministic behavior for remote-write and encrypted chunk edge scenarios (Completed 2026-09-16 — test_timeseries_highcardinality_stress.cpp, RemoteWriteEdgeCases)

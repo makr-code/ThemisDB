@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot coding agent"
+AI_Contributor: "GitHub Copilot coding agent; GitHub Copilot"
 Human_Review: false
 Human_Author: "unknown"
 ---
@@ -21,6 +21,47 @@ the shared index subsystem in `include/index/` and `src/index/`. The public
 contracts most directly relevant to this module are
 `VectorIndexManager` and `MultiVectorSearch`; neither is implemented in this
 directory.
+
+## Provider / consumer boundary
+
+**Provides.** This directory provides documentation, not a runtime contract.
+The shared [`VectorIndexManager`](../../include/index/vector_index.h) provides
+typed writes and KNN; [`QueryEngine`](../query/query_engine.cpp) and
+[`VectorApiHandler`](../server/vector_api_handler.cpp) call KNN.
+[`MultiVectorSearch`](../../include/index/multi_vector_search.h) fuses manager
+results; [`tests/test_multi_vector_search.cpp`](../../tests/test_multi_vector_search.cpp)
+constructs it, but a production caller was not established by this inspection.
+A public method alone does not publish an endpoint.
+
+**Consumes.** The manager borrows a `RocksDBWrapper`; `MultiVectorSearch`
+borrows the manager, which must outlive it. Search uses the manager's
+configured cache/backend and optional whitelist; advanced ANN is build and
+configuration dependent. [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt)
+includes the shared index sources. HNSW, FAISS, ScaNN and DiskANN support and
+fallbacks must be checked for the particular build, not inferred from a header.
+
+**Contract.** An index namespace or whitelist is not authorization: the
+integrating caller owns trusted tenant/collection policy and result filtering.
+The request-aware manager overload reports cancellation/deadline separately,
+polls brute-force work, and discards late ANN results; synchronous ANN calls
+are not preempted. `MultiVectorSearch` calls the overload without request
+context; its batch returns an error rather than earlier results on a failed
+query. Its mutable statistics have no synchronization in
+[`multi_vector_search.cpp`](../index/multi_vector_search.cpp); synchronize
+shared use, statistics reads and reset. Manager shutdown returns a status;
+destruction cannot preserve pending writes. Writes can be staged or committed
+before a later publication failure; inspect `Status` and the specific API.
+HNSW snapshot save/restore and storage rebuild currently reject unsafe
+operations; non-HNSW fallback snapshots are plaintext and do not guarantee
+power-loss durability. See the [header](../../include/index/vector_index.h).
+
+**Target (proposed).** Track request cancellation and shared-fusion concurrency
+in the [roadmap](ROADMAP.md#v250-plan--reliability-and-evidence), alongside
+existing field-routing and recovery work. The
+[`vector_search` tests](../../tests/vector_search/CMakeLists.txt) and
+[dedicated benchmark](../../benchmarks/vector_search/bench_vector_search_dedicated_gates.cpp)
+use flat in-process fixtures, not the production ANN path. Registration is not
+execution or a performance baseline.
 
 ## Komponenten
 
@@ -67,11 +108,10 @@ delegates individual searches to the manager and does not add another storage
 backend.
 
 Vector inputs and index configuration are passed through the shared public
-interfaces. The manager reports failures through `Status`; `searchKnn()` checks
-query dimensions, and the `WriteBatchWrapper` and MVCC `addEntity` overloads
-check inserted dimensions. The direct-commit `addEntity` overload does not
-currently check vector length. The API does not define the numeric E5400-series
-error taxonomy claimed by older module documents.
+interfaces. The manager reports failures through `Status`; current direct
+writes call `validateVectorWrite`, while external batch/MVCC adds are rejected
+until publication can be coordinated. The API does not define the numeric
+E5400-series error taxonomy claimed by older module documents.
 
 ## Sequenz (kritischer Ablauf)
 
@@ -110,14 +150,14 @@ vector query may call the manager directly.
   on the standard indexing path.
 - `MultiVectorSearch::SearchConfig::index_name` and `ef_search` are declared
   but are not read by the current implementation.
-- Finite-value (`NaN`/`Inf`) validation is not established by the current source
-  and remains unverified.
+- Current write validation checks dimensions and finite values; query and
+  backend behavior must be assessed separately.
 - HNSW availability is conditional; callers must not assume a particular
   backend solely from the module name.
 - `searchMultiField()` and `MultiQuery` field metadata do not currently implement
   field-specific routing or `require_all_fields` behavior.
-- Persistence APIs exist for the HNSW index, and vector entities are stored
-  through the RocksDB-backed namespace. This does not establish distributed
+- HNSW snapshot save/restore currently return errors; non-HNSW fallback has
+  narrower plaintext snapshot support. This does not establish distributed
   persistence or replication.
 
 ## Validation evidence

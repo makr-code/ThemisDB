@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-17"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,22 @@ Exact model backend not verifiable from final document text alone.
 ## Kontext
 
 `src/replication/` owns replica coordination and promotion paths, logical replication slots/streams, asynchronous WAL shipping, conflict-resolution helpers, and replication status/lag reporting. It consumes storage log data and exposes replication events to its subscribers. Shard placement belongs to sharding; the underlying storage engine and network transport implementation are not owned here.
+
+## Provider / consumer boundary
+
+**Current:** [`ReplicationManager`](../../include/replication/replication_manager.h)
+provides replication and listener surfaces; it consumes
+[`WALStorage`](../../include/storage/wal_storage.h). The async shipper invokes
+a configured handler rather than owning its transport. Local WAL durability,
+remote delivery and follower acknowledgements are separate contracts; the
+stream transport and shutdown ownership must be established by the host.
+[`tests/replication`](../../tests/replication/) contains test sources, not
+proof of a current pass.
+
+**Target:** Do not advertise a transport-facing replicated write until its
+actual coordinator, remote ACK and recovery evidence are established; see
+[ROADMAP.md](ROADMAP.md) and the
+[server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Komponenten
 
@@ -74,6 +90,14 @@ recovery contract.
 the follower acknowledgement sequence based on local compression or serialization;
 SYNC and SEMI_SYNC therefore fail to acknowledge until a transport returns a real
 follower acknowledgement.
+
+This manager's durable `WALStorage` log is separate from the RocksDB transaction
+WAL and from `sharding::WALShipper`/`ReplicationCoordinator` used by the
+entity server path. A successful local transaction, local replication-WAL
+append, shipper position, and verified follower persistence are different
+events; none implies the others without an explicitly wired contract. See
+the [transaction](../transaction/ARCHITECTURE.md) and
+[sharding](../sharding/ARCHITECTURE.md) boundaries.
 
 The manager includes `storage/wal_storage.h`; see [`replication_manager.cpp`](replication_manager.cpp), [`logical_replication.cpp`](logical_replication.cpp), and [`async_wal_shipper.cpp`](async_wal_shipper.cpp).
 

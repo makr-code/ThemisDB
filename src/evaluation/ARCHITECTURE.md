@@ -4,8 +4,11 @@
 > AI_Contributor: OpenAI ChatGPT; Human_Review: false; Human_Author: ThemisDB
 > Contributors. Exact model backend not verifiable from final document text alone.
 
+> **Update provenance (2026-11-30):** AI_Used: true; AI_Models: unknown;
+> AI_Contributor: GitHub Copilot; Human_Review: false.
+
 <!-- Status: source-audited 2026-10-31; build/runtime integration not verified -->
-<!-- Last Updated: 2026-10-31 · Issue: #7344 · Milestone: DOC-WEEKLY-2026-44 -->
+<!-- Last Updated: 2026-11-30 · Issue: #7344 · Milestone: DOC-WEEKLY-2026-44 -->
 
 ## Purpose and boundary
 
@@ -37,6 +40,32 @@ The public-path file `include/evaluation/evaluation.h` currently contains no
 component includes or declarations. The component headers live under
 `src/evaluation/include/`; do not infer API exposure or linkage from the
 umbrella-header path alone.
+
+## Provider / consumer boundary
+
+- **Provides:** [`retrieval_metrics.h`](./include/retrieval_metrics.h) computes
+  metrics from supplied rankings and labels; the
+  [ablation implementation](./src/ablation_framework.cc) calls it.
+  [`query_planner.h`](./include/query_planner.h) supplies typed decisions;
+  [planner tests](../../tests/epic2_evaluation/query_planner_test.cc) and
+  [benchmark code](../../benchmarks/epic2_evaluation/planner_decision_bench.cc)
+  call its factory. A production retrieval caller was not established.
+- **Consumes:** Caller-provided values, policy and optional observer, not live
+  retrieval or hardware discovery. [`CMakeLists.txt`](./CMakeLists.txt) builds
+  `themis_evaluation` under the root `THEMIS_BUILD_EVALUATION` gate; planner and
+  approximation libraries additionally require the GTest target or a defined
+  `THEMIS_BUILD_EPIC2`. [EPIC 2 tests](../../tests/epic2_evaluation/CMakeLists.txt)
+  have further target dependencies; registration does not establish execution.
+- **Contract:** The factory returns an owning `unique_ptr`; an injected planner
+  observer is non-owning, must outlive the planner, be thread-safe for concurrent
+  selection, not throw and not re-enter it. Metrics can raise `MetricError`;
+  invalid planner configuration or confidence selects exact-graph with a reason,
+  but does not execute retrieval. Caller labels, inputs and decisions are not
+  authenticated or authorized by this library. Focused stress/benchmark stubs
+  are not production-path performance evidence.
+- **Target:** Use direct typed calls and establish real consumer, test and
+  measured workload evidence under the existing [roadmap](./ROADMAP.md), not a
+  new universal interface or an assumed integration.
 
 ## Data flow and failure boundaries
 

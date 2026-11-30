@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-16"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,47 @@ This document describes module boundaries and verified runtime paths for
 maintainers and integrators. Public declarations live in `include/ingestion/`;
 implementations live in `src/ingestion/`. Connector-specific limits,
 persistence, and security properties must be checked at the concrete call site.
+
+## Provider / consumer boundary
+
+**Provides.** [`IngestionManager`](../../include/ingestion/ingestion_manager.h)
+returns source statistics/reports; the
+[coordinator](ingestion_coordinator.cpp) constructs a local manager for
+assigned sources. [`WorkflowEngine`](../../include/ingestion/workflow_engine.h)
+returns an entity set; the [RAG bridge](../rag/rag_ingestion_bridge.cpp)
+calls it when available and separately writes configured vector/graph sinks.
+Fallback and partial results are not equivalent to a committed transaction.
+
+**Consumes.** Manager dispatch selects concrete connectors and may hold an
+injected `shared_ptr` workflow engine. Sink interfaces in
+[`ingestion_sinks.h`](../../include/ingestion/ingestion_sinks.h) are typed
+dependencies; in-memory writers are explicitly test/dry-run implementations.
+The filesystem workflow path counts processed results without delivering them
+to a sink. `StepRegistry` can load a native library by path; optional path
+prefix and sidecar MIME checks are artifact filters, not signer verification,
+execution isolation or operation authorization. A load API or test fixture
+does not establish that a plugin is loaded in a deployment.
+
+**Contract.** Sink writers declare thread-safe write methods, but that does not
+make every manager, callback or workflow operation concurrently safe.
+`writeAll()` is ordered and fail-fast without rollback; default coordinator
+checkpoint/leader state is in-process. Pause is not proof of cancellation of
+active connector I/O, and shutdown/rollback guarantees depend on the concrete
+path. Caller/service owns trusted tenant context, authorization, source
+allowlisting and resource limits; in-process admin methods are not an auth
+boundary. Dynamic-step lifetime is unsafe to assume: the
+[registry implementation](workflow_engine.cpp) closes library handles during
+unload/destruction while `getStep()` returns shared references, and the
+destructor also explicitly calls the destroy function despite the shared
+pointer's custom deleter. See the [roadmap](ROADMAP.md) before relying on
+unload. [Focused CMake registration](../../tests/ingestion/CMakeLists.txt)
+skips the error-contract suite; mock transports and in-memory sinks do not
+establish external I/O or durability.
+
+**Target (proposed).** Maintain the flat separation between intake, workflow
+and typed sinks; do not add a universal base wrapper. The
+[roadmap](ROADMAP.md) tracks plugin admission/lifetime plus existing sink
+handoff, tenant, cancellation and reproducible performance evidence.
 
 ## Komponenten
 
@@ -140,8 +181,8 @@ through `tests/ingestion/CMakeLists.txt`; see [`MODULE_GUIDE.md`](./MODULE_GUIDE
 - This architecture page does not certify durability, end-to-end atomicity,
   production capacity, or shared multi-host checkpoint behavior.
 - It does not claim that every successful report resulted in persisted data.
-- It does not establish server/RAG call sites or integration ownership without
-  caller-side source evidence.
+- It does not generalize the source-backed RAG call path to every server or
+  ingestion integration.
 
 ## Verweise
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Architecture - Utils Module
 
-<!-- Status: current | validated: 2026-10-31 -->
+<!-- Status: current | validated: 2026-11-30 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Overview
@@ -58,6 +58,50 @@ The utils module groups foundational helper subsystems that other ThemisDB modul
 The public headers define the API and thread-safety contract. Do not infer
 thread safety, fallback behavior, or ownership guarantees between different
 utility components.
+
+## Provider / consumer boundary
+
+**Provides.** [`ThreadPoolManager`](../../include/utils/thread_pool_manager.h)
+and `ThreadPool` accept shared tasks and report submission as `bool`.
+[`HealthMonitor`](../sharding/health_monitor.cpp) submits a monitoring
+callback when a pool is supplied; [`ShardRepairEngine`](../sharding/shard_repair_engine.cpp)
+uses the global manager and runs a rejected band inline. This is direct
+composition, not a common base-class requirement. The
+[`PIIStreamScanner`](../../include/utils/pii_detection_engine.h) consumes a
+shared detection engine; [`utils_adapters.cpp`](utils_adapters.cpp) constructs
+scanners for its detector adapter. Neither helper establishes remote publication.
+
+**Consumes.** Pool workers own queued `shared_ptr<Task>` objects but callback
+captures and their dependencies remain the caller's lifetime responsibility.
+The scanner owns a shared engine and per-stream buffered state; engine selection
+is injected rather than inferred from a PII API name. Core build inclusion and
+optional library definitions depend on configuration; see
+[`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) and
+[`tests/utils/CMakeLists.txt`](../../tests/utils/CMakeLists.txt).
+
+**Contract.** Pool submission can reject or time out; `waitAll` does not report
+individual callback exceptions. Shutdown signals workers but does not preempt
+callbacks or guarantee queued work completes. A bounded join can leave a
+detached watcher waiting for a worker that still references the pool; callers
+must not assume timeout implies worker termination. `HealthMonitor` ignores
+the submission result and its pool callback captures `this`; its stop joins
+only the dedicated thread, not that submitted callback. These are lifetime and
+overload risks, not proof of safe cancellation. See
+[`thread_pool_manager.cpp`](thread_pool_manager.cpp) and
+[`thread_join_utils.h`](../../include/utils/thread_join_utils.h).
+Scanner engine exceptions return a `FAIL_CLOSED` sentinel for the processed
+window; held-back data is not a completed scan until the caller sends the last
+chunk. Scanner state must not be shared concurrently without synchronization.
+PII detection is not tenant authorization; consumers own identity, policy and
+handling of findings, including incomplete streams.
+
+**Target (proposed).** Establish safe worker/captured-owner lifetime at shutdown
+and test pool rejection and in-flight callbacks; see the
+[roadmap](ROADMAP.md#research-based-release-evolution-v250-and-v300).
+Registered privacy, concurrency and rate-limiter tests are not proof of an
+executed sanitizer run. The registered utils benchmark covers configuration and
+error dispatch, not representative hot-path performance; see
+[`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md).
 
 ## Build and Test
 

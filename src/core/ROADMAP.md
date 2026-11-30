@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,15 @@ The module is **feature-capable but not yet evidence-complete for release-level 
 
 ## In Progress
 
+- [ ] **P0: Align concern-adapter loading with approved artifact admission**
+  (Target: v3.0.0, proposed). `AdapterRegistry::loadFromPlugin` defaults to
+  `kTrustAll`; `kRequireSignature` compares a co-located SHA-256 digest and
+  does not authenticate a publisher. Include this separate path in the
+  [plugin admission matrix](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed);
+  define approved trust anchors, edition/build behavior, native isolation and
+  compatibility before changing defaults. Test trusted, missing/untrusted,
+  modified and mismatched artifacts, failed initialization and concurrent
+  `hotSwap` drain, including its non-rollback timeout behavior.
 - [~] Produce executable Core concern benchmark and real-implementation stress evidence (Target: v2.5.0)
 
 ## Planned Features

@@ -1,14 +1,22 @@
-# Content Module Roadmap
-
-<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: current | validated: 2026-11-19 -->
-<!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · PERFORMANCE_EXPECTATIONS.md -->
-<!--
+---
+Author: ThemisDB Contributors
+Created: 2026-11-30
+Last Updated: 2026-11-30
+Status: active
 AI_Used: true
 AI_Models: unknown
 AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Contributors
+---
+
+# Content Module Roadmap
+
+<!-- Created is the metadata declaration date; the document's original creation date is unknown. -->
+<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
+<!-- Status: current | validated: 2026-11-19 -->
+<!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · PERFORMANCE_EXPECTATIONS.md -->
+<!--
 Exact model backend not verifiable from final document text alone.
 -->
 
@@ -50,6 +58,10 @@ These pointers preserve historical tracking context only; they do not assert cur
 - **Goal:** Establish an evidence-backed statement of which content paths are supported end to end; retain the current API unless an approved issue requires change.
 - **Tasks:**
   - [ ] Trace required format routes from caller/server/plugin through manager dispatch and persistence; record optional dependency/feature-flag conditions.
+  - [ ] **Define content publication and complete materialization** (Target: v2.5.0, Wave 1). For `importContent`, raw retries, archive children and stream intake, specify required versus optional blob, chunk, full-text, vector, graph, hash and list effects and explicit committed/degraded/failure outcomes. Use a recoverable publication protocol compatible with the index manager's current fail-closed external batch/transaction APIs; do not assume one RocksDB batch also publishes vector caches. Prevent a success response from silently exposing a missing list/chunk or required index; propagate incomplete materialization distinctly from a genuinely empty content. Exercise failure at each write/index boundary, retry, archive-child failure, concurrent readers and process restart on real storage.
+  - [ ] **Make content identity, replacement and deletion coherent** (Target: v2.5.0, Wave 1). Define supplied/generated content and chunk IDs, parent ownership, duplicate IDs and update/retry behavior; reject conflicting chunk parents or collisions and return the generated import ID to callers through an approved compatible contract. On replacement/deletion account for previous chunks, vector/full-text entries, `emb:<id>`, hash mappings and graph/parent-child relations, including shared-reference and tenant/authorization semantics; return truthful partial/failure status and support idempotent recovery. Test changed chunk sets, reused IDs, missing/corrupt lists, failed deletes, delete then re-ingest of identical bytes, concurrent mutation and restart.
+  - [ ] **Bind content embeddings to a compatible query generation** (Target: v2.5.0, Wave 1). Agree model/provider identity, revision, dimension, chunking/schema version and missing-model behavior across ingestion and query; persist and validate the binding, reject mismatched or unprovable vectors and surface generation/indexing failures. Coordinate with [index model identity and generation work](../index/ROADMAP.md#core-to-client-vector-boundary-source-review-2026-11-30), rather than duplicating its cache/rebuild protocol. Test pipeline absent, disabled, failed and changed models, same-dimension different models, dimension/non-finite mismatch, mixed versions, restart and caller-supplied vectors; use approved labeled evaluation before any semantic-quality claim.
+  - [ ] **Specify stream equivalence and bounds** (Target: v2.5.0, Wave 1). Decide whether large streaming text must preserve the original blob and content-level embedding, or expose their absence explicitly; align error and completeness reporting with raw import. Cover non-EOF read failure, chunk/list/index failure, metadata rollback and restart, short-versus-large stream threshold, large inputs and chunk size boundaries. Measure per-chunk model calls, timeout behavior, memory and throughput on production paths before setting resource or latency targets.
   - [ ] Define acceptance for each selected application/use case from the traced input-to-output path; before making an extraction or embedding quality claim, use an approved task-specific labeled corpus, protocol, and metric, otherwise state that quality is unevaluated.
   - [ ] Add or refine focused integration regressions for each agreed required route, stream lifetime/buffering boundary, and structured failure path.
   - [ ] Add negative configuration/capability tests and require invalid requested checks to fail closed or report an explicit not-run/degraded outcome.
@@ -181,6 +193,11 @@ These phases summarize current evidence and forward work; they do not reset comp
 ## Known Issues & Limitations
 
 - Public processor inventory does not establish direct `ContentManager` dispatch or server/plugin end-to-end support; see [architecture](ARCHITECTURE.md).
+- Source inspection shows separate content/index writes, incomplete cleanup and
+  partial read risks; query and ingestion embeddings are not bound to a common
+  model generation. Streaming text has a different blob and failure contract.
+  These are not runtime-verified failure rates; see the
+  [content-to-storage boundary](ARCHITECTURE.md#content-to-storage-and-retrieval-boundary-source-review-2026-11-30).
 - No corpus, labeling protocol, semantic-quality score, or reproducible performance result is established by the current research evidence; quality must not be inferred from implementation or processor inventory.
 - Test sources are registered by glob, but this checkout alone does not establish successful compilation or execution. The focused CMake labels are `content`; the soak target is explicitly `not_release_critical`.
 - The registered processor-path benchmark uses deterministic synthetic work; the unregistered extraction benchmark source is mock work. No benchmark result/hardware manifest was found in `benchmarks/content/`.

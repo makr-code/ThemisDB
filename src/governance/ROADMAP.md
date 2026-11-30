@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 Source Level: "level1"
 SOT Domain: "module-behavior"
@@ -73,6 +73,16 @@ Evidence and limits:
 
 Priorities are proposed for release planning; release dates and milestone
 assignments require maintainer confirmation.
+
+- [ ] **P1: Establish policy-provider ownership at server boundaries**
+  (Target: v3.0.0, proposed). `HttpServer` constructs
+  `themis::PolicyEngine`, whereas `LLMApiHandler` accepts the distinct
+  `themis::governance::PolicyEngine`; declarations and setters do not establish
+  live injection. Inventory intended callers and decisions, define
+  authorization and unavailable-policy behavior per HTTP/MCP/RPC/wire
+  capability without silently unifying distinct policies, and test actual
+  host wiring, denials, fallback and disabled-auth behavior. Coordinate with
+  the [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ### v2.5.0 — compatibility-preserving hardening
 

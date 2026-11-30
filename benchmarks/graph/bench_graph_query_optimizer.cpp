@@ -10,7 +10,7 @@
 #include <benchmark/benchmark.h>
 #include <filesystem>
 #include <random>
-#include <cstdio>
+#include <memory>
 
 using namespace themis;
 using namespace themis::graph;
@@ -22,16 +22,13 @@ using namespace themis::graph;
 class GraphQueryOptimizerBenchmarkFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Clean up any existing test database
-        test_db_path_ = "./data/bench_graph_optimizer_tmp";
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear graph optimizer benchmark DB: " + cleanup_error.message());
-        }
+        db_.reset();
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_graph_optimizer");
         
         // Create RocksDB wrapper
         themis::RocksDBWrapper::Config config;
-        config.db_path = test_db_path_;
+        config.db_path = directory_->path().string();
         config.memtable_size_mb = 256;
         config.block_cache_size_mb = 512;
         
@@ -58,14 +55,11 @@ public:
         parallel_traversal_.reset();
         optimizer_.reset();
         graph_mgr_.reset();
-        db_->close();
-        db_.reset();
-        
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            std::fprintf(stderr, "Graph optimizer benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
+        if (db_) {
+            db_->close();
         }
+        db_.reset();
+        directory_.reset();
     }
     
     void buildTestGraph(int num_nodes, int avg_degree) {
@@ -107,7 +101,7 @@ public:
     }
     
 protected:
-    std::string test_db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::GraphIndexManager> graph_mgr_;
     std::unique_ptr<GraphQueryOptimizer> optimizer_;

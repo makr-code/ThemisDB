@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/continuous/module_continuous_test_continuous_learning_orchestrator_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/continuous/module_continuous_test_continuous_learning_orchestrator_focused[1]_tests.cmake")
+else()
+  add_test(module_continuous_test_continuous_learning_orchestrator_focused_NOT_BUILT module_continuous_test_continuous_learning_orchestrator_focused_NOT_BUILT)
+endif()

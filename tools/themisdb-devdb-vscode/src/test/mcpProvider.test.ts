@@ -20,6 +20,8 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   let delayedSelection: Promise<Array<{ scheme: string; fsPath: string }> | undefined> | undefined;
   let delayedWarning: Promise<string | undefined> | undefined;
   let warningDetail = "";
+  let warningCount = 0;
+  let pauseNextMcpDisable: Promise<void> | undefined;
   let secretReads = 0;
   let modelInputs: Array<string | undefined> = [];
   let modelProgressCalls = 0;
@@ -46,7 +48,14 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
         commands.set(name, handler);
         return { dispose() {} };
       },
-      async executeCommand(_command: string, key: string, value: unknown) { contextValues.set(key, value); }
+      async executeCommand(_command: string, key: string, value: unknown) {
+        contextValues.set(key, value);
+        if (key === "themisdbDevdb.mcpEnabled" && value === false && pauseNextMcpDisable) {
+          const pause = pauseNextMcpDisable;
+          pauseNextMcpDisable = undefined;
+          await pause;
+        }
+      }
     },
     workspace: {
       onDidChangeConfiguration(callback: typeof configChanged) { configChanged = callback; return { dispose() {} }; },
@@ -63,6 +72,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     window: {
       createOutputChannel() { return { dispose() {} }; },
       async showWarningMessage(_message: string, options?: { detail?: string }) {
+        warningCount++;
         warningDetail = options?.detail ?? "";
         return delayedWarning ?? choice;
       },
@@ -158,6 +168,28 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     const enable = commands.get("themisdbDevdb.enableMcp");
     const disable = commands.get("themisdbDevdb.disableMcp");
     assert.ok(enable && disable);
+    let resumeDisable!: () => void;
+    pauseNextMcpDisable = new Promise((resolve) => { resumeDisable = resolve; });
+    const warningCountBeforeRace = warningCount;
+    choice = "Enable MCP";
+    const pendingEnable = enable();
+    await disable();
+    resumeDisable();
+    await pendingEnable;
+    assert.equal(warningCount, warningCountBeforeRace);
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
+    let approveMcp!: (value: string | undefined) => void;
+    delayedWarning = new Promise((resolve) => { approveMcp = resolve; });
+    const pendingApproval = enable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.baseUrl" });
+    approveMcp("Enable MCP");
+    await pendingApproval;
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
+    delayedWarning = undefined;
+    choice = undefined;
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     choice = "Enable MCP";
@@ -169,6 +201,11 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     assert.equal(JSON.stringify(definition).includes("secret"), false);
     assert.equal(secretReads, 0);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), true);
+    await disable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.equal(information.at(-1), "DevDB MCP definition withdrawn. This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.");
+    await enable();
+    assert.equal(provider.provideMcpServerDefinitions().length, 1);
     configChanged?.({ affectsConfiguration: (key) => key === "themisdbDevdb.baseUrl" });
     await Promise.resolve();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
@@ -226,6 +263,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
       }
     });
     await disableCodeql();
+    assert.equal(information.at(-1), "CodeQL snapshot MCP definition withdrawn. This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.");
     assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
     selected = [[{ scheme: "https", fsPath: input }]];
     await enableCodeql();

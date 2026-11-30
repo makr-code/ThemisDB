@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,25 @@ aggregate takes precedence over older module-local GA/readiness statements.
 
 Items below cover source hardening, evidence, and documentation; no release
 readiness is implied. Target timing requires maintainer approval.
+
+### Provider-boundary follow-up
+
+- [ ] **Proposed target: v2.5.0 Wave 2.** Decide with integrators whether
+  [`ClusterUpdateManager`](cluster_update_manager.cpp) may report success
+  without a node-update callback. The existing
+  [no-callback fixture](../../tests/test_distributed_cluster_updates.cpp)
+  expects no-op success; add a production-mode missing-callback test and a
+  real injected-callback test that distinguish no operation from installation.
+- [ ] **Proposed target: v2.5.0 Wave 1.** With the server owner, harden the
+  [hot-reload handler](../server/hot_reload_api_handler.cpp) before any
+  publication: malformed apply JSON currently falls back to `verify_only=false`.
+  Add handler tests proving malformed requests are rejected without calling
+  apply, and separately verify authorization and route wiring if enabled.
+  Existing [path-validation fixtures](../../tests/test_hot_reload_api_handler.cpp)
+  use null dependencies and do not establish live routing. The conditional
+  registration in [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) instead
+  checks `tests/hot/test_hot_reload_api_handler.cpp`, absent in this tree;
+  reconcile the path and verify CTest discovery in a configured build.
 
 - [x] Record the configured focused test targets and CTest names from `tests/updates/CMakeLists.txt` (Target: 2026-11-01).
 - [~] Close audit finding SEC-01: require a configured verifier, signed manifest, system-trusted certificate chain, and policy-allowed issuer; reject cache/config bypasses (Target: M1 · 2026-12-15).
@@ -188,6 +207,9 @@ reviewed performance and operations gates.
   - [ ] Fix only source-confirmed gaps in persistence ordering, rollback
     reporting, or recovery diagnostics, preserving v2.x public API compatibility
     (Target: v2.5.0 Wave 2).
+    In particular, test a failed engine rollback after file or health-check
+    failure: [`applyHotReload`](hot_reload_engine.cpp) currently ignores its
+    return value and the health-check error can claim rollback occurred.
   - [ ] Update runbook steps and recovery evidence to match tested restart
     behavior (Target: v2.5.0 Wave 2).
 - **Dependencies:** Wave 1 test baseline; approved restart/recovery policy from

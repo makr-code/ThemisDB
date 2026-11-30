@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-03-09"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Copilot Instructions (Repository-wide)
 
 Datum: 2026-10-29
@@ -117,6 +131,7 @@ Sync rules:
 2) Conformance checks per docs change are mandatory: naming, structure, duktus, SOT consistency.
 3) If one file in this set changes policy semantics, update the other files in the same change.
 4) AI-generated or AI-assisted documentation must declare AI provenance in metadata and, when relevant, a short narrative note, including the case where the exact model backend cannot be verified.
+5) Module architecture docs follow the [provider/consumer boundary contract](../.github/MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries); distinguish verified wiring from targets and track gaps in the owning roadmap. Treat transport servers and plugins as modules; separate artifact admission from operation authorization and publication.
 
 ### AI provenance and model attribution rule for generated documentation
 

@@ -1,14 +1,16 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
-AI_Models: "GitHub Copilot"
+AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: true
+Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # Acceleration module architecture
 
@@ -68,6 +70,33 @@ merge path.
 | Consumed by | higher-level index, graph, geo, and AI runtime paths |
 | Depends on | hardware drivers, optional SDKs, host capabilities, and runtime feature gates |
 | Exposes | backend registry, device capability info, dispatch API, and result/error diagnostics |
+
+## Provider / consumer boundary
+
+- **Provides:** Typed vector, graph, geo and matrix backend interfaces and a
+  registry ([header](../../include/acceleration/compute_backend.h)). The
+  [GPU vector index](../index/gpu_vector_index.cpp) directly owns and calls
+  CUDA/HIP backends under their respective gates; the
+  [LLM resource manager](../llm/llama_resource_manager.cpp) also queries the
+  registry. These call sites do not establish universal startup wiring.
+- **Consumes:** The [registry](backend_registry.cpp) composes CPU backends,
+  device discovery and optional backends/plugins. In the
+  [modular build](../../cmake/ModularBuild.cmake), registry and CPU sources
+  are in the base target, while CUDA/HIP sources are gated by
+  `THEMIS_ENABLE_CUDA`/`THEMIS_ENABLE_HIP`; availability is also checked at
+  runtime. [Plugin loading](plugin_loader.cpp) checks paths and signatures
+  before loading; admission is not execution isolation or caller authorization.
+- **Contract:** The registry owns registered backends, returns non-owning
+  pointers, and destroys them at `shutdownAll()`; callers must not use them
+  after shutdown. Registry locking does not by itself establish pointer
+  lifetime across shutdown. In [AI dispatch](ai_hardware_dispatcher.cpp),
+  vector similarity has a CPU computation fallback, whereas other CPU fallback
+  requests return an identity copy marked successful, not model inference.
+  [Focused tests](../../tests/acceleration/test_ai_hardware_dispatcher.cpp)
+  cover the latter behavior; test source is not execution evidence.
+- **Target:** Clarify shutdown coordination and inference-fallback semantics,
+  with failure and concurrency tests, in the [roadmap](ROADMAP.md). Backend
+  parity and performance remain profile- and evidence-dependent.
 
 ## Source validation
 

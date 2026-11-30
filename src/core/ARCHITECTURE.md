@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Human_Author: "unknown"
 # Core Module — Architecture Guide
 
 **Version:** 1.1
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-11-30
 **Module Path:** `src/core/`
 
 ---
@@ -29,9 +29,26 @@ Dependency Injection (DI) framework. It defines abstract interfaces for logging,
 tracing, metrics collection, and caching, and supplies production-ready adapters (spdlog,
 OpenTelemetry) as well as no-op implementations for testing.
 
-Every other module that needs to log, trace, or record metrics calls through the
-`ConcernsContext` service container rather than depending directly on spdlog or OpenTelemetry.
-This allows test code to inject silent/mock adapters without touching production code.
+Some hosts and modules use `ConcernsContext` for logging, tracing or metrics;
+other source paths use spdlog or OpenTelemetry directly. The context permits
+injected adapters where it is actually wired; it is not a universal dependency.
+
+## Provider / consumer boundary
+
+**Current:** [`ConcernsContext`](../../include/core/concerns/concerns_context.h)
+provides selected concern interfaces and consumes configured adapters.
+[`main_server.cpp`](../main_server.cpp) creates and injects it into the HTTP
+host when construction succeeds; that source also permits startup to continue
+if construction fails. Context and adapter lifetime, replacement and failure
+semantics are host-specific. The separate `AdapterRegistry::loadFromPlugin`
+defaults to `kTrustAll`; its optional `.sig` hash check does not authenticate
+the publisher. See [TRUST.md](TRUST.md). [`tests/core`](../../tests/core/)
+provides test sources, not evidence of a current pass.
+
+**Target:** Compose only the cross-cutting dependencies needed by each
+provider/consumer; do not make this context a universal service locator or
+an implicit authorization boundary. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ---
 
@@ -45,8 +62,8 @@ This allows test code to inject silent/mock adapters without touching production
   for logger/tracer/metrics/cache/secrets/feature flags/audit sink with guarded swap semantics.
 - **Environment Detection** – production-mode checks use environment variables to
   enforce production constraints; adapter selection is controlled by `Config`.
-- **Single Source of Truth** – all cross-cutting concern access flows through
-  `ConcernsContext`; no direct spdlog or OTel calls in domain code.
+- **Scoped Composition** – the context coordinates its configured adapters
+  for callers that use it; direct logging/tracing paths also exist.
 
 ---
 
@@ -65,7 +82,7 @@ This allows test code to inject silent/mock adapters without touching production
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    All ThemisDB Modules                         │
+│                    Wired module consumers                       │
 │   context->logger()->info(...)                                  │
 │   context->tracer()->startSpan(...)                             │
 │   context->metrics()->incrementCounter(...)                     │
@@ -96,6 +113,8 @@ This allows test code to inject silent/mock adapters without touching production
 
 ### 4.1 Module Logging Example
 
+The following is illustrative, not evidence that `QueryEngine` uses this path.
+
 ```
 QueryEngine::execute(query)
     │
@@ -109,6 +128,8 @@ NoopLogger → (nothing)                   [test mode]
 ```
 
 ### 4.2 Distributed Tracing Example
+
+The following is illustrative; actual handler/exporter wiring is host-specific.
 
 ```
 ApiHandler::handle(request)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Canonical_References:
   - "../../include/tensor/tensor_fingerprint_graph.h"
   - "../../include/tensor/dream_orchestrator.h"
   - "./DREAM_MODE_GATE_REPORT_SCHEMA.json"
-Related_Milestone: "DOC-WEEKLY-2026-W46"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -32,6 +32,46 @@ Related_Milestone: "DOC-WEEKLY-2026-W46"
 ## Kontext
 
 The tensor module composes tensor index management, bridge-oriented ingestion/runtime behavior, fingerprint graph operations, and tensor-specific structural helper paths into a bounded subsystem.
+
+## Provider / consumer boundary
+
+- **Provides:** `TensorIndexManager`, ingestion/core bridges and
+  `TensorMidLayer` expose typed operations
+  ([headers](../../include/tensor/tensor_index_manager.h),
+  [core bridge](../../include/tensor/tensor_core_bridge.h),
+  [mid-layer](../../include/tensor/tensor_mid_layer.h)).
+  [`main_server.cpp`](../main_server.cpp) composes the manager and both
+  bridges into the ingestion toolbox only with a `tensor_index` config section.
+  [`TensorRAGPipeline`](../rag/tensor_rag_pipeline.cpp) accepts a mid-layer
+  by injection; [tests](../../tests/tensor/test_tensor_phase3.cpp) exercise
+  that setter, not proof of automatic host wiring.
+- **Consumes:** The core bridge retains an injected storage backend, or uses
+  the configured default factory/in-memory fallback
+  ([implementation](tensor_core_bridge.cpp)); the host above explicitly
+  supplies a RocksDB backend. The mid-layer retains injected repository,
+  graph and optional ANN frontdoor
+  ([implementation](tensor_mid_layer.cpp)). Optional target links and source
+  de-duplication are governed by [CMake](CMakeLists.txt).
+- **Contract:** A returned index pointer belongs to the manager and expires on
+  index/tenant drop or manager destruction; `createIndex` documents its own
+  synchronization ([header](../../include/tensor/tensor_index_manager.h)).
+  Invalid core records or backend failures return errors; repository tenant
+  mismatch is rejected, but tenant strings are not caller authentication.
+  Attached RAG mid-layers require tenant and scope; authorization belongs to
+  the host, and the RAG pipeline retains those values in its instance config
+  rather than receiving them per `step()` call. The host's manager receives a
+  RocksDB handle, but its index snapshots are file-based; shutdown explicitly
+  calls `flushAll()`. A corrupt snapshot is logged and treated as an empty
+  index; failed file deletion is logged while `dropIndex()` still reports
+  success. `dropTenantIndexes()` does not remove snapshot files, and the
+  filename escaping is not injective. `flushAll()` also dereferences raw index
+  pointers after releasing the registry lock, so concurrent drop is not safe.
+  See the [API contract](API.md) and [roadmap](ROADMAP.md).
+- **Target:** Keep storage, selection and serving as separate typed roles.
+  The roadmap tracks shape/error checks, tenant isolation, lifetime,
+  real-consumer validation and measured performance. Routing estimates do not
+  select the manager's flat index, and stub benchmarks are not production
+  performance evidence ([roadmap](ROADMAP.md)).
 
 ## Komponenten
 
@@ -96,6 +136,33 @@ backend capability, numerical/quality tests and runtime evidence. See
 3. Ingestion records are serialized and passed to the configured tensor storage backend. Adapter storage uses its own required backend and can optionally wire the fingerprint graph.
 4. Similarity requests use either registered-train comparison or the approximate first-core fingerprint path; invalid/missing registered-train state is rejected or skipped, with diagnostics on the corresponding error paths.
 5. Dream-Mode callers provide completed evaluation, ethics, and security evidence to `DreamOrchestrator`; its report is queryable by `run_id` for the lifetime of that orchestrator.
+
+## Source-verified integration limits
+
+- **Index lifecycle:** `main_server.cpp` calls `TensorIndexManager::create(db)`
+  and configures a data directory. The manager writes `.ttidx` snapshots only
+  when `flushAll()` is called; the host calls it during clean shutdown, not on
+  each index mutation. Tenant-wide drop removes in-memory entries and matching
+  RocksDB prefixes, but leaves `.ttidx` files behind. Recreating an index can
+  therefore reload data after tenant deletion. Replacing `:`, `/` and `\` with
+  `_` also permits distinct tenant/collection/field tuples to alias the same
+  file. The focused manager tests cover single-index file deletion and
+  in-memory tenant drop, but not file-backed tenant drop or path collisions.
+- **Adapter to RAG:** `AdapterRepository::store()` commits the serialized train
+  before attempting the optional graph update; it ignores the graph's boolean
+  result. `setFingerprintGraph()` only attaches a graph and does not backfill
+  existing records. The `AdapterMetadata` argument is accepted but not
+  persisted by the current implementation. These are separate consistency and
+  provenance contracts, not one atomic repository transaction. The RAG
+  pipeline's configured tenant and scope are fixed per pipeline instance;
+  hosts serving multiple tenants must not share that context without an
+  external per-request authorization boundary.
+- **Federated summary:** `TensorMidLayer::summarizeFederatedShards()` iterates
+  the supplied scope IDs and calls the same local `summarize()` dependencies
+  for each. It performs no ShardRPC fetch or remote shard lookup. Treat it as
+  in-process multi-scope aggregation, not distributed execution; the
+  [distributed tensor architecture](../distributed_tensor/ARCHITECTURE.md)
+  documents the separate opt-in publisher/fetcher path.
 
 ## Schnittstellen
 

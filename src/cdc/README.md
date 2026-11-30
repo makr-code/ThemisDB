@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,9 +29,10 @@ the module's operations.
 - `Changefeed::listEvents` reads by sequence bounds and optional filters.
   `ConsumerGroupManager` persists group configuration and committed offsets,
   while in-flight delivery records are held in process memory.
-- Delivery is at-least-once where specified by the contract; consumers should
-  handle duplicate delivery. Replay, group acknowledgement, and direct
-  subscriptions are distinct mechanisms.
+- At-least-once delivery is declared where specified by the contract; current
+  capture, cursor and group-offset gaps mean it is not established end to
+  end. Consumers should handle duplicate delivery. Replay, group
+  acknowledgement, and direct subscriptions are distinct mechanisms.
 - `OutboxWriter` stores an outbox record using the supplied RocksDB transaction.
   `OutboxRelay` later writes the event to the feed and updates outbox state in
   separate operations; those relay operations are not atomic together.

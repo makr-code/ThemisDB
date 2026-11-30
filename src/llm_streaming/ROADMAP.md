@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,9 +32,11 @@ subsystems:
   indices, but does not serialize concurrent sink calls or guarantee delivery
   order.
 - `GET /api/v1/llm/stream` and OpenAI-compatible `POST /v1/chat/completions`
-  with `stream: true` both accumulate SSE output and return a complete
-  `http::string_body`; neither currently delivers events incrementally to the
-  client. The GET path does not use `StreamingHandler`.
+  with `stream: true` have handlers that accumulate SSE output and return a
+  complete `http::string_body`; neither writes events incrementally. In direct
+  `LLMApiHandler::handleRequest()` dispatch, a GET target containing the
+  required `prompt` query does not match the bare route. The GET handler does
+  not use `StreamingHandler`.
 - `tests/llm/test_streaming_handler.cpp` directly tests helper formatting and
   sequential callback use. The module stress test, integration soak, and
   dedicated benchmark use separate in-process stubs, not the helper, HTTP
@@ -145,6 +147,14 @@ after Wave 1; release owners must confirm inclusion in their release plan.
   - [ ] Add authenticated success-path integration tests for GET and
         OpenAI-compatible POST, including SSE framing, empty/terminal/error
         cases, backend/stub differences, and response headers. (Target: v2.5.0)
+  - [ ] Fix direct GET dispatch to match the path separately from its query
+        while preserving the original target for prompt parsing and JWT checks.
+        Test authenticated `?prompt=...`, missing/invalid prompt, unknown path
+        and unauthorized query-bearing requests through `handleRequest()`;
+        ensure none bypasses authentication. Source:
+        [`llm_api_handler.cpp`](../server/llm_api_handler.cpp),
+        [`test_llm_aql_explain_stream_api.cpp`](../../tests/llm/test_llm_aql_explain_stream_api.cpp).
+        (Target: v2.5.0 proposal; server-owned implementation.)
   - [ ] If incremental delivery is required, implement it in the server-owned
         transport path with bounded buffering, ordered writes, explicit
         backpressure, and disconnect-to-inference cancellation; do not merely

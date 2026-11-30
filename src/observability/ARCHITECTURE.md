@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,22 @@ Exact model backend not verifiable from final document text alone.
 ## Scope, boundaries, and ownership
 
 `src/observability/` owns in-process telemetry collection and observability processing: metrics, spans/trace propagation, query/storage profiling, aggregation, alert rules, log analysis, and diagnostics. External telemetry backends and notification services remain integrations; this module does not own application request semantics.
+
+## Provider / consumer boundary
+
+**Current:** Observability provides metrics and tracing APIs to instrumented
+callers and consumes optional export backends. In particular,
+[`opentelemetry_tracer.cpp`](opentelemetry_tracer.cpp) constructs and stops an
+API `OtlpExporter` when configured; `metrics_collector.cpp` includes the
+security redaction policy. Export, shutdown and sampled/dropped data have
+separate outcomes from the observed operation. Telemetry is not a durable
+security-audit guarantee. [`tests/observability`](../../tests/observability/)
+contains test sources.
+
+**Target:** Carry trace correlation through approved operation boundaries and
+route plugin admission/invocation audit to an explicitly owned durable sink;
+do not infer audit retention from metrics or spans. See [ROADMAP.md](ROADMAP.md)
+and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Components and public interfaces
 

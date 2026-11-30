@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/training/module_training_test_multitask_lora_acceptance_gates_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/training/module_training_test_multitask_lora_acceptance_gates_focused[1]_tests.cmake")
+else()
+  add_test(module_training_test_multitask_lora_acceptance_gates_focused_NOT_BUILT module_training_test_multitask_lora_acceptance_gates_focused_NOT_BUILT)
+endif()

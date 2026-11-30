@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
 # Architecture — Geo Module
 
 <!-- Status: current | validated: 2026-10-31 -->
@@ -55,6 +67,26 @@ Do not describe the separate CUDA kernel or `GpuKernelDispatcher` formula
 parameter as evidence that this method executes Vincenty on a GPU.
 
 ## Integration and failure boundaries
+
+### Provider / consumer boundary
+
+**Provides:** The integrated geo module provides geometry types and spatial
+backends through [`spatial_backend.h`](../../include/geo/spatial_backend.h).
+[`HttpServer`](../server/http_server.cpp) selects an available exact backend
+for its spatial index; it can retain MBR-only behavior when none is available.
+This is one integration, not proof of GPU execution for every geo operation.
+
+**Consumes:** The spatial index and host provide storage and request
+integration; the [`SpatialApiHandler`](../server/spatial_api_handler.cpp)
+receives storage, spatial index and auth dependencies. The
+[`SpatialQueryPolicy`](../../include/geo/geo_policy.h) collection check is
+advisory, not an authorization boundary. Result and lifetime contracts are
+operation-specific; an externalized plugin build is a separate implementation.
+[Geo tests](../../tests/geo/) are test sources, not a current execution claim.
+
+**Target:** Establish backend/geometry parity and ingress authorization before
+additional publication; GPU dispatch and fallback evidence remain open in
+the [roadmap](ROADMAP.md).
 
 - `src/server/spatial_api_handler.cpp` is a
   server integration point. Authentication and authorization remain at that

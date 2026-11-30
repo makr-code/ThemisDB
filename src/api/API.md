@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,9 @@ Related issues: #7093, #7167
 - `TransportPolicyMiddleware` wraps an `IHttpHandler`; its `handle()` returns `Result<HttpResponse>`.
 - `GrpcApiServer` exposes `initialize`, service registration, `start`, `stop`, and `isRunning`; initialization/start report success as `bool`.
 - `WsChangeHandler::validate()` returns an `UpgradeDecision`; its fields include upgrade decision, rejection status/reason, and parsed subscription context.
+- `GraphQLWsHandler` is a frame processor, not proof of a server route. Its
+  literal-only CDC binding, callback lifetime and queued-frame delivery limits
+  are described in [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
 - GraphQL and other protocol APIs are defined in their matching `include/api/` headers; confirm the declaration before relying on behavior not listed here.
 
 ## gRPC search cancellation

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ The projects module composes lifecycle state management, immutable project snaps
 ## Main Execution Planes
 
 1. Lifecycle and versioning plane
-- `ProjectLifecycle` validates transitions and writes current state and its transition record together through RocksDB.
+- `ProjectLifecycle` validates transitions and writes state before a separate best-effort transition record through RocksDB; the writes are not atomic.
 - `ProjectVersioning` captures project document metadata, stores snapshot metadata/content, and checks its SHA-256 checksum on restore.
 
 2. Diff/template plane
@@ -53,6 +53,13 @@ The projects module composes lifecycle state management, immutable project snaps
 - invalid sharing inputs and lock violations are surfaced as explicit errors.
 - merge conflicts are returned explicitly for caller handling.
 - the module has no general authentication/authorization middleware or module-level configuration object; callers must enforce deployment access control.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ProjectLifecycle`](../../include/projects/project_lifecycle.h), [`ProjectVersioning`](../../include/projects/project_versioning.h) and [`CollaborationManager`](../../include/projects/collaboration_manager.h) expose typed state, metadata snapshot and sharing/change operations. [`test_projects.cpp`](../../tests/projects/test_projects.cpp) directly constructs these managers; no production endpoint wiring for these representative APIs is established by that fixture. Bundle management remains an interface only.
+- **Consumes:** managers retain shared RocksDB ownership; collaboration optionally retains shared audit and metrics sinks and invokes registered callbacks synchronously. Project sources are gated by `THEMIS_ENABLE_CONTENT` in [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) and [`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake); registration in [tests](../../tests/projects/CMakeLists.txt) is not a passing build.
+- **Contract:** per-manager locks are not cross-process locks. Callback execution holds the subscriber shared lock; slow or reentrant subscription changes need care, and no cancellation contract is established. `shareProject` writes users sequentially, so a failed write can leave earlier grants; `revokeAccess` ignores the storage delete result. State and audit writes are separate, and `notifyChange` ignores its storage write result; its bounded in-memory feed and provided audit sink are not durable retention. Permission records and caller-supplied actor/project IDs are not authentication or tenant isolation; an owning caller must authorize every operation.
+- **Target (proposed):** maintain separate typed lifecycle, versioning and collaboration responsibilities; validate the sharing failure boundary in the [roadmap](ROADMAP.md#planned-features), alongside existing audit and caller-authorization work. No throughput or durability guarantee follows from source or test presence.
 
 ## Sourcecode Verification (Module: projects/architecture)
 

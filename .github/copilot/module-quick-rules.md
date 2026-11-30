@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-09-20"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Module Quick Rules for Copilot
 
 Use this as the short operating contract for module work.
@@ -34,6 +48,8 @@ Use this as the short operating contract for module work.
 ## 7. Required doc type expectations
 - `FEATURES.md`: problem, role, capabilities, operational value, trade-offs, source references
 - `ARCHITECTURE.md`: boundaries, contracts, runtime flow, failure domains, ownership
+- For provider/consumer boundaries, follow the [module contract](../MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries): cite actual providers, dependencies and consumers; distinguish target from runtime wiring and link ownership, security, failure and lifecycle gaps to the roadmap.
+- Treat HTTP/MCP/RPC/wire servers and plugins as modules with contextual roles; distinguish artifact admission from transport publication and caller authorization.
 - `RESEARCH.md` / `EMBEDDING.md`: method, assumptions, metrics, limits, validation path
 - `IMPLEMENTATION.md` / `API.md`: scope, contract, edge cases, validation expectations
 - `RUNBOOK.md`: failure modes, recoveries, observability, rollback safety

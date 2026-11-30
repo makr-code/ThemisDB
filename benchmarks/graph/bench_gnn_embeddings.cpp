@@ -21,12 +21,9 @@ using namespace themis;
 class GNNEmbeddingsBenchmarkFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Clean up any existing test database
-        test_db_path_ = "./data/bench_gnn_embeddings_tmp";
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear GNN benchmark DB: " + cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_gnn_embeddings");
+        test_db_path_ = directory_->path().string();
         
         // Create RocksDB wrapper
         RocksDBWrapper::Config config;
@@ -71,13 +68,7 @@ public:
         property_graph_.reset();
         db_->close();
         db_.reset();
-        
-        // Clean up test database
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            std::fprintf(stderr, "GNN benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
-        }
+        directory_.reset();
     }
     
     void buildSocialGraph(int num_nodes, int avg_degree) {
@@ -128,6 +119,7 @@ public:
     }
     
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::string test_db_path_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<PropertyGraphManager> property_graph_;
@@ -309,14 +301,9 @@ BENCHMARK_REGISTER_F(GNNEmbeddingsBenchmarkFixture, EdgeEmbeddingGeneration)
 // ============================================================================
 
 static void BM_EmbeddingDimensions(benchmark::State& state) {
-    // Setup
-    std::string test_db_path = "./data/bench_gnn_dim_tmp";
-    std::error_code cleanup_error;
-    if (!themis::bench::removeBenchmarkDirectory(test_db_path, cleanup_error)) {
-        state.SkipWithError(("Failed to clear GNN dimensions DB: " +
-                             cleanup_error.message()).c_str());
-        return;
-    }
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "bench_gnn_dim");
+    const std::string test_db_path = directory.path().string();
     
     RocksDBWrapper::Config config;
     config.db_path = test_db_path;
@@ -374,10 +361,6 @@ static void BM_EmbeddingDimensions(benchmark::State& state) {
     property_graph.reset();
     db->close();
     db.reset();
-    if (!themis::bench::removeBenchmarkDirectory(test_db_path, cleanup_error)) {
-        std::fprintf(stderr, "GNN dimensions DB cleanup failed: %s\n",
-                     cleanup_error.message().c_str());
-    }
     
     state.SetItemsProcessed(state.iterations() * num_nodes);
     state.counters["dimension"] = embedding_dim;

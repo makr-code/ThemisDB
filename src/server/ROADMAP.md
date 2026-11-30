@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,6 +28,282 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
+  (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
+  `PITRApiHandler`. Restore reads options from `body.options`, but preview
+  parses options from the top-level body; the same nested table selection can
+  thus preview a different scope. The option parser skips invalid table names;
+  if all supplied names are invalid, the resulting empty list means all
+  tables to the manager. The manager also applies events whose keys have no
+  colon despite a nonempty table filter. Its restore/backup safety limitations
+  are tracked in [storage](../storage/ROADMAP.md); snapshot-tag semantics
+  are tracked in [transaction](../transaction/ROADMAP.md). Restrict destructive
+  restore exposure until a verified domain and authorization contract exists;
+  do not infer missing upstream controls from the handler alone.
+  Define one validated request shape and fail closed on invalid or ambiguous
+  selections; ensure preview and execution agree on target, scope, limits,
+  feasibility and failures. Test actual configured HTTP ingress with nested
+  options, invalid/mixed/empty selections, nonstandard keys, incomplete feed,
+  capped replay and injected write failures, asserting primary/index state
+  and the returned outcome. The inspected PITR gRPC bridge returns a null
+  service instance; do not claim a live gRPC endpoint from its source alone.
+- [ ] **P0: Align HTTP diff and merge outcomes with domain guarantees**
+  (Target: v2.5.0). With CDC dependencies present, `HttpServer` constructs
+  diff, merge and branch components and dispatches their HTTP handlers.
+  `MergeApiHandler` serializes the engine result directly, while the current
+  engine's apply step only appends feed events, not primary/index mutations;
+  branch merge also has a success-shaped fast-forward path based on creation
+  sequences. Treat this as a source-derived risk, not evidence of deployment
+  or a bypass of upstream access controls. With [transaction](../transaction/ROADMAP.md)
+  and [analytics](../analytics/ROADMAP.md), define preview versus committed
+  outcomes, incomplete history and conflict/error responses; restrict unsafe
+  mutation claims until the domain contract is implemented. Test through the
+  actual configured HTTP ingress with authorization, feature disabled,
+  conflicts, invalid ranges, over-limit histories, injected failures and
+  restart; verify persisted data, indexes, branch state and CDC, not only
+  HTTP status or `success`.
+- [ ] **P0: Report actual HTTP transaction rollback outcomes**
+  (Target: v2.5.0). `TransactionApiHandler::handleRollback` ignores the
+  boolean from `TransactionManager::rollbackTransaction` and returns
+  `rolled_back` even for an unknown or already-completed ID. A true return
+  also does not currently prove that this call won a concurrent terminal
+  decision or that RocksDB rollback succeeded. Coordinate the transport
+  mapping with the [transaction finalization task](../transaction/ROADMAP.md)
+  and explicitly define missing, already committed/aborted, competing
+  decision and storage-cleanup failure responses without falsely claiming
+  success. Preserve or explicitly migrate the published response contract.
+  Test live HTTP ingress for each outcome and assert the stored data and
+  final manager state, not only the status code.
+- [ ] **P0: Correct cache-admin authentication before exposing routes**
+  (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
+  before creating the middleware; the handler retains the null pointer and
+  treats it as authentication disabled. The inspected route cases dispatch
+  without a local `requireAccess` check. Do not rely on unverified upstream
+  controls: restrict these routes at a trusted ingress until the
+  [cache roadmap](../cache/ROADMAP.md) fix and real-ingress authorization
+  regressions demonstrate correct read/write scope and policy enforcement.
+- [ ] **P1: Design and migrate a composition-based HTTP/MCP server core**
+  (Target: v3.0.0, subject to security and contract gates). Execute the
+  phased [implementation and documentation rollout plan](MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
+  inventory actual exposures and policies, define ownership and trusted
+  context, prove one read-only vertical slice on real transports, then migrate
+  remaining capabilities only after their individual gates pass. Keep the
+  network MCP entity/index tools disabled until their explicit authorization
+  and canonical-operation prerequisites are met. Preserve compatibility and
+  measure against an approved isolated baseline; no release readiness is
+  implied by this plan. The
+  [stats candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
+  establishes different providers, responses and edge permissions. The
+  [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
+  identifies a common domain operation but leaves acceptance open. Coordinate
+  cache safety and snapshot semantics with the [metadata roadmap](../metadata/ROADMAP.md).
+- [ ] **P0: Preserve metadata authorization across schema transports**
+  (Target: v2.5.0). HTTP full-schema authorization consults an optional
+  metadata provider for `READ_SCHEMA` on `*`; without a provider that local
+  check permits the request. MCP `get_schema` calls the schema manager without
+  that provider check, even though network MCP has its own admin gate.
+  Specify a trusted identity and tenant/resource policy for each enabled
+  ingress, including absent/NoOp provider, disabled authentication and
+  standalone MCP. Do not equate protocol admin access with metadata grants or
+  broaden disclosure during migration. Test allowed, denied, revoked and
+  missing-identity/provider cases through real configured ingress and compare
+  actual returned schema, not just status. Existing direct-handler tests are
+  not proof of end-to-end policy; external exposure remains deployment-dependent.
+- [ ] **P1: Reconcile the published HTTP stats schema**
+  (Target: v2.5.0). The static
+  [OpenAPI document](../../docs/openapi.yaml) describes top-level
+  `uptime_seconds`, `total_requests` and `db_size_bytes`; the inspected handler
+  emits nested `server` and `storage` objects. `/api/openapi.json` instead
+  builds from `RouteRegistry`; its monitoring registration describes the stats
+  200 response without a body schema. Verify enabled versions and both
+  specification consumers before changing the contract. Add
+  schema-vs-real-response tests for normal and failure cases, preserve the
+  existing endpoint and scope, and document any approved compatibility change.
+- [ ] **P1: Apply the same module contract to wire/RPC and plugin providers**
+  (Target: v3.0.0). Coordinate with [network](../network/ROADMAP.md),
+  [RPC plugin](../rpc_grpc/ROADMAP.md), [plugins](../plugins/ROADMAP.md)
+  and [module loader](../themis/ROADMAP.md). Separate trusted artifact
+  admission from caller/resource authorization, require explicit protocol
+  publication and verify real ingress, edition, revocation, lifecycle and
+  isolation gates before enabling each path.
+- [ ] **P0: Bind RPC metadata reads to resource authorization**
+  (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
+  `get_collection_metadata` when authentication is configured and enabled;
+  its helper permits requests when middleware is absent or disabled. The
+  handler scans the requested collection without an observed metadata-provider
+  or tenant/collection permission check. Establish actual host wiring and a
+  trusted resource decision before publication, and define explicit behavior
+  for absent/disabled auth without broadening access. Exercise real configured
+  RPC ingress with missing, invalid, scoped, revoked and cross-tenant
+  credentials, denied collections and unavailable dependencies. Direct
+  handler calls and source presence do not prove a live RPC endpoint.
+- [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
+  (Target: v2.5.0). Dedicated TCP/TLS CDC-upgrade denial branches prepare a
+  response without invoking `doWrite`; generic WebSocket upgrades validate a
+  token but accept CDC subscribe frames without a `cdc:subscribe` check.
+  Schedule the denial response and enforce the action at subscription time
+  on every ingress. Preserve authenticated principal/tenant context from
+  the decision, authorize each requested collection and define revocation,
+  disabled-auth and reconnect behavior. Verify both TCP and TLS on dedicated
+  and generic routes with no token, a valid token without scope, scoped and
+  revoked tokens, and cross-tenant requests; require an actual denial response
+  and zero unauthorized event frames.
+- [ ] **P0: Bind changefeed reads and ACKs to trusted identity**
+  (Target: v2.5.0). `handleGet`, `handleStreamSse` and `handleStreamAck`
+  perform `cdc:read` scope checks but do not call
+  `checkAuthAndResolveTenant`; prefixes and `consumer_id` are caller-supplied,
+  and the delivery tracker is keyed by the latter. Define tenant/collection
+  visibility and principal-scoped consumer ownership before wiring shared
+  authorization into these paths; do not infer isolation from a prefix.
+  Verify two principals/tenants, conflicting IDs, no prefix, replay, ACK,
+  revocation and disabled-auth policy through real HTTP dispatch and real
+  persisted events. Unauthorized reads/ACKs must not reveal or mutate another
+  principal's state.
+- [ ] **P0: Synchronize fallback SSE callback teardown**
+  (Target: v2.5.0). `AsyncSSEStream` registers a callback capturing `this`;
+  Changefeed may have already copied it when stream destruction unsubscribes.
+  Prevent callbacks from accessing destroyed stream/output state and drain or
+  cancel in-flight callbacks without deadlock. Test deterministic callback
+  versus disconnect, timeout, exception and shutdown interleavings with real
+  Changefeed and sanitizers; keep bounded backpressure and replay semantics
+  aligned with the SSE task below.
+- [ ] **P0: Bound WebSocket session lifecycle and synchronize subscription state**
+  (Target: v2.5.0). `WebSocketManager` stores owning session pointers;
+  inspected `src/` has no caller of `removeSession` on close/error, and
+  `getCDCSubscribedSessions` scans retained sessions. `isSubscribedToCDC`
+  reads `cdc_subscribed_` without the writer's mutex in a multi-worker server.
+  Remove sessions safely on handshake failure, disconnect, I/O error and
+  backpressure; synchronize state and define shutdown/iterator ownership.
+  Test repeated real TCP/TLS connects/disconnects, concurrent subscription
+  churn and shutdown under a thread sanitizer; assert retained sessions and
+  memory return to a bounded baseline and active sessions keep receiving.
+- [ ] **P0: Bind CDC events to actual entity mutation outcomes**
+  (Target: v2.5.0). PUT/DELETE record CDC after the primary write and continue
+  after recording failure. Batch records events for all validated operations
+  after commit, even if an operation's index staging returned an error.
+  Correct batch outcome selection and make capture failure visible with a
+  documented locally-committed/indeterminate response and retry contract.
+  Coordinate the v3.0.0 atomic committed-intent design with
+  [CDC](../cdc/ROADMAP.md) and [transaction](../transaction/ROADMAP.md);
+  define actual per-operation success and CDC-disabled behavior. Test direct and HTTP-dispatched PUT, DELETE
+  and mixed-success batches with real RocksDB, event-write failure, failed
+  index staging, rollback and process restart. No event may assert a failed
+  mutation; post-commit capture failures must be observable until atomic
+  capture is implemented.
+- [ ] **P0: Make batch failure outcomes match committed mutations**
+  (Target: v2.5.0). `handleBatch` continues after a
+  `SecondaryIndexManager::put` or `erase` error and commits the common batch.
+  The index overload can stage the primary change and some index changes
+  before returning an error; a reported failed operation can therefore still
+  be committed. Define either fail-closed whole-batch semantics or genuinely
+  isolated per-operation partial success, preserving a documented response
+  contract. Coordinate staged-write visibility and unique constraints with
+  [index](../index/ROADMAP.md), and event selection with the CDC task above.
+  Acceptance: a unique-index conflict or injected index failure followed by
+  other valid operations cannot commit any part of the failed operation;
+  response counts, stored entities, indexes and emitted events agree after
+  reopen. Cover duplicate keys, same-batch unique collisions, commit failure
+  and prior/later valid operations through real HTTP dispatch and RocksDB.
+- [ ] **P0: Enforce protected-field policy across entity writes and copies**
+  (Target: v2.5.0). In `EntityApiHandler::handlePut`, an enabled collection
+  encryption schema can encounter missing crypto dependencies, schema/key
+  errors or a field-encryption exception; these paths log and continue to the
+  index write, potentially retaining the original field. `handleBatch` passes
+  its input directly to `SecondaryIndexManager::put` without that schema-
+  encryption branch, so the single-write policy is not inherited by batch.
+  Even after successful field encryption, enabled CDC receives the original request `blob_str` as
+  event value and after-snapshot; the non-ONE replication branch also puts it
+  in the logical WAL payload. Specify authoritative encryption requirements,
+  failure behavior and permitted representations at each capture/replica
+  boundary with [security](../security/ROADMAP.md) and
+  [CDC](../cdc/ROADMAP.md). Reject required-encryption failures before mutation
+  and do not persist or publish protected plaintext through auxiliary paths;
+  document any authorized plaintext delivery and key/tenant policy. Assess
+  existing events, logical WAL and downstream copies for retention or
+  remediation; do not imply they are already sanitized.
+  Acceptance: HTTP-dispatched single and batch writes with encrypted and unencrypted collections,
+  missing/invalid schema, unavailable keys, injected encryption failure,
+  successful encryption, CDC and non-ONE replication examine primary/index
+  storage, event value and snapshots, WAL payload and response; denied
+  protected writes leave no partial mutation. Exercise authorized consumers,
+  restart and retention/redaction; preserve explicitly approved contracts.
+- [ ] **P0: Bind HTTP spatial side effects to the committed entity**
+  (Target: v2.5.0). With geo enabled, single PUT performs a best-effort
+  spatial hook after primary commit, whereas batch PUT invokes it before
+  the batch commits. Both single and batch DELETE look for the old geometry
+  at `entity:table:pk` while the HTTP entity index path deletes
+  `rel:table:pk`. Define the authoritative old/new representation,
+  transactional or recoverable spatial update and failure outcome with
+  [index](../index/ROADMAP.md) and [geo](../geo/ROADMAP.md); existing batch
+  hook helpers do not by themselves prove runtime atomicity.
+  Test create, geometry update/removal, delete, absent or conflicting keys,
+  hook failure, batch commit failure, restart and spatial query parity using
+  enabled geo and real HTTP dispatch. No successful contract may silently
+  claim spatial consistency without the corresponding evidence.
+- [ ] **P0: Make SSE overflow and acknowledgement explicit**
+  (Target: v2.5.0). The fallback `AsyncSSEStream` drops oldest events on queue
+  overflow; its handler tracks delivered events only after the run and ignores
+  the boolean `DeliveryTracker::trackDelivery` result. It subscribes only to
+  live events, not `from_seq`, and builds the response body before returning.
+  Define backpressure, incremental network writes, disconnect/replay and ACK
+  behavior with bounded memory; do not present this path as at-least-once
+  until the contract is met. Test capacity exhaustion, tracker rejection,
+  events both before and during subscription, `Last-Event-ID`, first-byte
+  delivery before stream termination, disconnect, restart and duplicate ACK
+  via real HTTP dispatch where the path is enabled. Measure concurrent stream
+  impact and p95/p99 latency against an approved isolated-server baseline.
+- [ ] **P0: Reject unsatisfied entity write concerns before success**
+  (Target: v2.5.0). In `handlePut`, parsing/enforcement follows the primary
+  index write, and the wait is skipped when replication is unavailable;
+  unrecognized concern text defaults to ONE. Validate concern and dependency
+  availability before mutation, then apply the authenticated durable ACK
+  contract from [sharding](../sharding/ROADMAP.md). If an error occurs after
+  primary commit, report an explicit indeterminate/locally-committed outcome
+  and specify safe retry/idempotency behavior rather than claiming rollback.
+  Verify real HTTP dispatch for ONE/MAJORITY/ALL, invalid values, absent or
+  disabled coordinator, timeout, primary commit and actual replica ACKs.
+- [ ] **P0: Correct entity storage-error responses** (Target: v2.5.0).
+  `src/server/entity_api_handler.cpp::handleGet` currently maps an empty
+  wrapper result to 404 even when the underlying read fails. Consume the
+  status-aware storage contract and return 404 only for a confirmed missing
+  key; return an explicit server error for closed DB or read failure without
+  exposing sensitive backend details. Verify direct handler and real HTTP
+  dispatch using present, absent and injected-error cases; preserve access
+  checks and existing successful response shape.
+- [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
+  (Target: v2.5.0). The default `kg_node_properties` registration remains
+  after network MCP removes `get_entity`; it calls `toolGetEntity` using the
+  client-supplied node ID as a raw RocksDB key before its AQL fallback. The
+  optional `collection` does not scope that initial lookup. Network MCP
+  requires its existing admin/peer policy, but that is not a per-resource
+  decision; standalone deployment protections are not established. Until a
+  trusted resource-authorized graph/entity path exists, prevent the indirect
+  raw read at each exposed ingress without re-enabling removed tools. Test
+  real network and configured standalone dispatch with allowed/denied
+  principals and collections, raw internal keys, missing data and fallback
+  behavior; verify denied calls do not access storage and preserve protocol
+  error contracts. Audit other registered tools for similar indirect calls.
+  Reconcile `tests/test_mcp_integration.cpp`'s post-delete error expectation
+  with the helper's current success/null result as part of the approved
+  missing-entity contract; the source mismatch is not an executed test result.
+- [ ] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
+  `handleBulkNdjson` ignores `RocksDBWrapper::put`'s boolean result and
+  increments `inserted`; a null storage pointer also yields no write error.
+  Define per-document failure and partial-success semantics, count only
+  successful writes, and ensure the aggregate status and counts reflect
+  parse and storage failures. Exercise `POST /v2/documents` through actual
+  dispatch and `tests/test_versioned_api_routing.cpp` with successful writes,
+  failed writes, null/closed storage and mixed valid/invalid input. Also
+  determine whether its raw keys must use the canonical entity/index path;
+  do not assert index visibility or atomic batching without implementing and
+  testing those guarantees.
+- [ ] **P1: Separate transport from entity-operation orchestration**
+  (Target: v3.0.0). Map lifecycle, routing, authorization, serialization,
+  storage and index ownership across `http_server.cpp` and
+  `entity_api_handler.cpp`; extract only independently testable responsibilities
+  with a real contract. Preserve endpoint, policy, transaction and failure
+  behavior; validate direct-handler and HTTP integration parity, plus a
+  configuration-matched latency baseline. Avoid a forwarding-only adapter.
 - [~] Harden and wire native MCP end-to-end (Target: Q1 2027)
   - The develop-based Windows diagnostic build passed 19/19 focused MCP and
     operation-guard CTests. This used diagnostic and missing-RocksDB allowances
@@ -92,6 +368,24 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [~] DevDB Phase-1b: add an immutable startup full-scan entry budget to the shared AQL handler (Target: Q4 2026)
   - Default zero remains unlimited; request input must not increase the configured budget.
   - Verify handler and real dispatch where available; document execution paths outside the single-FOR fallback and outstanding protocol evidence.
+- [?] DevDB CRUD: enforce independent trusted tenant and collection authorization
+  for entity and document writes and reads (Target: Q1 2027).
+  - `EntityApiHandler` currently checks only `data:read` or `data:write`;
+    it discards action/resource and does not carry the authorized tenant.
+    Verified JWT/static-token tenant context exists in `AuthResult`, but the
+    entity key schema and handler do not establish tenant ownership or isolation.
+  - Include `POST /entities`, entity GET/PUT/DELETE, every operation in
+    `POST /entities/batch`, and `POST /v2/documents`. The latter currently
+    writes caller-selected raw storage keys, not canonical entity keys.
+  - Before implementation, define the authoritative tenant-to-storage and
+    collection-grant model, missing-tenant/admin/auth-disabled semantics,
+    document import key contract, and migration for existing unscoped data.
+    Do not infer identity or grants from request headers, paths, or bodies.
+  - Require enforcement before reads, side effects, and mutations, including
+    mixed-collection batches and imports; prove cross-tenant and cross-collection
+    denial, missing context/policy denial, and no unauthorized mutation through
+    real HTTP dispatch and direct handler entry points. Cover other access paths
+    separately before claiming database-wide tenant isolation.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.
@@ -210,9 +504,27 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   - Backend: health_error_service, monitoring_api_handler, shard_repair_api_handler
   - Tests: 12 GTest cases in tests/server/test_mcp_ops_tools.cpp
 - [~] MCP Tool Extension — Group 5: Updates & Backup (update_list_pending/apply/rollback, backup_create/list/restore) (Target: Q1 2027)
-  - backup_restore requires one-time confirm_token from backup_list; update error codes follow [7400-7499]
-  - Backend: update_api_handler; rollback uses Updates-module isolation model
-  - Tests: 16 GTest cases in tests/server/test_mcp_update_tools.cpp
+  - **Backup tools are planned, not built-in:** no `backup_create`,
+    `backup_list` or `backup_restore` registration was found in the inspected
+    MCP defaults or production source; host-provided registrations remain
+    possible. The extension plan proposes Q2 2027 for `backup_restore`.
+    `tests/server/test_mcp_update_tools.cpp` is not present.
+  - Proposed `backup_restore` confirmation is not an implemented guard:
+    bind a single-use, expiring approval to the trusted principal, target
+    backup and exact destructive operation; authorize independently at the
+    real ingress. Define replay, concurrent consumption, cancellation and
+    outcome semantics. `ToolHandler` accepts JSON only, so trusted context
+    propagation is a prerequisite, not a client-supplied argument.
+  - Consume a domain-owned backup capability directly rather than forwarding
+    through `update_api_handler`. Do not publish restore before the
+    [storage backup](../storage/ROADMAP.md) and
+    [sharding backup](../sharding/ROADMAP.md) contracts establish safe,
+    truthful outcomes. Updates remain a separate domain; planned update
+    error codes follow [7400-7499].
+  - Add isolated MCP integration tests covering registration, trusted
+    authorization, approval binding/reuse/expiry, preview, backend failure,
+    cancellation and persisted primary/index state. Existing source or
+    proposed test counts are not execution evidence.
 - [~] MCP Tool Extension — Group 6: Security & Audit (audit_log_query, permission_check, token_validate, security_scan_status) (Target: Q1-Q2 2027)
   - audit_log_query RBAC-filtered to caller scope; token_validate never returns token value
   - Backend: audit_api_handler, auth_middleware

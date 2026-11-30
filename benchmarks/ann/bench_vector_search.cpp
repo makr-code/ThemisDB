@@ -10,9 +10,8 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
-#include <chrono>
-#include <utility>
 
+#include "../benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -22,19 +21,6 @@ using themis::BaseEntity;
 using themis::VectorIndexManager;
 
 namespace {
-
-class ScopedPathCleanup {
-public:
-    explicit ScopedPathCleanup(std::string path) : path_(std::move(path)) {}
-
-    ~ScopedPathCleanup() {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path_, ec);
-    }
-
-private:
-    std::string path_ = {};
-};
 
 struct VecUtil {
     static std::vector<float> randomVec(int dim, std::mt19937& rng, bool normalize = true) {
@@ -59,6 +45,7 @@ struct VecUtil {
 };
 
 struct ExactCaseEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::string db_path;
     std::shared_ptr<RocksDBWrapper> db;
     std::shared_ptr<VectorIndexManager> vix;
@@ -73,15 +60,10 @@ ExactCaseEnv buildExactCaseEnv(
     const char* name_suffix
 ) {
     ExactCaseEnv env;
-    // Use the OS temp directory so the path is valid regardless of the working
-    // directory. Timestamp suffix ensures uniqueness across repeated calls.
-    const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    env.db_path = (std::filesystem::temp_directory_path() /
-                   (std::string("themis_bench_vec_exact_") + name_suffix + "_" +
-                    std::to_string(ts)))
-                      .string();
-    std::error_code ec = {};
-    std::filesystem::remove_all(env.db_path, ec);
+    env.directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+        std::filesystem::temp_directory_path(),
+        std::string("themis_bench_vec_exact_") + name_suffix);
+    env.db_path = env.directory->path().string();
 
     RocksDBWrapper::Config cfg;
     cfg.db_path = env.db_path;
@@ -118,6 +100,7 @@ ExactCaseEnv buildExactCaseEnv(
 }
 
 struct SearchEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::shared_ptr<RocksDBWrapper> db;
     std::shared_ptr<VectorIndexManager> vix;
     int dim = 128;
@@ -135,15 +118,9 @@ struct SearchEnv {
         if (ready) {
           return;
         }
-        // Use the OS temp directory so the path is valid regardless of the
-        // working directory. Tick-count suffix avoids collisions across
-        // concurrent/repeated runs.
-        const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-        const std::string db_path =
-            (std::filesystem::temp_directory_path() /
-             ("themis_bench_vector_search_" + std::to_string(ts)))
-                .string();
-        std::error_code ec; std::filesystem::remove_all(db_path, ec);
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_vector_search");
+        const std::string db_path = directory->path().string();
 
         RocksDBWrapper::Config cfg; cfg.db_path = db_path; cfg.memtable_size_mb = 128; cfg.block_cache_size_mb = 256;
         cfg.compression_default = "lz4"; cfg.compression_bottommost = "zstd";
@@ -211,15 +188,9 @@ static void BM_VectorSearch_efSearch(benchmark::State& state) {
 // Args: {dim}
 static void BM_VectorInsert_Batch100(benchmark::State& state) {
     const int dim = static_cast<int>(state.range(0));
-    // Use the OS temp directory so the path is valid regardless of the working
-    // directory. Timestamp suffix ensures uniqueness across repeated runs.
-    const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    const std::string db_path =
-        (std::filesystem::temp_directory_path() /
-         ("themis_bench_vec_insert_" + std::to_string(ts)))
-            .string();
-    ScopedPathCleanup cleanup_guard(db_path);
-    std::error_code ec; std::filesystem::remove_all(db_path, ec);
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(), "themis_bench_vec_insert");
+    const std::string db_path = directory.path().string();
 
     size_t inserted = 0;
     {
@@ -233,19 +204,22 @@ static void BM_VectorInsert_Batch100(benchmark::State& state) {
 
         std::mt19937 rng(321);
         for (auto _ : state) {
-            auto batch = db.createWriteBatch();
+            const size_t batch_start = inserted;
             for (int i = 0; i < 100; ++i) {
                 auto vec = VecUtil::randomVec(dim, rng);
-                BaseEntity e("vi_" + std::to_string(inserted + i));
+                BaseEntity e("vi_" + std::to_string(batch_start + i));
                 e.setField("embedding", themis::Value{vec});
-                auto rst = vix.addEntity(e, *batch);
-                if (!rst.ok) { state.SkipWithError(rst.message.c_str()); break; }
+                auto rst = vix.addEntity(e);
+                if (!rst.ok) {
+                    state.SkipWithError(rst.message.c_str());
+                    return;
+                }
+                ++inserted;
             }
-            batch->commit();
-            inserted += 100;
         }
     }
     state.counters["inserted"] = static_cast<double>(inserted);
+    state.SetLabel("100 individually committed vector inserts per iteration");
 }
 
 // ---------------------------------------------------------------------------
@@ -280,9 +254,14 @@ static void BM_L2Distance_1000_512(benchmark::State& state) {
     state.counters["queries"] = static_cast<double>(queries);
     state.counters["qps"] = benchmark::Counter(static_cast<double>(queries), benchmark::Counter::kIsRate);
 
+    env.vix.reset();
     env.db->close();
+    env.db.reset();
     std::error_code ec = {};
-    std::filesystem::remove_all(env.db_path, ec);
+    if (!env.directory->cleanup(ec)) {
+        state.SkipWithError(("Vector exact-case cleanup failed: " +
+                             ec.message()).c_str());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,9 +296,14 @@ static void BM_CosineDistance_1000_512(benchmark::State& state) {
     state.counters["queries"] = static_cast<double>(queries);
     state.counters["qps"] = benchmark::Counter(static_cast<double>(queries), benchmark::Counter::kIsRate);
 
+    env.vix.reset();
     env.db->close();
+    env.db.reset();
     std::error_code ec = {};
-    std::filesystem::remove_all(env.db_path, ec);
+    if (!env.directory->cleanup(ec)) {
+        state.SkipWithError(("Vector exact-case cleanup failed: " +
+                             ec.message()).c_str());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -356,9 +340,14 @@ static void BM_TopK_5000_50(benchmark::State& state) {
     state.counters["queries"] = static_cast<double>(queries);
     state.counters["qps"] = benchmark::Counter(static_cast<double>(queries), benchmark::Counter::kIsRate);
 
+    env.vix.reset();
     env.db->close();
+    env.db.reset();
     std::error_code ec = {};
-    std::filesystem::remove_all(env.db_path, ec);
+    if (!env.directory->cleanup(ec)) {
+        state.SkipWithError(("Vector exact-case cleanup failed: " +
+                             ec.message()).c_str());
+    }
 }
 
 // Register

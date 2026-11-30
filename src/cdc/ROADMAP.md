@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-11-09"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ The maturity gap is primarily consistency across process failure, source integra
 | Area | Source-backed baseline | Gap / consequence |
 |---|---|---|
 | Capture and use cases | Hosts call `Changefeed::recordEvent`; separate push, poll, replay, group, transport, and admin surfaces. See [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`changefeed.h`](../../include/cdc/changefeed.h). | No universal storage commit hook is established; applications must arrange capture. Snapshot/bootstrap and live-stream handoff are not provided as a CDC contract. |
-| Delivery and recovery | The contract promises at-least-once delivery, bounded pending work, explicit ack and fail-closed transport classification. | Group offsets persist but in-flight delivery is process-local; an outbox relay appends to the feed and marks the outbox record in separate operations. Restart/crash windows therefore need stronger idempotency/recovery evidence, not an exactly-once claim. |
+| Delivery and recovery | The contract promises at-least-once delivery, bounded pending work, explicit ack and fail-closed transport classification. | Publication ordering and a shared group offset can skip events; in-flight delivery is process-local and outbox append/state updates are separate. These source-level gaps and crash windows need remediation, not an exactly-once claim. |
 | Security and governance | Redaction, retention, auth tests, failure taxonomy, and admin audit surfaces exist. | These do not prove tenant isolation across every adapter, retention/redaction propagation to downstream copies, or a complete compliance evidence trail. |
 | Performance and scale | CDC-specific pipeline and delivery-gate benchmarks exist. | A declared threshold is not a measured release baseline. Full event-record/list benchmark coverage and concurrent-consumer/load-shape evidence need reconciliation and representative-hardware runs. |
 | Operations and maintenance | Metrics, health checks, diagnostics and a runbook exist. | Long-duration, restart, degradation, alert/actionability, and deployment-profile evidence remain open; optional transport headers do not guarantee that a build enables the backend. |
@@ -36,9 +36,168 @@ The maturity gap is primarily consistency across process failure, source integra
 
 ## In Progress
 
+### RocksDB-to-stream correctness (source review 2026-11-30)
+
+- [ ] **P0: Make published sequence and replay cursor consistent**
+  (Target: v2.5.0). `Changefeed::nextSequence` advances a process-local
+  counter and persists it separately from `recordEvent`'s event write.
+  Concurrent writers can make a later event visible before an earlier event;
+  failed writes can leave gaps. `getLatestSequence` is an allocated counter,
+  not a proven contiguous committed watermark. The frozen
+  `cdc_delivery_contract.h` declares gap-free sequences and cursor ordering.
+  - Define serialization or another durable publication protocol for supported
+    writer instances, failure/recovery and overflow; do not silently weaken
+    the public contract. Define how retention and existing sequence data are
+    migrated before changing on-disk semantics.
+  - Acceptance: a controlled N/N+1 interleaving cannot let a consumer advance
+    beyond an unpublished N; injected sequence/event write failure, restart,
+    concurrent writer instances and overflow cannot silently lose a committed
+    event or reuse its sequence identifier. Delivery retries may duplicate
+    events. Verify the supported ownership model and durable watermark.
+  - Extend `tests/cdc/test_cdc_changefeed_sequence_counter.cpp` and
+    `tests/cdc/test_cdc_changefeed_core.cpp` with real RocksDB and deterministic
+    fault/interleaving cases; retain execution artifacts.
+- [ ] **P0: Fail closed on incomplete replay and recovery**
+  (Target: v2.5.0). `listEvents` skips malformed events and does not check
+  iterator status; `scanMaxSequence` also skips malformed events and does not
+  check iterator status. `nextSequence` logs a failed fallback counter write
+  but still returns a sequence. Define a status-bearing replay/recovery
+  contract that cannot advance a cursor across an unverified range; propagate
+  errors through group, SSE and Kafka callers. Test malformed stored event,
+  corrupt counter, iterator/read failure, failed counter write, retention
+  boundary and reopen, including no partial result reported as complete.
+- [ ] **P0: Scope group acknowledgement to delivered partitions**
+  (Target: v2.5.0). `ConsumerGroupManager::acknowledgeEvents` advances one
+  group-wide offset to the supplied sequence without verifying that the
+  consumer received it or that earlier other-partition events were handled.
+  Define partition ownership, monotonic per-partition progress, rebalance,
+  in-flight recovery and offset durability before migrating the stored format.
+  Acceptance: interleaved two-partition delivery, fast/slow consumers,
+  arbitrary/duplicate ACK, process restart, write failure and reassignment
+  never skip an unacknowledged event; duplicates remain possible and explicit.
+  Extend `tests/cdc/test_cdc_consumer_group.cpp` and retain real-DB results.
+- [ ] **P0: Make outbox identity and relay outcome durable**
+  (Target: v2.5.0). `OutboxWriter::nextSequence` uses a per-instance mutex
+  and resets to 1 after malformed counter data or a failed non-NotFound read;
+  the counter write is separate from the caller transaction.
+  `OutboxRelay::updateRecord` only logs a failed state write, while
+  `relayOnce` scans all retained feed events for deduplication each batch.
+  Specify a database-wide, collision-safe identity and a durable relay
+  checkpoint/deduplication contract that survives retention and concurrent
+  relays; report failed state writes rather than counting them as completed.
+  Test multiple writers/relays, corrupt counter, I/O failure, rollback,
+  crash between publish and state update, retention and restart against real
+  RocksDB. Record explicit at-least-once/duplicate semantics, not exactly-once
+  external effects.
+- [ ] **P0: Preserve buffered events and their ordering on failure**
+  (Target: v2.5.0). `ChangefeedBuffer` groups entries by event type and flushes
+  the ordered type map, rather than input order: a DELETE followed by a PUT
+  for the same key can be published as PUT then DELETE. `recordEvent` returns
+  sequence zero for buffered work; it can also accept work before `start` or
+  after `stop`, when the destructor does not perform a final flush. On flush,
+  exhausted retries are optionally sent to the DLQ, but missing or failed DLQ
+  enqueue does not retain the event. A decompression failure breaks before
+  retry exhaustion, bypasses the DLQ branch, and is also cleared.
+  `current_buffer_size` is reduced only by successful records although the
+  entire buffer is cleared. A compressed buffered event sent to the DLQ is
+  replayed by `DeadLetterQueue::replay` without buffer decompression; replay
+  and DLQ removal are separate writes.
+  Define accepted versus durable publication, ordering across event types,
+  crash/shutdown and partial-flush semantics, and ownership of failed records.
+  Do not claim at-least-once capture from volatile enqueue alone. Ensure an
+  event remains available for retry or is durably handed off with a canonical
+  payload, with explicit result on failure; reconcile metrics and acknowledge
+  duplicate risk across feed/DLQ transitions. Test alternating same-key PUT/
+  DELETE, pre-start/post-stop calls, shutdown, partial flush, decompression
+  error, exhausted retry, absent/full/failing DLQ, compressed payload replay,
+  failed DLQ removal and restart. Assert event order, bytes, remaining queue,
+  accounting and actual persisted state with isolated real RocksDB.
+- [ ] **P0: Enforce CDC buffer bounds and synchronization**
+  (Target: v2.5.0). The global memory check tests the current estimated usage
+  before adding the next event and flushes rather than rejecting if over
+  limit; one large event can exceed it. The estimate omits snapshots and
+  metadata, and `max_total_events` is a background flush trigger rather than
+  a synchronous admission cap. The background thread reads non-atomic buffer
+  statistics via `shouldFlushGlobal` under `flush_mutex_`, while updates use
+  `buffers_mutex_`; `getStats` returns a reference after releasing its lock.
+  `flushBuffer` holds `buffers_mutex_` during feed writes, synchronous
+  subscriber callbacks and retry sleeps; a callback that re-enters the same
+  buffer can deadlock. Tenant-buffer methods also hold the manager lock while
+  calling buffer operations. These are source-derived risks, not measured
+  throughput or runtime incident claims.
+  Define real count/byte admission and oversize behavior, synchronize
+  snapshots/configuration and state, and avoid calling subscribers or waiting
+  for I/O/retry while holding buffer/tenant-wide locks. Preserve ordering and
+  lifetime on concurrent stop/remove. Test large snapshots/metadata, exact
+  bounds and saturation, reentrant subscriber, retry delay versus another
+  tenant, config/stat reads and stop/remove under concurrent producers;
+  include sanitizer-enabled coverage and bounded completion assertions.
+  `tests/cdc/test_cdc_changefeed_buffer.cpp` has happy-path cases and checks
+  only DLQ attachment, not the failure handoff matrix; its fixture uses a
+  `/tmp`-style path. Verify safe isolated fixture paths before execution.
+- [ ] **P0: Define CDC-to-incremental-view input and replay contract**
+  (Target: v2.5.0). `CDCMaterializedViewMaintainer` accepts events explicitly;
+  no production `src` caller or feed subscription was found. It derives the
+  collection from the prefix before `:`, ignores event sequence and skips
+  transaction markers. Missing `before_snapshot` makes every PUT an INSERT;
+  a DELETE without a before snapshot or value has an empty before row.
+  Malformed or non-object JSON becomes an empty row, and `applyEvent` returns
+  no status while incrementing its processed count for a nonempty collection.
+  Outbox relay emits its value without before/after snapshots; HTTP captures
+  the before image from stored bytes, which can be binary when a `BaseEntity`
+  has been rebuilt, while its after image is request JSON. These are source
+  format/contract risks if a host connects these components, not proof of
+  active wiring or a deployed incorrect view.
+  With [analytics](../analytics/ROADMAP.md), specify collection/tenant identity,
+  before/after encoding and missing/invalid-image behavior, duplicate and
+  out-of-order handling, bootstrap, retention gaps and the relationship
+  between view state and a durable checkpoint. Do not equate processed counts
+  or last-update time with a safe CDC cursor. Require visible failure or a
+  justified rebuild when an event cannot be applied, without changing feed
+  delivery promises silently. Test real HTTP and outbox event shapes,
+  same-key updates/deletes, binary and encrypted fields, malformed and empty
+  rows, duplicate/reordered delivery, batch interruption and restart; compare
+  each view against a source snapshot under a defined consistent handoff.
+  Existing `tests/cdc/test_cdc_materialized_view.cpp` constructs synthetic
+  events, mostly with sequence zero and JSON snapshots; its malformed-JSON
+  case asserts no throw/count, not the queried aggregate.
+- [ ] **P0: Fail closed on WebSocket partition lookup errors**
+  (Target: v2.5.0). `CdcWebSocketHandler::pollEvents` delivers a group event
+  after a partition-check exception; subscription setup also resumes at zero
+  after an offset-read error. ACK handling removes pending frames before
+  `commitOffset` and only logs a failed commit. Stop or explicitly fail the
+  affected subscription without advancing its cursor; persist successful
+  ACKs before releasing pending state, retain authorization checks and bound
+  feed I/O under the subscription mutex. Test deleted/missing group, offset
+  read/write failure, non-owned partition, ACK/backpressure and reconnect using
+  `tests/cdc/test_cdc_ws_handler.cpp` and actual enabled transport dispatch.
+- [ ] **P1: Define Kafka delivery and restart checkpoint**
+  (Target: v2.5.0). Manual `publish` returns on queue acceptance; polling
+  advances its in-memory sequence on a delivery callback, with broker
+  durability determined by Kafka configuration. Specify durable checkpoint,
+  retention-expiry, retry and duplicate semantics; never advance on queue
+  acceptance or a failed callback. Test a real Kafka broker with callback
+  failure, queue saturation, broker restart and process crash before/after
+  checkpoint persistence. A successful broker acknowledgement is not proof of
+  an exactly-once downstream effect.
+- [ ] **P1: Measure real CDC costs and bounded fan-out**
+  (Target: v3.0.0). Benchmark `recordEvent`, replay, outbox relay and
+  group/stream consumers on isolated real RocksDB with 1/8/32 writers,
+  growing feed/retention sizes, payload and consumer counts recorded.
+  Report throughput, p50/p95/p99, memory and relay scan work; agree budgets
+  against repeated representative-hardware baselines before optimization.
+  Preserve the selected durability, ordering and backpressure guarantees.
+  Follow [`BENCHMARK_RUNBOOK.md`](../../docs/performance/BENCHMARK_RUNBOOK.md).
+
 - [~] validate transport/replay and outbox recovery semantics under process failure (Target: v2.5.0)
 - [~] establish representative CDC benchmark baselines; do not treat source thresholds as run results (Target: v2.5.0)
 - [~] specify transaction-integrated capture and consistent snapshot/live-stream handoff for the next major contract (Target: v3.0.0)
+
+Focused validation after implementation: configure and build the named
+`module_cdc_test_*_focused` targets, then run `ctest --test-dir <build-dir> -R
+"test_cdc_(changefeed_sequence_counter|changefeed_core|consumer_group|outbox)_cdc_FocusedTests"
+--output-on-failure`. Test registration is not execution evidence. Verify
+fixture path ownership before running any test in a shared environment.
 
 ## Planned Features
 
@@ -156,13 +315,13 @@ The following work informs design choices; it does not demonstrate that the cite
   - Evidence: `CdcTransportFailureClass` enum (Transient/BackendUnreachable/AuthFailure/PayloadInvalid/BackpressureRequired/DuplicateEvent/InternalError) in `cdc_delivery_contract.h`; `isCdcFailClosedClass()` predicate for uniform policy application.
 
 ### Phase 2: Core Implementation
-- [x] complete hardening for capture buffer, transport, and consumer-group internals (Target: Q4 2026)
-  - Evidence: TRD-01..08 fault-matrix tests in `tests/cdc/test_cdc_transport_degradation.cpp` validate `DeliveryTracker` and `ConsumerGroupManager` behaviour under degraded conditions: pending tracking, zero-timeout override, redelivery counting, consumer removal, partition determinism, fan-out disjointness, back-pressure cap enforcement, duplicate-ack rejection.
+- [~] harden capture buffer, transport, and consumer-group internals (Target: Q4 2026)
+  - Existing source evidence: TRD-01..08 in `tests/cdc/test_cdc_transport_degradation.cpp` cover selected `DeliveryTracker` and `ConsumerGroupManager` degraded conditions. These declarations do not establish buffer failure handoff, global ordering, bounds or a current passing run; the P0 tasks above remain open.
 - [ ] align DLQ/outbox behavior to bounded runtime contracts across feature flags (Target: Q4 2026)
 
 ### Phase 3: Error Handling and Edge Cases
-- [x] standardize fail-closed behavior for malformed events and degraded transport states (Target: Q4 2026)
-  - Evidence: `isCdcFailClosedClass()` in `cdc_delivery_contract.h` §5; TRD-07 (back-pressure cap enforced), TRD-08 (ack rejection on unknown context) in `test_cdc_transport_degradation.cpp`.
+- [~] standardize fail-closed behavior for malformed events and degraded transport states (Target: Q4 2026)
+  - Existing source evidence: `isCdcFailClosedClass()` in `cdc_delivery_contract.h` §5 and selected TRD-07/08 cases. `listEvents` currently skips malformed events and the buffer has unresolved failure paths described above; contract definition is not proof of end-to-end enforcement.
 - [x] unify diagnostics across replay, acknowledgement, and redelivery failure classes (Target: Q4 2026)
   - Evidence: DGH-01..08 in `tests/cdc/test_cdc_diagnostics_hardening.cpp` validate `CDCAdmin::healthCheck()`, `getDiagnostics()`, `LatencyHistogram` percentile monotonicity, `CDCMetrics` atomic counters, `DeliveryTracker::getAllStats()`, and JSON serialisation for all diagnostic surfaces.
 

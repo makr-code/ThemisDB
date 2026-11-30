@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-11-30
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -96,6 +96,30 @@ When configured directly with its plugin options, `src/image_analysis/CMakeLists
 - `include/plugins/image_analysis_manager.h` declares discovery, registration, and capability-routing APIs; this module build contains no manager implementation.
 - `src/image_analysis/CMakeLists.txt` gates optional Tesseract / ONNX Runtime dependencies.
 
+## Provider / consumer boundary
+
+- **Provides:** [`IImageAnalysisBackend`](../../include/plugins/image_analysis_interface.h)
+  supplies typed detection results; the
+  [focused test](../../tests/image_analysis/test_image_analysis_phase1_focused.cpp)
+  directly constructs both backends. A production caller or manager wiring for
+  these two implementations is not established by the inspected sources;
+  ONNX CLIP implements the same interface and is a peer, not a consumer.
+- **Consumes:** [`CMakeLists.txt`](CMakeLists.txt) gates separate YOLO and OCR
+  targets and discovers ONNX Runtime, Tesseract and OpenCV independently; it
+  is not added by the root build. The focused fixture is not real-model evidence.
+- **Contract:** Instances own their backend state and release it on shutdown.
+  Initialization may succeed without a runtime while detection returns an
+  error; without OpenCV the input handling limitations above apply. The
+  [OCR header](../../include/plugins/tesseract_ocr_plugin.h) prohibits sharing
+  an instance across threads; the
+  [YOLO header](../../include/plugins/yolov8_onnx_plugin.h) restricts
+  overlapping lifecycle operations. Model/tessdata provenance and native
+  plugin admission/isolation are separate from caller authorization; none is
+  established by this interface.
+- **Target:** Prefer direct typed composition, not a universal base or
+  pass-through layer. Build integration, manager routing, dependency failure
+  tests and real-backend measurements remain in [ROADMAP.md](ROADMAP.md).
+
 ## Datenfluss
 
 ### Plugin-driven analysis flow
@@ -152,9 +176,9 @@ The operational contract is the plugin interface's structured result types and t
 
 ---
 
-### Direct Downstream Consumers
+### Shared-interface peer and downstream callers
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `onnx_clip` | `include/plugins/image_analysis_interface.h` | Separate implementation of the shared contract |
+| `onnx_clip` | `include/plugins/image_analysis_interface.h` | Peer implementation of the shared contract, not an established consumer |
 | Other callers | shared interface | Direct integration with the two backends is not asserted by this module build |

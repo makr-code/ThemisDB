@@ -1,9 +1,16 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-10-09"
+Last Updated: "2026-11-30"
 Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # Module Developer Documentation and Source Structure Guidelines
 
@@ -46,6 +53,33 @@ Each primary module file must remain structured and action-oriented:
 - `ROADMAP.md`: current status, in progress/planned items, implementation phases 1-6, readiness checklist, known issues, breaking changes
 - `FUTURE_ENHANCEMENTS.md`: scope, design constraints, required interfaces, implementation notes, test strategy, performance targets, security/reliability
 - `CHANGELOG.md`: added/changed/fixed/removed items with versioning and references
+
+### Provider and consumer boundaries
+
+In each active module's `ARCHITECTURE.md`, document the actual integration
+boundaries, not an exhaustive catalog of every method:
+
+- **Provides:** representative typed operations, events or other contracts,
+  their owning source/header and known consuming modules or callers.
+- **Consumes:** the specific dependencies and the source-backed connection or
+  injection point; identify configuration/build gates and distinguish a
+  declaration or test fixture from production wiring.
+- **Contract:** ownership/lifetime and shutdown, errors/partial outcomes,
+  security/tenant or trust boundaries, concurrency and relevant test evidence;
+  state unknowns explicitly and link to existing detail instead of duplicating it.
+- **Target and gaps:** separate planned from current behavior and link concrete
+  unresolved work to the owning module roadmap. For documentation-only paths,
+  state that no runtime provider/consumer contract has been established.
+
+Provider, consumer and helper are contextual roles, not mutually exclusive
+classes or mandatory base types. Prefer direct typed dependencies and composition;
+avoid a universal result type, service locator, data bus or pass-through wrapper
+per operation. A public method is not automatically a remotely published
+capability. HTTP, MCP, RPC and wire servers and plugin modules use the same
+role model; document transport publication and caller authorization separately
+from dynamic artifact admission, signer trust and execution isolation. Existing
+modules are brought into alignment incrementally; new or changed boundaries
+must be documented with their source changes.
 
 ## 2. Source code expectations
 

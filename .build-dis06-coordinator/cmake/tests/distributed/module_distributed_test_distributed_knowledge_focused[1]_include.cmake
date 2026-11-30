@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/distributed/module_distributed_test_distributed_knowledge_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/distributed/module_distributed_test_distributed_knowledge_focused[1]_tests.cmake")
+else()
+  add_test(module_distributed_test_distributed_knowledge_focused_NOT_BUILT module_distributed_test_distributed_knowledge_focused_NOT_BUILT)
+endif()

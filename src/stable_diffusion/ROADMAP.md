@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,6 +68,22 @@ in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the b
 - [ ] Publish a representative real-model benchmark baseline and environment manifest (Target: v2.5.0)
 - [ ] Execute the opt-in real-backend E2E suite against a pinned model/runtime and publish evidence (Target: v2.5.0)
 - [ ] Verify `SDCppGenerator` concurrency, lifecycle, and resource behavior on the configured backend (Target: v2.5.0)
+- [ ] Make `SDPluginRegistrar::defaultReloadCallback` report failure for absent,
+  empty or invalid model paths instead of its current success on missing/empty
+  paths; extend and run [`test_plugin_registrar_fail_closed.cpp`](../../tests/plugins/test_plugin_registrar_fail_closed.cpp)
+  for those cases and initialization failure, preserving the previous active
+  instance on rejected reload where the owning integration supports it.
+  Reconcile the conflicting success expectations in
+  [`test_sd_plugin_registrar.cpp`](tests/test_sd_plugin_registrar.cpp) with the
+  chosen contract; neither test source establishes an executed result.
+  Source: [`sd_plugin_registrar.cpp`](sd_plugin_registrar.cpp). Target: proposed
+  v2.5.0; confirm lifecycle/rollback semantics with the PluginManager owner.
+- [ ] Define and implement an explicit failure policy for an unreadable
+  configured `blocked_keywords_file`: `SDPlugin::initialize` currently catches
+  the load error and continues with the baseline sanitizer
+  ([source](sd_plugin.cpp), [loader](sd_prompt_sanitizer.cpp)). Test missing and
+  unreadable files, configured fallback and reinitialization; assert no
+  generation under a required-but-unavailable policy. Target: proposed v2.5.0.
 
 ## Research-Based Roadmap: v2.5.0 and v3.0.0
 

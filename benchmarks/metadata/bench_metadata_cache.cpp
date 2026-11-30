@@ -39,6 +39,8 @@
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
 
+#include "../benchmark_cleanup.h"
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -55,18 +57,6 @@ namespace fs = std::filesystem;
 // ============================================================================
 
 namespace {
-
-/** Create a unique temporary database path for the current benchmark. */
-static std::string makeTempDbPath(const std::string& tag) {
-    auto now = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-    return (fs::temp_directory_path() / ("bench_meta_" + tag + "_" + std::to_string(now))).string();
-}
-
-/** Remove a database directory, ignoring errors. */
-static void cleanupDb(const std::string& path) {
-    std::error_code ec = {};
-    fs::remove_all(path, ec);
-}
 
 /** Open a RocksDB instance at the given path. */
 static std::unique_ptr<RocksDBWrapper> openDb(const std::string& path) {
@@ -131,22 +121,25 @@ static void populateDatabase(RocksDBWrapper& db,
  * inside the hot loop to control the cache-warm/cold state precisely.
  */
 struct MetadataBenchFixture {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::string                              db_path = {};
     std::unique_ptr<RocksDBWrapper>          db;
     std::unique_ptr<SecondaryIndexManager>   index_mgr;
 
     explicit MetadataBenchFixture(int num_tables, int rows_per_table = 10,
                                   const std::string& tag = "fix") {
-        db_path   = makeTempDbPath(tag);
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            fs::temp_directory_path(), "bench_meta_" + tag);
+        db_path   = directory->path().string();
         db        = openDb(db_path);
         index_mgr = std::make_unique<SecondaryIndexManager>(*db);
         populateDatabase(*db, num_tables, rows_per_table);
     }
 
     ~MetadataBenchFixture() {
-        db.reset();
         index_mgr.reset();
-        cleanupDb(db_path);
+        db.reset();
+        directory.reset();
     }
 
     /** Create a fresh SchemaManager (cold cache) with the given TTL. */

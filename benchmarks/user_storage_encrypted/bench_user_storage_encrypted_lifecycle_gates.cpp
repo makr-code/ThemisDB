@@ -63,7 +63,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <random>
 #include <string>
 #include <vector>
@@ -72,16 +71,11 @@ namespace themis {
 namespace bench {
 namespace use {
 
-namespace fs = std::filesystem;
-
 /// Canonical PRNG seed for all USE lifecycle benchmarks.
 static constexpr uint64_t kCanonicalSeed = 42;
 
 /// Number of repetitions for variance estimation (p95/p99).
 static constexpr int kRepetitions = 10;
-
-/// Base directory for benchmark test data.
-static constexpr const char* kBenchDataDir = "/tmp/themis_bench_lifecycle";
 
 // ============================================================================
 // Benchmark Helpers
@@ -105,10 +99,6 @@ static double ComputePercentile(std::vector<double>& times, double percentile) {
 // ============================================================================
 
 static void BM_USK_P5_01_MountLatency(benchmark::State& state) {
-    // Prepare test container
-    std::string test_container = std::string(kBenchDataDir) + "/mount_latency_test";
-    fs::create_directories(kBenchDataDir);
-    
     std::vector<double> latencies_ms;
     latencies_ms.reserve(state.max_iterations);
     
@@ -142,9 +132,6 @@ BENCHMARK(BM_USK_P5_01_MountLatency)
 // ============================================================================
 
 static void BM_USK_P5_02_UnmountLatency(benchmark::State& state) {
-    std::string test_mount = std::string(kBenchDataDir) + "/unmount_latency_test";
-    fs::create_directories(kBenchDataDir);
-    
     std::vector<double> latencies_ms;
     latencies_ms.reserve(state.max_iterations);
     
@@ -247,8 +234,6 @@ BENCHMARK(BM_USK_P5_04_KeyRotationLatency)
 
 static void BM_USK_P5_05_ConcurrentMountThroughput(benchmark::State& state) {
     // Measure mounts/second with 4 concurrent threads
-    fs::create_directories(kBenchDataDir);
-    
     for (auto _ : state) {
         std::vector<std::thread> threads;
         std::atomic<int> mount_count(0);
@@ -282,9 +267,6 @@ BENCHMARK(BM_USK_P5_05_ConcurrentMountThroughput)
 // ============================================================================
 
 static void BM_USK_P5_06_EncryptedWriteThroughput_1MB(benchmark::State& state) {
-    fs::create_directories(kBenchDataDir);
-    std::string test_file = std::string(kBenchDataDir) + "/write_test_1mb.bin";
-    
     std::vector<uint8_t> data(1024 * 1024, 0xAA);  // 1 MB of test data
     
     for (auto _ : state) {
@@ -308,8 +290,6 @@ BENCHMARK(BM_USK_P5_06_EncryptedWriteThroughput_1MB)
     ->ReportAggregatesOnly(false);
 
 static void BM_USK_P5_06_EncryptedWriteThroughput_10MB(benchmark::State& state) {
-    fs::create_directories(kBenchDataDir);
-    
     std::vector<uint8_t> data(10 * 1024 * 1024, 0xBB);  // 10 MB of test data
     
     for (auto _ : state) {
@@ -333,8 +313,6 @@ BENCHMARK(BM_USK_P5_06_EncryptedWriteThroughput_10MB)
     ->ReportAggregatesOnly(false);
 
 static void BM_USK_P5_06_EncryptedWriteThroughput_100MB(benchmark::State& state) {
-    fs::create_directories(kBenchDataDir);
-    
     // For 100MB, we use a smaller data chunk to avoid memory issues
     std::vector<uint8_t> data(1024 * 1024, 0xCC);  // 1 MB chunk
     

@@ -1,13 +1,17 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-19
+Last Updated: 2026-11-30
 Status: active
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: OpenAI
+AI_Contributor: OpenAI; GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Contributors
+Source level: 1
+SOT domain: module-behavior
+Canonical references: include/chaos/chaos_framework.h; src/chaos/chaos_framework.cpp; tests/chaos/; cmake/CMakeLists.txt
+Related milestone: DOC-WEEKLY-2026-W49
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -37,6 +41,27 @@ provides inject, inspect, and recover operations; `ChaosScheduler` accepts
 absolute or relative scheduled entries and exposes start, stop, and pending
 queue operations. The supported surface is process-local C++; there is no
 standalone CLI or verified HTTP admin API.
+
+## Provider / consumer boundary
+
+- **Provides:** [`FaultInjector` and `ChaosScheduler`](../../include/chaos/chaos_framework.h)
+  expose process-local descriptor registration, inspection, recovery and timed
+  submission; [focused tests](../../tests/chaos/test_chaos_framework.cpp) call
+  the live classes. A descriptor is not a real network, disk or process fault.
+- **Consumes:** the scheduler holds a shared injector and rejects null; its
+  caller supplies descriptors and callbacks ([implementation](chaos_framework.cpp)).
+  The [server handler](../server/chaos_admin_api_handler.cpp) is a conditional
+  prospective consumer, not verified runtime wiring: see the admin integration
+  status below and [CMake gates](../../cmake/CMakeLists.txt).
+- **Contract:** destruction stops and joins the scheduler worker; pending
+  entries survive `stop()`. Callbacks are synchronous, may throw, and recovery
+  callbacks run under the injector mutex. The guarded HTTP route separately
+  checks `admin.chaos`; it does not establish a safe production control plane.
+  [Stub soak](../../tests/integration/test_chaos_fault_soak.cpp) is not evidence
+  of real infrastructure failure injection or of a live-runtime soak.
+- **Target:** retain typed, in-process composition; resolve the optional admin
+  build and authorization tests and the callback, boundedness and measurement
+  gaps in the [roadmap](ROADMAP.md). No performance guarantee is established.
 
 ## Datenfluss
 
@@ -105,9 +130,12 @@ The build wiring does not establish a working endpoint: CMake defines
 handler sources are compiled as module sources; the definition is not visibly
 propagated to those source-owning targets. Additionally, `http_server.cpp`
 constructs `ChaosScheduler` with no argument although its public constructor
-requires an injector. Reconcile target compile definitions and constructor
-setup, then build and test the enabled configuration before describing the
-routes as supported. CMake warns against shipping the option in production.
+requires an injector. The [handler](../server/chaos_admin_api_handler.cpp) also
+uses `ChaosInjectionRequest` and scheduler `inject`, `reset`, `getStatus` and
+`getHistory` APIs absent from the [public header](../../include/chaos/chaos_framework.h).
+Reconcile target definitions, constructor and handler API, then build and test
+the enabled configuration before describing the routes as supported. CMake
+warns against shipping the option in production.
 
 ## Test and benchmark evidence
 

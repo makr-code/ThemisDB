@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/phase1/module_phase1_test_phase1_kv_cache_reuse_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/phase1/module_phase1_test_phase1_kv_cache_reuse_focused[1]_tests.cmake")
+else()
+  add_test(module_phase1_test_phase1_kv_cache_reuse_focused_NOT_BUILT module_phase1_test_phase1_kv_cache_reuse_focused_NOT_BUILT)
+endif()

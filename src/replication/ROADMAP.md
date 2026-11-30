@@ -72,6 +72,28 @@ coordination flow as an architecture target and consult the
 
 ## Planned Features
 
+### RocksDB-to-replica integration boundary (source review 2026-11-30)
+
+- [ ] **P0: Specify local-commit to follower-ACK ordering** (Target: v2.5.0).
+  Trace actual callers and bootstrap for `ReplicationManager::replicate`,
+  separate sharding WAL shipping and RocksDB transaction commits. For each
+  supported ingress, specify local commit/sync, log append, replica persistence,
+  ACK and client-response order, as well as timeout/unknown-outcome and retry
+  semantics. Do not count local WAL persistence, compression, queue acceptance,
+  or a simulated ACK as remote durability.
+  - Acceptance: configured sync modes fail closed if the selected transport or
+    durable acknowledgement is unavailable; async mode explicitly reports its
+    local-only acknowledgement boundary. A real multi-process test kills and
+    restarts nodes across append, follower persistence and response boundaries,
+    checks exact data and retry behavior, and retains artifacts. Coordinate
+    the separate sharding write-concern gate in
+    [sharding ROADMAP](../sharding/ROADMAP.md); no shared WAL is assumed.
+- [ ] **P1: Establish transport-backed baselines** (Target: v3.0.0). Measure
+  replication lag, throughput, p50/p95/p99 acknowledgement and recovery time
+  using the selected real transport and durable follower, on documented
+  topology and hardware. Set owner-approved budgets before comparison; mock
+  and no-op shipper results cannot satisfy these gates.
+
 Planning estimates below are rough engineering effort in person-weeks, not approved
 commitments. No new absolute numeric performance targets are introduced; existing targets
 remain provisional until reproduced against a documented baseline and approved by an

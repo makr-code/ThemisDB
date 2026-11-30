@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/chunk/module_chunk_test_chunk_level_encryption_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/chunk/module_chunk_test_chunk_level_encryption_focused[1]_tests.cmake")
+else()
+  add_test(module_chunk_test_chunk_level_encryption_focused_NOT_BUILT module_chunk_test_chunk_level_encryption_focused_NOT_BUILT)
+endif()

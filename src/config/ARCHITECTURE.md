@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,21 @@ This is the implementation architecture for `src/config`. Public declarations
 are in `include/config/`; focused tests are under `tests/config/`. The module
 offers independent support components, not an end-to-end settings transaction:
 consumer services decide when to reload, validate, authorize and apply settings.
+
+## Provider / consumer boundary
+
+**Current:** [`ConfigPathResolver`](../../include/config/config_path_resolver.h)
+provides path lookup to consumers including
+[`main_server.cpp`](../main_server.cpp) and server auth/HTTP code; resolution
+consumes filesystem and environment state. Watcher callbacks invalidate the
+cache, not live service configuration. The consumer owns apply/reload and
+failure decisions; serialized encrypted-store snapshots include key material.
+[`tests/config`](../../tests/config/) records test sources, not a current pass.
+
+**Target:** Each host validates and applies its own trust/configuration inputs
+explicitly; path resolution alone cannot authorize a plugin or prove safe
+reload. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Components and data flow
 
@@ -101,5 +116,5 @@ bytes; it is not safe to treat the snapshot as ciphertext-only backup.
 - `src/config/config_encrypted_store.cpp`
 - `include/config/config_contract.h`
 
-**TODO:** The previous downstream-consumer table has not been re-audited against
-current call sites and is omitted rather than repeated as verified architecture.
+The callers above are representative; a complete downstream-consumer inventory
+has not been re-audited.

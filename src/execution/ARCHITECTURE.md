@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -88,6 +88,23 @@ Despite the thread-pool type name, the live implementation currently operates as
 - `waitAll()` observes queue emptiness plus pending count; it does not inspect whether client code has externally observed the task side effects yet.
 
 ## Schnittstellen
+
+### Provider / consumer boundary
+
+**Provides:** [`QueryScheduler`](../../include/execution/query_scheduler.h)
+provides bounded admission/dequeue and completion accounting;
+[`WorkStealingThreadPool`](../../include/execution/thread_pool_manager.h)
+provides bounded task submission and owns worker threads.
+[`HttpServer`](../server/http_server.cpp) constructs and shuts down both
+behind `THEMIS_EXECUTION_MODULE`, but the inspected request path does not
+submit work or connect them.
+
+**Consumes:** A host supplies callables and owns their captured dependencies;
+it must handle timeout/rejection and report completion. Shutdown drains
+accepted work but cannot interrupt a running callable, so joining may exceed
+the requested timeout. The primitives do not authenticate or authorize work.
+The [roadmap](ROADMAP.md) tracks real host integration, cancellation and
+performance evidence; [tests](../../tests/execution/) are not a current pass.
 
 | Interface / File | Role |
 |---|---|

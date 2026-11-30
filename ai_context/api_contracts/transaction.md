@@ -61,7 +61,15 @@ durable COMMIT decision is resolved with ABORT. Completion is recorded only
 after all Phase-2 deliveries succeed and the completion record is flushed.
 
 `GlobalTwoPhaseCommitRecoveryReport::ready_for_service` is false when a
-coordinator is missing or any transaction remains unresolved. The HTTP
+coordinator is missing, a coordinator reporting/recovery call throws, or any
+transaction remains unresolved. The pass continues after a coordinator call
+throws; a failed pre-recovery snapshot prevents that coordinator's replay.
+The `*_known` flags identify complete counts; aggregate counts with a false
+flag are only sums of observed values, not totals. A failed recovery may have
+partial effects and does not provide a resolved or after count. These new
+report fields change the C++ struct layout; consumers must rebuild. The report
+is not itself a service-readiness gate, and callers must serialize the pass
+against coordinator lifecycle operations. The HTTP
 `/dtxn/*` runtime persists its `DistributedTransactionCoordinator` WAL below the
 configured storage WAL directory (or database directory), replays it before
 server construction completes, and propagates WAL/replay errors to fail startup.

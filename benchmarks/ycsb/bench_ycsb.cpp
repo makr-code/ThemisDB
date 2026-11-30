@@ -1,5 +1,6 @@
 #if 1
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "bench_fixtures.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -8,7 +9,6 @@
 #include <optional>
 #include <random>
 #include <filesystem>
-#include <chrono>
 #include <string>
 #include <vector>
 #include <unordered_set>
@@ -61,11 +61,6 @@ namespace {
             s += charset[dist(rng)];
         }
         return s;
-    }
-    
-    void cleanupTestDB(const std::string& path) {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
     }
     
     // Zipfian distribution for key access
@@ -129,16 +124,9 @@ namespace {
 class YCSBLiteFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Use the OS temp directory so the path is valid regardless of the
-        // working directory, and include a steady-clock timestamp for
-        // uniqueness across concurrent or repeated runs.
-        db_path_ = (std::filesystem::temp_directory_path() /
-                    ("themis_bench_ycsb_" +
-                     std::to_string(std::chrono::steady_clock::now()
-                                        .time_since_epoch()
-                                        .count())))
-                       .string();
-        cleanupTestDB(db_path_);
+        db_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_ycsb");
+        db_path_ = db_directory_->path().string();
         
         // Configure database for YCSB workload
         themis::RocksDBWrapper::Config config;
@@ -169,7 +157,6 @@ public:
         zipfian_.reset();
         secondary_.reset();
         db_.reset();
-        cleanupTestDB(db_path_);
     }
     
 protected:
@@ -266,6 +253,7 @@ protected:
         }
     }
     
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> db_directory_;
     std::string db_path_;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;

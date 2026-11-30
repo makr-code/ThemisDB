@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,6 +23,14 @@ static design/configuration artifacts: the current plugin and
 validator, migration runner, or module tests consuming these files were found.
 The work below therefore concerns runtime integration and contract completion,
 not the initial creation of those files.
+
+The future `excerpt` module is a separate successor design, not an extension of
+this `llm_wiki` module or its knowledge-sphere runtime. Its module boundary and
+migration gates are tracked in the
+[Excerpt ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries)
+and [module roadmap](ROADMAP.md#excerpt-migration-proposal). The current
+`llm_wiki` implementation and SDK retain their names until an approved
+cutover; this document does not establish that migration.
 
 ## Knowledge Spheres
 

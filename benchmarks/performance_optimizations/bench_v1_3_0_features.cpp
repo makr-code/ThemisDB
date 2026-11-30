@@ -1,9 +1,8 @@
 #include <benchmark/benchmark.h>
-#include <atomic>
-#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include "../benchmark_cleanup.h"
 #include "cache/embedding_cache.h"
 #include "search/hybrid_search.h"
 #include "query/cte_subquery.h"
@@ -17,16 +16,15 @@ using namespace themis;
 namespace {
 
 struct DistributedTxnBenchEnv {
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
     std::string wal_directory;
     std::shared_ptr<sharding::TrueTime> truetime;
     std::unique_ptr<sharding::DistributedTransactionCoordinator> coordinator;
 
     DistributedTxnBenchEnv() {
-        static std::atomic<uint64_t> sequence{0};
-        const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        wal_directory = (std::filesystem::temp_directory_path() /
-            ("themis_v1_3_0_txn_" + std::to_string(timestamp) + "_" +
-             std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)))).string();
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_v1_3_0_txn");
+        wal_directory = directory->path().string();
 
         truetime = std::make_shared<sharding::TrueTime>(
             sharding::TrueTime::Config{});
@@ -38,8 +36,7 @@ struct DistributedTxnBenchEnv {
 
     ~DistributedTxnBenchEnv() {
         coordinator.reset();
-        std::error_code cleanup_error;
-        std::filesystem::remove_all(wal_directory, cleanup_error);
+        directory.reset();
     }
 };
 

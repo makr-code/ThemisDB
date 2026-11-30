@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/search/module_search_test_search_highlighter_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/search/module_search_test_search_highlighter_focused[1]_tests.cmake")
+else()
+  add_test(module_search_test_search_highlighter_focused_NOT_BUILT module_search_test_search_highlighter_focused_NOT_BUILT)
+endif()

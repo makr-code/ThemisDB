@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-11-30
 **Status:** active
 **Source level:** Level 1 — `src/content/`
 **SOT domain:** `module-behavior`
@@ -64,6 +64,104 @@ every optional stage runs for every input.
 - A submitted stream is non-owning and must remain alive while the job processes it.
 
 ## Core Contracts
+
+### Provider / consumer boundary
+
+**Provides:** [`ContentManager`](../../include/content/content_manager.h)
+exposes ingest, import and search operations. The
+[`ContentApiHandler`](../server/content_api_handler.cpp) consumes a
+shared manager; [`HttpServer`](../server/http_server.cpp) constructs it only
+when required storage and secondary-index dependencies are present.
+Processor registration alone does not prove a format is dispatched.
+
+**Consumes:** The manager retains shared storage, index and optional encryption
+dependencies and takes ownership of registered processors. Optional stages
+and per-stage outcomes vary; `AsyncIngestionWorker` uses non-owning streams
+whose lifetime is the caller's responsibility. The host must enforce
+authorization independently of MIME or content validation.
+
+**Target:** Trace required format routes, truthful capability outcomes and
+bounded retries through real host/plugin integrations as tracked in the
+[roadmap](ROADMAP.md); [content tests](../../tests/content/) are sources,
+not evidence of a current pass.
+
+### Content-to-storage and retrieval boundary (source review 2026-11-30)
+
+The HTTP server constructs the manager when storage and secondary index are
+present, supplies its vector, graph and encryption dependencies, registers a
+`TextProcessor`, and injects the manager into the content handler
+([setup](../server/http_server.cpp#L1028),
+[handler construction](../server/http_server.cpp#L1458)). The routed
+`/content/import` handler passes structured JSON and an optional blob to
+`importContent`; it is not the raw-blob extraction route. The handler returns
+the supplied ID only if present, although import can generate one internally
+([route](../server/http_server.cpp#L9069),
+[handler](../server/content_api_handler.cpp#L111),
+[import](content_manager.cpp#L911)). HTTP metadata, blob and chunk handlers
+read via the same manager. The optional async worker calls raw or stream intake
+([worker](async_ingestion_worker.cpp#L851)); its existence does not establish
+server activation. The manager directly composes typed dependencies: it owns
+registered processors, retains shared manager dependencies, and does not own
+the caller's submitted stream.
+
+| Producer / record owner | Input, persisted identity and consumers |
+|---|---|
+| `ContentManager::importContent` | Generates missing content and chunk IDs; accepts supplied chunk IDs and non-empty `content_id` without checking parent agreement. Stores `content_blob:<content-id>`, JSON `chunk:<chunk-id>`, `content:<content-id>`, `content_chunks:<content-id>` containing IDs, and, when provided, `content_hash:<sha256>` mapping to an ID. A supplied ID therefore also acts as an overwrite key, not a versioned update protocol. ([import](content_manager.cpp#L954), [chunks](content_manager.cpp#L1162), [metadata and list](content_manager.cpp#L1352)) |
+| Content / index managers | Chunk JSON contains text and optional embedding. Import optionally indexes full text under table `chunk`; it sends a `BaseEntity` with PK `chunks:<chunk-id>`, source key `chunk:<chunk-id>` and embedding to `VectorIndexManager`, which owns its vector representation and in-memory publication. Import also writes the first nonempty chunk embedding as JSON at `emb:<content-id>` when the vector manager is present; this is not an aggregate embedding. Graph edges are separate graph-manager mutations. ([import](content_manager.cpp#L1200), [vector add](../index/vector_index.cpp#L1263), [graph](content_manager.cpp#L1378)) |
+| Materialization | `getContentChunks` resolves the ID list with one RocksDB read per chunk and sorts by sequence; absent or malformed list/chunks yield empty or partial output. `assembleContent` concatenates chunk text, not the original blob and not necessarily an overlap-free reconstruction. HTTP chunk output strips embeddings. ([reads](content_manager.cpp#L1580), [assembly](content_manager.cpp#L1660), [handler](../server/content_api_handler.cpp#L267)) |
+
+**Source-derived risks, not guarantees:**
+
+1. Import writes blob, chunks, indexes, metadata, hash and list in separate
+   operations. A checked failure can leave earlier effects, while list/hash
+   writes and several index results are unchecked or only logged. Storage
+   retries repeat that non-atomic operation; archive member/edge failures can
+   also leave partial results while the archive returns success. The manager's
+   vector writes use its direct add/remove APIs, not a shared content commit;
+   the index roadmap notes that external batch/transaction vector mutations
+   currently fail closed. Restart and cross-component visibility have not been
+   demonstrated ([import](content_manager.cpp#L1192),
+   [retry](content_manager.cpp#L3041), [archive](content_manager.cpp#L2610),
+   [index roadmap](../index/ROADMAP.md#core-to-client-vector-boundary-source-review-2026-11-30)).
+2. Re-importing an ID replaces the list without removing old chunks/index
+   entries; `deleteContent` enumerates only the currently readable list,
+   ignores delete/vector errors and does not remove `emb:<id>`, hash mappings,
+   or graph relations. A stale hash mapping can subsequently make raw ingestion
+   return a deleted ID as a duplicate. Missing list records also hide chunks
+   from both retrieval and cleanup ([delete](content_manager.cpp#L2162),
+   [dedup](content_manager.cpp#L854), [dedup use](content_manager.cpp#L2738)).
+3. Optional ingestion embeddings come from an attached `EmbeddingPipeline`,
+   but query embeddings come from the registered text processor; default server
+   setup shown above does not attach a pipeline or inject a text embedding
+   callback. The text processor's no-backend path is a 768-dimensional
+   deterministic hash, not a semantic model. Model-name configuration gates
+   the pipeline but does not select the model in the shared LLM embed call;
+   its remembered/configured dimension is not compared with later outputs.
+   Import skips wrong-dimension vector adds and logs add failures, yet can
+   retain an embedding and return success. Equal dimensions do not establish
+   model/version compatibility. `created_at` uses a steady clock and is not a
+   durable model or content version; raw and streaming paths also populate
+   `source_ref_collection` differently ([pipeline](embedding_pipeline.cpp#L58),
+   [query](content_manager.cpp#L1816), [text processor](text_processor.cpp#L220),
+   [stream vector](content_manager.cpp#L3350)).
+4. Large line-oriented streams take a distinct direct-write path: unlike raw
+   import it does not persist the original blob or `emb:<id>`, ignores chunk,
+   list and index write outcomes, and on metadata-write failure deletes chunk
+   keys but not already published indexes. The read loop does not distinguish
+   a non-EOF read failure before final success. Per-chunk embedding waits on
+   `std::async`; the future destructor can block after the timeout, and the
+   batch method loops serially. These are potential resource/latency risks,
+   not measured performance results
+   ([stream](content_manager.cpp#L3230),
+   [finalize](content_manager.cpp#L3430),
+   [embedding](embedding_pipeline.cpp#L58)).
+
+Target work is scoped in [Wave 1](ROADMAP.md#v250-plan): define identity,
+publication/recovery and read completeness with direct typed composition, not
+an additional pass-through wrapper. Model/generation and cache publication must
+coordinate with the existing index roadmap rather than invent a content-only
+guarantee. Actual ownership across concurrent writers, authorization/tenant
+scope of shared IDs and hashes, and runtime crash/fault behavior remain open.
 
 | Contract | Behavior |
 |---|---|

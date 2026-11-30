@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-11-07<br>
+**Last Updated:** 2026-11-30<br>
 **Status:** review
 
 **AI_Used:** true
@@ -18,6 +18,16 @@ Exact model backend not verifiable from final document text alone.
 **Related issue / milestone:** #7450 · DOC-WEEKLY-2026-45
 
 ## Current Status
+
+### Provider / consumer follow-up (proposed)
+
+- [ ] Reconcile the [`IScraperPlugin`](../../include/scraper/scraper_plugin.h)
+  lifecycle with [`reset()`](scraper_plugin.cpp), which clears results but
+  leaves `initialized_` true; specify serialization of setters and borrowed
+  results with a running scrape. **Validation:** focused actual-plugin tests
+  assert the agreed post-reset initialization state, reinitialization and
+  dependency preservation; exercise concurrent lifecycle/result access under
+  a supported race sanitizer. Target: proposed v2.5.0.
 
 **Maturity assessment — partial implementation, not production-validated.** The module has a synchronous scraper path, configuration and API helpers, metadata writing, and focused helper tests. Code inspection identifies important controls and failure behavior that are declared or partly implemented but not consistently enforced in the runtime path. Existing test sources and helper microbenchmarks do not establish end-to-end operation, durable-write behavior, runtime safety, or performance. No tests, builds, or benchmarks were run for this roadmap update.
 

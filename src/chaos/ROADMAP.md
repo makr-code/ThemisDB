@@ -1,13 +1,17 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-18
+Last Updated: 2026-11-30
 Status: active
 AI_Used: true
 AI_Models: unknown
 AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Contributors
+Source level: 1
+SOT domain: module-behavior
+Canonical references: include/chaos/chaos_framework.h; src/chaos/chaos_framework.cpp; cmake/CMakeLists.txt; src/server/http_server.cpp
+Related milestone: DOC-WEEKLY-2026-W49
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -112,6 +116,12 @@ when scope and dependencies are confirmed.
   unit/concurrency/timing tests in CI and publish run IDs; [ ] add controlled
   scenario examples whose SUT explicitly observes simulated state, with setup,
   expected state, recovery, and cleanup steps.
+- [ ] Resolve the optional admin build's target definitions, injector
+  construction and handler calls to APIs absent from the public scheduler
+  header; then build with both HTTP and `THEMIS_CHAOS_ADMIN` enabled and
+  test authorized and denied requests, disabled-build behavior, and cleanup
+  ([architecture](ARCHITECTURE.md#http-admin-integration-status); Target:
+  v2.5.0). Keep the endpoint unsupported until those checks pass.
 - **Dependencies:** maintainers confirm intended v2.5.0 scope; available CI and
   benchmark dependencies; each scenario has a real consumer/test fixture.
 - **Risk / trade-off:** examples may be mistaken for real network/disk failure

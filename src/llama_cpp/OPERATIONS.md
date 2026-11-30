@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -22,12 +22,12 @@ For service owners operating the plugin in a ThemisDB deployment. This document 
 
 ## Readiness and runtime signals
 
-Before enabling traffic, verify the deployed build has the intended `THEMIS_LLM_ENABLED` setting, model path/artifact, configuration, policy integration and a successful real-backend inference probe. The plugin's `loadModel()` success and `model_loaded` field are not sufficient readiness signals: caught wrapper initialization/load failures may leave the wrapper absent while plugin state is set loaded.
+Before enabling traffic, verify the deployed build has the intended `THEMIS_LLM_ENABLED` setting, model path/artifact, configuration, policy integration and a successful real-backend inference probe. In non-stub builds a nonempty configured path fails when no wrapper loads; empty-path or stub states can still report loaded without a wrapper. The registrar ignores the load result, so neither registration nor `model_loaded` alone is a readiness signal.
 
 Available plugin observability:
 
 - `getPerformanceStats()`: `inference_count`, `error_count`, `stream_retry_count`.
-- `getMemoryStats()`: plugin name, loaded flag, model id and LoRA registry count; wrapper-backed metadata may include memory estimates and runtime GPU offload/tensor assignment hints.
+- `getMemoryStats()`: plugin name, loaded flag, model id and LoRA count (wrapper list when present, otherwise local registry); wrapper-backed metadata may include memory estimates and runtime GPU offload/tensor assignment hints.
 - Inference responses may contain latency, token and trace/span fields depending on the selected backend.
 - Logs include validation and RAG assembly messages when the relevant logger is enabled.
 

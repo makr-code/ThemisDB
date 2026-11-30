@@ -112,6 +112,25 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_two_phase_commit.cpp")
     message(STATUS "  TwoPhaseCommit: prepare/commit/abort, coordinator crash recovery")
 endif()
 
+add_executable(test_two_phase_commit_participant_wal
+    test_two_phase_commit_participant_wal.cpp)
+target_include_directories(test_two_phase_commit_participant_wal PRIVATE
+    ${THEMIS_ROOT_DIR}/include)
+target_link_libraries(test_two_phase_commit_participant_wal PRIVATE
+    GTest::gtest themis_core spdlog::spdlog Threads::Threads)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+    target_link_libraries(test_two_phase_commit_participant_wal PRIVATE themis_sharding)
+endif()
+target_compile_definitions(test_two_phase_commit_participant_wal PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE sharding
+    NAME TwoPhaseCommitParticipantWalTests
+    TARGET test_two_phase_commit_participant_wal
+    TIER integration
+    TIMEOUT 90
+    LABELS 2pc wal participant recovery)
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_sharding_core.cpp")
     message(STATUS "Adding Sharding: ShardingCore focused tests")
     add_executable(test_sharding_core_focused ../test_sharding_core.cpp)

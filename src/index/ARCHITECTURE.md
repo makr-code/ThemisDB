@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-11-27"
+Last Updated: "2026-11-30"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -16,6 +16,20 @@ Exact model backend not verifiable from final document text alone.
 
 Module path: `src/index/`. Public declarations are in `include/index/`.
 This page describes component boundaries; it is not an API/ABI guarantee.
+
+## Provider / consumer boundary
+
+**Current:** Index managers provide retrieval and mutation operations to query
+and transaction consumers; [`VectorIndexManager`](../../include/index/vector_index.h)
+consumes `RocksDBWrapper` directly. Manager state, locks and external transaction
+publication have distinct lifetimes and error behavior; the vector limitations
+below and [ROADMAP.md](ROADMAP.md) govern those paths. The
+[`tests/index`](../../tests/index/) sources are evidence of test coverage
+intent, not a current execution result.
+
+**Target:** Expose only explicit domain operations to transport consumers and
+retain storage/index ownership without per-operation passthrough wrappers. See
+the [cross-module migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Overview
 
@@ -49,6 +63,66 @@ and failure semantics are defined by each public header and implementation.
 | ANN routing | Backend selection and routing metadata in `AnnFrontdoor` |
 | Backend selection | Build/runtime-dependent capabilities and configured fallback |
 | Lifecycle | Manager-specific reindex, migration, and persistence behavior |
+
+### Secondary-index write boundary
+
+The `WriteBatchWrapper` overloads read old entities and scan unique indexes
+from the database rather than from earlier operations staged in that batch.
+An atomic batch commit therefore does not establish read-your-writes,
+per-operation rollback or uniqueness across concurrent writers. In
+particular, the HTTP batch caller can continue after an index error even when
+that operation already staged mutations. The transaction overload reads its
+old entity through the transaction, but checks uniqueness by scanning the
+database; regular/composite sentinel locks do not make that scan include
+staged entries. Sparse and partial unique paths do not acquire those sentinels.
+These are source-derived risks, not reproduced violations;
+the [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
+define the pending real-RocksDB and ingress evidence.
+
+`putBatch` commits chunks independently and checks each primary key during
+that chunk, so later validation errors can follow earlier commits. Index
+metadata helpers also use non-unique or default interpretations for some
+missing or malformed values, and TTL expiry addition is unchecked. These
+are source observations; the roadmap specifies validation, overflow and
+partial-progress contracts without claiming they are implemented.
+
+### Secondary-index lifecycle boundary
+
+Regular, composite, sparse and partial creation publishes metadata without
+backfilling existing entities; their drop operations remove metadata but leave
+entries. Index consumers can therefore see an incomplete or stale generation.
+Offline rebuild deletes live entries and writes replacements individually,
+while online rebuild promotes a shadow batch without reconciling concurrent
+writes. Cancellation and storage failures do not provide a complete outcome
+contract. Range creation and online promotion use batches, but unchecked scans
+or state writes and concurrent mutations limit what atomic publication proves.
+The [index roadmap](ROADMAP.md) defines the missing lifecycle and recovery
+contracts; the [query roadmap](../query/ROADMAP.md) covers consumer fallback.
+
+### Index read error boundary
+
+The public equality, composite, partial, range, geo and fulltext read paths
+currently call storage scans that log iterator errors instead of returning
+them. Some APIs can therefore return collected keys with success after an
+incomplete scan. Query and adapter consumers must not treat that result as a
+complete candidate set. The checked-scan and error-propagation contract remains
+open in the [index](ROADMAP.md) and [query](../query/ROADMAP.md) roadmaps.
+
+### RocksDB and vector-search boundary
+
+`VectorIndexManager` holds a reference to `RocksDBWrapper` rather than routing
+through `StorageEngine`. Direct, owned-batch and externally managed transaction
+paths have different publication rules; external vector mutations currently
+fail closed before staging. See the [index roadmap](ROADMAP.md) for the open
+cross-instance and commit-aware publication contract.
+
+In the non-whitelist brute-force path, an empty vector cache triggers a
+storage-prefix scan and entity deserialization. The code skips malformed
+entries and some decryption failures; a returned result therefore does not
+prove that every stored candidate was considered. The search and mutation
+paths use the manager's state mutex. Scan cost and lock contention are
+workload-dependent risks, not measured regressions. See
+[`vector_index.cpp`](vector_index.cpp) and the [storage boundary](../storage/ARCHITECTURE.md).
 
 ### Graph storage boundary
 

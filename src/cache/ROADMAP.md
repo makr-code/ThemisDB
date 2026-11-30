@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-21"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
 # Cache Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
@@ -14,6 +26,24 @@ Implementation and focused test coverage are substantial, but release-validation
 
 ## In Progress
 
+- [ ] **P0: Repair cache-admin authentication wiring and verify ingress**
+  (Target: v2.5.0). `HttpServer` constructs `CacheAdminApiHandler` with
+  `auth_` before initializing `auth_`; the handler retains that null pointer
+  and `checkAuth()` allows it. The inspected cache-admin dispatch cases do
+  not add a local `requireAccess` check. Upstream deployment/transport
+  protections were not verified and must not be assumed. Initialize and
+  inject the intended middleware before publishing these routes, define
+  explicit disabled-auth behavior, and validate authenticated scope/policy
+  enforcement on real HTTP ingress, including missing, invalid, insufficient
+  and revoked credentials and read versus mutation actions. Confirm denied
+  requests do not read or change cache state. Until verified, restrict these
+  routes at a trusted ingress. See the [server roadmap](../server/ROADMAP.md).
+- [ ] **P1: Decide which cache admin operations address** (Target: v2.5.0).
+  `HttpServer` creates an admin-specific `AdaptiveQueryCache`, while
+  `QueryCacheManager` creates its own adaptive instance when configured.
+  Define whether admin operations target either or both, preserve tenant
+  isolation and invalidation ordering, and test the actual selected instances
+  through HTTP and query execution rather than assuming a shared cache.
 - [x] hardening distributed consistency and degradation behavior across cache coordinators (Target: Q3 2026)
   - Delivered: `include/cache/cache_contract.h` §5–§7 (coordinator capability flags, fail-closed semantics, async replication consistency)
   - Delivered: `tests/cache/test_cache_coordinator_degradation.cpp` (CCD-01..CCD-08)

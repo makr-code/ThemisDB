@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,10 +27,12 @@ evidence. Do not infer that every connector implements every shared option.
 Importers adapt relational, document, streaming, file, and object sources into
 ThemisDB ingestion paths. Shared interfaces and import options live under
 [`include/importers/`](../../include/importers/); connector implementations and
-pipelines live under [`src/importers/`](../../src/importers/). The server uses
-the importer interfaces to dispatch API jobs, and the `llm_wiki` plugin uses
-the Wikipedia ingestion pipeline. These are downstream consumers, not owners
-of importer connector internals.
+pipelines live under [`src/importers/`](../../src/importers/). The server
+handler dispatches API jobs to injected importers or a registry plugin; this
+does not establish that each host has configured them. The current `llm_wiki`
+dump method returns fixed counts without invoking the Wikipedia importer
+pipeline. See the [module boundary](../../src/importers/ARCHITECTURE.md) and
+[roadmap](../../src/importers/ROADMAP.md).
 
 Choose the contract matching the code being changed:
 
@@ -70,7 +72,9 @@ support and persistence boundaries vary.
 ## Connector-specific boundaries
 
 - **Flat files:** CSV, TSV, and JSONL/NDJSON are supported by the flat-file
-  importer; Parquet depends on an `ARROW_ENABLED` build.
+  importer; Parquet depends on an `ARROW_ENABLED` build. Its detached async
+  worker captures the importer; cancellation alone does not join it. Callers
+  must keep it alive until completion.
 - **Wikipedia:** the pipeline reads Wikimedia XML, supports full and incremental
   processing, checkpointing, validation, and portable JSON export. The vector
   projection constructs records but does not demonstrate a provider inference

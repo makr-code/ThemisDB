@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-11-23"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -162,17 +162,36 @@ the same hardware; baseline and proposed limits below are not measured results.
   Validate dimensions, multiplication overflow, rank, dtype, non-finite values and
   resource limits at artifact/ingestion boundaries. Define explicit durability,
   routing, CPU fallback, and failure diagnostics without changing the existing
-  minor-version public contract; align docs and operator runbooks.
+  minor-version public contract; align docs and operator runbooks. Define
+  collision-resistant encodings for tenant/collection/field and
+  tenant/domain/base-model keys; make tenant deletion remove all persisted
+  index state; specify snapshot atomicity and crash durability; and synchronize
+  index lifetime across `flushAll()` and drop. Specify whether `AdapterMetadata`
+  is persisted or rejected, and make graph registration/rebuild failures
+  observable after backend writes. Make corrupt snapshot-load and file-delete
+  failures distinguishable from success. Define whether
+  `summarizeFederatedShards()` is in-process scope aggregation or uses a typed
+  remote provider, and do not count a scope as participating without verified
+  results. Bind RAG tenant/scope to an authorized request or enforce a
+  tenant-isolated pipeline instance at the host boundary.
 - **Dependencies:** W1; storage/security owners for artifact formats, quotas and
   persistence; public API review for any contract change.
 - **Risk/trade-off:** correcting misleading metrics can expose existing caller
   assumptions; stricter validation can reject previously accepted artifacts.
 - **Validation/exit:** focused unit/property tests and round-trip/corrupt/truncated,
   overflow, NaN/Inf, cross-tenant, concurrent register/create and restart/fault
-  tests; ASan/UBSan and TSan where supported. 100% of the enumerated invalid cases
-  fail explicitly without partial publication; factory lifecycle has zero sanitizer
-  findings. Dense-reference relative Frobenius error and actual bytes must match
-  reported values within documented floating-point tolerance, including zero norm.
+  tests; additionally exercise cross-tenant path/key collisions, tenant drop
+  followed by file-backed restart, concurrent flush/drop, backend-success plus
+  graph-update failure, graph attachment after existing writes, and metadata
+  round-trip; verify corrupt-file load and failed file-delete outcomes are
+  not reported as successful empty-index creation or deletion. Verify the
+  federated summary transport semantics and reject
+  unauthorized RAG tenant/scope context. Run ASan/UBSan and TSan where
+  supported. 100% of the enumerated
+  invalid cases fail explicitly without partial publication; factory lifecycle
+  has zero sanitizer findings. Dense-reference relative Frobenius error and
+  actual bytes must match reported values within documented floating-point
+  tolerance, including zero norm.
 
 #### W3 — v2.5.0: measured performance and operations (P1; 4–6 engineer-weeks)
 

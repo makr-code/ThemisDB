@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,7 +18,7 @@ Human_Author: "ThemisDB Team"
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 **Version:** 1.0
-**Last Updated:** 2026-09-09
+**Last Updated:** 2026-11-30
 **Module Path:** `src/whisper/`
 
 ---
@@ -51,6 +51,29 @@ three orthogonal concerns:
   generation timestamps on successful results; some error results do not have a timestamp.
 - **Zero external dependencies for ingestion** — `WavAudioChunkReader` requires only `<fstream>`
   and `<cstring>`.
+
+## Provider / consumer boundary
+
+- **Provides:** [`WhisperPlugin`](../../include/whisper/whisper_plugin.h)
+  implements typed PCM/file/stream transcription. Its
+  [adapter and registrar](whisper_plugin_registrar.cpp) expose PluginManager
+  helpers; their existence does not establish a server or voice caller.
+- **Consumes:** The plugin owns an injected transcriber and reader, or selects
+  whisper.cpp/stub and a WAV/FFmpeg composite by default.
+  [CMake](CMakeLists.txt) builds real inference only with the option and
+  library; the [bridge test](../../tests/whisper/test_whisper_stub_transcribe_bridge.cpp)
+  injects a stub, not a real model. The local static target does not list the
+  registrar source.
+- **Contract:** Transcriber calls serialize, while VAD has a separate lock;
+  initialization itself is not covered by the transcriber lock. Adapter
+  shutdown replaces its owned plugin, so callers must not retain its old
+  instance. Errors are structured for the documented standard-exception
+  paths; a stub may return an empty successful transcript. Model digest
+  checking, decoder execution and native plugin admission/isolation do not
+  establish signer trust or caller authorization.
+- **Target:** Direct typed composition, not a universal base; see
+  [ROADMAP.md](ROADMAP.md) for model-backed tests, bounded decoder behavior
+  and initialization/lifecycle concurrency.
 
 ---
 

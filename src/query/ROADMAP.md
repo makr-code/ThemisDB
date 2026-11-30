@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-17"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,45 @@ Production-ready multi-model query stack with parser, optimizer, execution, fede
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
+- [ ] **P0: Respect secondary-index generation availability**
+  (Target: v2.5.0). Equality query paths in `query_engine.cpp` consult
+  `hasIndex` and `scanKeysEqual`; for regular indexes metadata presence does
+  not establish a complete backfill or rebuild. Consume the explicit lifecycle
+  contract from [index](../index/ROADMAP.md): use a consistent complete
+  generation, perform an exact safe fallback, or report a meaningful error;
+  never return an incomplete candidate set as complete. Acceptance: compare
+  query results with a primary-data oracle during create-after-data, interrupted
+  rebuild, drop/recreate and concurrent mutation/cutover, including failure
+  propagation and restart, on real RocksDB.
+- [ ] **P0: Propagate index-scan errors through hybrid query paths**
+  (Target: v2.5.0). `executeVectorGeoQuery` in `query_engine.cpp` continues
+  after failed equality, composite and range prefilters; the filter can then
+  be omitted while the request still produces a successful vector result.
+  Its legacy equality optimization also continues after a failed scan.
+  Propagate checked scan errors or apply an explicitly exact fallback before
+  execution; never treat an omitted filter or partial index result as a
+  complete candidate set. Align with the checked read contract in
+  [index](../index/ROADMAP.md). Acceptance: injected failures at each
+  prefilter family return an error or match a full-scan oracle exactly, with
+  cancellation, no-match and index-not-found outcomes kept distinct. Test
+  vector-plus-filter and spatial-plus-filter ingress against real RocksDB.
+- [ ] **P0: Preserve storage errors in primary-key execution**
+  (Target: v2.5.0). `executeAndKeys` in `src/query/query_engine.cpp` requires
+  `db_` and maps the optional wrapper read to an empty successful result on
+  any read failure. Use the agreed status-aware storage contract from
+  [storage](../storage/ROADMAP.md), preserve real not-found behavior and
+  propagate backend failures through both request-aware and ordinary callers.
+  Acceptance: focused query tests cover found, absent, closed database and
+  injected RocksDB read error; failure is never an empty success.
+- [ ] **P1: Resolve concrete versus injected execution boundaries**
+  (Target: v3.0.0). Inventory which `QueryEngine` operations require
+  `RocksDBWrapper`/concrete index managers despite the interface constructor;
+  define one supported construction contract per path and ownership/lifetime
+  rules before migrating callers. Do not introduce another forwarding layer
+  or remove public constructors without a compatibility decision. Validate
+  equivalent results, errors and cancellation using
+  `tests/query/test_query_engine_di.cpp` and production-backed integration
+  tests; measure any hot-path change against a recorded baseline.
 - [~] Query hardening wave for safety, resilience, and predictable performance (Target: Q3 2026)
   - [ ] Complete remaining performance/regression benchmark gates for vectorized and federated paths (Target: Q3 2026)
   - [ ] Continue reliability hardening for cancellation, limits, and distributed query failure behavior (Target: Q3 2026)

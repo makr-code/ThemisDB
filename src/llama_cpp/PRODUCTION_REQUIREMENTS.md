@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -34,20 +34,22 @@ Canonical implementation and contracts:
 - `loadModel()` is the explicit model setup call. It reads runtime configuration
   and attempts a `LlamaWrapper` load only when `THEMIS_LLM_ENABLED` is compiled
   in and a non-empty model path is supplied.
-- Wrapper initialization/load exceptions are caught. Unless an enabled digest
-  comparison fails, the plugin can set `model_loaded_` and return `true` even
-  when no live wrapper was installed. Neither that return value nor the loaded
-  flag is a model-readiness signal.
+- Wrapper initialization/load exceptions are caught. In non-stub builds a
+  non-empty configured path fails if no wrapper loaded; empty paths or stub
+  builds can report loaded without a wrapper. The registrar ignores the load
+  result. Neither registration, the return value nor the loaded flag replaces
+  a real model-readiness probe.
 - Without a wrapper or injected `GenerateFn`, normal generation returns an error.
   Synthetic echo/tool responses require the test-only
   `THEMIS_LLAMA_CPP_STUB_MODE` compile definition.
 - `PolicyFn` is optional and unset by default. A denial blocks generation and
   RAG dispatch, but the callback is not built-in authentication or authorization.
-- `loadLoRA()` updates plugin registry metadata; it does not activate weights.
-  `importLoRA()` checks size and GGUF magic, but a stub/no-wrapper path can return
-  success without loading adapter weights.
-- Embedding fallback can return 384 zeroes after wrapper/callback failure.
-  This vector is not model output and must not enter production indexes.
+- `loadLoRA()` delegates to a live wrapper; its empty-path test-stub registry
+  stores metadata only. `importLoRA()` checks size and GGUF magic, but a
+  no-wrapper path can return success without loading adapter weights.
+- Embedding throws if unloaded, without a backend, or if the result is empty,
+  all-zero or non-finite. A wrapper is preferred; a callback is used only when
+  no wrapper exists, and backend exceptions propagate without fallback.
 - The opt-in model digest uses FNV-64 and is not a cryptographic integrity or
   authenticity mechanism. The separate validation helpers are not automatically
   invoked by `loadModel()`.
@@ -63,8 +65,8 @@ Before admitting traffic, the service owner MUST:
 3. Run a real-backend inference probe against the exact deployed artifact and
    configuration. Verify a successful response; do not rely on `loadModel()`,
    `isModelLoaded()`, capability flags, or stub output.
-4. Verify embedding output is real, finite, dimensionally compatible with the
-   target index, and not the all-zero fallback before indexing production data.
+4. Verify embedding output is real, finite and dimensionally compatible with the
+   target index before indexing production data; handle embedding exceptions.
 5. Install and test the caller's policy integration before sensitive requests.
    The serving layer remains responsible for authentication, authorization,
    tenant isolation, quotas, rate limiting, backpressure, and request timeouts.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,75 @@ The root [`ROADMAP.md`](../../ROADMAP.md) owns project-level release status. Thi
 | Optional RocksDB wrapper | `src/llm_wiki/rocksdb_wiki_store.cpp`, public declaration in `include/llm_wiki/rocksdb_wiki_store.h` | Low-level key/value operations when a RocksDB target is available |
 
 There is no `WikiContextManager`, result-cache component, runtime identity provider, or plugin router in this module's current source tree.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ILLMWikiPlugin`](../../include/llm_wiki/llm_wiki_plugin_interface.h)
+  declares typed lifecycle, ingest, query and workspace operations; the
+  [core implementation](wikipedia/llm_wiki_plugin_impl.cpp) implements only
+  the behavior described below. The static
+  [`themis_llm_wiki` target](CMakeLists.txt) includes this implementation.
+  [Focused tests](../../tests/llm/CMakeLists.txt) are known consumers; a
+  production host binding to this core implementation is not established by
+  these references. The [factory](wikipedia/llm_wiki_plugin_factory.cpp)
+  exports create/destroy only with `THEMIS_PLUGIN_EXPORTS` and without
+  `THEMIS_TEST_BUILD`; a static target is not evidence of remote publication.
+- **Consumes:** The implementation owns a workspace orchestrator and optionally
+  loads process policy; the orchestrator's separate
+  [query interface](../../include/wikipedia/wiki_workspace_orchestrator.h)
+  borrows an `IWikiIndexReader`, but plugin `query()` does not call it.
+  [CMake](CMakeLists.txt) links `themis_core` and spdlog and conditionally
+  enables the RocksDB wrapper; that is not plugin retrieval wiring. The
+  [private-plugin build gate](../../cmake/PrivatePlugins.cmake) and its
+  implementation are separate from this core target.
+- **Contract — ownership:** The core plugin owns its workspace via `unique_ptr`;
+  `shutdown()` clears workspace and chunks. The public interface requires
+  shutdown before release/unload. A conditional factory pairs `new` with
+  destroy; host ownership and shutdown ordering in production are unverified.
+- **Contract — security and failure:** The edition macro is not caller
+  authorization or artifact admission/isolation. Workspace/tenant
+  authorization remains an integration responsibility. Missing initialization
+  or failed policy reload yields ingest errors or an empty query; filesystem
+  copy failures may be logged without aborting. Screening is heuristic and
+  `fail_open` permits flagged queries; see [security](SECURITY.md).
+- **Contract — concurrency:** Core queries take an exclusive lock; `wikiLint()`
+  and `stats()` do not protect plugin members with that lock. Serialize all
+  plugin calls externally pending reconciliation; see the synchronization
+  section below. The [provenance test](../../tests/llm/test_llm_wiki_provenance_focused.cpp)
+  supplies a fake reader, while the
+  [Phase B test](../../tests/llm/test_llm_wiki_phase_b_integration.cpp) uses an
+  inline mock: neither establishes core plugin retrieval or thread safety.
+  Configured test execution and production-path performance remain unverified;
+  the [dedicated benchmark](../../benchmarks/llm_wiki/bench_llm_wiki_dedicated_gates.cpp)
+  uses stubs.
+- **Target:** Prefer direct typed dependencies and composition over a universal
+  base class or per-operation pass-through. The [roadmap](ROADMAP.md) tracks
+  ingestion, retrieval, isolation, concurrency and representative measurements,
+  plus separation of core and private-plugin test wiring. These are proposed,
+  not current guarantees.
+
+## Proposed entity-oriented successor
+
+The [proposed Excerpt ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md)
+separates this runtime product from the Developer Wiki and models its intended
+successor around Domain Entities and Personal Entities. Source excerpts,
+synthesis and retrieval are entity capabilities; accounts, tenants, workspaces
+and existing page/chunk/claim record identities remain distinct. This is a
+design proposal, not current runtime behavior, an approved rename or an
+authorization guarantee. The [migration backlog](ROADMAP.md#excerpt-migration-proposal)
+tracks contract, consumer, data-mapping and implementation gates.
+The [proposed data contracts](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md)
+require a dedicated `KnowledgeBaseEntity` with separate domain/personal
+profiles, evidence and skill-binding contracts. This does not change the
+existing storage `BaseEntity` or repurpose the current Wiki record schema.
+The [module-boundary decision](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries)
+places the future `excerpt` entity/evidence model and `agent_skills` package
+registry in separate modules. This `llm_wiki` module is the current predecessor,
+not either target module. A trusted host may coordinate Excerpt bindings with
+explicitly loaded skill guidance, but Excerpt must not call the registry and
+skills neither confer entity access nor automatically publish generated
+knowledge or new packages. Registry/delegation availability is not evidence
+that these paths are wired.
 
 ## Schnittstellen
 

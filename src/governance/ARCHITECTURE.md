@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,6 +19,25 @@ This module groups policy decisions and lifecycle management, compliance
 evaluation/reporting, data-governance controls, and audit-oriented support
 interfaces. The code does not, by itself, enforce every decision at downstream
 operation boundaries; consuming callers must apply the returned result.
+
+## Provider / consumer boundary
+
+**Current:** [`themis::governance::PolicyEngine`](../../include/governance/policy_engine.h)
+provides policy decisions; [`LLMApiHandler`](../server/llm_api_handler.cpp)
+accepts a pointer to that engine and consults it when present, which does not
+prove host wiring. `HttpServer` instead constructs the distinct
+[`themis::PolicyEngine`](../../include/server/policy_engine.h); it does not
+establish that the governance engine is injected. The governance engine
+consumes configured policy input and optional evaluators; REST OPA failures
+and explicit WASM mode have different behavior described below. The caller
+owns enforcement and evaluator lifetimes; a decision record is not durable
+audit evidence.
+[`tests/governance`](../../tests/governance/) contains test sources.
+
+**Target:** Plugin admission policy and per-operation authorization have
+separate owners and explicit failure semantics; never infer a global
+fail-closed guarantee from this module's presence. See [ROADMAP.md](ROADMAP.md)
+and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Runtime paths
 

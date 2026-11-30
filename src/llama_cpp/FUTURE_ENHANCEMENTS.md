@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -30,8 +30,9 @@ and measurable performance targets where relevant before being marked planned.
 
 - Preserve the `ILLMPlugin` public contract and document any intentional API
   change before implementation.
-- Do not treat test-only synthetic output, zero-vector embedding fallback, or
-  LoRA registry metadata as real backend behavior.
+- Do not treat test-only synthetic output, injected embedding callbacks, or
+  test-stub LoRA registry metadata as real backend behavior. `embed()` rejects empty,
+  all-zero and non-finite results; it does not provide a zero-vector fallback.
 - Do not claim production readiness from a successful `loadModel()` call, the
   plugin loaded flag, or static capability flags.
 - Keep authentication, authorization, admission control, and artifact

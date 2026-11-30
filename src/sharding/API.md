@@ -531,7 +531,11 @@ Concurrent drivers of the same transaction fail closed.
 For CrossShard adapter staging, completed PREPARE is exposed as `PREPARED`;
 failed preparation selects and durably records ABORT before phase two. If ABORT
 delivery remains in-doubt, the enclosing commit returns `UNKNOWN` without
-immediately sending a duplicate ABORT; explicit recovery may retry delivery.
+immediately sending a duplicate ABORT. Recovery may retry delivery during
+startup before new transactions are accepted; online recovery is not safe for
+active transactions and is not supported. The caller must also prevent
+concurrent admission and protocol work during `initialize()` and recovery:
+these entry points do not yet enforce a shared quiescence gate.
 
 The separate `DistributedTransactionCoordinator::addOperation()` accepts only
 shards declared at BEGIN. With recovery logging enabled, it returns success only
@@ -589,6 +593,21 @@ WAL encoding is unchanged; this does not make the participant or replication
 logs compatible with coordinator logs. `getTransactionRecord()` exposes a
 value snapshot for lifecycle/participant status synchronization; it does not
 transfer ownership of internal state.
+
+Non-null decision timestamps in Raft decision records and snapshots, and in
+canonical or distributed coordinator decision WAL replay, must be integer
+nanoseconds in `[1, INT64_MAX]`. Malformed or out-of-range values are rejected
+instead of being numerically converted. Optional timestamp-free decisions
+remain supported where the respective contract permits them. Historical
+records with previously accepted malformed timestamps now require operator
+reconciliation. Participant COMMIT WAL replay applies the same validation
+when its timestamp is present; a missing field retains its existing
+unspecified value `0`. Global transaction COMMIT replay requires the timestamp
+and applies the same integer/range validation, including for completed
+records. A missing or malformed field fails replay before phase-two delivery;
+affected historical WALs require operator-controlled reconciliation.
+Callers must treat the recovery exception as a readiness blocker; the manager
+does not itself establish a system-wide readiness gate.
 
 The lower-level `TwoPhaseCommitCoordinator::Config` accepts an optional
 `decision_writer`/`decision_lookup` pair, which must be installed together.

@@ -287,6 +287,9 @@ public:
      * locks for replayed PREPARED transactions before reporting completion.
      * In-doubt transactions (PREPARED with no COMMIT/ABORT decision) are
      * left in PREPARED state; the coordinator should re-resolve them.
+     * A COMMIT record without commit_timestamp retains the existing unspecified
+     * value 0. If present, the timestamp must be an integer in [1, INT64_MAX];
+     * malformed values cause recovery to fail rather than being converted.
      *
      * @return Number of in-doubt transactions found.
      * @throws std::exception when WAL reading, replay, or prepared lock

@@ -98,10 +98,22 @@ void validateCoordinatorEntry(
         throw std::runtime_error("canonical coordinator WAL decision does not match record type");
     }
     if (terminal && entry.data.contains("commit_timestamp_ns")) {
-        const auto& timestamp = entry.data.at("commit_timestamp_ns");
-        if (!commit || !timestamp.is_number_integer() || timestamp.get<int64_t>() <= 0 ||
-            (has_decision && previous->second.commit_timestamp_ns &&
-             *previous->second.commit_timestamp_ns != timestamp.get<int64_t>())) {
+        if (!commit) {
+            throw std::runtime_error("invalid or contradictory canonical commit timestamp");
+        }
+        const auto timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
+            entry.data.at("commit_timestamp_ns"));
+        if (has_decision && previous->second.commit_timestamp_ns &&
+            *previous->second.commit_timestamp_ns != timestamp) {
+            throw std::runtime_error("invalid or contradictory canonical commit timestamp");
+        }
+    } else if (commit && entry.data.contains("commit_time") &&
+               !entry.data.at("commit_time").is_null() &&
+               (!entry.data.contains("phase") || entry.data.at("phase") != "complete")) {
+        const auto timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
+            entry.data.at("commit_time"));
+        if (has_decision && previous->second.commit_timestamp_ns &&
+            *previous->second.commit_timestamp_ns != timestamp) {
             throw std::runtime_error("invalid or contradictory canonical commit timestamp");
         }
     }

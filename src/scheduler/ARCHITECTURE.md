@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-11-01
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -11,7 +11,7 @@ Human_Author: ThemisDB Team
 Source level: 1
 SOT domain: module-behavior
 Canonical references: include/scheduler/task_scheduler.h; include/scheduler/scheduler_api_contract.h; src/scheduler/*.cpp
-Related issue: #7376; DOC-WEEKLY-2026-44
+Related issue: #7376; DOC-WEEKLY-2026-W44
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -41,6 +41,33 @@ These are separate classes and integration surfaces. `DistributedTaskCoordinator
 attaches a shared execution gate to its `TaskScheduler`; immediate, scheduled, and
 DAG dispatch are denied while that gate is closed. Standalone schedulers without
 an attached coordinator remain local.
+
+## Provider / consumer boundary
+
+- **Provides:** [`TaskScheduler`](../../include/scheduler/task_scheduler.h)
+  registers tasks/functions and executes tasks; real callers include the
+  [maintenance orchestrator](../maintenance/database_maintenance_orchestrator.cpp)
+  and [HTTP task handler](../server/task_scheduler_api_handler.cpp). The
+  [server](../server/http_server.cpp) constructs and starts a local scheduler;
+  this does not establish that it constructs a distributed coordinator.
+- **Consumes:** a required non-null `QueryEngine*`, optional changefeed,
+  audit logger and result storage; a
+  [`DistributedTaskCoordinator`](../../include/scheduler/distributed_task_coordinator.h)
+  separately accepts non-owning scheduler/coordinator pointers and attaches a
+  shared execution gate. Scheduler sources are HTTP-build-gated as described
+  below; test registration alone is not deployment evidence.
+- **Contract:** dependencies must remain valid while used; result storage must
+  outlive the scheduler. Destruction calls `stop()`: its 30-second polling
+  window is followed by thread joins, so it is not a bounded shutdown
+  ([implementation](task_scheduler.cpp)). The shared gate closes on coordination
+  loss, not as proof of end-to-end exactly-once effects. Route authorization and
+  scheduler request-context permissions are separate checks. If sandbox launch
+  fails, `executeFunction` logs a warning and executes without it; isolation
+  is therefore not guaranteed. Production-path coordination tests and
+  representative performance evidence remain open.
+- **Target:** use direct typed composition and prove lifecycle, failure,
+  authorization and sandbox policies via the [roadmap](ROADMAP.md); avoid
+  adding a generic provider wrapper or unmeasured performance promises.
 
 ## Error and failure behavior
 

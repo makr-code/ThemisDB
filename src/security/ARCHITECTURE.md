@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "themisdb-doc-orchestrator"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -35,6 +35,22 @@ Exact model backend not verifiable from final document text alone.
 ## Scope, boundaries, and ownership
 
 `src/security/` owns security-specific primitives and policy surfaces: key-provider integration, encryption, authorization and row-level controls, query/payload checks, masking/redaction, and security evidence. It supplies these controls to callers; the server owns transport admission, while storage and query own their respective data and execution paths.
+
+## Provider / consumer boundary
+
+**Current:** Security APIs provide key, encryption, policy and AI-operation
+decisions to callers; `AQLInjectionDetector` consumes query parser types and
+field encryption consumes a configured key provider. Consumers must apply
+returned decisions; a declaration is not evidence that a protocol or plugin
+path invokes it. Key lifetimes, unavailable providers and denied decisions
+remain distinct failures; see below and
+[`tests/security`](../../tests/security/) for test sources.
+
+**Target:** The host applies artifact trust and caller/resource authorization
+as separate decisions; plugin-provided operations receive only the approved
+context and capabilities. Native in-process plugins are not isolated by these
+interfaces. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed).
 
 ## Components and public interfaces
 

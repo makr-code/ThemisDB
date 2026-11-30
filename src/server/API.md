@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,6 +21,13 @@ Related issues: #7093, #7167
 
 ## Public surfaces
 
+- Dedicated CDC WebSocket upgrades and generic WebSocket subscriptions do not
+  currently enforce an equivalent CDC-scope path. Changefeed GET/SSE/ACK
+  also do not establish tenant-scoped delivery or consumer ownership.
+  The fallback keep-alive SSE handler buffers its response and does not replay
+  `from_seq` before subscribing to live events. These are current limitations,
+  not intended guarantees; see [architecture](ARCHITECTURE.md) and
+  [roadmap](ROADMAP.md).
 - Legacy 19/19 evidence, where encountered, is a prior diagnostic snapshot
   only. It does not validate this branch or establish MCP/TLS production
   readiness.
@@ -337,6 +344,20 @@ Related issues: #7093, #7167
 - `APIGateway::Config` controls optional routing/admission features, request limits/timeouts, metrics, and API version checks. Runtime behavior depends on these settings and the dependencies supplied at construction.
 - `AuthMiddleware` exposes configuration for JWT, Kerberos, mTLS, API-key, and token paths. Authorization returns `AuthResult`, including `authorized`, user/tenant context, and a reason.
 - `POST /entities/batch` accepts an `operations` array of 1–10,000 entity `put` or `delete` operations. Processed entity/index writes are submitted in one storage batch; invalid or failed operations can be excluded, and geo-index and CDC hooks are best effort. HTTP 200 and `success: true` may still include failed operations. Callers must inspect `total`, `succeeded`, `failed`, and any `errors`. This endpoint does not by itself establish RAID replication or a particular durability mode.
+- **CRUD authorization blocker:** Entity GET/PUT/DELETE, `POST /entities`,
+  `POST /entities/batch`, and `POST /v2/documents` enforce only the handler's
+  read/write scope when authentication is enabled. The handler ignores its
+  action/resource arguments and does not enforce collection grants or bind
+  operations to the verified tenant in `AuthResult`; authentication-disabled
+  operation skips even the scope check. A tenant claim or key format does not
+  provide tenant isolation.
+  `/v2/documents` writes caller-selected `_key`/`key` values directly to raw
+  storage, potentially colliding with other storage namespaces; it does not
+  use the canonical entity/index path. Do not expose these routes to untrusted
+  or mutually isolated users as a tenant/collection security boundary. Restrict
+  access at a trusted deployment boundary and assess all other database access
+  paths separately. The required authorization and migration work is tracked
+  in `src/server/ROADMAP.md`; no runtime protection is added by this notice.
 - `GET /vector/index/config` reports `fallbackPersistenceSupported` alongside
   `hnswEnabled`. The fallback flag describes build/backend availability, not
   guaranteed success: encryption settings, vector fields, storage consistency

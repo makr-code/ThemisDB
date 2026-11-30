@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/index/module_index_test_ann_index_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/index/module_index_test_ann_index_focused[1]_tests.cmake")
+else()
+  add_test(module_index_test_ann_index_focused_NOT_BUILT module_index_test_ann_index_focused_NOT_BUILT)
+endif()

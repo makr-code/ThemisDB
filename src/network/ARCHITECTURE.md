@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,12 +20,38 @@ Human_Author: "ThemisDB Contributors"
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 **Version:** 1.3
-**Last Updated:** 2026-09-09
+**Last Updated:** 2026-11-30
 **Module Path:** `src/network/`
 
 ## 1. Overview
 
 The network module provides the wire-protocol server runtime, transport adapters, connection lifecycle helpers, and network-side reliability/security guards.
+
+## Provider / consumer boundary
+
+**Current:** [`WireProtocolServer`](../../include/network/wire_protocol_server.h)
+provides wire sessions and framed operations to native clients while consuming
+storage, index, transaction and optional query dependencies. Its constructor
+retains shared ownership of these collaborators; individual opcode, auth and
+shutdown behavior is not established by that ownership alone. Tests under
+[`tests/network`](../../tests/network/) and helper benchmarks do not prove
+live-network or all-opcode policy parity.
+
+This JSON wire server is distinct from the Protobuf-aware
+[`themis::wire` server](../themis/wire_protocol_server.cpp), even though both
+are listed in the [build](../../cmake/ModularBuild.cmake). The JSON path checks
+a configured shared token when authentication is required, but takes the
+displayed username from client input. Its inspected GET path reads RocksDB
+after the session check without a per-collection authorization call. The other
+server accepts a nonempty username as its session authentication; see
+[themis security](../themis/SECURITY.md). Build inclusion does not prove that
+either listener is active or externally reachable.
+
+**Target:** Wire is a peer provider/consumer module to HTTP, MCP and RPC, not
+a subclass of a generic server. It consumes explicitly selected domain
+operations and carries authenticated session context, while retaining wire
+framing, errors and compatibility at its edge. See [ROADMAP.md](ROADMAP.md)
+and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## 2. Architecture Surfaces
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-27"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,6 +32,11 @@ after pool destruction.
 
 ## In Progress
 
+- [ ] Coordinate loader admission, bounded drain/unload and native isolation
+  with [themis](../themis/ROADMAP.md) and [plugins](../plugins/ROADMAP.md)
+  (Target: v3.0.0, proposed). Verify the actual host/lifetime boundary and
+  concurrent in-flight calls; do not describe optional current-process sandbox
+  controls as native plugin isolation.
 - [x] hardening of runtime edge behavior across loader/sandbox/reload paths (Target: Q3 2026) — completed 2026-07-27: reload rollback regression suite + sandbox degraded-state tests delivered in test_base_reload_regression.cpp
 - [x] base hot-path benchmark target definitions delivered (Target: Q3 2026) — completed 2026-07-27: GATE-BASE-01..06 source/labels in `benchmarks/base/bench_base_hot_paths.cpp`; this does not assert a measured gate pass.
 - [x] consistency tightening for dependency and registry failure diagnostics (Target: Q3 2026) — completed 2026-07-27: unified taxonomy delivered in base_error_taxonomy.h with all diagnostic builders

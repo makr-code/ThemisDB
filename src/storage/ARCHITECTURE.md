@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,20 @@ Exact model backend not verifiable from final document text alone.
 
 `src/storage/` owns durable data access and storage lifecycle, the RocksDB wrapper, versioned record storage, storage WAL facilities, blob backends, and storage maintenance/recovery components. Callers supply domain operations and may inject dependencies; query planning, client transport, and key lifecycle are not storage responsibilities.
 
+## Provider / consumer boundary
+
+**Current:** [`RocksDBWrapper`](../../include/storage/rocksdb_wrapper.h)
+provides storage/transaction operations to index, query and server consumers;
+`StorageEngine` is another frontend, not their universal dependency. Storage
+also consumes RocksDB and, for PITR, changefeed and snapshot-manager
+collaborators. The database must outlive borrowed transactions; outcome and
+durability differences are detailed below. Focused test sources are under
+[`tests/storage`](../../tests/storage/), not evidence of a current test pass.
+
+**Target:** Preserve meaningful lifetime and error contracts without inserting
+pass-through layers; see [ROADMAP.md](ROADMAP.md) and the
+[cross-module migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
+
 ## Components and public interfaces
 
 | Component | Public interface | Source-backed responsibility |
@@ -45,6 +59,20 @@ Exact model backend not verifiable from final document text alone.
 
 `WALStorage` is a storage log interface; it should not be conflated with RocksDB's internal write-ahead logging.
 
+`PITRManager` attempts reverse replay of changefeed events through direct
+storage writes; it does not currently establish an atomic primary/index
+restore or a real backup through its metadata tag. Its external-lock
+requirement, incomplete-history and safety gaps are tracked in the
+[storage roadmap](ROADMAP.md), with
+[snapshot-tag semantics](../transaction/ROADMAP.md) owned separately.
+
+`BackupManager` also creates real RocksDB checkpoints; this is separate from
+both metadata tags and the optional RocksDB `BackupEngine` integration.
+Its current restore replaces the database directory before copy/reopen,
+while manager-level chain verification and configured protection do not yet
+establish all guarantees advertised by the API. See the
+[backup roadmap](ROADMAP.md) for staging, chain, integrity and option gates.
+
 ## Data flow
 
 1. A caller uses `StorageEngine` or `RocksDBWrapper` to address storage operations.
@@ -53,6 +81,47 @@ Exact model backend not verifiable from final document text alone.
 4. Backup/PITR, blob placement, tiering, and compaction are separate storage operations. `PITRManager` is constructed with RocksDB, changefeed, and transaction snapshot-manager dependencies.
 
 See [`storage_engine.cpp`](storage_engine.cpp), [`mvcc_store.cpp`](mvcc_store.cpp), [`wal_storage.cpp`](wal_storage.cpp), and [`pitr_manager.cpp`](pitr_manager.cpp).
+
+### Core-to-client boundary: current and target
+
+The following is a representative path, not a universal write pipeline:
+`TransactionDB` -> `RocksDBWrapper` -> direct consumers including
+`VectorIndexManager`, `QueryEngine`, and `EntityApiHandler`. `StorageEngine`
+is another frontend to the wrapper, not a mandatory intermediary for these
+consumers. The entity HTTP route is dispatched by `HttpServer` to
+`EntityApiHandler`; see the [server architecture](../server/ARCHITECTURE.md).
+The separate `WALStorage` API is not implied by this path.
+
+The wrapper owns lifecycle, transactions and backend configuration, so its
+existence alone is not redundant. Its ordinary `get` overloads collapse a
+closed database, missing key and RocksDB read failure into `false` or
+`nullopt`; `getWithStatus` distinguishes an absent key from an error and
+holds an operation guard. `StorageEngine::get` currently uses the boolean
+overload and maps every false result to not-found. Raw `getRawDB()`/`getDB()`
+access also allows consumers to bypass wrapper-level hooks. These are current
+boundaries, not guarantees that all consumers share a single contract.
+
+The target is one explicit outcome contract for each supported read and write
+path, with clear owner/lifetime, synchronization, durability and raw-handle
+rules. Preserve a layer only where it enforces a real boundary; do not add a
+pass-through adapter merely to make the diagram uniform. Migration and
+compatibility decisions must precede public-interface changes. The actionable
+work and validation are tracked in [ROADMAP.md](ROADMAP.md).
+
+Local `TransactionManager` transactions use `beginTransaction`, which copies
+the configured RocksDB write options; it does not select
+`beginDurableTransaction`. The wrapper defaults `force_sync_on_write` to false,
+so successful commit alone does not establish power-loss durability. The
+explicit durable constructor enables synchronous WAL for its own transaction;
+the separate replication WAL does not automatically make a RocksDB commit
+durable or replicated.
+
+`TransactionWrapper::get` similarly collapses NotFound and read errors;
+`getChecked` distinguishes them. The transaction wrapper also borrows its
+database: its destructor intentionally releases the underlying transaction
+without destroying it if the database is already closed. Correct shutdown
+ordering and wrapper lifetime remain important; this is not evidence that
+closing a database with live transactions is safe.
 
 ## Failure domains and edge cases
 

@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/performance/module_performance_nested_test_simd_distance_f0e2a9c3cdd42889_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/performance/module_performance_nested_test_simd_distance_f0e2a9c3cdd42889_focused[1]_tests.cmake")
+else()
+  add_test(module_performance_nested_test_simd_distance_f0e2a9c3cdd42889_focused_NOT_BUILT module_performance_nested_test_simd_distance_f0e2a9c3cdd42889_focused_NOT_BUILT)
+endif()

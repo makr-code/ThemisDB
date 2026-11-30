@@ -85,6 +85,14 @@ release date, provider, dataset, or staffing commitment is implied here.
 
 - **Goal:** validate resource bounds, stream/session recovery and cleanup on representative hardware.
 - **Tasks:**
+  - [ ] Resolve the `VoiceStreamingSession` concurrency contract: its
+    [header](../../include/voice/voice_browser_streaming.h) claims concurrent
+    audio input is thread-safe, but [session operations](voice_browser_streaming.cpp)
+    mutate state without a corresponding session lock. Define serialization,
+    callback reentrancy and `end()`/destruction ownership, then add concurrent
+    send/end and callback-reentry tests and run a thread sanitizer where
+    supported; assert no lost or duplicated accepted chunks or use-after-free.
+    Target: proposed v2.5.0; confirm compatibility with stream owners.
   - [ ] Load-test session/stream counts from 1 through configured capacity with bounded audio duration and realistic chunk cadence; record throughput, p50/p95/p99, memory, queue/buffer high-water marks and rejection reasons (Target: v2.5.0).
   - [ ] Inject backend timeout/loss, cancellation, malformed/out-of-order chunks, client disconnect and restart; verify documented rejection, reconnect and cleanup behavior without duplicate privileged actions (Target: v2.5.0).
   - [ ] Execute the focused voice `release_critical` test labels and relevant sanitizer/chaos jobs on `develop`, preserving run IDs, source revision and artifacts (Target: v2.5.0).

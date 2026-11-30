@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/transaction/module_transaction_test_transaction_semantic_advisor_autofocused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/transaction/module_transaction_test_transaction_semantic_advisor_autofocused[1]_tests.cmake")
+else()
+  add_test(module_transaction_test_transaction_semantic_advisor_autofocused_NOT_BUILT module_transaction_test_transaction_semantic_advisor_autofocused_NOT_BUILT)
+endif()

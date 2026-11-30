@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/workload/module_workload_test_workload_adaptive_optimizer_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/workload/module_workload_test_workload_adaptive_optimizer_focused[1]_tests.cmake")
+else()
+  add_test(module_workload_test_workload_adaptive_optimizer_focused_NOT_BUILT module_workload_test_workload_adaptive_optimizer_focused_NOT_BUILT)
+endif()

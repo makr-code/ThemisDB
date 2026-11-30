@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-12"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Developer LLM Wiki — Governance and Roadmap
 
 Datum: 2026-11-30
@@ -5,6 +19,14 @@ Status: Active
 
 Inventory hashes below are historical snapshot values, not verified hashes of
 the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
+
+The [module documentation contract](../../.github/MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries)
+requires source-backed provider/consumer boundaries and distinguishes actual
+wiring from targets. Transport servers and plugins use the same role model;
+artifact admission is separate from operation authorization and publication.
+The [server plan](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
+tracks a phased documentation and implementation rollout; it is not release
+or implementation evidence.
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
 - Kategorie: governance_and_docs

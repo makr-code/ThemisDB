@@ -4,6 +4,7 @@
 #include "index/secondary_index.h"
 #include <random>
 #include <filesystem>
+#include "../benchmark_cleanup.h"
 
 namespace {
     std::string makeRandomString(size_t len) {
@@ -17,18 +18,14 @@ namespace {
         }
         return s;
     }
-
-    void cleanupTestDB(const std::string& path) {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
-    }
 }
 
 class OptimizedInsertBenchmark : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        db_path_ = "bench_optimized_db";
-        cleanupTestDB(db_path_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_optimized_db");
+        db_path_ = directory_->path().string();
 
         themis::RocksDBWrapper::Config config;
         config.db_path = db_path_;
@@ -74,10 +71,10 @@ public:
     void TearDown(const ::benchmark::State&) override {
         secondary_.reset();
         db_.reset();
-        cleanupTestDB(db_path_);
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::string db_path_ = {};
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;

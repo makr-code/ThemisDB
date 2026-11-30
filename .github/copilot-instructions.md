@@ -120,6 +120,11 @@ For documentation-related work, treat these as one aligned rule set:
 
 Module-level documentation and source expectations are defined in this repository contract: [.github/MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md](MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md). The short operational version is in [.github/copilot/module-quick-rules.md](copilot/module-quick-rules.md). Copilot must treat both as the default structure baseline for module README/ARCHITECTURE/ROADMAP and for source-level Doxygen, path ownership, and issue/action packet compliance.
 
+Document source-backed provider/consumer boundaries under that contract;
+separate implemented wiring from planned capabilities and track existing gaps
+in the affected module roadmap. Treat transport servers and plugins as modules;
+separate artifact admission from operation authorization and publication.
+
 Mandatory rules:
 
 1. Source precedence and SOT domain mapping follow `DOCUMENTATION_GOVERNANCE.md`.

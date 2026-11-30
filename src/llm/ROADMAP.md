@@ -1,8 +1,19 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-21"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # LLM Module Roadmap
 
-<!-- Last Updated: 2026-11-26 -->
-<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
-<!-- Exact model backend not verifiable from final document text alone. -->
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
 <!-- Status: current | research plan updated: 2026-11-06 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
@@ -369,6 +380,73 @@ compatible. The
 initial implementation is filesystem-backed and read-only; database
 materialization, vector-based catalog selection, dependency graphs, package
 signing, and script execution require separate designs and approval.
+
+### Agent Skills module extraction
+
+The current registry is implemented under `src/llm/` and compiled with the
+orchestrator. The target is an independently buildable `agent_skills` module
+(`themis_agent_skills`) owning portable package metadata, discovery,
+validation, explicit loading and package/revision identity. This is a planned
+boundary, not a claim that the module or its CMake target exists.
+The [source/build inventory](../../docs/architecture/ADR-excerpt-knowledge-entities.md#build-plugin-and-test-ownership-observed-snapshot)
+also identifies modular and root focused-test registrations that may compile
+the registry directly or alias a canonical target. Record the actual configured
+path before moving registry-only tests and retaining LLM adapter tests.
+
+The module must not depend on LLM inference or `ToolRegistry`, execute scripts,
+access Excerpt records, or grant permissions. Move the package/registry core to
+`include/agent_skills/` and `src/agent_skills/`; keep the optional
+`ToolRegistry` adapter in `llm`. Keep `SkillDelegationContext` with the current
+host/orchestrator boundary unless independent non-LLM consumers justify a
+separately reviewed shared module. No compatibility alias or silent namespace
+migration is assumed.
+
+- **Phase 1 — Design / API Contract:** inventory current registry, package,
+  adapter and call sites; define package/revision identity, ownership, errors,
+  trust limits and source/API migration before changing public headers.
+- **Phase 2 — Core Implementation:** add the independent `agent_skills`
+  include/source layout and `themis_agent_skills` target; move only package
+  discovery, validation and explicit loading into it; wire `llm` through a
+  one-way adapter with no reverse dependency.
+- **Phase 3 — Error Handling & Edge Cases:** preserve fail-closed validation,
+  bounded reads, resource path isolation and current filesystem trust
+  assumptions; define changed-package and load-time revision behavior without
+  script execution, automatic installation or untrusted-root fallback.
+- **Phase 4 — Tests:** add module-owned registry tests under
+  `tests/agent_skills/`; retain separate LLM adapter/dispatch tests; prove the
+  core target builds and tests without linking `themis_llm`, and verify mode
+  allowlists and failure propagation through the adapter.
+- **Phase 5 — Performance / Hardening:** establish reproducible discovery and
+  explicit-load baselines, including the proposed 1,000-package p95 target and
+  zero instruction-body bytes during metadata discovery; retain filesystem
+  race and untrusted-writer limitations until mitigated and tested.
+- **Phase 6 — Documentation & Acceptance:** add the new module's required
+  architecture, roadmap, API and operational/security docs; update install,
+  package and migration guidance; record exact build, focused CTest and
+  performance evidence before marking extraction complete.
+
+**Extraction acceptance:** `agent_skills` has an independent public contract,
+target and focused tests; it has no LLM/Excerpt dependency; orchestration
+adapters depend on it in one direction; the existing package trust, mode and
+authorization constraints remain explicit. Namespace/API compatibility,
+release timing and any migration alias require explicit review.
+
+### Proposed Excerpt and Skill integration
+
+`agent_skills` and `excerpt` are separate target modules. Excerpt may persist a
+reference to an admitted skill identity/revision, but does not embed or call the
+skill registry. The trusted host/LLM adapter resolves that reference and
+coordinates separately authorized calls. Excerpt-owned entity/evidence
+contracts and the Agent Skills package/revision contract must be accepted
+independently before the skill-enabled Excerpt slice.
+
+The [proposed entity ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
+defines the separate module boundaries and host-coordinated integration.
+Current registry behavior remains read-only and opt-in; it does not yet provide
+immutable skill revisions or entity bindings. Existing RAG handlers are not
+automatically delegated or authorized.
+
+- [ ] Coordinate the host-integration portions of [EXC-S01 through EXC-S04](../llm_wiki/ROADMAP.md#excerpt-migration-proposal) after both module contracts are accepted: explicit entity binding, verified loaded package/resource revisions, delegated Excerpt/RAG enforcement and real-path isolation/budget/revocation/provenance tests. Preserve fixed principal/tenant, exact attenuation and shared aggregate budgets; no generated package installation or automatic publication. Excerpt and Agent Skills implementation gates remain owned by their respective roadmaps. (Target: proposed Excerpt skill acceptance gate; no release commitment)
 
 ### Wave 2-B: RAII & Resource Safety (Target: Q4 2026)
 

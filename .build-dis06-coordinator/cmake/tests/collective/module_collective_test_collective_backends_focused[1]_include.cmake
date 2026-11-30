@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/collective/module_collective_test_collective_backends_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/collective/module_collective_test_collective_backends_focused[1]_tests.cmake")
+else()
+  add_test(module_collective_test_collective_backends_focused_NOT_BUILT module_collective_test_collective_backends_focused_NOT_BUILT)
+endif()

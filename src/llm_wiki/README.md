@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -75,6 +75,12 @@ The diagram shows current component calls, not production-quality indexed retrie
 - The public header declares thread-safe methods and lock-free concurrent queries, but implementation locking does not meet that claim: `query()` takes an exclusive lock, while `wikiLint()` and `stats()` access plugin state without the plugin mutex. Serialize plugin calls externally until the API/source contract is reconciled; see [`API.md`](API.md).
 - Workspace pages and state/log files are managed by the workspace orchestrator. `WorkspaceStateManager` is a separate persistence component; its checksum is 64-bit FNV-1a formatted with a `sha256:` prefix and is not cryptographic integrity protection.
 - `RocksDbWikiStore` is an optional low-level store. Its presence does not by itself prove that the plugin's ingest/query path uses RocksDB.
+
+## Wissenschaftliche Grundlagen & Einflüsse
+
+| Kategorie | Quelle | Status | Links |
+|---|---|---|---|
+| Research draft | [Excerpt knowledge entities and bounded skills](../../research/EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md) | Proposed design; implementation and empirical evaluation pending | [Influence index](../../research/implementation_influence/README.md) |
 
 ## Verweise
 

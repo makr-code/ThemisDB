@@ -6,6 +6,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <mutex>
 
@@ -22,16 +23,13 @@ public:
         if (thread_index >= dbs_.size()) {
             throw std::runtime_error("Unsupported ingestion benchmark thread index");
         }
-        db_paths_[thread_index] = "./data/bench_ingestion_kv_t" +
-            std::to_string(state.thread_index());
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(db_paths_[thread_index], cleanup_error)) {
-            throw std::runtime_error("Failed to clear ingestion benchmark DB: " +
-                                     cleanup_error.message());
-        }
+        directories_[thread_index] =
+            std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+                std::filesystem::temp_directory_path(),
+                "bench_ingestion_kv_t" + std::to_string(thread_index));
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_paths_[thread_index];
+        cfg.db_path = directories_[thread_index]->path().string();
         cfg.enable_wal = false; // benchmark mode
         cfg.disable_wal_for_benchmark = true;
         cfg.memtable_size_mb = 128;
@@ -53,11 +51,7 @@ public:
         }
         dbs_[thread_index]->close();
         dbs_[thread_index].reset();
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(db_paths_[thread_index], cleanup_error)) {
-            throw std::runtime_error("Ingestion benchmark DB cleanup failed: " +
-                                     cleanup_error.message());
-        }
+        directories_[thread_index].reset();
     }
 
     RocksDBWrapper& dbForThread(const ::benchmark::State& state) {
@@ -65,7 +59,7 @@ public:
     }
 
 protected:
-    std::array<std::string, 8> db_paths_;
+    std::array<std::unique_ptr<themis::bench::ScopedBenchmarkDirectory>, 8> directories_;
     std::array<std::unique_ptr<RocksDBWrapper>, 8> dbs_;
 };
 

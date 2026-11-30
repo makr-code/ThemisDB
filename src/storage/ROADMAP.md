@@ -61,6 +61,147 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 
 ## In Progress
 
+### Core-to-client contract hardening (source review 2026-11-30)
+
+- [ ] **P0: Make checkpoint restore staged and failure-safe**
+  (Target: v2.5.0). `BackupManager` creates an actual RocksDB checkpoint,
+  unlike `SnapshotManager` tags. However, `RocksDBWrapper::restoreFromCheckpoint`
+  closes the database and removes its configured directory before copying
+  and reopening the checkpoint; copy or open failure can leave the prior
+  database unavailable. `BackupManager::performPITR` restores its base
+  checkpoint before checking for an injected WAL replay function, so even
+  its explicit unsupported failure can follow a destructive state change.
+  The `Result` restore overload checks the configured backup root, while the
+  bool/error-code overload does not perform that same check; some manifest
+  or verification failures also return false without setting `ec`.
+  Define preflight, path and lifecycle policy, isolated staging, writer
+  fencing, validation, atomic cutover or documented recoverable rollback,
+  and restart behavior across all restore entry points. Check required PITR
+  capabilities and source/target relationships before mutation. Test both
+  overloads, overlapping paths, missing replay support, copy/open failure,
+  concurrent users and process termination at each cutover boundary, asserting
+  both old and restored primary/index data after reopen. Do not equate an
+  error return with preservation of the old database.
+- [ ] **P0: Establish backup-chain and integrity guarantees**
+  (Target: v2.5.0). The manager's manifest sequence is a wall-clock count,
+  not the RocksDB sequence; `copyWALFiles` logs but does not apply its minimum
+  sequence and copies currently visible `.log`/`.sst` files. Its incremental
+  path can create a full backup when no readable predecessor exists;
+  `listBackups` sorts prefixed names lexicographically rather than by a common
+  timestamp. Both restore overloads reject non-full types. `verifyBackup`
+  checks a parseable manifest and, for full backups, a nonempty checkpoint
+  directory; it does not verify each file's checksum. Separate decompression
+  verification accepts missing or empty integrity manifests without checks.
+  The wrapper's optional RocksDB BackupEngine is a distinct implementation,
+  not evidence that these manager chains are restorable.
+  Specify real checkpoint boundary/sequence, chain identity and coverage,
+  retention dependencies, verification levels and explicit fallback behavior.
+  Use configurable resource limits without silent truncation. Test full and
+  incremental/differential restore into isolated real databases, data added
+  and deleted across boundaries, missing/corrupt files and manifests,
+  concurrent writes, multiple backup types and retention of referenced bases.
+  The registered `tests/integration/storage/backup_recovery_integration_test.cpp`
+  can skip on backup/restore errors; its incremental case checks the original
+  database rather than restoring the chain. Source registration is not a pass.
+- [ ] **P0: Honor backup protection and remote-delivery options**
+  (Target: v2.5.0). The full-backup bool overload delegates to the local
+  checkpoint path without applying `BackupOptions::encrypt` or `compression`;
+  it only logs remote upload failure before returning success. In the
+  differential compression path, unsupported codecs can be copied raw when
+  some compression support is compiled in. Define explicit local and remote
+  completion, encryption and codec guarantees; reject unsupported or failed
+  requested protection and transport rather than reporting success.
+  Test actual artifact confidentiality and codec round trips, unavailable
+  backends, wrong keys and upload failure. Do not treat option presence or a
+  successful local checkpoint as proof of encryption or remote durability.
+- [ ] **P0: Make PITR recovery complete, isolated and reversible**
+  (Target: v2.5.0). `PITRManager` consumes changefeed events, not RocksDB's
+  WAL. Its auto-backup creates a `SnapshotManager` tag, which records metadata
+  rather than a database backup. Reverse replay deletes a key for every PUT,
+  even an update with a before image; DELETE requires a value or before
+  image. It writes directly through `RocksDBWrapper` per event, without a
+  transaction or index repair: a later failure can leave earlier writes
+  applied, despite the header's atomicity/rollback claims. The manager
+  declares itself not thread-safe and requires external locking; the inspected
+  HTTP dispatch does not establish a restore-wide writer fence.
+  Without `max_events_to_replay`, the implementation checks event count
+  against the sequence difference, but the query has no explicit upper bound
+  and count alone does not establish coverage. With a nonzero cap, that
+  completeness check is bypassed and the earliest events after the target
+  are reversed, yet completion can be reported. Timestamp lookup calls the
+  feed's default list operation, which returns at most 100 events. These are
+  source-derived risks, not evidence that a deployment ran a restore.
+  Define a supported set of captured mutations, exact before-images and key
+  encoding, consistent backup/checkpoint, feed retention and fencing,
+  transactional or recoverable replay including indexes, interruption and
+  restart. Distinguish restore, selective restore and preview outcomes; a
+  configurable resource cap must never masquerade as a complete restore.
+  Correct public safety claims and coordinate with [transaction](../transaction/ROADMAP.md),
+  [CDC](../cdc/ROADMAP.md) and [server](../server/ROADMAP.md).
+  Test real primary/index state and CDC across updates, deletes, inserts,
+  missing/redacted history, retention gaps, out-of-order timestamps, more
+  than 100 events, bounded replay, failure after an earlier write, concurrent
+  writers and process interruption/reopen. Verify an actual recoverable
+  backup, not merely a tag. Existing `tests/test_pitr_manager*.cpp` use
+  fixed recursively removed temporary directories and include event-only
+  fixtures; establish isolated paths and registration before execution.
+- [ ] **P0: Preserve RocksDB failure identity across the storage boundary**
+  (Target: v2.5.0). `RocksDBWrapper::get` returns no value for both NotFound
+  and backend errors; `StorageEngine::get` turns either into not-found, and
+  boolean writes lose their underlying failure reason. Define the supported
+  result mapping using `getWithStatus` where applicable, without silently
+  changing public API or durability semantics.
+  - Scope/evidence: `include/storage/rocksdb_wrapper.h`,
+    `src/storage/rocksdb_wrapper.cpp`, `src/storage/storage_engine.cpp`,
+    `tests/storage/test_storage_engine_prod.cpp`; coordinate client handling
+    with [query](../query/ROADMAP.md) and [server](../server/ROADMAP.md).
+  - Acceptance: real missing keys remain distinguishable from closed DB,
+    injected read I/O failure and corruption; write/commit failures are not
+    reported as disk-full without evidence. Test real RocksDB and injected
+    failures, plus close/reopen and relevant concurrent-close behavior.
+  - Validation: build the focused storage targets and run
+    `ctest --test-dir <build-dir> -R "test_storage_engine_prod_StorageFocusedTests|test_storage_engine_di_StorageFocusedTests" --output-on-failure`;
+    extend the focused suite for fault injection and retain results. Existing
+    source or registration alone is not execution evidence.
+- [ ] **P1: Define the minimal owned backend boundary** (Target: v3.0.0).
+  Inventory direct wrapper and raw-handle consumers, guarded lifetimes,
+  transaction/batch and cache-publication invariants; decide which accesses
+  must remain direct and which need a shared contract. Document migration and
+  ABI impact before implementation. Do not introduce a forwarding-only layer
+  or an unapproved compatibility path. Acceptance: each supported write path
+  specifies owner, error, commit, concurrency and durability semantics and
+  has focused tests; raw writes are either fenced or explicitly excluded.
+- [ ] **P1: Measure real core-path overhead** (Target: v3.0.0). Compare
+  wrapper and `StorageEngine` reads/writes against the same RocksDB dataset,
+  durability options and concurrency, including failure-free direct and batch
+  operations. Publish p50/p95/p99, throughput, hardware, cache and WAL settings
+  and repeat counts; agree a regression budget before evaluating results.
+  Existing mock-only storage gates are not production-I/O evidence. Follow
+  the shared-worktree safety rules in
+  [`BENCHMARK_RUNBOOK.md`](../../docs/performance/BENCHMARK_RUNBOOK.md).
+- [ ] **P0: Define transaction lifetime and close ordering** (Target: v2.5.0).
+  `TransactionWrapper` borrows its `RocksDBWrapper`, and its destructor
+  deliberately releases the RocksDB transaction if the DB is already closed.
+  Specify whether close waits, rejects, or cancels active transactions and
+  how the wrapper outlives every handle; enforce the selected contract without
+  leaking or dereferencing a destroyed owner. Test commit/rollback/destruction,
+  concurrent close and attempted new transactions, including failure paths;
+  run sanitizer-enabled coverage on supported platforms.
+- [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
+  Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write
+  options to configured WAL/sync behavior and to their actual callers. Document
+  process-crash versus power-loss guarantees and reject any unsupported
+  durability claim. Verify selected critical paths with fault/reopen tests and
+  separately document platform/filesystem limits; benchmark synchronous and
+  asynchronous profiles only against configuration-matched baselines.
+  `TransactionManager::Transaction` uses the ordinary constructor;
+  `beginDurableTransaction` is used by inspected sharding paths. The current
+  write-option setup assigns `disableWAL` from `disable_wal_for_benchmark`
+  and `sync` from `force_sync_on_write`, rather than reading `enable_wal` at
+  that assignment. Verify effective configuration and reconcile the
+  `enable_wal` contract, diagnostics and migration before changing behavior;
+  do not infer per-commit power-loss durability from periodic WAL syncing.
+
 - [x] Fail closed when `RocksDBWrapper::open()` is requested read-only; verify no path creation or existing database mutation, and document that true read-only TransactionDB access is unsupported (Target: Q4 2026)
 - [ ] Design a separately owned read-only storage interface without weakening TransactionDB ownership or raw-handle contracts (Target: v3.0.0)
 - [~] Provide a process-local MVCC export reader using one RocksDB snapshot sequence and HLC watermark, bounded output, cancellation, and explicit tombstones; durable restart/resume and range authorization remain outside this primitive (Target: M2 · 2027-03-31)

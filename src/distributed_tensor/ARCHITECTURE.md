@@ -1,6 +1,6 @@
 # Distributed Tensor Module Architecture
 
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-11-30
 **Source level:** Level 1 — module implementation
 **SOT domain:** architecture-governance
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `cmake/CMakeLists.txt`
@@ -9,7 +9,7 @@
 <!--
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: GitHub Copilot Coding Agent
+AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Team
 Exact model backend not verifiable from final document text alone.
@@ -57,6 +57,40 @@ The module exposes placement, retrieval, integrity, recovery, manifest-store,
 and training-coordinator interfaces described below. An optional ShardRPC
 adapter provides bounded shard-payload transport; the module does not own
 storage selection or distributed manifest consensus.
+
+## Provider / consumer boundary
+
+- **Provides:** [Placement and retrieval plans](../../include/distributed_tensor/distributed_planner.h)
+  and a manifest-bound `IFragmentFetcher` contract. The
+  [host](../main_server.cpp) invokes `LocalProjectionPublisher` for an
+  explicitly configured startup snapshot; the
+  [mTLS fixture](../../tests/sharding/test_shard_transfer_grpc.cpp) composes
+  publication, fetching and planning. That fixture is not evidence of a
+  production planner consumer or automatic discovery.
+- **Consumes:** The planner retains injected fetcher and graph-validator
+  `shared_ptr`s; the publisher retains a caller-supplied database. The separate
+  [RPC adapter target](CMakeLists.txt) requires `themis_sharding`,
+  `themis_shard_proto` and `THEMIS_ENABLE_GRPC`; host publication additionally
+  requires its config and an enabled fragment server
+  ([host](../main_server.cpp), [build](../../cmake/CMakeLists.txt)).
+- **Contract:** Keep the database open through publisher destruction and
+  exclude graph mutation during publication
+  ([header](../../include/distributed_tensor/local_projection_publisher.h)).
+  Publication can leave partial local state between commits; retry is
+  idempotent. Fetch failures remain unsuccessful, missing validation fails
+  closed, and SHA-256 does not authenticate a producer. The host authenticates
+  the mTLS principal; current startup validation checks only that the configured
+  principal occurs in `identity_bindings`, not that it is authorized for the
+  configured tenant. Tenant authorization remains an external host-policy
+  requirement. The in-process training
+  coordinator holds workers by shared ownership but has no established
+  concurrent-access contract ([implementation](tensor_training_coordinator.cc)).
+- **Target:** Preserve the separate typed adapter rather than creating a
+  generic transport layer; [roadmap](ROADMAP.md) tracks coordinator
+  concurrency, recovery, discovery, security and measured real-path
+  performance. The [training simulation](../../tests/epic3_distributed_tensor/test_tensor_training_coordinator.cpp)
+  and [stub benchmark](../../benchmarks/distributed_tensor/bench_distributed_tensor_dedicated_gates.cpp)
+  do not prove distributed execution or production performance.
 
 ## Datenfluss
 
@@ -109,7 +143,7 @@ file:
 | `DistributedTensorPlanner::Config` | Summary TTL, minimum fragment success rate, fallback routing, fragment-load timeout, strict graph validation |
 | `FragmentLoadRequest` / `ShardRPCFragmentFetcher::Config` | Manifest-selected peer and digest, positive timeout, per-fragment and aggregate response byte ceilings |
 | `sharding.tensor_fragment_rpc` host config | Explicit enable flag, listen address, certificate/key/client CA, identity-to-principal bindings, maximum payload, chunk size, and maximum deadline |
-| `sharding.tensor_projection_publisher` host config | Explicit opt-in; tenant-bound principal and tenant, operator snapshot label, node, query domain/model, and bounded top-k; requires the fragment RPC server and a matching identity binding |
+| `sharding.tensor_projection_publisher` host config | Explicit opt-in; configured principal and tenant, operator snapshot label, node, query domain/model, and bounded top-k; requires the fragment RPC server and a matching identity binding, while principal-to-tenant authorization remains a host policy |
 | `StripeTransport` | Protocol, compression/encryption flags and algorithms, streams, timeout, retries, backoff |
 | `StorageStrategyAssessor::Config` | Quantization constraints, NVMe, multi-consumer, mmap support, and page-lock availability |
 | `ShardPlacementStrategy::compute_placement()` | Node capacities, optional factorization hints, and placement constraints |
@@ -118,13 +152,23 @@ The host-owned fragment store and opt-in server startup are implemented in
 source, but they are not a `TensorNetworkStorageEngine` field mapping. When the
 optional ShardRPC adapter is linked, `sharding.tensor_projection_publisher`
 can opt into one startup publication from the configured tenant's persisted
-adapter repository. Startup validates each loaded train, builds a
-tenant-scoped fingerprint graph, then publishes using explicit principal,
-source-snapshot label, node, and query settings. Its principal must be present
-in the mTLS identity bindings. This is a one-time process-start snapshot; it
-does not track later adapter writes or provide discovery, freshness, revocation,
-or multi-shard coordination. Invalid configuration or publication failure
-aborts startup. `ShardTransferStoreTests` built and passed 1/1 in the Linux WSL
+adapter repository. Startup enumerates keys with `listAdapters()` and loads
+each record separately; this is not a single backend snapshot. It validates
+each loaded train, builds a tenant-scoped fingerprint graph, then publishes
+using explicit principal, source-snapshot label, node, and query settings. The
+source-snapshot ID is operator-supplied metadata, not proof of a source
+revision. `LocalProjectionPublisher::publish()` writes the payload fragment,
+then a durable manifest record, then a manifest fragment; these stages are not
+one transaction and failures can leave partial local state. Retry is
+idempotent, but cleanup/recovery across process failure is not established.
+The configured principal must occur in the mTLS identity bindings; the host
+does not check a principal-to-tenant authorization mapping. This is a one-time
+process-start snapshot; it does not track later adapter writes or provide
+discovery, freshness, revocation, or multi-shard coordination. Invalid
+configuration or publication failure aborts startup.
+`TensorMidLayer::summarizeFederatedShards()` is a separate in-process loop over
+local repository/graph dependencies and does not call this transport.
+`ShardTransferStoreTests` built and passed 1/1 in the Linux WSL
 build tree on 2026-11-24; these focused regressions cover the durable fragment
 mapping, not configured host startup. The Linux mTLS fixture test stores tenant
 adapters through `AdapterRepository`, reopens RocksDB, reloads them to build
@@ -224,10 +268,10 @@ RocksDB instance.
 
 ## Nicht-Ziele
 
-This module currently does not implement remote shard fetching, manifest
-consensus, multi-node replication, or distributed training execution. Placement
-plans must be applied by the caller, and RocksDB durability alone does not
-establish cluster recovery.
+The core module does not by itself provide manifest consensus, multi-node
+replication, or distributed training execution. Remote shard fetching requires
+the optional adapter described above. Placement plans must be applied by the
+caller, and RocksDB durability alone does not establish cluster recovery.
 
 ## Verweise
 

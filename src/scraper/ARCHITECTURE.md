@@ -5,7 +5,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-10-31<br>
+**Last Updated:** 2026-11-30<br>
 **Status:** review
 
 **AI_Used:** true
@@ -18,6 +18,42 @@ Exact model backend not verifiable from final document text alone.
 ## Overview
 
 The scraper module composes seed-source selection, fetch/render, optional HTML search or API retrieval, evaluation, and metadata/provenance writing into a synchronous ingestion subsystem. Limits vary by path; several parsed crawl controls are not enforced by the main loop.
+
+## Provider / consumer boundary
+
+**Provides.** [`IScraperPlugin`](../../include/scraper/scraper_plugin.h)
+provides synchronous `initialize`, `scrape`, borrowed `getResults` and `reset`.
+The [server handler](../server/scraper_plugin_api_handler.cpp) is a separate
+renderer/writer consumer: it directly renders and writes, not a call to
+`ScraperPlugin::scrape`. Although its compilation and dispatch are gated by
+`THEMIS_PLUGIN_SCRAPER`, [`HttpServer`](../server/http_server.cpp) explicitly
+skips handler initialization until a durable writer is wired; no available
+production route or loaded plugin follows from the dispatch code.
+
+**Consumes.** The plugin stores injected evaluator, writer, search, renderer
+and API client as `shared_ptr`s; defaults include an in-memory writer and no
+JS renderer. Custom HTTP functions are injectable test seams.
+[`CMakeLists.txt`](CMakeLists.txt) builds a static library: curl, pugixml,
+YAML and LLM support are optional, and robots/sitemap sources are omitted.
+Focused helper tests and stub soak/stress cases are not live-host evidence.
+
+**Contract.** `scrape()` holds a mutex for its synchronous run, but setters,
+`isInitialized()` and the borrowed results reference are not uniformly
+synchronized; callers must serialize lifecycle, dependency replacement and
+result access. The implementation's `reset()` clears results/stats but does
+not clear `initialized_`, contrary to the header. There is no wired in-flight
+cancellation; fetch errors can appear as empty data and writer failures are
+counted while the final flush result is ignored. Default in-memory writes are
+not durable. URL prefix checks, redirects and unenforced crawl controls are not
+a complete network or tenant authorization boundary; the hosting service
+must govern identity, egress, secrets and access to results. Declared limits
+and helper tests are not measured performance or isolation guarantees.
+
+**Target (proposed).** Retain direct composition and separate artifact
+admission, execution isolation and request authorization; no universal wrapper
+is required. The [roadmap](ROADMAP.md) tracks lifecycle correctness and the
+existing bounded-crawl, flush, cancellation, durable-writer and runtime
+evidence work.
 
 ## Main Execution Planes
 
@@ -92,12 +128,16 @@ When an integration calls `faultClassOf()`, its `ScraperError` is mapped to a `S
 - `kInternal` — Unclassified errors
 ---
 
-### Declared integration surface (not a wired downstream consumer)
+### Server integration surface (compiled conditionally, not initialized)
 
-`include/server/scraper_plugin_api_handler.h` declares an HTTP handler and labels its integration to `HttpServer` and plugin loading as pending. The scraper module's own `CMakeLists.txt` builds `scraper_plugin`; it does not define or consume `THEMIS_PLUGIN_SCRAPER`. The handler's actual target registration, route wiring, and runtime behavior are not established by the scraper module sources reviewed here.
+The scraper module's own `CMakeLists.txt` builds `scraper_plugin`; the central
+build gates the server handler with `THEMIS_PLUGIN_SCRAPER`. The server has a
+guarded dispatch branch but explicitly does not initialize the handler without
+a durable writer. The handler itself uses a renderer and writer, not the plugin
+scrape loop; its presence does not establish plugin loading or route availability.
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `server` | `include/server/scraper_plugin_api_handler.h` → `ScraperPluginApiHandler` declaration | Header documents proposed routes; `HttpServer` wiring is marked pending. Do not treat these as available production endpoints. |
+| `server` | `src/server/scraper_plugin_api_handler.cpp`, `src/server/http_server.cpp` | Conditional handler and dispatch exist; initialization is explicitly skipped. |
 | `plugin_host` | TODO | No scraper-module CMake registration or verified plugin-host load path is established by the sources referenced above. |
 | _(tests)_ | Public `include/scraper/` headers | `tests/scraper/` contains focused test consumers; the separately declared server handler has no verified runtime wiring in this review. |

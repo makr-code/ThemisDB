@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -29,9 +29,9 @@ through `LlamaWrapper` when the parent build enables `THEMIS_ENABLE_LLM`
 library. `THEMIS_LLAMA_CPP_STUB_MODE` is used by focused test targets; it is not a
 production backend.
 
-`loadModel()` can return success when wrapper initialization or model loading
-failed, leaving the wrapper unavailable while the plugin's loaded flag is true.
-Consequently, a real inference probe is required for deployment readiness.
+For a non-empty configured path, non-stub `loadModel()` rejects an unavailable
+wrapper. An empty path or stub build can still report loaded without a real
+runtime; a real inference probe is required for deployment readiness.
 
 ## v2.5.0 → v3.0.0 Research & Wave Plan
 
@@ -48,8 +48,8 @@ summaries.
 | Dimension | Evidence-backed current state | Implication |
 |---|---|---|
 | Performance and scale | `generateBatch()` is sequential; `loadModel()` explicitly disables wrapper continuous batching and response caching. The wrapper already declares continuous-batch scheduling and paged-KV components, but plugin activation and measured benefit are not established. The benchmark target guard checks the wrong source path, so target registration may be skipped. | First repair measurement and capture real-backend baselines; then evaluate concurrency features without treating upstream results as ThemisDB results. |
-| Use cases and usability | The plugin adapts `ILLMPlugin` and provides generation, RAG, embedding, streaming, and LoRA entry points. Capability flags are static; `embed()` can return 384 zeroes and those are not semantic vectors. | Make usable-backend state and fallback behavior explicit before production callers rely on advertised capabilities. |
-| Security and resilience | `loadModel()` can report success when the wrapper did not load. The plugin's optional FNV-64 check is not cryptographic; `LlamaWrapper` separately supports SHA-256 checks, but missing checksums are allowed unless integrity is required. Caller identity, quotas, timeouts, and tenant controls remain outside this plugin. | Fail closed on backend and integrity failures, and preserve the host/deployment boundary for access and resource policy. |
+| Use cases and usability | The plugin adapts `ILLMPlugin` and provides generation, RAG, embedding, streaming, and LoRA entry points. Capability flags are static; `embed()` rejects absent, empty, zero and non-finite backend results. | Verify usable-backend state and failure behavior before production callers rely on advertised capabilities. |
+| Security and resilience | Configured-path load failure is rejected in non-stub builds; empty-path and stub states are not real-runtime readiness. The plugin's optional FNV-64 check is not cryptographic; `LlamaWrapper` separately supports SHA-256 checks, but missing checksums are allowed unless integrity is required. Caller identity, quotas, timeouts, and tenant controls remain outside this plugin. | Verify fail-closed backend and integrity behavior, and preserve the host/deployment boundary for access and resource policy. |
 | Governance and maintainability | Focused tests compile stub-mode plugin paths; the integration soak uses in-process simulations. The benchmark source includes real-model fixtures, but its registration guard and source-reported counters do not establish production performance. | Label stub, callback, and real-wrapper evidence separately, retain reproducible artifacts, and do not promote readiness without real-model validation. |
 | Architecture and operations | Plugin statistics are counters, not latency histograms; no plugin queue, admission, or rollback API is implemented. Wrapper options exist but continuous batching is disabled at the plugin boundary. | Keep host-owned operations outside the plugin; expose only the minimum runtime state needed to integrate measurable serving and bounded execution. |
 
@@ -129,25 +129,32 @@ they exclude hardware provisioning and upstream dependency changes.
 - **Goal:** A production plugin must not report a usable model when no real
   backend is available; synthetic behavior remains test-only.
 - **Tasks:**
-  - [ ] Define and implement backend-ready load semantics without changing
-    `ILLMPlugin` accidentally; preserve explicit stub-mode test behavior
+  - [ ] Complete and verify backend-ready load semantics, including empty paths,
+    without changing `ILLMPlugin` accidentally; preserve explicit stub-mode test behavior
     (Target: v2.5.0).
   - [ ] Make wrapper load exceptions and unavailable-backend failures observable
     as structured failures; align `isModelLoaded()`, model info, and capabilities
     with their documented meaning (Target: v2.5.0).
-  - [ ] Specify and test a production embedding failure contract so the 384-zero
-    fallback cannot be mistaken for a semantic embedding (Target: v2.5.0).
+  - [ ] Verify the production embedding failure contract, including rejected
+    empty, zero and non-finite results across backends (Target: v2.5.0).
   - [ ] Add lifecycle, reload, cancellation, and embedding-failure tests for
     success, failure, and degraded-state transitions (Target: v2.5.0).
+  - [ ] Propagate a configured-path `loadModel()` failure through
+    [`createPlugin()` and registration](llama_cpp_registrar.cpp), rather than
+    registering the failed instance; define the empty-path behavior separately.
+    Test missing/corrupt paths and manager state in a non-stub build, plus the
+    explicit stub case. Reconcile the public registrar header's return contract
+    with the approved behavior and regenerate the stale
+    [Doxygen inventory](DOXYGEN.md) (Target: v2.5.0 proposal).
 - **Dependencies:** Wave 1 baseline harness; public-contract review if an API
   compatibility change is needed.
 - **Effort:** 2–4 person-weeks.
-- **Risks / trade-offs:** Existing integrations may rely on optimistic load
-  results or zero-vector behavior; retain compatibility only through an explicit,
+- **Risks / trade-offs:** Integrations may have relied on earlier optimistic load
+  results or zero-vector behavior; handle compatibility through an explicit,
   documented migration and do not weaken the production fail-closed invariant.
 - **Success metrics:** Zero false-ready states in focused live-wrapper failure
   tests; 100% of unavailable-backend cases fail visibly; no production-success
-  path returns the zero-vector fallback as a valid embedding.
+  path accepts an empty, all-zero or non-finite embedding as valid.
 - **Validation:** Run `ctest --preset windows-release -R 'llama_cpp'
   --output-on-failure`; add a real-wrapper probe with a missing/corrupt model and
   confirm load, generation, and embedding outcomes are consistent.
@@ -202,6 +209,11 @@ until its resource and correctness behavior passes the relevant wave.
     (Target: v3.0.0).
   - [ ] Add mixed prompt lengths, queue saturation, cancellation, reload, and
     sustained-load integration tests (Target: v3.0.0).
+  - [ ] Pin or otherwise protect the wrapper used by in-flight `generate()`
+    across `unloadModel()`/reload: the current raw pointer is used after the
+    lifecycle mutex is released. Test blocked inference versus unload, reload,
+    backend failure and shutdown under a sanitizer where supported
+    (Target: v3.0.0 proposal).
 - **Dependencies:** Waves 1–3; wrapper scheduler capability and supported backend
   matrix confirmed by source/build evidence.
 - **Effort:** 4–8 person-weeks.
@@ -279,7 +291,7 @@ until its resource and correctness behavior passes the relevant wave.
 | Backend readiness | No false-ready model states; unavailable real backend fails visibly. | Runtime readiness and static capability advertisement are separately observable. |
 | Benchmark provenance | Every real result identifies artifact, build, backend, hardware, configuration, workload, and run distribution. | Paired before/after results use the same pinned workload and backend. |
 | Performance | Controlled p50/p95 baseline; p99 only with at least 1,000 observations; noisy results are inconclusive. | Proposed concurrency gain ≥20% aggregate tokens/s at 8 requests and ≤10% single-request p95 regression, subject to Wave 1 re-baselining. |
-| Embeddings and decoding | No zero-vector fallback is accepted as semantic output; all enabled real paths have validity/parity tests. | Cache/speculative optimizations meet stated speed, quality/parity, and memory gates or remain disabled. |
+| Embeddings and decoding | Invalid embedding vectors are rejected; all enabled real paths have validity/parity tests. | Cache/speculative optimizations meet stated speed, quality/parity, and memory gates or remain disabled. |
 | Security and operations | Required SHA-256 mismatch/missing-evidence tests fail closed; host responsibilities and rollback are documented. | Bounded overload behavior, backend conformance, sanitized telemetry, security review, and release evidence are complete. |
 
 Open assumptions and knowledge gaps:
@@ -334,7 +346,7 @@ applicable) are defined.
 - [x] Return structured generation failures for policy denial, pre-dispatch
   cancellation, unloaded state, and unavailable backends in non-stub builds.
 - [x] Bound LoRA import size and check GGUF magic before wrapper delegation.
-- [x] Keep embedding fallback behavior and wrapper-load limitations explicit in
+- [x] Keep embedding failure behavior and wrapper-load limitations explicit in
   the module contract.
 
 ### Phase 4 — Tests
@@ -379,15 +391,17 @@ The checked implementation items do not constitute production sign-off. See
 
 ## Known Issues & Limitations
 
-- `loadModel()` may return `true` after a wrapper load failure; `model_loaded_`,
-  `getModelInfo()`, and static capability flags are not readiness signals.
+- Empty-path or stub-mode `loadModel()` can report loaded without a real wrapper;
+  `model_loaded_`, `getModelInfo()`, and static capabilities are not readiness
+  signals. The registrar ignores the configured-path load result.
 - Without a live wrapper or injected `GenerateFn`, generation fails in normal
   builds. The synthetic generation response is limited to builds defining
   `THEMIS_LLAMA_CPP_STUB_MODE`.
-- `embed()` may return a 384-element zero vector after wrapper or callback
-  failure; this is not a semantic embedding.
-- The LoRA registry stores metadata. In a no-wrapper path, successful payload
-  checks do not load adapter weights.
+- `embed()` throws for an unavailable backend or an empty, zero or non-finite
+  result; backend exceptions are not a callback fallback.
+- The empty-path test-stub LoRA registry stores metadata; load/unload delegate to
+  a live wrapper. In a no-wrapper path, successful import payload checks do not
+  load adapter weights.
 - `generateBatch()` processes requests sequentially and preserves their order.
 - The opt-in model digest uses FNV-64, not a cryptographic digest. The separate
   validation helpers are not automatically invoked by `loadModel()`.

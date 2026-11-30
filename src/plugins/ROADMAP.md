@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,6 +82,32 @@ least-authority execution model and a stable plugin compatibility contract.
 
 ## In Progress
 
+- [ ] **P1: Specify typed plugin-instance and ABI lifetime contracts**
+  (Target: v3.0.0). The native `PluginManager` owns plugin instances but
+  returns a borrowed `IThemisPlugin*`; `IThemisPlugin::getInstance()` exposes
+  an untyped `void*`. The separate `PluginRegistry` uses typed factories and
+  exceptions, so the two public boundaries have different type and error
+  contracts. Inventory actual consumers, define instance lifetime through
+  unload/reload and initialization failure, and specify a versioned typed
+  capability boundary before changing the ABI. Keep the manifest-backed
+  native loader distinct from the factory registry; do not add a generic
+  forwarding wrapper. Acceptance: tests cover wrong capability/type,
+  duplicate registration, failed initialization, repeated load/unload and
+  stale borrowed handles; public API impact and migration are reviewed before
+  implementation.
+
+- [ ] **P0: Bind plugin admission to explicit provider/consumer exposure**
+  (Target: v2.5.0 policy decision; v3.0.0 implementation, proposed).
+  Extend the existing load-path policy matrix below with artifact-to-binary
+  binding, ABI/dependency and edition checks, authorized publisher and
+  revocation ownership, plus separate operation/tenant authorization and
+  explicit HTTP/MCP/RPC/wire exposure. Coordinate native-process isolation,
+  teardown and durable audit decisions with the
+  [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+  and [themis loader](../themis/ROADMAP.md) and
+  [core adapter](../core/ROADMAP.md) roadmaps. Require real positive
+  and negative tests per supported activation path, including in-flight unload;
+  no capability declaration or signature alone grants remote access.
 - [?] Approve the required publisher-identity/provenance policy for every load
   path and name its security owner (Target: v2.5.0 Wave 1).
 - [?] Decide the native-plugin isolation and durable audit-retention ownership

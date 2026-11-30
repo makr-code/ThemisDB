@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -303,6 +303,7 @@ measured.
 **Tasks:**
 - [ ] Add accepted/rejected boundary tests for regex, stream chunking, serialization, and compression limits (Target: TBD)
 - [ ] Add deterministic queue saturation/shutdown, rate-limiter timeout, audit-write failure, and PKI pinning/configuration tests (Target: TBD)
+- [ ] Define worker and captured-owner lifetime when bounded shutdown times out, and audit the pool-backed `HealthMonitor` rejection/stop path ([pool](thread_pool_manager.cpp), [join helper](../../include/utils/thread_join_utils.h), [caller](../sharding/health_monitor.cpp)). Validate blocked callbacks, rejected submission, shutdown/destruction and eventual completion with deterministic synchronization and ASan/TSan where supported (Target: v2.5.0; proposed, pending owner review).
 - [ ] Add fault-injection and sustained-concurrency cases using existing test harnesses (Target: TBD)
 - **Dependencies:** Wave 1 selects tested workload sizes; security and utility
   owners agree on safe resource/time limits for each API.

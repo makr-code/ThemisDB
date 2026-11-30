@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,6 +55,32 @@ is actually performed. `VoiceStreamingSession` uses placeholder transcript text
 when no transcription callback is provided; the default TTS callback echoes
 transcript bytes. Do not treat those defaults as recognition or synthesized
 audio. Source: [`voice_browser_streaming.cpp`](voice_browser_streaming.cpp).
+
+## Provider / consumer boundary
+
+- **Provides:** [`VoiceAssistant`](../../include/voice/voice_assistant.h)
+  offers command and session operations; the
+  [voice API handler](../server/voice_api_handler.cpp) holds a shared assistant
+  and calls text/voice processing. Browser streaming is a separate
+  [`VoiceStreamingSession`](../../include/voice/voice_browser_streaming.h)
+  interface, not proof of a deployed WebSocket transport.
+- **Consumes:** The assistant and streaming paths use configured callbacks and
+  helpers; streaming defaults are placeholders. The
+  [build](../../cmake/CMakeLists.txt) gates voice sources on LLM and the
+  handler on the separate voice option. Callback injection does not establish
+  a connection to this repository's Whisper plugin.
+- **Contract:** The handler requires a non-null shared assistant; streaming
+  sessions have owned state and end/flush on teardown. Invalid chunks are
+  rejected; see [focused tests](../../tests/voice/test_voice_browser_streaming.cpp).
+  The manager locks its session map, but the inspected session operations
+  mutate state without a corresponding session lock despite the header's
+  thread-safety claim; concurrent use needs validation. Handler token checks
+  do not establish every operation's tenant authorization. Model/backend
+  trust, native artifact admission and isolation are distinct from caller
+  authentication and consent.
+- **Target:** Use direct typed dependencies and callbacks without a universal
+  base. [Roadmap](ROADMAP.md) tracks real providers, service authorization,
+  lifecycle/concurrency verification and representative performance evidence.
 
 ## Configuration and build
 

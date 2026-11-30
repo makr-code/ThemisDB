@@ -18,6 +18,7 @@
 #include "sharding/metrics_registry.h"
 #include "sharding/prometheus_metrics.h"
 #include "sharding/wal_logging_helper.h"
+#include "transaction/two_phase_commit_wal_recovery.h"
 #include "utils/logger.h"
 #include <algorithm>
 #include <chrono>
@@ -691,9 +692,18 @@ void TwoPhaseCommitParticipant::applyRecoveredEntry(const WALEntry& entry) {
         if (it->second.state == ParticipantTxnState::ABORTED) {
             throw std::runtime_error("participant WAL contains COMMIT after ABORT for " + txn_id);
         }
+        int64_t commit_timestamp = 0;
+        if (entry.data.contains("commit_timestamp")) {
+            try {
+                commit_timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
+                    entry.data.at("commit_timestamp"));
+            } catch (const std::runtime_error&) {
+                throw std::runtime_error(
+                    "invalid participant COMMIT WAL timestamp for " + txn_id);
+            }
+        }
         it->second.state = ParticipantTxnState::COMMITTED;
-        it->second.commit_timestamp =
-            entry.data.value("commit_timestamp", int64_t{0});
+        it->second.commit_timestamp = commit_timestamp;
     } else {
         if (it->second.state == ParticipantTxnState::COMMITTED) {
             throw std::runtime_error("participant WAL contains ABORT after COMMIT for " + txn_id);

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-04-19"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB Research & Papers
 
 This directory contains research papers, draft manuscripts, architectural analyses, and design documents for ThemisDB development.
@@ -22,6 +36,7 @@ This directory contains research papers, draft manuscripts, architectural analys
 
 | Legacy Draft | Status | Canonical Successor |
 |---|---|---|
+| [`EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md`](EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md) | `ACTIVE_DRAFT` | None; design and evaluation are proposed, not implemented or measured |
 | [`THEMIS_MULTIMODEL_INDEX_EVALUATION.md`](THEMIS_MULTIMODEL_INDEX_EVALUATION.md) | `SUPERSEDED_DRAFT` | [`THEMIS_MULTIMODEL_INDEX_EVALUATION_V2.md`](THEMIS_MULTIMODEL_INDEX_EVALUATION_V2.md) |
 | [`LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS_DRAFT.md`](LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS_DRAFT.md) | `SUPERSEDED_DRAFT` | [`LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS.md`](LLM_INTEGRATION_SCIENTIFIC_FOUNDATIONS.md) |
 | [`GPU_VECTOR_INDEXING_RESEARCH_DRAFT.md`](GPU_VECTOR_INDEXING_RESEARCH_DRAFT.md) | `SUPERSEDED_DRAFT` | [`GPU_VECTOR_INDEXING_RESEARCH.md`](GPU_VECTOR_INDEXING_RESEARCH.md) |
@@ -95,6 +110,7 @@ pdflatex -interaction=nonstopmode boltzmann_flare_rag_monitoring.tex \
 - [THEMIS_MULTIMODEL_INDEX_EVALUATION.md](THEMIS_MULTIMODEL_INDEX_EVALUATION.md) — ThemisDB multi-model database: individual index methods (HNSW, B-tree, RMI, R-tree, MRL, IVF+PQ, Graph, Inverted, Adaptive), system evaluation (latency SLA, ANN recall, QPS), and operational risk model — repository-grounded, arXiv-structured draft (v0.1)
 ### Submission-Ready Draft Set (Core, 2026-04-20)
 - [THEMIS_RAID_SHARDING_EVALUATION_AND_RISK.md](THEMIS_RAID_SHARDING_EVALUATION_AND_RISK.md) — Systematic evaluation and risk analysis of the ThemisDB RAID-sharding system: 20-item risk taxonomy (5 dimensions), 9 Related Work subsections, full topology reference (7 RAID modes, 3 EC algorithms, consistent-hash ring, quorum model, geo-distribution), CAP/PACELC positioning table, quorum availability model, 6 fault-injection workloads, 40 references (v0.3)
+- [manuscripts/distributed_consistency_resilience/RAFT_2PC_RAID_SHARDING_CURRENT_EVIDENCE_PAPER_DRAFT.md](manuscripts/distributed_consistency_resilience/RAFT_2PC_RAID_SHARDING_CURRENT_EVIDENCE_PAPER_DRAFT.md) — Repository-grounded 2026-11-30 status of 2PC over per-shard Raft, shared-nothing CRUD, timestamp and lifecycle hardening, negative transport evidence, and explicit production-readiness gaps (v0.1)
 
 ### Submission-Ready Draft Set (Core, 2026-04-19)
 - [DB_NATIVE_RAG_EVALUATION_PAPER_DRAFT.md](DB_NATIVE_RAG_EVALUATION_PAPER_DRAFT.md) — Includes RQ/Hypotheses, reporting-table plan, Threats to Validity, and claim-to-evidence appendix
@@ -109,6 +125,9 @@ pdflatex -interaction=nonstopmode boltzmann_flare_rag_monitoring.tex \
 - (To be added)
 
 ### Research Drafts & Work-in-Progress
+
+- [EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md](EXCERPT_KNOWLEDGE_ENTITIES_SKILLS_PAPER_DRAFT.md) — Proposed source-grounded knowledge entities and bounded skills; includes a comparative evaluation protocol, with runtime implementation and results pending.
+- [AGENT_SKILLS_THEMISDB_RESEARCH.md](AGENT_SKILLS_THEMISDB_RESEARCH.md) — repository-grounded architecture paper on portable Skills, host-enforced authority, delegated tools, and open validation work
 - [THEMIS_MULTIMODEL_INDEX_EVALUATION.md](THEMIS_MULTIMODEL_INDEX_EVALUATION.md) — Multi-model database index methods (nine families: HNSW, B-tree, RMI, R-tree, MRL, IVF+PQ, Graph, Inverted, Adaptive), system evaluation, and risk model
 - [DB_NATIVE_RAG_EVALUATION_PAPER_DRAFT.md](DB_NATIVE_RAG_EVALUATION_PAPER_DRAFT.md) — ACID-constrained, database-native RAG with integrated quality evaluation
 - [HYBRID_ANN_RETRIEVAL_SYSTEMS_PAPER_DRAFT.md](HYBRID_ANN_RETRIEVAL_SYSTEMS_PAPER_DRAFT.md) — Cost-aware hybrid ANN retrieval with HNSW/FAISS and planner integration
@@ -167,7 +186,7 @@ Papers should include version and status information:
 
 ---
 
-*Last Updated: 2026-04-20 (THEMIS_IT_IS_OKAY_TO_FAIL v0.7: Section XI + Bibliography added)*
+*Last Updated: 2026-11-30 (Agent Skills architecture paper indexed)*
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 ## Planned Features
 
+- [ ] Define and surface sharing-write outcomes: [`collaboration_manager.cpp`](collaboration_manager.cpp) writes grants sequentially and ignores the `revokeAccess` delete result. Add storage-failure injection for a later grant and revoke, assert read-back of each permission and an explicit caller-visible outcome. (Proposed target: v2.5.0 / Wave 2)
 - [ ] Validate an authenticated caller boundary, bounded-resource behavior, and soak evidence (Target: v2.5.0 / Wave 3)
 - [ ] Specify and, if approved, deliver durable project events and cross-process collaboration semantics (Target: v3.0.0 / Waves 4–6)
 

@@ -13,6 +13,11 @@ Human_Author: ThemisDB Team
 
 > Exact model backend not verifiable from final document text alone.
 
+Documentation updated: 2026-11-30; source level: 1; SOT domain: module-behavior;
+canonical references: [`database_maintenance_orchestrator.cpp`](database_maintenance_orchestrator.cpp),
+[`task_scheduler.cpp`](../scheduler/task_scheduler.cpp),
+[`http_server.cpp`](../server/http_server.cpp); milestone: DOC-WEEKLY-2026-W49.
+
 ## Current Status
 
 Production maintenance runtime exists for schedule orchestration, execution coordination, schedule persistence/reload, and registry-driven setup.
@@ -121,6 +126,11 @@ the module and exclude work owned by delegated task handlers.
 - **Goal:** Make the documented lifecycle, persistence, dispatch, and recovery behavior verifiable on production orchestrator/store paths.
 - **Tasks:**
 - [ ] Add production-path integration cases for storage scan/write/remove failures, partial corrupt-record reload, lock contention/acquisition failure, handler failure/missing handler, cancellation/stop behavior, and already-completed task effects (Target: v2.5.0).
+- [ ] Define and implement safe orchestrator shutdown/destruction with both
+  detached `triggerNow` workers and scheduler callbacks in flight; prevent
+  access after destruction. Add deterministic blocked-handler tests for stop,
+  deregistration and destruction, including sanitizer runs where supported
+  ([architecture](ARCHITECTURE.md#provider--consumer-boundary); Target: v2.5.0).
 - [ ] Reconcile focused mock expectations with production semantics and document any intentional differences (Target: v2.5.0).
 - [ ] Specify and test how persistence failures appear in operator-visible outcomes (Target: v2.5.0).
 - **Dependencies:** Existing orchestrator/store APIs and the production regression fixture in `tests/database/test_database_maintenance_orchestrator.cpp`.

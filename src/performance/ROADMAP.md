@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -82,6 +82,19 @@ project-wide gates are satisfied. Wave estimates below are planning estimates
 in person-weeks, not commitments or measured durations.
 
 ## Planned Features
+
+### Provider-boundary safety follow-up
+
+- [ ] **Proposed target: v2.5.0 Wave 3.** In
+  [`async_metrics_exporter.cpp`](async_metrics_exporter.cpp), ensure a
+  collector snapshot cannot dereference a thread-local buffer after its
+  producer exits. Validate with a controlled producer-exit/drain interleaving
+  and address/thread sanitizers on supported builds; retain results.
+- [ ] **Proposed target: v2.5.0 Wave 3.** Bound history safely when one drain
+  contains more than 10,000 entries: the current erase length can exceed the
+  existing history. Add a deterministic multi-buffer case exceeding that limit
+  and verify retained count/order and absence of invalid iterator access under
+  an address sanitizer or checked iterators.
 
 ### v2.5.0 — correctness, baseline, and representative single-node evidence
 

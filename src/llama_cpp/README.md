@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -49,8 +49,8 @@ management (`loadLoRA`/`unloadLoRA`/`listLoRAs`), capabilities reporting, perfor
 **Readiness:** Real inference and LoRA adapter operations require
 `THEMIS_LLM_ENABLED` and a usable `LlamaWrapper`. Outside the explicit test-stub
 build, a non-empty configured model path fails to load if the real wrapper cannot
-open it; `hasRealRuntimeLoaded()` distinguishes that runtime from test-only
-no-model mode. LoRA load/unload calls delegate to the live wrapper and fail when
+open it; `hasRealRuntimeLoaded()` distinguishes that runtime from no-model
+states, including test-stub mode. LoRA load/unload calls delegate to the live wrapper and fail when
 its adapter bridge is unavailable.
 
 ## Quickstart (Build/Run)
@@ -103,8 +103,8 @@ themis_llm_destroy(p);
 The public plugin and registrar declarations are in
 [`../../include/llama_cpp/llama_cpp_plugin.h`](../../include/llama_cpp/llama_cpp_plugin.h)
 and [`../../include/llama_cpp/llama_cpp_registrar.h`](../../include/llama_cpp/llama_cpp_registrar.h).
-There is no standalone command-line interface; server startup uses
-`LlamaCppPluginRegistrar::initFromServerConfig()`.
+There is no standalone command-line interface. The registrar exposes
+`initFromServerConfig()`, but server-startup wiring has not been established.
 
 ## Integrationsueberblick
 
@@ -131,7 +131,7 @@ routes; the caller remains responsible for production readiness and access polic
        ┌───────────▼───────────────┐
        │     LlamaCppPlugin        │
        │  ┌───────────────────┐    │
-       │  │  LoRA registry    │    │  vector<LoRAEntry>
+       │  │  LoRA registry    │    │  test-stub metadata
        │  └───────────────────┘    │
        │  ┌───────────────────┐    │
        │  │  std::mutex       │    │  thread-safe load/unload
@@ -162,12 +162,12 @@ routes; the caller remains responsible for production readiness and access polic
 
 ## Known Limitations
 
-- `loadModel()` reads context settings from `context_length` or `n_ctx`. With `THEMIS_LLM_ENABLED` and a non-empty path it attempts wrapper initialization. A caught wrapper failure can leave `wrapper_` empty while `model_loaded_` becomes true and the method returns true; readiness requires a real inference probe.
+- `loadModel()` reads context settings from `context_length` or `n_ctx`. In non-stub builds a non-empty configured path returns false if the wrapper cannot load; an empty path or stub build can still report loaded without a wrapper. The registrar's `createPlugin()` ignores the load result. Verify readiness with a real inference probe.
 - `generate()` applies an installed policy callback, checks plugin state and pre-dispatch cancellation, then uses the wrapper, an injected `GenerateFn`, or the test-only stub path. Without a usable route it returns `success=false`; the test stub is enabled by `THEMIS_LLAMA_CPP_STUB_MODE`.
 - `generateRAG()` assembles bounded context with `RAGContextAssembler` and dispatches through `generate()`. Its optional tensor modes compact retrieved chunks; they do not provide model training or retrieval ranking.
-- `embed()` returns an empty vector when the plugin is not marked loaded. Otherwise it tries the wrapper and injected `EmbedFn`, then returns a 384-element zero vector if neither provides a result. The zero vector is not a semantic embedding.
+- `embed()` throws when unloaded or no backend exists. It uses the wrapper when present, otherwise the injected `EmbedFn`; empty, all-zero and non-finite results are rejected, and backend exceptions propagate without fallback. See [`EMBEDDING.md`](EMBEDDING.md).
 - `generateBatch()` is sequential and preserves request order; it is not a parallel batch backend.
-- `loadLoRA()` stores/replaces registry metadata; it does not activate adapter weights. `importLoRA()` checks minimum size, a 2 GiB maximum, and GGUF magic before optional wrapper delegation. Without a wrapper, validated bytes do not load weights.
+- `loadLoRA()` delegates to a live wrapper; without one it fails in non-stub builds. The empty-path test-stub registry stores metadata only. `importLoRA()` checks minimum size, a 2 GiB maximum, and GGUF magic before optional wrapper delegation; without a wrapper, validated bytes do not load weights.
 - The optional model-digest comparison uses FNV-64, not a cryptographic hash or authenticity check. The separate validation-gate helpers are not automatically invoked by `loadModel()`.
 
 ## Dynamic Loading Entry Points
@@ -177,7 +177,9 @@ routes; the caller remains responsible for production readiness and access polic
 | `themis_llm_create` | `ILLMPlugin* ()` |
 | `themis_llm_destroy` | `void (ILLMPlugin*)` |
 
-The registrar helper `LlamaCppPluginRegistrar::initFromServerConfig()` is the startup integration point and registers the plugin under the `llama_cpp` name when a non-empty `llm.model_path` is configured.
+The registrar helper `LlamaCppPluginRegistrar::initFromServerConfig()` registers
+the plugin under `llama_cpp` for a non-empty `llm.model_path` when called; it
+does not check the `loadModel()` result. Server-startup wiring is unverified.
 
 ## Installation
 
@@ -192,7 +194,7 @@ See [`../../include/llama_cpp/README.md`](../../include/llama_cpp/README.md) for
 
 - **`generate()` returns "model not loaded"**: call `loadModel()` and provide a valid non-empty model path.
 - **Output stays in fallback mode**: verify the build enables `THEMIS_LLM_ENABLED` and that model loading succeeds.
-- **Embedding quality is always zero/flat**: ensure real backend embedding path is active (wrapper or injected `EmbedFn`).
+- **Embedding throws or has incompatible dimensions**: inspect the wrapper or, only without a wrapper, the injected `EmbedFn`; verify model readiness and index compatibility.
 - **Registrar hot-reload does not activate model**: pass `config["model_path"]` when using `LlamaCppPluginRegistrar`.
 - **Short/trimmed RAG responses**: tune `n_ctx` / `context_length`, `request.max_tokens`, and `rag_context.response_budget_tokens`.
 

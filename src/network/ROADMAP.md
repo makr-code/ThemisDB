@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "unknown (pre-existing document; creation date not recorded)"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,26 @@ Human_Author: "ThemisDB Contributors"
 Transport and protocol implementation surfaces include TCP wire protocol, WebSocket, UDP, optional QUIC/HTTP3, and gRPC. The public contract and focused tests cover frame/session guards, bounded lifecycle behavior, retries, and routing. However, optional build flags and runtime wiring vary by transport, most resilience tests use deterministic stand-ins, and the protocol-path benchmarks are stubs; these do not establish live-network capacity or production tail latency. Current maturity is therefore **feature-rich, contract-tested, but not yet performance- or deployment-validated across transports**.
 
 ## In Progress
+- [ ] **P1: Integrate wire ingress into provider/consumer composition**
+  (Target: v3.0.0, proposed). Inventory enabled opcodes and their real domain
+  dependencies, identity/tenant and authorization flow, error and version
+  contracts. Migrate selected operations only after the
+  [shared server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
+  proves the domain contract; preserve native wire framing and existing
+  permissions. Validate real authenticated sessions, cross-tenant denials,
+  backend errors, cancellation, disabled dependencies and shutdown on the
+  supported build/profile, not helper-only tests.
+- [ ] **P0: Bind JSON wire operations to trusted identity and resources**
+  (Target: v2.5.0). When required, the JSON server validates a shared token,
+  while the username is client-supplied; the inspected GET path checks session
+  authentication then reads the requested collection without a separate
+  collection-policy check. Define verified principal, tenant and action
+  binding for all enabled opcodes, plus disabled-auth and revocation behavior;
+  enforce it before storage or query work. Test real wire sessions with
+  missing/invalid credentials, spoofed names, allowed/denied collections and
+  cross-tenant access, including reconnect and revocation. Coordinate the
+  separate Protobuf server's P0 task in [themis](../themis/ROADMAP.md); do not
+  infer actual listener exposure or policy from build inclusion.
 - [~] Network hardening wave for protocol safety, transport resilience, and predictable latency behavior (Target: Q3 2026)
   - [x] Complete remaining failure-injection coverage for multi-transport edge cases (Target: Q3 2026) — NMT-01..NMT-08 in tests/network/test_network_hardening_phase2_focused.cpp
   - [x] Tighten auth/rate-limit/session guard behavior under sustained adversarial traffic (Target: Q3 2026) — NAG-01..NAG-08 in tests/network/test_network_hardening_phase2_focused.cpp
@@ -182,7 +202,9 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 - No behavioral regression may be introduced into modules in Wave A/B/C scope from changes in this module.
 
 ### Program-Level Success Criteria (contribution)
-- [x] This module's distributed/acceleration paths fail closed (Target: Q1 2027) — confirmed: wire-protocol strand-safety fix eliminates race; all auth/frame/rate-limit paths remain fail-closed per NCH-01..NCH-16
+- [x] Historical NCH-01..NCH-16 hardening delivery (Target: Q1 2027) — these
+  focused cases do not establish fail-closed behavior for every wire path,
+  trusted identity or collection authorization; see the open P0 task above.
 - [~] Establish p95/p99 baselines on representative hardware (Target: Q1 2027) — NRG-P1..NRG-P4 are stub benchmarks; hardware baselines pending
 - [x] Operator-critical paths have diagnostics, alerts, and runbooks (Target: Q1 2027) — docs/operability/RUNBOOK_NETWORK_TRANSPORT.md delivered 2026-09-16
 

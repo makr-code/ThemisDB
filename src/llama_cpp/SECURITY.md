@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -36,7 +36,7 @@ output-safety filtering.
 | Inference and RAG requests | An optional `PolicyFn` is checked before backend dispatch in `generate()`; RAG dispatches through `generate()`. A denied request returns `success=false` and the supplied denial reason. | No policy is installed by default. This callback is an integration hook, not built-in authentication, authorization, prompt-injection defense, or tenant isolation. The serving layer must enforce identity, access policy, quotas, and output handling. |
 | Model file | With `THEMIS_LLM_ENABLED`, a non-empty path is passed to `LlamaWrapper`. An opt-in digest comparison is available through `verify_model_digest` and a non-empty `expected_model_digest`. | `computeFileDigest()` uses FNV-64, not a cryptographic hash or signature. If the expected digest is missing or empty, no comparison is made. The normal `loadModel()` implementation does not call the separate exported model validator. Deploy only trusted artifacts and verify provenance outside this plugin. |
 | LoRA payload | `importLoRA()` rejects payloads shorter than 8 bytes, larger than 2 GiB, or without the `GGUF` magic prefix before delegating to a live wrapper. | These are size and format checks, not authenticity or safety validation. In stub/no-wrapper mode, validated bytes return success without loading adapter weights. |
-| LoRA path registration | `loadLoRA()` replaces/adds an in-memory `{id, path, scale}` record; `unloadLoRA()` removes a matching record. | Registry membership does not mean weights were loaded or activated by this plugin. Control and verify adapter loading at the actual backend boundary. |
+| LoRA path registration | `loadLoRA()` and `unloadLoRA()` delegate to a live wrapper; without one, only the empty-path test-stub build uses the in-memory registry. | Test-stub registry membership does not mean weights were loaded or activated. Control and verify adapter loading at the actual backend boundary. |
 | Stats and diagnostics | Stats include plugin/model identifiers, loaded state, LoRA count, and inference/error/retry counters; a live wrapper may add memory/runtime metadata. | Model identifiers can contain the configured path. Restrict stats and logs at the host/API layer and avoid placing prompts, secrets, or sensitive paths in routine logs. |
 | Resource consumption | `generate()` checks a supplied cancellation token before dispatch. The separate validator contains a coarse GPU-memory estimate and CUDA helper. | The plugin has no request rate limiter or authentication control. The validator is not invoked by the normal `loadModel()` path; its GPU check is not hardware attestation or a capacity guarantee. Enforce admission control, resource limits, and timeouts in the serving/deployment layer. |
 
@@ -55,13 +55,15 @@ output-safety filtering.
   memory/CUDA checks, but those checks are not wired into the standard plugin
   load or inference path. A passing helper result would not establish artifact
   provenance or parser safety.
-- Wrapper initialization/load exceptions in `loadModel()` are caught. The
-  plugin can then set `model_loaded_` and return `true` with no live wrapper.
-  Treat successful `loadModel()` or `isModelLoaded()` alone as insufficient
-  evidence of usable model inference.
-- In the fallback path, `embed()` may return a 384-dimensional zero vector.
-  Such a vector is not a semantic embedding and must not silently enter a
-  production vector index.
+- Wrapper initialization/load exceptions in `loadModel()` are caught; a
+  configured non-empty path fails in non-stub builds when no wrapper loads.
+  Empty paths and stub builds can still report loaded without a live wrapper.
+  Registrar creation ignores the load result; successful `loadModel()`,
+  registration or `isModelLoaded()` alone is not a real inference probe.
+- `embed()` throws for unloaded or missing backends and empty, all-zero or
+  non-finite results. Wrapper exceptions propagate without trying the callback;
+  callback exceptions also propagate. Valid shape alone does not establish
+  semantic quality, provenance or index compatibility.
 
 ## Deployment requirements
 

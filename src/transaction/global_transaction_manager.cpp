@@ -15,6 +15,7 @@
 // Global Transaction Manager – multi-region ACID coordinator
 
 #include "transaction/global_transaction_manager.h"
+#include "transaction/two_phase_commit_wal_recovery.h"
 #include "utils/logger.h"
 #include <chrono>
 #include <sstream>
@@ -534,9 +535,14 @@ size_t GlobalTransactionManager::recoverInDoubtTransactions() {
                 } else {
                     const auto decision = entry.data.value("decision", "");
                     if (decision == "commit") {
-                        decisions[tid] = true;
+                        if (!entry.data.contains("commit_timestamp_ns")) {
+                            throw std::runtime_error(
+                                "COMMIT decision missing commit_timestamp_ns for transaction " + tid);
+                        }
                         recovered[tid].commit_timestamp_ns =
-                            entry.data.value("commit_timestamp_ns", int64_t{0});
+                            themis::transaction::detail::positive2PCCommitTimestamp(
+                                entry.data.at("commit_timestamp_ns"));
+                        decisions[tid] = true;
                         if (recovered.count(tid))
                             recovered[tid].state = GlobalTxnState::COMMIT_DECIDED;
                     }
@@ -658,8 +664,11 @@ size_t GlobalTransactionManager::recoverInDoubtTransactions() {
             ++resolved;
         }
     } catch (const std::exception& e) {
-        THEMIS_ERROR("GlobalTransactionManager [{}] WAL recovery failed: {}",
+        THEMIS_ERROR("GlobalTransactionManager [{}] WAL recovery failed closed: {}",
                      coordinator_id_, e.what());
+        throw std::runtime_error(
+            "GlobalTransactionManager WAL recovery failed closed: " +
+            std::string(e.what()));
     }
 
     THEMIS_INFO("GlobalTransactionManager [{}] recovery complete – {} in-doubt txn(s) resolved",

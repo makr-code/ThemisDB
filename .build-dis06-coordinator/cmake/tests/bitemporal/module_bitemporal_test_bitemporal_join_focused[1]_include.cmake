@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/bitemporal/module_bitemporal_test_bitemporal_join_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/bitemporal/module_bitemporal_test_bitemporal_join_focused[1]_tests.cmake")
+else()
+  add_test(module_bitemporal_test_bitemporal_join_focused_NOT_BUILT module_bitemporal_test_bitemporal_join_focused_NOT_BUILT)
+endif()

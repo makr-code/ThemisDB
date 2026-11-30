@@ -9,11 +9,26 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-11-13 (native small-model lifecycle proposal; earlier evidence dates retained)
+**Last Updated:** 2026-11-30 (earlier evidence dates retained)
 
 > Exact model backend not verifiable from final document text alone.
 
 ## Current Status
+
+### Provider / consumer follow-up (proposed)
+
+- [ ] Fix and specify native workflow-step ownership and admission in
+  [`StepRegistry`](workflow_engine.cpp): `getStep()` can retain a shared
+  reference across library unload; destruction also explicitly invokes the
+  plugin destroy function while a custom deleter exists. The optional
+  string-prefix path and sidecar MIME checks do not establish signer trust or
+  process isolation. Define handle lifetime, exactly-once destruction and
+  the owning host's admission/isolation decision separately.
+  **Validation:** build a disposable test step library; exercise duplicate
+  registration, retained references, concurrent execution/unload and registry
+  destruction under supported memory/race sanitizers; assert one destruction,
+  no call after unload and deterministic admission rejection for sibling-prefix
+  paths. Target: proposed v2.5.0; no deployed plugin is implied.
 
 Connector, manager, coordinator, validation, workflow, and sink interfaces and
 implementations exist. This is not a production-readiness certification:

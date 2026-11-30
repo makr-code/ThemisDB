@@ -3,7 +3,14 @@
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
 > Status: Active
-> Last Updated: 2026-09-20
+> Last Updated: 2026-11-30
+> AI_Used: true
+> AI_Models: unknown
+> AI_Contributor: GitHub Copilot
+> Human_Review: false
+> Human_Author: ThemisDB Contributors
+
+Exact model backend not verifiable from final document text alone.
 
 This file defines source-of-truth precedence and synchronization expectations for root and module documentation.
 
@@ -93,6 +100,12 @@ The class controls ordering, conflict resolution, and reader-facing trust level.
 3. Root onboarding links (`README.md`, `QUICKSTART.md`, `SETUP.md`, `INDEX.md`) must remain valid.
 4. Broken local links in root docs are treated as documentation defects.
 5. Branch and release naming must stay consistent with `BRANCHING_STRATEGY.md`.
+6. Module architecture documentation must describe source-backed provider and
+   consumer boundaries using the [module documentation contract](.github/MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries).
+   Roll out existing gaps in tracked, source-verified batches; do not infer
+   runtime wiring or implementation completion from a documented target.
+   Apply the same role model to transport servers and plugins, distinguishing
+   artifact admission, execution isolation and per-operation authorization.
 
 ## Naming And Scope
 

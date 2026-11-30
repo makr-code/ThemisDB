@@ -12,6 +12,7 @@ import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, val
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 
 const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
+const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
 const CODEQL_BOOTSTRAP =
   "import sys; sys.path.insert(0,sys.argv[1]); from codeql_sarif_mcp import main; raise SystemExit(main(sys.argv[2:]))";
 
@@ -185,11 +186,13 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableMcp", async () => {
     await disableMcp();
-    vscode.window.showInformationMessage("Read-only MCP is disabled in this window.");
+    vscode.window.showInformationMessage(`DevDB MCP definition withdrawn. ${MCP_WITHDRAWAL_NOTICE}`);
   }));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.enableMcp", async () => {
-    await disableMcp();
+    const disabling = disableMcp();
     const requestGeneration = generation;
+    await disabling;
+    if (generation !== requestGeneration) return;
     try {
       const origin = mcpOrigin(configuredOrigin());
       const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
@@ -242,7 +245,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.disableCodeqlMcp", async () => {
     await disableCodeqlMcp();
-    vscode.window.showInformationMessage("CodeQL snapshot MCP is disabled in this window.");
+    vscode.window.showInformationMessage(`CodeQL snapshot MCP definition withdrawn. ${MCP_WITHDRAWAL_NOTICE}`);
   }));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.enableCodeqlMcp", async () => {
     const disabling = disableCodeqlMcp();

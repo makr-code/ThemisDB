@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-11-07
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -150,6 +150,11 @@ components rather than skipped/simulated scenarios.
 - [ ] Add regression coverage for concurrent registration, execution, and
   lifecycle changes against the real scheduler where the public contract
   permits concurrency (Target: v2.5.0).
+- [ ] Define scheduler stop/destruction and dependency lifetime semantics for
+  blocked tasks: the current 30-second polling window is followed by joins.
+  Test a controlled blocked function and release, concurrent stop, and
+  destruction without assuming a bounded return (Target: v2.5.0;
+  [implementation](task_scheduler.cpp)).
 
 **Dependencies:** Phase 1's approved scenarios and test seams.
 **Risk / trade-off:** Timing-based fault tests can be flaky; prefer controlled
@@ -176,6 +181,10 @@ policy gaps.
   propagation, audit/HMAC key provisioning, retention/archive, sandbox policy,
   rate limits, retries, timeouts, and availability targets; record required
   defaults and runbook actions (Target: v2.5.0).
+- [ ] Decide whether sandbox launch failure may execute a function without a
+  sandbox; test the failure path and the approved policy with a controlled
+  launch failure, including whether execution is denied (Target: v2.5.0;
+  [implementation](task_scheduler.cpp)).
 
 **Dependencies:** Phase 1 baseline protocol; Phase 2 stable production tests;
 representative CI hardware and security/deployment owners.

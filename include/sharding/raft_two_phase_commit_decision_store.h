@@ -142,6 +142,8 @@ public:
      *         Raft log anchor.
      * @note Restore is safe on followers and multi-voter groups; lookup and write
      *       still require writable single-voter authority and a healthy journal.
+     *       Persisted non-null COMMIT timestamps must be integers in [1, INT64_MAX];
+     *       null remains valid for timestamp-free decisions.
      */
     void restoreSnapshotState(
         uint64_t snapshot_index,

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,6 +32,13 @@ stealing, elastic worker scaling, and other explicitly planned features.
 
 ## Planned Features
 
+- [ ] Specify and prove host-owned scheduler-to-pool composition before
+  enabling request dispatch (Target: Q1 2027). Define admission, timeout,
+  cancellation, completion reporting, queue saturation and shutdown
+  ownership; preserve existing request semantics until approved. Exercise
+  real server ingress, concurrent overload and teardown, including a running
+  non-interruptible callable, and measure scheduler/pool overhead separately
+  against the current request path.
 - [x] Restore missing governance docs: `AUDIT.md`, `CHANGELOG.md`, `FUTURE_ENHANCEMENTS.md`, `MODULE_GAPS.md`, `PERFORMANCE_EXPECTATIONS.md`, `PRODUCTION_REQUIREMENTS.md`, `SECURITY.md` (Target: Q3 2026)
 - [x] Replace stale module claims about urgent buckets, fairness reservations, dynamic thread retirement, and live work stealing with source-verified descriptions (Target: Q3 2026)
 - [x] Public-header comments describe the current implementation and reserved configuration fields (Target: Q3 2026)

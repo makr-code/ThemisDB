@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,6 +27,13 @@ Report vulnerabilities via project-level SECURITY.md.
 > [production requirements](./PRODUCTION_REQUIREMENTS.md).
 
 Security in the themis core module focuses on deterministic license/edition decisions, secure module verification and loading, integrity-preserving dependency resolution, and explicit wire-runtime fault signaling.
+
+The Protobuf-aware `themis::wire` session accepts a nonempty client-supplied
+username as authenticated without verifying a credential. With a configured
+backend, this session flag gates access to callbacks such as AQL execution.
+Keep that listener disabled or behind a trusted restrictive ingress until the
+[P0 remediation](ROADMAP.md) is verified. This finding is source-based;
+actual deployment exposure and upstream controls have not been established.
 
 ## Threat Model
 

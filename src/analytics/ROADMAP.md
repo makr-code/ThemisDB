@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-11-22"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,6 +82,122 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 
 ## In Progress
 
+- [ ] **P0: Complete and prove process-mining AQL/provider integration**
+  (Target: v2.5.0, proposed). `QueryEngine` constructs a query-local
+  `ProcessMining`, and `LetEvaluator` forwards it with collection authorization,
+  but `ProcessMiningFunctions::registerFunctions()` only logs planned names
+  instead of registering parser-callable functions. `extractEventLog()` scans
+  collection keys and skips malformed records without exposing skip/completeness
+  counts; the `_WIN32`/stub build rejects every operation. Define the supported
+  AQL function surface and exact input/result/partial-error types, require
+  collection authorization, and preserve tenant/collection/revision scope.
+  **Acceptance:** in configured core and Windows-stub builds, one real AQL
+  extract/discovery/conformance path or an explicit unsupported result is
+  discoverable and registered; malformed/missing documents produce explicit
+  completeness metadata; no stub is reported as a normal implementation.
+  A restart test and configured CTest result are required before closing.
+- [ ] **P0: Make ML-serving policy limits truthful and cancellable**
+  (Target: v2.5.0, proposed). `BoundedExecutionPolicy::queue_depth` is declared
+  but not implemented by `MLServingClient`; max-concurrency and timeout are
+  enforced, but timeout uses `std::async` and returns while the backend future
+  continues. Repeated timed-out calls can retain work and affect in-flight load
+  until the future/underlying call returns. Define queue, cancellation,
+  timeout, retry and correlation semantics across ONNX and TF Serving.
+  **Acceptance:** tests cover saturation, queued/waiting, timeout, backend
+  cancellation where available, repeated timeout, max-concurrent release,
+  ONNX/TF mismatch and no automatic fallback after a backend error.
+- [ ] **P1: Define forecast model identity, persistence and invalidation**
+  (Target: v2.5.0, proposed). `ForecastModel` has real in-process fit/predict/
+  update/serialization behavior, but serialization is self-contained text
+  without registry identity, tenant/model version, training dataset revision
+  or expiry. CRC-32 detects serialisation mismatch but is not artifact
+  authentication. Legacy deserialization deliberately accepts missing checksums.
+  Define model registry keys, compatibility/schema versions, cache/invalidation,
+  retention, dataset lineage and fail-closed versus legacy migration.
+  **Acceptance:** persisted/restored models have immutable model/dataset
+  versions; corrupt data fails or an approved legacy migration is explicit;
+  update/predict/reload/restart and concurrent fit/predict use real
+  RocksDB/registry storage evidence, not in-memory-only fixtures.
+- [ ] **P0: Make incremental view results and replay semantics explicit**
+  (Target: v2.5.0, proposed). `IncrementalView` holds aggregate state in
+  memory; its `ChangeRecord` has no event identity or checkpoint. Reapplying
+  an INSERT applies its delta again. `applyChanges` releases its view lock
+  between batches of 256, so readers can observe partial batch application.
+  `AggState::add` updates FIRST/LAST on insert but not on removal: after
+  inserting values 1, 2, 3 and deleting 1 or 3, a nonempty group can still
+  report the deleted value as FIRST or LAST. Tests currently exercise those
+  aggregates on insert but not these removals. Wall-clock staleness records
+  local application time, not completeness relative to the source.
+  Specify view identity, initialization, ordering/tie-breaking, snapshot and
+  concurrent batch visibility, idempotency/rebuild, and freshness semantics
+  with the [CDC input task](../cdc/ROADMAP.md). Implement exact removal and
+  updates for the approved FIRST/LAST ordering, or explicitly reject an
+  unsupported contract rather than return stale values. Test duplicate and
+  reordered input, first/last/middle and duplicate-value deletion, update and
+  group migration, batches over 256, concurrent queries, interruption/restart
+  and reconciliation against a full recomputation. Existing tests are source
+  coverage only, not current execution evidence.
+- [ ] **P1: Specify typed group keys and filters** (Target: v2.5.0,
+  proposed). `fieldValueToStr` maps null to an empty string and stringifies
+  other types; group keys concatenate these strings with NUL delimiters and
+  distinct counts use the same string conversion. Runtime filters operate on
+  stringified group keys, while ordering comparisons use numeric conversion,
+  which maps strings to zero. Consequently different typed values or
+  delimiter-containing dimensions can collide, and string/range filtering
+  cannot be assumed to match typed input semantics. Define supported types,
+  null/missing distinctions, numeric equality and string ordering before
+  choosing a collision-safe representation and compatible query output.
+  Compare grouped, distinct and filtered results to a reference recomputation
+  for empty/null, embedded NUL, mixed numeric/string types and precision
+  boundaries; document any observable migration.
+- [ ] **P0: Define complete diff and timestamp-range semantics**
+  (Target: v2.5.0). `DiffEngine::processEvents` classifies a single PUT as
+  added only when `from_sequence` is zero, otherwise as modified; with values
+  disabled, PUTs become modified regardless. For multiple events it uses
+  the first event's `value` as the old value rather than establishing state
+  at the lower bound. It also emits a deletion for an add-then-delete window.
+  `table_filter` is a substring search, not an exact table identity check.
+  The timestamp path binary-searches sequence-ordered events as though their
+  timestamps were ordered; explicit producer timestamps need not satisfy that
+  assumption. When the lower timestamp is after all events, `from_seq` can
+  remain zero while `to_seq` is the last event, yielding unrelated history.
+  A cached range that extends past the current feed head can remain incomplete
+  after later events arrive. `Changefeed::listEvents` logs and skips malformed
+  records without reporting completeness to this consumer.
+  Define net-state versus event-diff semantics, exact table identity, missing
+  history, retention gaps, timestamp bounds, cache validity and error
+  propagation with CDC and the [merge consumer](../transaction/ROADMAP.md).
+  Preserve or explicitly version result and pagination contracts. Compare
+  against known before/after snapshots for add/update/delete/recreate,
+  values on/off, prefix collisions, unordered and equal timestamps, windows
+  before/after all events, future upper bounds, retention and corrupt records.
+  `tests/test_diff_engine.cpp` uses a fixed recursively removed directory and
+  skips Windows; verify an isolated fixture and actual CTest registration
+  before running it. This is source evidence, not a current pass.
+- [ ] **P1: Bound changefeed diff materialization** (Target: v2.5.0,
+  proposed). `DiffEngine::computeDiff` requests an unlimited number of
+  changefeed events in the selected sequence range before applying result
+  options. Design bounded traversal while preserving ordering, filtering,
+  coalescing, offset/limit and error semantics; coordinate with CDC and
+  transaction owners. Make response page size and any operational resource
+  limits configurable and document their defaults, scope and validation.
+  The existing per-request `limit` already supports `0` for no result limit;
+  it is not a bound on event materialization. A page limit must not silently
+  truncate consumers requiring a complete diff: support complete traversal
+  or return an explicit limit/incomplete error. Test configured limits,
+  unlimited requests, resource exhaustion, large ranges, repeated keys, pagination and
+  concurrent identical requests, including the 30-second in-flight marker
+  timeout. Measure peak memory and latency against the current path on
+  representative workloads before approving resource limits or claiming an
+  improvement.
+- [ ] **P1: Verify process-mining platform and query boundaries** (Target:
+  v2.5.0, proposed). Define which Windows builds must support process mining:
+  the `_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` branch returns
+  unsupported errors on status-returning operations, while the other branch
+  has a separate implementation. Test the selected build configurations
+  through the real AQL consumer, including error propagation and collection
+  authorization; do not infer availability from headers or historic task
+  completion.
 - [x] hardening of streaming and distributed runtime limits under sustained load (Target: Q3 2026)
   - [x] `max_open_windows` / `max_records_per_window` runtime limits added to TumblingWindow, SlidingWindow, HoppingWindow
   - [x] `max_open_sessions` / `max_records_per_session` runtime limits added to SessionWindow

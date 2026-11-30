@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,35 @@ readiness and blockers.
 
 ## In Progress
 
+- [ ] **P0: Authenticate the Protobuf wire session before dispatch**
+  (Target: v2.5.0). `WireProtocolSession::handle_auth_response` accepts any
+  nonempty supplied username and sets `authenticated_`; the protocol message
+  carries username and namespace, not verified credentials. An enabled,
+  configured session can then call injected query or other backend callbacks.
+  Keep this listener disabled or restrict access at a trusted ingress until
+  real authentication and per-operation/tenant authorization are enforced.
+  Define trusted principal propagation to callbacks, credential rotation and
+  revocation, missing-provider and authentication-disabled behavior; review
+  protocol compatibility and migration before changing the wire contract.
+  Test real Protobuf frames and configured backends with missing, forged,
+  invalid, valid and revoked identities, denied resources and disabled or
+  missing dependencies. Assert no backend callback runs on denial. Build
+  inclusion and test fixtures do not establish deployment exposure.
+- [ ] **P0: Make canonical module-loader signer policy usable and explicit**
+  (Target: v2.5.0, proposed). In `module_security.cpp` the verifier is
+  constructed from the default policy before later local changes, and no
+  signer-pin provisioning is exposed on the inspected `ModuleLoader` path.
+  `main_server.cpp` passes `require_signature=false` by default when a
+  `modules` block is present, while the verifier rejects disabled
+  verification. Agree the trust owner and pin source, propagate the approved
+  policy to the actual verifier and make invalid/missing configuration
+  operator-visible and fail closed. Preserve the supported API/edition
+  contract and do not add an unsigned fallback.
+  Exercise actual `ModuleLoader` and configured server activation with a
+  real signed fixture, pinned/unpinned and rotated keys, modified artifacts,
+  missing pins, explicit/default settings, and invalid hash manifests.
+  Test supported OS/build profiles and confirm denial occurs before activation;
+  document separate normal-path revocation limitations and retain run evidence.
 - [?] verify loader/signature policy and trust-edge behavior on supported platforms (Target: v2.5.0; execution evidence pending)
 - [?] validate diagnostics consistency across license, verification, and wire runtime stages (Target: v2.5.0; runtime signal evidence pending)
 - [?] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; representative baseline pending)

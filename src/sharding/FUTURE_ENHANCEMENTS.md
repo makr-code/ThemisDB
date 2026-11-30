@@ -256,6 +256,24 @@ returning no 2PC decision after another majority committed one. Multi-voter
 authority operations are now fail-closed until a fresh quorum-bound
 decision-read mechanism exists; the diagnosis used durable in-process peers,
 not mTLS.
+Timestamped coordinator decisions cannot currently be delivered safely over
+the shard gRPC COMMIT message; the endpoint adapter fails closed before sending
+them. Direct clients and older versions are not protected. Define a
+mixed-version fail-closed wire contract and durable participant apply before
+claiming a common MVCC timestamp. Decision, coordinator, participant and global
+transaction WAL decoders now reject present malformed or out-of-range timestamps.
+Unified recovery reporting records exceptions from coordinator metadata,
+snapshots, or recovery and reports not ready; its `*_known` flags distinguish
+partial count sums from complete totals. Callers must enforce that result as a
+readiness gate and serialize recovery with coordinator lifecycle operations. The
+diagnostic registered GlobalTransactionManager, 2PC and participant-WAL CTests
+pass; Raft transport and production release gates remain open.
+Fresh isolated repetition failed once in iteration 2 with gRPC
+`Deadline Exceeded` in `ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix`;
+the RPC method, peer handshake phase and storage/transport cause remain
+unresolved. No source fix or timeout increase is justified. A later build
+attempt was blocked by an NTFS archive/I/O failure for `libthemis_llm.a`, so
+the full CTest repetition could not complete.
 Successful AppendEntries responses are bounded to the sent prefix before
 proposal-quorum accounting. A focused regression reproduced a commit for an
 unsent entry from an overstated ACK before this correction and verifies real
@@ -264,6 +282,11 @@ An isolated Windows shutdown probe observed `stop()` and destruction returning
 while controlled Raft callbacks remained blocked; it did not execute a
 use-after-free. Cancellation, worker lifetime and manager teardown must be
 resolved before enabling a shutdown-safe read barrier.
+CrossShard has a separate lifecycle gap: isolated probes observed that recovery
+or initialization can abort an active PREPARED transaction, and recovery can
+proceed after a stop timeout while a worker still runs. Startup-only use is
+currently a caller obligation, not an enforced quiescence guarantee. Design a
+shared lifecycle gate and safe worker drain before supporting online recovery.
 An isolated Linux root-CMake Debug build of the updated persistence, 2PC and
 gRPC test targets passed four CTests: 73 persistence, 94 2PC, seven transport
 and one CRUD case. System packages and diagnostic dependency mode were used;

@@ -1,11 +1,18 @@
-# Architecture - Auth Module
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
 
-- **AI_Used:** true
-- **AI_Models:** unknown
-- **AI_Contributor:** GitHub Copilot
-- **Human_Review:** false
-- **Human_Author:** unknown
 Exact model backend not verifiable from final document text alone.
+
+# Architecture - Auth Module
 
 <!-- Status: current | validated: 2026-10-31 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
@@ -13,6 +20,22 @@ Exact model backend not verifiable from final document text alone.
 ## Overview
 
 The auth module composes multiple authentication and verification planes behind shared identity and policy contracts. It acts as the primary gate for identity validation before downstream module authorization and business logic execution.
+
+## Provider / consumer boundary
+
+**Current:** [`JWTValidator`](../../include/auth/jwt_validator.h) and
+`MTLSAuthenticator` provide identity-validation operations to server
+`AuthMiddleware`; the middleware constructs them and maps outcomes at the
+HTTP edge. Providers consume configured keys, JWKS and other backends as
+applicable; host configuration and lifetime control which checks run.
+Session and blacklist interfaces are separate, not automatically joined into
+one revocation contract. [`tests/auth`](../../tests/auth/) contains test
+sources, not proof of current execution.
+
+**Target:** Each enabled server authenticates via its selected provider and
+passes trusted identity to operation authorization; artifact signing does not
+authenticate an end user. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Main Execution Planes
 

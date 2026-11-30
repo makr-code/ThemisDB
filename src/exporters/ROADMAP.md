@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-07-29"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,25 @@ Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 
 # Exporters Module Roadmap
+
+## Provider / consumer follow-up (proposed)
+
+- [ ] With the server/auth owners, establish trusted principal and tenant
+  propagation for the JSONL export path and decide fail-closed behavior when
+  policy wiring is absent. The
+  [handler](../server/export_api_handler.cpp) accepts `requesting_user` from
+  the body and passes an optional policy pointer; the
+  [JSONL guard](jsonl_llm_exporter.cpp) permits a null engine. **Validation:**
+  handler-level tests cover a forged body identity, missing policy, two tenants
+  and a denied collection; assert no unauthorized scan or output and verify
+  the principal used for policy and audit. Target: proposed v2.5.0; this
+  extends, rather than duplicates, Wave 2.5-2's configured-denial tests.
+- [ ] Close the direct cursor policy gap:
+  [`StreamingExporter::exportEntities`](streaming_exporter.cpp) invokes the
+  guard but its public `exportFromCursor` does not. **Validation:** invoke
+  both entry points with a denying policy and a recording cursor/output;
+  assert denial before cursor access or file creation. Target: proposed
+  v2.5.0; this concretizes the existing policy-before-egress wave.
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
 <!-- Status: review | source checked: 2026-11-06 -->
@@ -45,6 +64,9 @@ blocker is historical evidence, not a result of this roadmap review.
 - [x] align security and governance behavior to bounded runtime contracts (Delivered: Q4 2026)
 - [x] standardize fail-closed behavior for unauthorized/unsafe export scenarios (Delivered: Q4 2026)
 - [x] unify diagnostics across stream/incremental/join and hub upload failures (Delivered: Q4 2026)
+
+The historical completion marks above do not establish the direct cursor policy
+or trusted-principal guarantees identified in the follow-up.
 
 ### Wave 3B hardening batch (2026-07-29)
 - [x] Incremental exporter now applies `ExportOptions::filter_expression` parity with streaming/jsonl flows (`src/exporters/incremental_exporter.cpp`; `tests/exporters/test_incremental_exporter.cpp`).

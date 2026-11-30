@@ -121,10 +121,8 @@ std::optional<DecisionRecord> parseDecision(
         decision.commit = decision_name == "commit";
         const auto& timestamp = payload.at("commit_timestamp_ns");
         if (!timestamp.is_null()) {
-            if (!timestamp.is_number_integer()) {
-                throw std::runtime_error("invalid Raft 2PC commit timestamp");
-            }
-            decision.commit_timestamp_ns = timestamp.get<int64_t>();
+            decision.commit_timestamp_ns =
+                themis::transaction::detail::positive2PCCommitTimestamp(timestamp);
         }
         validateDecision(decision);
         return DecisionRecord{
@@ -223,10 +221,8 @@ DecisionSnapshot decodeDecisionSnapshot(
             decision.commit = decision_name == "commit";
             const auto& timestamp = item.at("commit_timestamp_ns");
             if (!timestamp.is_null()) {
-                if (!timestamp.is_number_integer()) {
-                    throw std::runtime_error("snapshot commit timestamp is invalid");
-                }
-                decision.commit_timestamp_ns = timestamp.get<int64_t>();
+                decision.commit_timestamp_ns =
+                    themis::transaction::detail::positive2PCCommitTimestamp(timestamp);
             }
             validateDecision(decision);
             if (!decisions.emplace(

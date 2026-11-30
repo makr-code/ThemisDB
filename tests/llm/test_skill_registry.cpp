@@ -304,7 +304,8 @@ TEST(SkillDelegationContextTest, RootIssuanceRequiresPolicyApproval) {
 TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
     constexpr const char* expected_names[] = {
         "aql-mutation-draft", "aql-plan-analysis", "aql-query-review",
-        "aql-read-query", "asset-impact-analysis", "evidence-answer", "file-edit",
+        "aql-read-query", "asset-impact-analysis", "evidence-answer",
+        "excerpt-knowledge-entity", "file-edit",
         "file-import-planning", "file-inspection", "graph-exploration",
         "hybrid-search-diagnostics", "log-analysis", "process-bpmn-mining",
         "rag-evaluation", "rag-retrieval", "similar-case-research", "themisdb-yaml-config",
@@ -343,6 +344,14 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
     ASSERT_TRUE(reference.contains("content"));
     EXPECT_NE(reference["content"].get<std::string>().find("authorized scope"),
               std::string::npos);
+
+    const auto entity_reference = tools.invokeTool(
+        "read_skill_resource",
+        {{"name", "excerpt-knowledge-entity"},
+         {"path", "references/entity-contract-checklist.md"}},
+        mode);
+    ASSERT_TRUE(entity_reference.contains("content"));
+    EXPECT_FALSE(entity_reference["content"].get<std::string>().empty());
 
     mode.tools_denied = {"load_skill"};
     const auto denied =

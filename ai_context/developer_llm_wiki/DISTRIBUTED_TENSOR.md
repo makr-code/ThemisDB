@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-24"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,7 +64,11 @@ end-to-end service:
    validated adapter trains for one tenant and publishes one query projection
    at startup; its source ID is operator-supplied, it does not refresh on
    writes, and it requires the principal in the mTLS identity bindings. A
-   local minimal-profile startup smoke published a projection, and a helper
+   source check confirms only binding presence; it does not establish that the
+   principal is authorized for the configured tenant. Adapter enumeration and
+   loading are separate calls, the source ID is an operator label, and
+   publication writes payload and manifest records in separate stages.
+   A local minimal-profile startup smoke published a projection, and a helper
    reopened RocksDB after process exit to read the manifest and nonempty
    fragment. Production configuration, graceful shutdown, and power-loss
    behavior remain unverified. Trusted artifact discovery, revocation,
@@ -75,6 +79,8 @@ end-to-end service:
    `TensorRAGPipeline` now requires an explicit tenant and scope when a tensor
    mid-layer is attached; its session ID is only correlation data. The host
    must authenticate and authorize that context.
+   `TensorMidLayer::summarizeFederatedShards()` loops over local providers; it
+   does not invoke ShardRPC and must not be described as remote shard execution.
    There is no mapping to
    `TensorNetworkStorageEngine` field keys.
    `GraphSummaryProjectionCodec` accepts only a bounded, versioned

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-10
+Last Updated: 2026-11-30
 Status: review
 Source_Level: level 1
 SOT_Domain: architecture-governance
@@ -46,6 +46,13 @@ The public declarations in [`include/process/`](../../include/process/) and thei
 - [`ProcessGraphRag`](../../include/process/process_graph_rag.h) builds context from an instance, model, and available linked data.
 - [`ProcessLightRetriever`](../../include/process/process_light_retriever.h) routes LOCAL/GLOBAL/AUTO requests and returns bounded context.
 - [`ProcessOrchestrationRegistry`](../../include/process/process_orchestration_registry.h) persists external orchestration profiles separately from model lifecycle.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ProcessModelManager`](../../include/process/process_model_manager.h) exposes model lifecycle and is constructed by [`process_community_detector.cpp`](process_community_detector.cpp); [`ProcessLightRetriever`](../../include/process/process_light_retriever.h) returns context, effective mode and degradation information to callers including focused tests. Separately, [`process_agentic_rag.cpp`](process_agentic_rag.cpp) consumes `ProcessGraphRag`, not the light retriever. These are not evidence of a published server endpoint.
+- **Consumes:** the manager borrows RocksDB and may use caller-wired search integrations; the light retriever borrows RocksDB, `ProcessGraphRag` and `ProcessCommunityDetector`, which must outlive it. Graph deployment connects to `ProcessGraphManager` in [`process_model_manager.cpp`](process_model_manager.cpp). Output limits do not bound all work performed by dependencies; configure limits before concurrent retrieval.
+- **Contract:** fallback from GLOBAL to LOCAL, truncated output and soft timeout are observable, but synchronous calls are not cancelled. Profile activation comprises separate writes and may leave partial state. Process identifiers and retrieved attachments are not authenticated tenant context: the calling integration must authorize model, instance and attachment access before exposing results. Audit/telemetry implementations do not establish durable audit or external collector delivery. [`conflict_resolution_plugin.h`](../../include/process/conflict_resolution_plugin.h) declares a registry; declaration alone does not establish dynamic plugin loading, artifact trust, isolation or per-operation authorization.
+- **Target (proposed):** keep direct typed dependencies; verify the conflict callback timeout and lifetime separately from retrieval budgets in the [roadmap](ROADMAP.md#planned-features). [`test_process_light_retriever.cpp`](../../tests/process/test_process_light_retriever.cpp) exercises the real class; [`test_process_retriever_edge_focused.cpp`](../../tests/process/test_process_retriever_edge_focused.cpp) contains simulated timeout paths. [Test registration](../../tests/process/CMakeLists.txt) is not execution evidence.
 
 ## Datenfluss
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,44 @@ compiled or available at runtime.
 
 ## Data flow and module boundaries
 
+### Provider / consumer boundary
+
+**Provides:** [`DiffEngine`](../../include/analytics/diff_engine.h) computes
+changefeed-based diffs. When CDC is enabled and dependencies initialize,
+[`HttpServer`](../server/http_server.cpp) constructs it and a
+[`DiffApiHandler`](../server/diff_api_handler.cpp); the transaction
+`MergeEngine` also receives it. [`QueryEngine`](../query/query_engine.cpp)
+constructs a query-local [`ProcessMining`](../../include/analytics/process_mining.h)
+when a database and LET expressions are present.
+
+**Consumes:** `DiffEngine` borrows the changefeed and optional snapshot
+manager; the host must keep them alive. It materializes all events in the
+requested sequence range before applying diff options, so a response limit
+alone is not a bound on event memory. The query-local process miner borrows
+the database; its status-returning operations fail as unsupported in the
+`_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` branch. Neither component
+establishes host authorization by itself.
+
+The diff result is currently inferred from event values and sequence ranges,
+not guaranteed to be an exact before/after state comparison. Timestamp lookup
+assumes time order matches feed order; the default diff is paginated even for
+the merge consumer. The [roadmap](ROADMAP.md) tracks complete history,
+classification and timestamp contracts.
+
+**Target:** Bound diff work without changing results, and verify process-mining
+availability and authorization through real query/build paths; see the
+[roadmap](ROADMAP.md). [Analytics tests](../../tests/analytics/) are source
+evidence, not a current pass.
+
+`IncrementalViewManager` provides in-memory aggregates to consumers including
+the CDC materialized-view bridge, which must be fed explicitly. Its change
+records do not carry a durable source cursor; micro-batched application can be
+observed between batches. FIRST/LAST state is not recomputed on deletion, and
+group/filter behavior relies on string conversion. The
+[analytics roadmap](ROADMAP.md) and [CDC roadmap](../cdc/ROADMAP.md) track
+the missing correctness, identity and replay contracts; source presence does
+not establish automatic host wiring or a runtime result.
+
 - Callers construct component-specific requests using the public header
   declarations. The shared `analytics_api_contract.h` defines cross-cutting
   errors, limits, and selected runtime semantics.
@@ -47,6 +85,109 @@ compiled or available at runtime.
   shards.
 - Query parsing, storage internals, server authentication, and authorization
   remain owned by their respective modules and integration boundaries.
+
+## Source-verified ML and data-mining paths
+
+Provider and consumer are concrete runtime roles below. They do not imply a
+shared analytics base class or service locator.
+
+### Flow 1: AQL/LET consumer to process mining
+
+1. `QueryEngine` creates a query-local `ProcessMining` from a borrowed
+   `RocksDBWrapper` when LET nodes are present
+   ([`src/query/query_engine.cpp:4809-4828`](../../src/query/query_engine.cpp)).
+2. `LetEvaluator` forwards that engine and the caller-provided collection
+   access callback into `FunctionContext`
+   ([`src/query/let_evaluator.cpp:489-496`](../../src/query/let_evaluator.cpp)).
+3. `ProcessMining` scans collection records and builds `EventLog`,
+   `ProcessTrace`, DFG, variants and discovered-process structures
+   ([`src/analytics/process_mining.cpp:480-641`](process_mining.cpp)).
+4. The normal implementation supplies discovery and conformance operations;
+   `_WIN32` plus `THEMIS_PROCESS_MINING_WINDOWS_STUB` replaces every public
+   operation with an explicit unsupported status
+   ([`src/analytics/process_mining.cpp:12-88`](process_mining.cpp)).
+
+**Data contract:** `EventLogConfig` defines case ID, activity, timestamp,
+optional resource/lifecycle fields and time/activity filters. `MiningConfig`
+defines algorithm and thresholds. The provider operates on collection records
+without a separate entity/revision envelope; malformed documents are skipped
+and a caller receives only aggregate status/result.
+
+**Ownership and authorization:** the RocksDB wrapper is borrowed and retained
+for the lifetime of the query-local engine. Process mining must not claim
+collection authorization itself; the AQL consumer must supply and enforce the
+collection access callback. The normal public function registration path logs
+planned names instead of registering parser-callable functions
+([`src/analytics/process_mining.cpp:3101-3130`](process_mining.cpp)).
+
+**Failure and performance:** database-not-open and malformed records return
+or skip according to the implementation. Timestamp sorting and variant/trace
+materialization require full log data in memory. Cancellation, per-operation
+limits and partial-extraction completeness are not represented by the public
+`Status` contract. Windows is an explicit unsupported provider, not an
+algorithmically equivalent fallback.
+
+### Flow 2: time-series consumer to forecasting model
+
+1. A caller constructs `TimeSeries` and `ForecastModel`, fits with
+   `ForecastConfig`, then predicts or evaluates
+   ([`include/analytics/forecasting.h`](../../include/analytics/forecasting.h)).
+2. `ForecastModel` owns coefficients, residual state, training timestamps,
+   in-sample quality and optional cache in a mutex-protected implementation
+   ([`src/analytics/forecasting.cpp:1959-2079`](forecasting.cpp)).
+3. `serialize()` persists model parameters and training metadata to text;
+   `deserialize()` validates a CRC-32 model checksum before restoring state
+   ([`src/analytics/forecasting.cpp:2379-2555`](forecasting.cpp)).
+
+**Data contract:** timestamps and values are in-memory
+`TimeSeriesPoint`; forecasts are timestamped values with lower/upper intervals.
+Configuration controls method, seasonality, ARIMA/SARIMA/Prophet parameters,
+confidence and ensemble weights. Serialisation is a model snapshot, not a
+tenant-scoped model registry or dataset revision.
+
+**Ownership and concurrency:** fit/predict/serialize are internally
+mutex-protected; `fit()` holds the fit lock while launching tuning futures.
+`update()` returns no-op for an unfitted model and mutates in-memory state.
+No model/version/tenant/retention owner is enforced by this class.
+
+**Failure and recovery:** invalid series, steps, seasonality and singular
+ARIMA paths have explicit exceptions or fallbacks; ensemble component failure
+is partial in the documented contract. CRC-32 detects accidental mismatch but
+is not a trust-chain signature. Legacy models without checksum emit a warning
+and remain accepted. Persistent model registry lifecycle and dataset provenance
+remain separate module contracts.
+
+### Flow 3: anomaly/analytics consumer to external ML serving
+
+1. `MLServingClient` selects an ONNX or TensorFlow Serving backend and receives
+   named row-major float32 tensors
+   ([`include/analytics/ml_serving.h`](../../include/analytics/ml_serving.h)).
+2. `inferFromDataPoint()` converts a `DataPoint` by sorting numeric field names;
+   it is a typed feature adapter, not a model-schema validator
+   ([`src/analytics/ml_serving.cpp:868-900`](ml_serving.cpp)).
+3. The policy-aware overload enforces concurrency and wall-clock timeout,
+   returns structured statuses and correlates operation IDs
+   ([`src/analytics/ml_serving.cpp:794-855`](ml_serving.cpp)).
+
+**Data contract:** `MLServingRequest` carries model name/version and named
+tensor shapes/data. `MLServingResponse` carries status, outputs, latency,
+operation/correlation ID, failure class and operator hints. Backend availability
+is compile/runtime capability, not model authorization.
+
+**Ownership and cancellation:** ONNX sessions and TF HTTP calls are backend
+resources; the client owns backend selection and shared in-flight count.
+Timeout uses an async future and does not preempt or cancel the underlying
+inference. Queue depth is declared in `BoundedExecutionPolicy` but is not a
+separately implemented waiting queue:
+the implementation rejects immediately when `max_concurrent_requests` is reached
+([`include/analytics/analytics_api_contract.h:246-286`](../../include/analytics/analytics_api_contract.h)).
+
+**Failure and performance:** missing backend/model, invalid tensor shape,
+backend and timeout/policy rejection are explicit statuses. There is no
+automatic fallback after a backend error. External TF transport and ONNX
+session/model loading require separate availability and integrity evidence;
+representative latency and throughput are not established by unit/fallback
+tests.
 
 ## Failure and resource behavior
 

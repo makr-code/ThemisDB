@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,8 @@ Human_Author: "ThemisDB Team"
 
 Prioritize explicit helper contracts, bounded deterministic behavior, real-path validation, and trustworthy measurements. Preserve current public behavior by default; add APIs only where needed and keep any stricter behavior opt-in until compatibility is assessed.
 
+- [ ] Resolve text-backend propagation: [`ingestion_toolbox.cpp`](ingestion_toolbox.cpp) registers steps with the current backend but `setTextBackend()` only replaces the member, contrary to the public header. Test real registered NER/LLM steps with distinguishable injected backends before and after replacement, including builder construction. (Proposed target: v2.5.0)
+- [ ] Define `stepRegistry()` reference ownership across `setWorkflowEngine()` replacement; validate concurrent replacement/access and shutdown with focused lifetime tests and a supported sanitizer. (Proposed target: v2.5.0)
 - [ ] Establish reproducible helper and integration baselines, including real bridge and extraction paths; replace stub-derived claims with source-backed results. (Target: v2.5.0)
 - [ ] Define and test supported UTF-8, normalization, language-detection, and empty-fingerprint behavior against labeled/adversarial inputs. (Target: v2.5.0)
 - [ ] Bound and test large-input, streaming, workflow, and optional-sink failure behavior; make partial outcomes observable. (Target: v2.5.0)

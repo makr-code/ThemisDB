@@ -9,6 +9,33 @@
 
 The `ai_working` module is a documentation and planning artifact container. It holds no runtime C++ code. Its architecture is purely organizational: a governed directory structure that allows AI agents, maintainers, and CI governance tooling to locate, validate, and archive working materials produced during active development cycles.
 
+## Provider / consumer boundary
+
+- **Provides:** Maintainers and repository automation consume module documents,
+  not a runtime API. Root [`ai_working/`](../../ai_working/) contains separate,
+  non-normative working evidence; neither it nor generated compact pages
+  establishes current release or security status.
+- **Consumes:** [`archive_ai_working.py`](../../scripts/archive_ai_working.py)
+  checks or archives module documents; [`ai-working-compact.py`](../../scripts/ai-working-compact.py)
+  operates on root artifacts. The
+  [maintenance workflow](../../.github/workflows/maintenance-ai-working.yml)
+  invokes these tools; this is filesystem/CI integration, not application
+  wiring. There is no module header, runtime target, or plugin.
+- **Contract:** The scripts operate with the invoking process's filesystem
+  permissions; they do not enforce tenant isolation or per-operation
+  authorization. Review access and secret handling outside this boundary.
+  Dry-run previews changes, not a transaction. An unreadable input stops
+  compaction, but earlier generated pages may already have changed; interruption
+  or a successful structural check does not prove complete publication or
+  semantic freshness. Python tests in
+  [`tests/ai_working/`](../../tests/ai_working/) cover selected cases, not
+  interrupted lifecycle operations. There is no module-specific cancellation
+  or runtime shutdown contract.
+- **Target:** Proposed lifecycle, provenance, containment, interrupted-operation,
+  and secret-review work is already tracked in the
+  [roadmap](ROADMAP.md); no runtime provider or universal abstraction is
+  proposed.
+
 ## Context and Purpose
 
 ThemisDB uses wave-driven development (Wave A → B → C → D) coordinated by AI agents. Each wave can produce planning documents, execution reports, gap analysis packets, and completion summaries. `ai_working/` is a repository area for these working artifacts, not an authority boundary: artifacts remain historical evidence unless promoted by active governance.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,23 @@ references, and the repository's test-ownership record.
 No runtime component, API boundary, persistence boundary, or owning service can
 be established from these artifacts. In particular, a filename containing
 “orchestrator” does not establish that orchestration exists.
+
+## Provider / consumer boundary
+
+- **Provides:** Documentation and planning context only; the
+  [orchestrator translation unit](wikipedia/wiki_workspace_orchestrator.cpp)
+  is empty. No runtime provider or production caller is established here.
+- **Consumes:** Source inventory and the separate
+  [`llm_wiki` build](../llm_wiki/CMakeLists.txt) as evidence, not as a wired
+  runtime dependency.
+- **Contract — ownership, security, failure, concurrency:** No runtime
+  ownership or shutdown, authorization, error, or concurrency contract is
+  established. Confusing the adjacent module or its fixtures with this path
+  is an integration risk.
+- **Target:** Owner-approved scope and directly tested, build-integrated
+  behavior must precede any runtime contract; see the existing
+  [roadmap](ROADMAP.md). Prefer small typed boundaries and composition if a
+  runtime is approved, not a universal base class.
 
 ## Runtime flow and failure domains
 

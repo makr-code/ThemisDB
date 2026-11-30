@@ -17,7 +17,8 @@
 #include "projects/project_template.h"
 #include "projects/project_versioning.h"
 
-#include <chrono>
+#include "../benchmark_cleanup.h"
+
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -30,15 +31,9 @@ using namespace themis::projects;
 
 class ProjectBenchmarkDb {
 public:
-    ProjectBenchmarkDb() {
-        const auto nonce = std::chrono::steady_clock::now()
-                               .time_since_epoch()
-                               .count();
-        path_ = std::filesystem::temp_directory_path() /
-            ("themis_project_bench_" + std::to_string(nonce));
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
-
+    ProjectBenchmarkDb()
+        : directory_(std::filesystem::temp_directory_path(), "themis_project_bench"),
+          path_(directory_.path()) {
         RocksDBWrapper::Config config;
         config.db_path = path_.string();
         storage_ = std::make_shared<RocksDBWrapper>(config);
@@ -47,8 +42,6 @@ public:
 
     ~ProjectBenchmarkDb() {
         storage_.reset();
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
     }
 
     bool ready() const noexcept { return ready_; }
@@ -93,6 +86,7 @@ public:
     }
 
 private:
+    themis::bench::ScopedBenchmarkDirectory directory_;
     std::filesystem::path path_;
     std::shared_ptr<RocksDBWrapper> storage_;
     bool ready_ = false;

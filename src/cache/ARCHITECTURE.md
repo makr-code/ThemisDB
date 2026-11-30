@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
 # Architecture - Cache Module
 
 <!-- Status: current | validated: 2026-10-31 -->
@@ -59,6 +71,30 @@ The cache module composes query and embedding cache behaviors into bounded, obse
 | `content` | `include/cache/bounded_lru_cache.h` | `deduplication_checker` uses bounded LRU for fingerprint deduplication (`include/content/deduplication_checker.h:20`) |
 
 ## Runtime Data Flow and Boundaries
+
+### Provider / consumer boundary
+
+**Provides:** [`AdaptiveQueryCache`](../../include/cache/adaptive_query_cache.h)
+offers get/put/invalidation operations to consumers such as
+[`QueryCacheManager`](../query/query_cache_manager.cpp), which owns an
+adaptive instance only for the corresponding enabled configuration.
+[`HttpServer`](../server/http_server.cpp) instead constructs a separate
+adaptive instance for `CacheAdminApiHandler`; administering that instance does
+not establish control over the query manager's cache.
+
+**Consumes:** Cache implementations use selected storage/index and optional
+coordinator dependencies; their result, lifetime and tenant guarantees differ.
+Authorization and write/invalidation ordering remain caller responsibilities.
+The host currently constructs the admin handler before initializing its auth
+pointer; its null-pointer branch allows access. The inspected admin dispatch
+cases do not add a local `requireAccess` check; upstream controls were not
+verified. See the [roadmap](ROADMAP.md) for the ingress restriction, fix and
+tests. [Cache test sources](../../tests/cache/) do not prove a running server
+enforces authorization.
+
+**Target:** Select explicitly which live cache instances admin operations
+address, and preserve tenant and failure semantics while migrating to
+composition; do not introduce a cache-wide service locator.
 
 - **Adaptive query cache:** callers create a fingerprint and pass it with query parameters and tenant context to `get()` / `put()`. Reads search the available L1/L2/L3 paths; L3 is absent when its path is empty or initialization fails. `enable_write_through` is opt-in. When a coordinator is configured, entry and invalidation events are published separately from local cache operations.
 - **Semantic cache:** `query(prompt, params)` and `put(prompt, params, response, metadata, ttl)` use a key derived from SHA-256 of the prompt concatenated with serialized parameters and access the caller-supplied RocksDB `TransactionDB` and optional column family. This is an exact prompt/parameter key, not embedding-similarity lookup; the database and column-family handles are borrowed.

@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/temporal/module_temporal_test_interval_tree_index_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/temporal/module_temporal_test_interval_tree_index_focused[1]_tests.cmake")
+else()
+  add_test(module_temporal_test_interval_tree_index_focused_NOT_BUILT module_temporal_test_interval_tree_index_focused_NOT_BUILT)
+endif()

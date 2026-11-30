@@ -177,6 +177,38 @@ without a timestamp. Source inspection found no production participant apply
 wiring in this repository, but cannot rule out external consumers. Focused
 tests cover real mTLS, a single-voter durable decision and same-process
 coordinator/Raft/store reconstruction, not process crashes or production apply.
+Decision-log and snapshot decoding and coordinator WAL replay now reject
+non-integer, nonpositive and out-of-range non-null timestamps before signed
+conversion. Timestamp-free decisions remain permitted where already supported;
+historical malformed records require operator reconciliation. Linux diagnostic
+tests exercised persisted log, snapshot and WAL cases. A direct 2PC suite
+passed 103 cases but exceeded the registered CTest's 90-second limit; a
+subsequent registered run passed without changing that limit. The
+distributed test target failed to link due to missing unrelated RAG symbols;
+its timestamp WAL regression passed in a separately linked executable using
+the real transaction and WAL implementations, not the registered target.
+Participant COMMIT WAL replay also rejects a present invalid timestamp, while
+retaining the existing unspecified value `0` for an absent field. Its
+registered strict CTest passes with real WAL restart and Linux child-process
+cases. Global transaction COMMIT replay now also rejects present malformed,
+null or out-of-range timestamps and throws instead of reporting readiness;
+a missing field retains the legacy `0` value.
+Unified recovery reporting now catches coordinator exceptions and sets
+`recovery_failed` and `ready_for_service=false`; a thrown recovery cannot be
+silently converted into a ready startup report.
+CrossShard recovery is documented for startup before admitting transactions.
+An isolated probe showed that invoking it with an active PREPARED transaction
+can send ABORT, and lifecycle recovery can classify an active 2PC transaction
+as legacy. An isolated probe also showed that invoking `initialize()` with a
+live PREPARED transaction can send ABORT before initialization fails. Neither
+entry point enforces a shared admission and quiescence gate. A safe gate must
+cover initialization, recovery, transaction admission, protocol drivers and
+workers, preserve legacy-WAL and snapshot provenance, and not infer quiescence
+solely from `running_`. A controlled probe observed a CrossShard worker still
+running after the stop join timeout while recovery proceeded. The detached
+joiner does not establish worker completion before destruction; the probe did
+not demonstrate a use-after-free. Safe worker lifetime and drain remain
+prerequisites. Online recovery is not supported by this evidence.
 The Linux `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
 test combines mTLS, separate process-local DBs and journals, a quorum-committed
 PUT, quorum loss and startup replay. A bounded test-only IPC reports each live
@@ -283,8 +315,17 @@ fix the failure and was reverted.
 On 2026-11-30, the same diagnostic root-CMake build passed the registered 2PC
 and CRUD CTests, but transport failed in
 `ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix` with an
-unhandled Raft RPC deadline. The failing RPC and cause remain under
-investigation; this run does not establish transport stability.
+unhandled Raft RPC deadline. The test makes both vote and append RPCs with
+the same deadline error, so the failing method and cause are unknown.
+Thirty isolated focused repeats and three traced repeats passed; they do not
+identify the cause or establish transport stability.
+In a fresh isolated 20-repeat run, iteration 2 failed with gRPC
+`Deadline Exceeded` in `ThreeProcessQuorumLossAndFollowerRestartPreserveDurablePrefix`
+for the persisted proposal/replication phase. The direct source passed iteration
+1 and no source change is justified by this result. The root cause may be RPC,
+storage latency, peer readiness or election state; no phase-specific causal
+trace is available. A later isolated build attempt hit an NTFS archive/I/O
+failure for `libthemis_llm.a`, so a full CTest repetition was not completed.
 An isolated Windows shutdown probe observed `stop()` and destruction returning
 while controlled Raft callbacks remained blocked past the join deadline.
 The probe did not execute a use-after-free. Safe worker lifetime, cancellation
@@ -804,6 +845,44 @@ open/in-progress work here.
 
 ## In Progress
 
+- [ ] **P0: Make cloud backup and shard restore truthful**
+  (Target: v2.5.0). `CloudBackupCoordinator::createBackup` creates one local
+  `BackupManager` full backup and uploads that same snapshot path under each
+  requested shard ID; this does not establish independent shard capture or a
+  coordinated recovery point. Its `restoreBackup` checks the in-memory
+  catalog and downloads artifacts, but does not invoke a restore before
+  returning success. The catalog is held in the coordinator instance.
+  Define shard ownership, consistent cross-shard capture, durable catalog,
+  artifact identity/integrity, per-shard restore and partial-failure outcomes
+  with [storage](../storage/ROADMAP.md). Require actual applied state before
+  reporting restore success; reject unsupported coordination rather than
+  relabeling a local checkpoint. Test distinct shard datasets, missing or
+  corrupt artifacts, provider failure, partial restore and coordinator
+  restart with real storage and configured provider callbacks. Existing
+  `tests/test_cloud_backup.cpp` includes callback-based tests and skips its
+  fixture on Windows; it is not current recovery evidence.
+- [ ] **P0: Enforce real, distinct replica write-concern ACKs**
+  (Target: v2.5.0). `ReplicationCoordinator::waitForReplication` treats a
+  disabled/missing shipper as successful local-only operation even for stronger
+  concerns; `recordAcknowledgment` counts each nonempty ID without membership
+  verification or deduplication, and the inspected `src/` shipper path does not
+  call it. Resolve ACK registration versus early delivery races and derive
+  acknowledgements from authenticated, configured replicas only after the
+  declared persistence point. Preserve monotonic positions, bounded waits and
+  explicit timeout/unknown-outcome behavior.
+  - Scope: `src/sharding/replication_coordinator.cpp`,
+    `src/sharding/wal_shipper.cpp`, `include/sharding/write_concern.h`,
+    `src/server/entity_api_handler.cpp` and relevant transport/startup paths.
+  - Acceptance: missing/disabled shipper cannot satisfy MAJORITY/ALL; duplicate,
+    unknown, stale and pre-registration ACKs cannot fabricate quorum or lose
+    a valid acknowledgement; a genuine two-follower durable path meets the
+    selected policy. Test concurrent writers and topology changes, timeouts,
+    retry/restart and primary-committed-but-unconfirmed outcomes with real
+    multi-process transport. `tests/test_wal_replication_integration.cpp`
+    currently accepts timeout or success and does not prove quorum.
+  - Define behavior for malformed/unsupported write concerns; the current
+    parser defaults unknown text to ONE. Coordinate HTTP admission and responses
+    with [server ROADMAP](../server/ROADMAP.md).
 - [~] Deliver authenticated Raft peer RPCs for vote requests and AppendEntries over the supported shard transport; bind the verified mTLS peer identity to configured membership, enforce bounded RPC deadlines, and wire requests to the durable `RaftState` handlers. Acceptance: mismatched/non-member identities, stale terms/logs, unavailable journals, partial prefixes, and timeouts cannot count toward quorum; two- and three-process crash/restart tests prove durable ACK and election behavior. No membership change or Parallel Commit optimization is in scope until this gate passes (Target: M2 · 2027-06-30)
   - Implementation update (2026-11-21): protobuf RPCs, SAN-bound mTLS server identity checks, client-side server-SAN verification, bounded five-second deadlines, durable-handler dispatch, and `RaftShardManager` vote/append/heartbeat callback wiring are present. AppendEntries also rejects empty/non-member leaders before changing term. Linux-only test cases now cover volatile-follower vote/append rejection, manager-driven election, durable follower append, follower SIGKILL/restart from the same journal, persisted log-conflict/vote rejection, stale terms, missing log prefixes, RPC timeout, three-node quorum loss, separate leader SIGKILL/restart, and follower re-election after leader loss. These test sources have not been compiled or run in the current Windows benchmark configuration. Linux runtime evidence and the full 2PC state-machine gate remain open.
 - [~] Verify the CrossShard 2PC adapter to canonical `TwoPhaseCommitCoordinator`: payload/fencing parity, durable decision ordering, endpoint restoration, legacy-record fail-closed behavior, and both public-path regression coverage (DIS-05; Target: M2)

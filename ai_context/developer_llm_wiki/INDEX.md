@@ -53,6 +53,7 @@ Human_Review: false.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
 - [IMPORTERS.md](IMPORTERS.md) — curated importer module context
 - [UPDATES.md](UPDATES.md) — curated updates module context
+- [Tensor module architecture](../../src/tensor/ARCHITECTURE.md), [API contract](../../src/tensor/API.md), and [roadmap](../../src/tensor/ROADMAP.md) — current source-of-truth links for tensor index and retrieval contracts
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context
 - [TENSOR_DREAM_MODE.md](TENSOR_DREAM_MODE.md) — Dream-Mode candidate persistence, atomic duplicate rejection, logical isolation, and evidence boundaries
 - [PROCESS.md](PROCESS.md) — curated Process module context

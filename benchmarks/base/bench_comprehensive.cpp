@@ -67,17 +67,9 @@ namespace {
     return true;
 }
 
-[[nodiscard]] bool checkVectorInsert(benchmark::State& state, VectorIndexManager& vim,
-                                     const VectorIndexManager::Status& status) {
-    if (!checkVectorStatus(state, status, "addEntity")) {
-        return false;
-    }
-    // HNSW currently allocates 1000 slots and addEntity suppresses insertion exceptions.
-    if (vim.isHnswEnabled() && vim.getVectorCount() > 1000) {
-        state.SkipWithError("HNSW capacity exceeded; addEntity may silently omit vectors");
-        return false;
-    }
-    return true;
+[[nodiscard]] bool checkVectorInsert(
+    benchmark::State& state, const VectorIndexManager::Status& status) {
+    return checkVectorStatus(state, status, "addEntity");
 }
 
 [[nodiscard]] bool checkVectorSearch(benchmark::State& state,
@@ -123,12 +115,13 @@ protected:
 BENCHMARK_F(SimpleVectorBench, Insert_RGB_Vectors)(benchmark::State& state) {
     VectorIndexManager vim(*db_);
     if (!checkVectorStatus(state, vim.init("color", 3), "init")) return;
+    size_t inserted = 0;
     for (auto _ : state) {
         for (int i = 0; i < 1000; ++i) {
-            BaseEntity e("rgb_" + std::to_string(i), BaseEntity::FieldMap{
-                {"color", genVec(3)}
+            BaseEntity e("rgb_" + std::to_string(inserted++), BaseEntity::FieldMap{
+                {"embedding", genVec(3)}
             });
-            if (!checkVectorInsert(state, vim, vim.addEntity(e, "color"))) return;
+            if (!checkVectorInsert(state, vim.addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 1000);
@@ -139,9 +132,9 @@ BENCHMARK_F(SimpleVectorBench, Search_RGB_KNN_Top10)(benchmark::State& state) {
     if (!checkVectorStatus(state, vim.init("color", 3), "init")) return;
     for (int i = 0; i < 2000; ++i) {
         BaseEntity e("rgb_" + std::to_string(i), BaseEntity::FieldMap{
-            {"color", genVec(3)}
+            {"embedding", genVec(3)}
         });
-        if (!checkVectorInsert(state, vim, vim.addEntity(e, "color"))) return;
+        if (!checkVectorInsert(state, vim.addEntity(e))) return;
     }
     
     for (auto _ : state) {
@@ -162,7 +155,7 @@ BENCHMARK_F(SimpleVectorBench, Insert_384D_Embeddings)(benchmark::State& state) 
             BaseEntity e("emb_" + std::to_string(i), BaseEntity::FieldMap{
                 {"embedding", genVec(384)}
             });
-            if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
+            if (!checkVectorInsert(state, vim.addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 100);
@@ -208,7 +201,7 @@ BENCHMARK_F(ComplexVectorBench, BatchInsert_1536D_LLMVectors)(benchmark::State& 
                 {"text", "Document content for vector " + std::to_string(i)},
                 {"metadata", "extra fields"}
             });
-            if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
+            if (!checkVectorInsert(state, vim.addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 50);
@@ -224,7 +217,7 @@ BENCHMARK_F(ComplexVectorBench, Search_4096D_TopK_Batch)(benchmark::State& state
         BaseEntity e("hvec_" + std::to_string(i), BaseEntity::FieldMap{
             {"embedding", genVec(4096)}
         });
-        if (!checkVectorInsert(state, vim, vim.addEntity(e))) return;
+        if (!checkVectorInsert(state, vim.addEntity(e))) return;
     }
     
     for (auto _ : state) {
@@ -285,7 +278,7 @@ BENCHMARK_F(LLMInferencingBench, EmbeddingGeneration_Store)(benchmark::State& st
             {"timestamp", static_cast<int64_t>(std::chrono::system_clock::now().time_since_epoch().count())},
             {"source", "benchmark"}
         });
-        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
+        if (!checkVectorInsert(state, vim.addEntity(doc))) return;
     }
     state.SetItemsProcessed(state.iterations());
 }
@@ -303,7 +296,7 @@ BENCHMARK_F(LLMInferencingBench, RAG_Search_Retrieve_Top50)(benchmark::State& st
             {"chunk_id", static_cast<int64_t>(i % 1000)},
             {"source_doc", std::to_string(i / 100)}
         });
-        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
+        if (!checkVectorInsert(state, vim.addEntity(doc))) return;
     }
     
     for (auto _ : state) {
@@ -328,7 +321,7 @@ BENCHMARK_F(LLMInferencingBench, MultiQueryExpansion_5Queries)(benchmark::State&
         BaseEntity doc("mqe_" + std::to_string(i), BaseEntity::FieldMap{
             {"embedding", genVec(1536)}
         });
-        if (!checkVectorInsert(state, vim, vim.addEntity(doc))) return;
+        if (!checkVectorInsert(state, vim.addEntity(doc))) return;
     }
     
     for (auto _ : state) {
@@ -818,7 +811,7 @@ BENCHMARK_F(BatchOperationsBench, BatchInsert_10K_WithMetadata)(benchmark::State
                 {"timestamp", static_cast<int64_t>(std::chrono::system_clock::now().time_since_epoch().count() + i)},
                 {"tags", std::vector<float>{1.0f, 0.5f, 0.25f}}
             });
-            if (!checkVectorInsert(state, *vim_, vim_->addEntity(e))) return;
+            if (!checkVectorInsert(state, vim_->addEntity(e))) return;
         }
     }
     state.SetItemsProcessed(state.iterations() * 2000);

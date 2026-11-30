@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <atomic>
 
+#include "benchmark_cleanup.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -140,28 +141,16 @@ private:
  */
 class TempDir {
 public:
-    TempDir() {
-        path_ = fs::temp_directory_path() / ("themis_bench_" + randomSuffix());
-        fs::create_directories(path_);
-    }
+    TempDir() : directory_(fs::temp_directory_path(), "themis_bench") {}
 
-    ~TempDir() {
-        try { fs::remove_all(path_); } catch (...) {}
-    }
-
-    const fs::path& path() const noexcept { return path_; }
-    std::string str() const { return path_.string(); }
+    const fs::path& path() const noexcept { return directory_.path(); }
+    std::string str() const { return directory_.path().string(); }
 
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
 
 private:
-    static std::string randomSuffix() {
-        auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-        return std::to_string(now);
-    }
-
-    fs::path path_;
+    themis::bench::ScopedBenchmarkDirectory directory_;
 };
 
 // ---------------------------------------------------------------------------
@@ -232,6 +221,7 @@ public:
 
     void TearDown(::benchmark::State& /*state*/) override {
         idx_.reset();
+        db_.reset();
         tmpDir_.reset();
     }
 

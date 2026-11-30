@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-11-16"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: unknown
@@ -44,6 +44,20 @@ registration, persistent storage, external telemetry, or production readiness.
 
 ## In Progress
 
+- [ ] **P0: Prove trusted context on every published RAG consumer** (Target:
+  v2.5.0, proposed). `RAGProvider::retrieve` accepts a default empty
+  `RetrievalExecutionContext`; its collection callback is optional and an
+  empty tenant is unscoped. `LLMApiHandler::handleRAG` calls that default
+  overload, while the direct `HttpServer` vector route supplies an
+  authorization predicate and tenant context. The handler's actual host
+  exposure and any QueryEngine access checker must be traced, not assumed.
+  Inventory all active ingress paths, bind verified identity/tenant, resource
+  policy, cancellation and deadline where applicable, and keep an unverified
+  path unpublished or restricted. Test real dispatch with absent/invalid
+  credentials, denied collection, cross-tenant and tenantless evidence,
+  disabled auth, cancellation and timeout; no rejected evidence may reach
+  generation. Preserve supported internal unscoped use only where explicitly
+  authorized by its owning integration.
 - [~] Evidence-first RAG ingestion and release gates for v2.5.0 → v3.0.0 (Target: Q4 2026)
   - Source behavior now assigns `collection/SHA-256(text)` to
     `ExtractionContext::manifest.file_id` before workflow execution. The

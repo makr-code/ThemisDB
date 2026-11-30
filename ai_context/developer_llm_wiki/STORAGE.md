@@ -117,6 +117,26 @@ such as restore. Optional NVMe capability detection during construction can
 also create a temporary probe file. Callers must use a separate appropriate
 read-only interface.
 
+The ordinary wrapper `get` overloads collapse missing keys and RocksDB read
+errors; `getWithStatus` distinguishes them. `StorageEngine::get` currently
+uses the boolean overload and reports not-found on false. The entity HTTP GET
+and query primary-key paths also use the optional overload, so neither should
+be treated as proof of end-to-end error distinction. The source-grounded
+target and validation tasks are in the
+[storage](../../src/storage/ROADMAP.md), [query](../../src/query/ROADMAP.md)
+and [server](../../src/server/ROADMAP.md) roadmaps. This does not change the
+existing runtime contract or imply execution evidence.
+
+Local `TransactionManager` uses ordinary `beginTransaction`, not
+`beginDurableTransaction`; the default RocksDB write option is not synchronous.
+Transactional `get` also collapses read errors and missing keys, while
+`getChecked` returns a status. Successful local commit, the separate replication
+WAL and a follower acknowledgement are distinct boundaries. See the
+[transaction](../../src/transaction/ROADMAP.md),
+[replication](../../src/replication/ROADMAP.md) and
+[sharding](../../src/sharding/ROADMAP.md) tasks for the unresolved end-to-end
+contract; no new execution or power-loss evidence is implied.
+
 ## Contract declaration versus evidence
 
 [`storage_api_contract.h`](../../include/storage/storage_api_contract.h)

@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/database/module_database_test_database_domain_auto_labeler_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/database/module_database_test_database_domain_auto_labeler_focused[1]_tests.cmake")
+else()
+  add_test(module_database_test_database_domain_auto_labeler_focused_NOT_BUILT module_database_test_database_domain_auto_labeler_focused_NOT_BUILT)
+endif()

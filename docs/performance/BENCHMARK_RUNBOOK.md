@@ -77,15 +77,59 @@ Verzeichnis im Arbeitsverzeichnis und laesst `bench_rebuild_db` unangetastet.
 PageRank-, Graph-Traversal- und Auth-Blacklist-Fixtures verwenden ebenfalls
 exklusiv reservierte Datenbankverzeichnisse; vorhandene feste relative Pfade
 werden nicht geloescht.
+Die Latenz- und Mehrthread-Benchmarks nutzen ebenfalls exklusiv reservierte
+Temp-Verzeichnisse. Der Mehrthread-Benchmark deaktiviert fuer seine fluechtige
+WAL-freie Datenbank RocksDBs Shutdown-Flush; deren Daten werden nach dem Test
+nicht wiederverwendet. Ohne diese Einstellung konnte RocksDBs Flush beim
+Prozessende das CTest-Zeitbudget ueberschreiten.
+Die Sustained-Write- und WAL-Group-Commit-Faelle in
+`bench_storage_performance` reservieren ihre Datenbank- und WAL-Verzeichnisse
+ebenfalls exklusiv und melden Cleanup-Fehler.
+TPC-C- und YCSB-Fixtures reservieren ihre Datenbanken ebenfalls exklusiv unter
+dem Betriebssystem-Temp-Verzeichnis; sie loeschen keine timestampbasierten
+Pfade aus dem Arbeitsverzeichnis oder bestehende Datenbankverzeichnisse. Die
+W2C-Recovery-Szenarien verwenden dieselbe exklusive Reservierung fuer ihre
+RocksDB-Testdatenbanken. Vektor-Such-Fixtures reservieren ebenfalls exklusive
+Temp-Verzeichnisse. `BM_VectorInsert_Batch100` misst 100 einzeln committete
+Vektor-Inserts pro Iteration; `WriteBatch` wird nicht verwendet, weil der
+VectorIndexManager externe Vektorwrites nur commit-aware veroeffentlichen kann.
+CRUD-, Insert-Profiling- und Compression-Fixtures nutzen ebenfalls eigene
+reservierte Temp-Verzeichnisse statt feste Arbeitsverzeichnis-Datenbanken.
+Auch `bench_mmdb`, `bench_metadata_cache`, `bench_security` (Audit-Append)
+sowie `bench_v1_3_0_features` und `bench_v1_3_4_optimizations` reservieren ihre
+Datenbank-, WAL- und Audit-Dateien nun in exklusiven RAII-Temp-Verzeichnissen.
+Die fuenf fokussierten CTests bestanden am 2026-11-30 gemeinsam mit 5/5
+Benchmarkfaellen in 267.27 Sekunden; das belegt Pfad- und Ausfuehrungssicherheit,
+nicht die Einhaltung von Performance-Baselines. Weitere ungepruefte Pfade
+verhindern weiterhin die Freigabe eines Volltests in gemeinsam genutzten
+Worktrees.
+Snapshot-Manager-, GNN-Embedding- und Projekt-Workflow-Fixtures reservieren
+ebenfalls exklusive Verzeichnisse; das gemeinsame `TempDir` der Wave-4-Tests
+verwendet denselben RAII-Mechanismus. `VectorBenchFixture` schliesst den
+VectorIndexManager und die RocksDB-Instanz vor dem Verzeichnis-Cleanup.
+Die sieben zugehoerigen fokussierten Benchmark-CTest-Faelle bestanden einzeln.
+`bench_w4a_release_gates` erhielt ein 300-Sekunden-Limit und
+`bench_w4b_resilience` ein 180-Sekunden-Limit, nachdem belastete Laeufe das
+alte 120-Sekunden-Limit ueberschritten; Workloads und Performance-Gates blieben
+unveraendert. Die isolierten Wiederholungsläufe bestanden in 42.14 bzw.
+42.00 Sekunden (W4A bzw. der abschliessende W4B-Lauf).
+Die Rotary-Embedding-, Graph-Optimizer-, Ingestion-KV-, Random-Access- und
+Simple-Insert-Benchmarks verwenden ebenfalls exklusiv reservierte
+RAII-Verzeichnisse statt gemeinsam genutzter DB-Pfade. Ihre fokussierten
+CTest-Laeufe bestanden; die fuenf Benchmark-Prozesse hinterliessen keine
+zugehoerigen Temp-Verzeichnisse.
 `W8C/DCH02_TempDirIsolation_zero_collision` reserviert zehn Verzeichnisse
 parallel mit demselben Praefix; die gemessene Zeit umfasst auch den Threadstart.
 Die Werte sind daher nicht mit der frueheren sequenziellen Messung vergleichbar.
 `VectorIndexBench/InsertPlaintext` initialisiert den 384D-Index und prueft
 Eintraege auf Erfolg. Fruehere Werte massen nicht initialisierte, fehlgeschlagene
 Inserts und sind keine gueltige Performance-Baseline.
-Die Vektorfaelle in `bench_comprehensive` pruefen Initialisierung und Ergebnisse;
-bei aktivem HNSW melden sie mehr als 1.000 eindeutige Vektoren derzeit als
-Fehler, da der Index beim Einfuegen seine Kapazitaet nicht verlaesslich meldet.
+Die Vektorfaelle in `bench_comprehensive` pruefen Initialisierung und Ergebnisse.
+HNSW vergroessert seine Kapazitaet ueber die initialen 1.000 Elemente hinaus;
+der Regressionstest `HnswGrowsPastInitialCapacity` prueft 1.001 Inserts und
+eine anschliessende Suche. Die RGB-Faelle verwenden das API-Feld `embedding`.
+Der umfassende Smoke benoetigt auf dem Windows-Host rund 145 Sekunden und hat
+deshalb ein CTest-Zeitlimit von 300 Sekunden; die Dauer ist keine Baseline.
 `BatchUpdate_MultiField_5K` misst gepruefte einzelne Storage-Puts statt
 fehlgeschlagener Vektor-Inserts; fruehere Werte sind nicht vergleichbar.
 Die Cross-Functional-Plugin-Discovery-, Query- und Info-Cache-Faelle pruefen

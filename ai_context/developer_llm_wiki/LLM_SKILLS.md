@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,13 +12,39 @@ Human_Author: "ThemisDB Team"
 
 > Exact model backend not verifiable from final document text alone.
 
+---
+Author: "ThemisDB Team"
+Created: "2026-11-17"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # LLM Agent Skills
+
+## Current placement and target modules
+
+The current registry and ToolRegistry adapter live in `src/llm/`; the
+independently buildable `agent_skills` module is a planned extraction, not an
+existing target. `agent_skills` will own package discovery, validation and
+explicit loading. The LLM module retains optional orchestration/ToolRegistry
+adapters. The planned `excerpt` module separately owns knowledge entities and
+evidence; it may store an admitted skill identity/revision reference but must
+not depend on or call the skill registry. The trusted host coordinates both
+modules and authorizes every operation. See the [Agent Skills extraction plan](../../src/llm/ROADMAP.md#agent-skills-module-extraction)
+and [module-boundary ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries).
 
 ## Scope and runtime behavior
 
-The LLM module provides `themis::llm::SkillRegistry`, an opt-in, read-only
-catalog for portable skill packages. A package is a child directory of an
-explicitly configured root containing a `SKILL.md` with YAML frontmatter.
+The current LLM module provides `themis::llm::SkillRegistry`, an opt-in,
+read-only catalog for portable skill packages. A package is a child directory
+of an explicitly configured root containing a `SKILL.md` with YAML frontmatter.
 `refresh()` validates package metadata and atomically publishes a snapshot;
 `list()` returns sorted name/description metadata, while `load(name)` and
 `readResource(name, relative_path)` return selected content only on request.
@@ -57,6 +83,39 @@ dispatch cannot invoke such handlers. Handlers must still enforce
 resource-specific capabilities and account candidate/content usage. Existing
 handlers and RAG remain on their prior authorization paths and are not
 constrained by this context.
+
+## Proposed Excerpt entity integration
+
+The [proposed ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
+defines host-coordinated integration between separate `excerpt` and
+`agent_skills` modules. Excerpt provides entity-scoped evidence and skills
+provide procedural guidance. Explicit entity/skill bindings, loaded
+package/resource revision evidence, current authorization checks and delegated
+executor paths are proposed, not implemented by the registry. The existing
+delegation primitive fixes principal and tenant but has no explicit
+knowledge-entity field; ordinary handlers and RAG do not inherit its checks.
+
+The [separate data contracts](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md)
+place identity/lifecycle in a dedicated `KnowledgeBaseEntity`. Domain/personal
+profiles, evidence, skill bindings and host-only execution context have distinct
+contracts and revisions; the base is neither storage `BaseEntity` nor a skill
+descriptor, and a persisted binding cannot grant execution authority.
+
+The shipped [excerpt-knowledge-entity skill](../../config/agent_skills/excerpt-knowledge-entity/SKILL.md)
+provides this workflow as explicitly loaded guidance, including a package-local
+contract checklist. It separates evidence, annotations, synthesis and drafts,
+and requires separately authorized host operations for any effect. Package
+availability is implemented; base-entity persistence, immutable skill revisions,
+entity bindings and entity-aware executors remain proposed. Loading the package
+alone activates none of them.
+
+The host remains responsible for admitted selection, exact entity-resource
+grants, shared budgets and lifetime. Generated knowledge is draft-only until
+separately approved; generated skills cannot self-install or activate tools.
+The [Excerpt host-integration backlog](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal)
+and [LLM gate](../../src/llm/ROADMAP.md#proposed-excerpt-and-skill-integration)
+track revision, isolation, revocation and provenance evidence. This addition
+does not claim configured test execution or refresh the wiki source snapshot.
 
 ## Trust and deployment boundaries
 
@@ -125,7 +184,11 @@ of context-free or legacy-handler dispatch. The bounded graph API coverage is
 registered as `test_graph_bounded_bfs_GraphFocusedTests`.
 `tests/llm/test_skill_registry.cpp` also covers delegated asset-impact grants,
 shared candidate/content exhaustion, and metering of compressed TSStore chunks;
-these C++ tests have not been built or executed in this session.
+the focused registry target was built successfully during the Excerpt package
+addition. Test execution remains unverified: CMake Tools reported a build-stage
+failure before running the selected CTest entry. The shipped-package case now
+includes discovery/loading of `excerpt-knowledge-entity` and its checklist.
+This focused build does not verify the separate orchestrator or graph targets.
 
 ## Canonical sources
 
@@ -138,6 +201,7 @@ these C++ tests have not been built or executed in this session.
 - [AQL plan analysis skill](../../config/agent_skills/aql-plan-analysis/SKILL.md)
 - [AQL query review skill](../../config/agent_skills/aql-query-review/SKILL.md)
 - [AQL read-query skill](../../config/agent_skills/aql-read-query/SKILL.md)
+- [Excerpt knowledge entity skill](../../config/agent_skills/excerpt-knowledge-entity/SKILL.md)
 - [File edit skill](../../config/agent_skills/file-edit/SKILL.md)
 - [File import planning skill](../../config/agent_skills/file-import-planning/SKILL.md)
 - [File inspection skill](../../config/agent_skills/file-inspection/SKILL.md)

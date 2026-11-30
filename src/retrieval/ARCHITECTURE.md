@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "ThemisDB documentation orchestration assistant"
+AI_Contributor: "ThemisDB documentation orchestration assistant, GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -32,6 +32,29 @@ Exact model backend not verifiable from final document text alone.
 The checked-in `src/retrieval/` implementation is narrower than a general retrieval engine. It contains a dual-read quality validator and a separately built LoRA artifact/manifest library. The public `include/retrieval/retrieval.h` is an umbrella-header placeholder; it does not include or declare a general ANN/search pipeline.
 
 ## Components and public interfaces
+
+### Provider / consumer boundary
+
+**Provides:** [`DualReadValidator`](../../include/retrieval/dual_read_validator.h)
+accepts supplied judgments and exposes metric results, but its query executor
+returns empty vectors and does not query either index. The separately built
+[`LoRAManifestStore`](include/lora_package.h) provides artifact persistence
+and a gated deployment operation; focused tests are consumers, not proof of a
+production host integration.
+
+**Consumes:** The artifact store uses RocksDB, signer verification and
+configured deployment evidence/authorization/lifecycle callbacks. It invokes
+the [`RAG deployment gate`](../../include/rag/deployment_gate_controller.h)
+for quality decisions; quality approval is not caller authorization. The
+`themis_retrieval` target compiles that RAG source and links the dependencies
+in its [CMake file](CMakeLists.txt); it does not compile the separate
+dual-read source. Ownership and safe callback configuration remain the
+composing application's responsibility.
+
+**Target:** Select an owning query API and test real dual-read failures before
+claiming a retrieval executor; deployment composition and evidence are open in
+the [roadmap](ROADMAP.md). [Tests](../../tests/retrieval/) are source evidence,
+not a current pass.
 
 | Component | Public interface | Source-backed responsibility |
 |---|---|---|
@@ -66,7 +89,12 @@ The artifact implementation is built from [`src/lora_package.cc`](src/lora_packa
 
 ## Verified cross-module references
 
-The inspected retrieval implementation has no direct include or call edge to index, search, RAG, or LLM modules: the dual-read executor is a stub and the artifact target only links JSON support. Search provides a separate search composition surface; see [search architecture](../search/ARCHITECTURE.md). No runtime integration between these two pages is claimed.
+The dual-read executor does not invoke a live index or search service. The
+separate artifact target includes and calls the RAG deployment quality gate;
+its CMake dependencies also include RocksDB, Core, YAML and OpenSSL. Search
+provides a separate composition surface; see
+[search architecture](../search/ARCHITECTURE.md). This dependency does not
+establish a production host that wires the artifact store.
 
 ## References
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,30 @@ Exact model backend not verifiable from final document text alone.
 ## Kontext
 
 The training module composes auto-labeling and enrichment behavior, LoRA/AdaLoRA training lifecycle behavior, checkpoint/provenance handling, and training-pipeline orchestration into a bounded subsystem.
+
+## Provider / consumer boundary
+
+- **Provides:** [`DataSelectionPipeline`](../../include/training/lora_data_selection.h)
+  is composed by the [RAG continuous-learning orchestrator](../rag/continuous_learning_orchestrator.cpp).
+  [`AdaLoRATrainingPipeline`](../../include/training/adalora_training_pipeline.h)
+  consumes source-neutral records and produces a result and adapter artifact.
+- **Consumes:** `train()` adapts `TrainingDataIterator` through an AQL provider;
+  `trainFromDocsDatabase()` constructs a read-only docs.db provider; both call
+  `trainFromProvider()` with a dedicated `LlamaWrapper`. The
+  [modular build](../../cmake/ModularBuild.cmake) includes the AdaLoRA pipeline
+  only with `THEMIS_ENABLE_LLM`; its [model-backed test](../../tests/training/test_adalora_training_pipeline.cpp)
+  skips without `THEMIS_TEST_MODEL_PATH`. Provider-only tests are not model
+  training or serving evidence.
+- **Contract:** provider and wrapper are borrowed for a synchronous call;
+  the caller authorizes the source and must not concurrently use that model
+  for inference. Bounded reads, provider errors, identity mismatch and export
+  failures are reported in the result; training success does not imply signed
+  artifact admission or serving authorization. The provider interface does not
+  enforce tenant isolation. Native artifact admission, execution isolation and
+  caller authorization are separate integration responsibilities.
+- **Target:** preserve source adapters and typed composition, rather than a
+  universal trainer base; [roadmap](ROADMAP.md) tracks source authorization,
+  artifact trust, recovery and representative model-backed measurements.
 
 ## Komponenten
 
@@ -74,22 +98,21 @@ describe it as full-model or arbitrary-layer training. Its optional
 successful loading is not a measured quality gate, signed production promotion,
 or proof of concurrent multi-adapter composition.
 
-### Verified AdaLoRA identity and checkpoint gaps (source-verified; 2026-11-13)
+### AdaLoRA identity and checkpoint boundary (source-verified; 2026-11-30)
 
-In [`trainFromProvider()`](adalora_training_pipeline.cpp#L300), the model is
-loaded from `config.base_model_path` only when the wrapper has no model loaded.
-The pipeline then fingerprints the configured path without checking that an
-already-loaded model is that same model. In that case the recorded checkpoint
-identity may not identify the model that produced the training activations.
+In [`adalora_training_pipeline.cpp`](adalora_training_pipeline.cpp), the model
+is loaded only when the wrapper has none; the loaded model fingerprint is then
+compared with the SHA-256 of the configured path. A mismatch fails before
+checkpoint reuse or export. The model-backed
+[test](../../tests/training/test_adalora_training_pipeline.cpp) covers a
+different already-loaded model and skips without the specified model artifact.
 
 The current
-[checkpoint writer/loader](ada_lora_adapter.cpp#L954) writes format version 1,
-uses a synthetic `alpha=8.0`, and reads but does not restore the stored active
-rank or importance. The [public header](../../include/training/ada_lora_adapter.h#L437)
-describes version 2 and complete state restoration. The loader also clears the
-current adapter layers before validating the entire file, so a later read
-failure does not preserve the old state as the header promises. Exact resume
-and failure-atomic restoration are therefore not established by this path.
+[checkpoint writer/loader](ada_lora_adapter.cpp) writes version 2 and restores
+stored rank, alpha and importance into a temporary implementation before
+swapping it into place after validation. Its FNV checksum detects accidental
+corruption but is not artifact authentication; end-to-end resume and deployment
+trust still require the [roadmap](ROADMAP.md) recovery and signing gates.
 
 Proposed lifecycle: authorize source -> bind sample/snapshot provenance ->
 train under rank/token/memory limits -> checkpoint/export -> validate held-out

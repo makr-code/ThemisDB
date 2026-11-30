@@ -242,6 +242,15 @@ public:
 
     // ── Recovery ─────────────────────────────────────────────────────────────
 
+    /**
+     * @brief Re-drive durable GlobalTransactionManager phase-2 decisions.
+     * @return Number of in-doubt transactions resolved.
+     * @throws std::runtime_error when WAL replay fails or a COMMIT decision
+     *         lacks a positive signed 64-bit nanosecond timestamp. This also
+     *         applies to completed transactions. No replayed Phase-2 calls are
+     *         made for validation errors; callers must not report service ready
+     *         after an exception.
+     */
     size_t recoverInDoubtTransactions() override;
 
     [[nodiscard]] std::string recoveryCoordinatorName() const override;

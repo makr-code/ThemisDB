@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,8 +82,11 @@ storage rotation have different behavior; neither the schedule check nor manual
 
 `THEMIS_PLUGIN_USER_STORAGE_ENCRYPTED` controls the shared-library target
 `themis_user_storage_encrypted`; building it does not by itself prove the host
-loads the plugin. Optional HTTP handler compilation is feature-gated and does
-not prove HTTP route registration.
+loads the plugin. The optional HTTP server constructs and dispatches a storage
+handler under its feature gate but the inspected construction does not call
+storage initialization. This is not a usable configured-storage guarantee.
+Per-tenant/level authorization and identifier confinement remain open; see the
+[module roadmap](../../src/user_storage_encrypted/ROADMAP.md).
 
 Focused test registration is in
 [`tests/user_storage_encrypted/CMakeLists.txt`](../../tests/user_storage_encrypted/CMakeLists.txt).

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -76,6 +76,18 @@ human review time.
     for validation, parsing, and orchestration separately from provider time.
   - [ ] Verify the documented timeout, retry, redaction, and thread-safety
     behavior against the implementation and runbook.
+  - [ ] With server owners, review the
+    [`HttpServer` dispatch](../server/http_server.cpp) holding
+    `api_handlers_mutex_` across the synchronous
+    [`AiPluginApiHandler`](../server/ai_plugin_api_handler.cpp) generator call.
+    Define a lifetime-safe, narrower lock boundary without allowing concurrent
+    unsynchronized use of one generator; keep `ai.plugins` authorization before
+    dispatch, including on unavailable-handler and failure paths. Add server
+    integration tests with a deliberately stalled/failing endpoint: verify
+    denial causes no invocation, shutdown/lifetime safety and unrelated handler
+    progress, plus generator error-to-job mapping. Measure contention in the
+    same configured build before claiming improvement. Target: v2.5.0
+    **proposed**, subject to server-owner review.
   - [x] Reject invalid endpoint/timeout/size/gate configuration before endpoint
     I/O and reject invalid prompt enum values.
   - [x] Prove selected-route retry is limited to three attempts with no

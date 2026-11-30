@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -266,6 +267,9 @@ public:
     {}
 
     size_t recoverInDoubtTransactions() override {
+        if (throw_on_recovery_) {
+            throw std::runtime_error("synthetic recovery failure");
+        }
         recovered_ = true;
         return will_resolve_;
     }
@@ -288,6 +292,7 @@ public:
     }
 
     bool wasRecovered() const { return recovered_; }
+    void failRecovery() { throw_on_recovery_ = true; }
 
 private:
     std::string name_;
@@ -296,9 +301,25 @@ private:
     size_t      will_resolve_;
     size_t      in_doubt_after_;
     bool        recovered_{false};
+    bool        throw_on_recovery_{false};
 };
 
 } // namespace
+
+TEST(GlobalTwoPhaseCommitRecoveryManagerTest, RecoveryExceptionBlocksReadyAndIsReported) {
+    StubRecoverableCoordinator coord("FailingCoord", "WAL", 1, 0, 1);
+    coord.failRecovery();
+
+    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&coord});
+
+    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_FALSE(report.ready_for_service);
+    EXPECT_TRUE(report.startupBlocked());
+    ASSERT_EQ(report.coordinators.size(), 1u);
+    EXPECT_TRUE(report.coordinators.front().recovery_failed);
+    EXPECT_EQ(report.coordinators.front().recovery_error,
+              "synthetic recovery failure");
+}
 
 TEST(GlobalTwoPhaseCommitRecoveryManagerTest, EmptyCoordinatorListReturnsZeros) {
     const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({});

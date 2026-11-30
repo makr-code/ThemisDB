@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,15 +38,15 @@ a release pass.
 | Case | Workload and setup | Recorded threshold / limitation |
 |---|---|---|
 | LLCPG-1 | `generate()`; 20 real-time iterations | Emits 5 ms stub maximum and 1100 ms production P95 counters. No production model or P95 gate is measured. |
-| LLCPG-2 | 100 `embed()` calls per iteration; 10 real-time iterations | Emits an 8500 tok/s counter. With no wrapper or injected callback the plugin returns 384 zeroes, so this is not semantic embedding throughput. |
-| LLCPG-3 | LoRA registry `loadLoRA()` plus `unloadLoRA()`; 100 real-time iterations | Emits a 75 ms maximum counter. The benchmark reports registry-operation timing; it does not calculate an adapter-load P99. |
+| LLCPG-2 | Attempts 100 `embed()` calls per iteration; 10 real-time iterations configured | Source assigns an 8500 tok/s counter after the loop. With no wrapper or injected callback, the first call throws uncaught, so the loop and counter assignment are not completed by that path. No throughput result is established. |
+| LLCPG-3 | `loadLoRA()` plus `unloadLoRA()`; 100 real-time iterations | Source assigns a 75 ms maximum counter; with neither stub mode nor a wrapper the calls fail, while empty-path stub mode exercises only the registry. It does not calculate an adapter-load P99. |
 | LLCPG-4 | `generate()`; minimum one second | Emits an 8% regression-limit counter and `baseline_mode_stub=1`; it does not compare a baseline or fail on a regression. |
 
 The benchmark target does not itself define `THEMIS_LLAMA_CPP_STUB_MODE`.
 Without a real wrapper or that compile definition, the no-model `generate()`
-path returns an error rather than a synthetic response. `embed()` with an
-empty-path loaded plugin and no injected callback returns the zero-vector
-fallback.
+path returns an error rather than a synthetic response. In LLCPG-2, `embed()`
+with an empty-path loaded plugin and no injected callback throws; the benchmark
+does not catch that exception or install a callback.
 
 ## Real-model evidence
 
@@ -62,7 +62,8 @@ backend/build flags, hardware, context and generation settings, warmup
 procedure, and repeated-run distributions. The checked-in benchmark source
 does not establish the model-specific numeric release targets previously
 listed in this document. Production acceptance therefore requires separate
-real-backend evidence; stub/fallback results are only plugin-path baselines.
+real-backend evidence; any successful stub or callback results are only
+plugin-path baselines, not real-model embedding evidence.
 
 ## Running the benchmark
 

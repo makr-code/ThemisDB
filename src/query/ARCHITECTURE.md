@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,7 +34,23 @@ Exact model backend not verifiable from final document text alone.
 
 ## Scope, boundaries, and ownership
 
-`src/query/` owns AQL parsing, translation, planning/optimization, execution coordination, query functions, result handling, caching, and query-side federation. The `QueryEngine` receives storage and index abstractions; it does not own their persistence or index implementations. Network request admission is outside this module.
+`src/query/` owns AQL parsing, translation, planning/optimization, execution coordination, query functions, result handling, caching, and query-side federation. `QueryEngine` exposes both interface-injected and concrete RocksDB/index constructors; not every execution path is implemented solely through the injected interfaces. It does not own their persistence or index implementations. Network request admission is outside this module.
+
+## Provider / consumer boundary
+
+**Current:** [`executeAql`](../../include/query/aql_runner.h) and
+[`QueryEngine`](../../include/query/query_engine.h) provide query operations;
+the GraphQL AQL resolver is one consumer. The engine consumes storage and
+indexes via concrete references or injected interfaces, depending on its
+constructor and execution path. Callers must respect collaborator lifetimes;
+the cancellation, partial-result and backend-error limitations below are not
+equivalent to successful empty results. [`tests/query`](../../tests/query/)
+contains focused registrations, not proof they passed in this worktree.
+
+**Target:** A transport may consume an explicitly approved query capability
+without calling another transport or bypassing resource/access controls.
+See [ROADMAP.md](ROADMAP.md) and the
+[server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Components and public interfaces
 
@@ -42,7 +58,7 @@ Exact model backend not verifiable from final document text alone.
 |---|---|---|
 | Parser and AST | [`AQLParser`](../../include/query/aql_parser.h), [`AQLParserService`](../../include/query/aql_parser_service.h) | Parse AQL into query/AST structures and report syntax or scope errors. |
 | Dispatch and translation | [`executeAql`](../../include/query/aql_runner.h), [`AQLTranslator`](../../include/query/aql_translator.h) | Translate a parsed request and dispatch supported query or mutation work to an engine. |
-| Planner and execution | [`QueryOptimizer`](../../include/query/query_optimizer.h), [`QueryEngine`](../../include/query/query_engine.h) | Estimate/reorder predicates and execute query operations through injected storage/index interfaces. |
+| Planner and execution | [`QueryOptimizer`](../../include/query/query_optimizer.h), [`QueryEngine`](../../include/query/query_engine.h) | Estimate/reorder predicates and execute query operations using injected interfaces or concrete backend dependencies, depending on construction and path. |
 | Runtime/result controls | [`QueryCancellationToken`](../../include/query/query_canceller.h), [`ResultIterator`](../../include/query/result_stream.h), [`QueryResourceLimits`](../../include/query/query_resource_limits.h) | Expose cancellation, result iteration, and caller-configured resource bounds. |
 | Caches and federation | [`QueryCache`](../../include/query/query_cache.h), [`QueryFederation`](../../include/query/query_federation.h) | Cache eligible query work and route federated work through the shard-router interface. |
 
@@ -59,10 +75,17 @@ supplies a version.
 
 1. AQL input is parsed into query structures; SQL/SPARQL/Cypher/Gremlin compatibility parsers are separate frontends where enabled.
 2. The runner translates and compiles the request, applies planning/optimization, and passes executable work to `QueryEngine`.
-3. Execution consults storage/index interfaces and registered functions; runner/runtime paths also carry access-control, limits, and cancellation hooks.
+3. Execution consults storage/index dependencies and registered functions; runner/runtime paths also carry access-control, limits, and cancellation hooks.
 4. Results are returned as JSON or through result-stream abstractions. Cache and federation paths are optional parts of this flow, not mandatory stages for every query.
 
 The flow is visible in [`aql_runner.cpp`](aql_runner.cpp), [`query_engine.cpp`](query_engine.cpp), and [`query_federation.cpp`](query_federation.cpp).
+
+The `executeAndKeys` primary-key fast path requires the concrete `db_` and uses
+the wrapper's optional-returning `get`; it currently treats backend read
+failure like a missing key. The interface-injected constructor alone does not
+establish that this path can execute. The target and required outcome parity
+are tracked in [ROADMAP.md](ROADMAP.md); see also the
+[storage architecture](../storage/ARCHITECTURE.md).
 
 ## Concurrency and lock ownership
 

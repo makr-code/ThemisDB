@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-13
+Last Updated: 2026-11-30
 Status: review
 Source_Level: level 1
 SOT_Domain: module-behavior
@@ -34,6 +34,7 @@ The module has implemented source surfaces for process-model lifecycle and forma
 
 ## Planned Features
 
+- [ ] Resolve the conflict-callback timeout contract: [`process_conflict_resolver.cpp`](process_conflict_resolver.cpp) waits five seconds on `std::async`, while destruction of its future can wait for the callback; the configured timeout is not used in that wait. Validate a deliberately blocked callback, fallback timing, callback lifetime and shutdown using the real resolver, not simulated retrieval fixtures. (Proposed target: v2.5.0 hardening wave)
 - [ ] Specify and test recovery for partial orchestration-profile state updates (Target: v2.5.0 hardening wave).
 - [ ] Reconcile audit persistence/integrity and telemetry export behavior with their public contracts; do not claim unsupported guarantees (Target: v2.5.0 hardening wave).
 - [ ] Establish reproducible build/test evidence and a benchmark baseline before publishing module readiness or performance status (Target: v2.5.0 hardening wave).

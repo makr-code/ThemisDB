@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,40 @@ Human_Author: "ThemisDB Contributors"
 ## Overview
 
 The distributed_knowledge module provides in-process coordination components for capability announcements, federated aggregation, retrieval merge, feedback callbacks, and distillation callbacks. It does not implement a graph store, graph synchronization protocol, peer transport, durable replication, consensus, or restart recovery.
+
+## Provider / consumer boundary
+
+- **Provides:** Typed aggregation, merge and feedback interfaces; for example,
+  [`QueryFederation`](../query/query_federation.cpp) calls an injected
+  [`FederatedRAGMerger`](../../include/distributed_knowledge/federated_rag_merger.h), and
+  [`FeedbackCollector`](../prompt_engineering/feedback_collector.cpp) calls
+  an injected `CrossShardFeedbackSync` when an embedding model is present.
+  [`LLMPluginManager`](../llm/llm_plugin_manager.cpp) calls an injected
+  `GossipAdapterPublisher` after successful LoRA load/unload. These are source
+  call sites, not proof of host injection; examples of setter wiring occur in
+  [`query` tests](../../tests/query/test_query_federation.cpp) and
+  [`LLM` tests](../../tests/llm/test_llm_gossip_adapter_publisher.cpp).
+- **Consumes:** The publisher and feedback sync accept caller-supplied callbacks;
+  policy objects are injected into coordination paths. The
+  [module target](CMakeLists.txt) includes governance and decision-record
+  sources; its root-CMake registration is inside the enterprise-plugin block
+  ([build](../../cmake/CMakeLists.txt)), while focused tests can compile
+  module sources directly if the target is absent
+  ([tests](../../tests/distributed_knowledge/CMakeLists.txt)).
+- **Contract:** Query and feedback consumers retain shared pointers; the LLM
+  manager stores a non-owning publisher pointer and copies it under a mutex
+  before calling it outside the lock. The owner must coordinate lifetime and
+  shutdown with in-flight calls. Capability dispatch rejects missing/rejecting
+  trust policies, but the callback does not authenticate transport; feedback
+  can be dropped, and merge can be partial or throw. Mutexes protect selected
+  state, not the lifetime of an external callback target
+  ([publisher](adapter_capability_announcement.cpp),
+  [feedback](cross_shard_feedback_sync.cpp)).
+- **Target:** Keep typed, composable boundaries rather than introducing a
+  generic bus; establish safe publisher lifetime and failure behavior with
+  the [roadmap](ROADMAP.md). Real topology, cancellation and representative
+  performance evidence remain open there; mock/stress tests are not topology
+  or production-performance evidence.
 
 ## Main Execution Planes
 
@@ -83,31 +117,8 @@ establish graph consistency or cross-shard convergence:
   - bounded failure semantics for policy and timeout paths
   - module-local coordination ownership for distributed knowledge workflows
 
-## Module Dependencies
-
-### Direct Upstream Dependencies (this module uses)
-| Module | Interface / File | Purpose |
-|--------|-----------------|---------|
-| graph | `include/graph/` | Graph traversal used for federated knowledge graph expansions |
-| sharding | `include/sharding/` | Shard routing and capability advertisement across cluster shards |
-| llm | `include/llm/` | Federated LoRA coordination uses LLM adapter interfaces |
-| rag | `include/rag/` | RAG module provides cross-shard retrieval and feedback sync inputs |
-
-### Direct Downstream Consumers (modules that use this module)
-| Module | Via | Notes |
-|--------|-----|-------|
-| query | `include/distributed_knowledge/` (federated_rag_merger.h) | Query uses federated RAG merger for cross-shard result fusion |
-| sharding | `include/distributed_knowledge/` (adapter_capability_announcement.h) | Sharding module announces shard capabilities through distributed knowledge interfaces |
-| rag | `include/distributed_knowledge/` (cross_shard_feedback_sync.h) | RAG synchronises cross-shard relevance feedback via this module |
-
 ## Integration Points
 
-### Critical Integration: Query Federated RAG Merger
-**Files:** `src/distributed_knowledge/federated_rag_merger.cpp` ↔ `query/federated_rag_merger.h`
-**Contract:** Query issues a federated merge request with per-shard result lists; merger returns a ranked unified result respecting policy/privacy controls.
-**Thread Safety:** Each merge operation is stateless and re-entrant; concurrent merge calls are safe.
-
-### Critical Integration: Cross-Shard Feedback Sync
-**Files:** `src/distributed_knowledge/cross_shard_feedback_sync.cpp` ↔ `rag/`
-**Contract:** RAG pushes feedback events; dedup and sync logic serialises delivery to avoid duplicate propagation across shards.
-**Thread Safety:** Feedback dedup state is protected by an internal mutex; concurrent push calls are safe.
+The source-backed call sites and their injection limits are listed above.
+Feedback deduplication is bounded and process-local; it does not guarantee
+serialized or durable delivery.

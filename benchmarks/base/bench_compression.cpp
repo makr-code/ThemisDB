@@ -9,28 +9,11 @@
 #include <filesystem>
 #include <iostream>
 #include <system_error>
-#include <thread>
-#include <chrono>
+#include "../benchmark_cleanup.h"
 
 using namespace themis;
 
 namespace {
-
-bool removeCompressionBenchmarkDb(const std::filesystem::path& path,
-                                  std::error_code& error) {
-    constexpr size_t cleanup_attempts = 6;
-    for (size_t attempt = 0; attempt < cleanup_attempts; ++attempt) {
-        error.clear();
-        std::filesystem::remove_all(path, error);
-        if (!error) {
-            return true;
-        }
-        if (attempt + 1 < cleanup_attempts) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10 * (1 << attempt)));
-        }
-    }
-    return false;
-}
 
 // Generate random JSON blob of given size
 std::string generateRandomBlob(size_t size_bytes) {
@@ -63,13 +46,11 @@ public:
         else if (compression_id == 2) comp_type = "zstd";
         else comp_type = "none";
         
-        // Setup temp DB path
-        db_path_ = "./bench_compression_" + comp_type + "_" + std::to_string(static_cast<int>(state.thread_index()));
-        std::error_code cleanup_error;
-        if (!removeCompressionBenchmarkDb(db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear compression benchmark DB: " +
-                                     cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(),
+            "bench_compression_" + comp_type + "_" +
+                std::to_string(static_cast<int>(state.thread_index())));
+        db_path_ = directory_->path().string();
         
         RocksDBWrapper::Config config;
         config.db_path = db_path_;
@@ -98,13 +79,14 @@ public:
         db_->close();
         db_.reset();
         std::error_code cleanup_error;
-        if (!removeCompressionBenchmarkDb(db_path_, cleanup_error)) {
+        if (!directory_->cleanup(cleanup_error)) {
             std::cerr << "Compression benchmark DB cleanup failed: "
                       << cleanup_error.message() << '\n';
         }
     }
     
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::string db_path_ = {};
 };

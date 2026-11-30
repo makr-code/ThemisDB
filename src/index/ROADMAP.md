@@ -42,6 +42,157 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 
 ## In Progress
 
+### Core-to-client vector boundary (source review 2026-11-30)
+
+- [ ] **P0: Make secondary-index batches observe staged writes and conflicts**
+  (Target: v2.5.0). `SecondaryIndexManager::put/erase` with `WriteBatchWrapper`
+  read the previous entity from `db_.get`, not the batch. Their unique-index
+  checks scan committed `db_` entries, not staged entries. Two same-key
+  updates in one batch can therefore leave an earlier index entry, and two
+  different keys with the same previously absent unique value can both pass
+  the check in one batch. Separate concurrent direct batches can also check
+  before either commits; the transaction overload's unique sentinel is not
+  acquired by these batch paths. The transaction overload also scans `db_`
+  rather than its staged index entries; its regular and composite unique
+  paths acquire a sentinel, while sparse and partial unique paths do not.
+  Thus sentinel locking does not by itself establish same-transaction or
+  sparse/partial uniqueness. A single batch commit is atomic but does not
+  itself provide isolation or per-operation rollback.
+  Define one concurrency/uniqueness protocol across supported direct, batch,
+  transaction and multi-manager writers, including failure and migration of
+  existing inconsistent indexes. Account for staged deletes, duplicate keys,
+  index lifecycle and scan errors; do not assume indexed batch reads alone
+  serialize separate commits. Acceptance: deterministic same-key
+  put/put and put/delete, two-key same-value regular, composite, sparse and
+  partial unique writes in one transaction or batch, concurrent transaction/
+  batch mixed writers, predicate transitions, null/empty sparse values,
+  injected read/staging/commit errors and reopen preserve entity/index
+  agreement and uniqueness. Use real RocksDB,
+  inspect index entries and query results, and exercise the HTTP batch caller.
+  Explicitly cover value reuse after an update or delete, a failed operation
+  followed by a valid one, and commit after failure: either the rejected
+  operation leaves no staged effects or the transaction is marked unusable
+  and cannot commit. A fail-closed rejection of unsafe ordinary batches is a
+  possible interim contract, not evidence that the current path rejects them.
+  Coordinate operation-failure semantics with [server](../server/ROADMAP.md)
+  and [transaction](../transaction/ROADMAP.md).
+- [ ] **P0: Fail closed on unique-index scan errors** (Target: v2.5.0).
+  `updateIndexesForPut_` in `src/index/secondary_index.cpp` uses the void
+  `scanPrefix` in both batch and transaction overloads when checking regular,
+  composite, sparse and partial unique values. That wrapper logs scan errors
+  but cannot return them to the uniqueness check, so a failed scan cannot
+  establish absence of a conflicting key. Propagate a checked scan result without treating failure
+  as uniqueness success. Coordinate with the transaction savepoint/failure
+  task in [transaction](../transaction/ROADMAP.md).
+  Acceptance: existing conflicting keys reject writes; injected iterator/I/O
+  failure returns an error, and subsequent commit cannot expose a partial
+  entity/index update. Exercise both overloads, all four index categories,
+  real RocksDB, rollback and concurrent uniqueness cases, including fault
+  injection.
+- [ ] **P0: Preserve storage failures in index read results** (Target: v2.5.0).
+  Public equality, composite, partial, range, anchored-range, geo and fulltext
+  scans use `scanPrefix`/`scanRange`, whose void APIs log iterator failures
+  without returning them. For example, `scanKeysEqual` and
+  `scanKeysEqualComposite` can return accumulated keys with success after an
+  incomplete scan; v1 range scans can likewise return a partial primary-data
+  scan as complete. Use checked storage results (and add a checked range
+  operation if required), distinguish normal callback stop from backend
+  failure, discard partial results on error, and propagate cancellation and
+  deadline outcomes separately. Acceptance: inject unavailable-database,
+  iterator-creation and mid-scan failures for each scan family; callers never
+  receive partial keys marked successful, while result limits and intentional
+  callback stops retain defined behavior. Exercise direct APIs and registered
+  consumers with real RocksDB.
+- [ ] **P0: Validate index metadata before mutation** (Target: v2.5.0).
+  `secondary_index.cpp` interprets unknown regular/sparse uniqueness markers
+  as non-unique, parses TTL with `std::stoll` without checking complete input,
+  and falls back to default fulltext configuration on parse errors. The
+  transaction and batch TTL paths also calculate expiry with signed addition
+  without an overflow guard. Define accepted persisted formats and migration
+  for existing markers, distinguish absent data and storage errors from
+  invalid metadata, and validate both cached and freshly read metadata before
+  staging writes or deletes. Reject invalid TTL and overflow explicitly.
+  Acceptance: malformed regular, composite, sparse, partial, range/state, geo,
+  TTL and fulltext metadata and injected read/scan errors cannot silently
+  disable constraints or leave partial effects; valid supported formats,
+  including any explicitly retained historical marker, remain usable.
+  Test both write paths and cache hit/miss with real RocksDB.
+- [ ] **P1: Specify and prevalidate chunked bulk writes** (Target: v2.5.0).
+  `putBatch` validates primary keys only while processing each chunk and reads
+  old entities from the database, so an invalid later input can be reported
+  after earlier chunks committed, and repeated keys in a chunk do not see
+  staged changes. Define duplicate-key policy and prevalidate input-wide
+  structural errors before the first commit. Document chunk atomicity and
+  report already committed progress on later runtime or commit errors; do not
+  present the entire request as atomic. Acceptance: empty keys after a chunk
+  boundary cause no commits; duplicate keys within and across chunks follow
+  the documented policy; injected later-chunk failures expose accurate
+  progress and preserve entity/index agreement. Include unique-index tables
+  and real RocksDB.
+- [ ] **P0: Publish secondary indexes only after a complete build**
+  (Target: v2.5.0). Regular, composite, sparse and partial `create*Index`
+  currently write metadata without backfilling existing relational entities;
+  repeated creation can also replace the stored definition. `drop*Index` for
+  these types removes metadata but not the index entries. A newly advertised
+  index can therefore omit old records, miss existing unique conflicts, or
+  reuse stale entries after drop/recreate. Define creation, replacement and
+  drop semantics with explicit build/active/failed state, duplicate detection,
+  safe cleanup and a shared writer-coordination protocol. Do not expose a
+  generation to scans or uniqueness checks until it is complete. Coordinate
+  index availability and fallback with [query](../query/ROADMAP.md).
+  Acceptance: create after existing data, duplicate unique values, changed
+  definitions, drop/recreate, concurrent puts/deletes, interruption and
+  injected storage failures preserve or explicitly reject the operation.
+  Compare direct scans and query results against primary data before and after
+  reopen for all four index categories.
+- [ ] **P0: Make secondary-index rebuilds complete and recoverable**
+  (Target: v2.5.0). `rebuildIndex` removes live entries and writes replacements
+  individually; callback cancellation can leave a partial index. Its range
+  cleanup targets the legacy prefix while rebuilt entries use the v1 prefix.
+  `rebuildIndexOnline` uses a shadow prefix and batch promotion, but does not
+  reconcile concurrent mutations with the scanned shadow, and ignores
+  individual storage-write and scan outcomes. Its range rebuilding-state
+  write is also unchecked. Both APIs return `void`; offline and online
+  fulltext rebuilds create token entries but do not rebuild the term-frequency
+  and document-length records used by BM25. Define explicit outcomes,
+  cancellation and recovery, type-specific completeness and a writer fence or
+  equivalent change reconciliation through publication. Validate duplicates
+  before publishing unique generations; use checked storage operations and
+  prevent incomplete generations from being served as complete. Acceptance:
+  direct and online rebuilds, callback cancellation, concurrent insert/update/
+  delete at scan and cutover, injected read/write/commit failures and restart
+  leave either a verified generation or explicit unavailability; check stale
+  v1 range entries and fulltext postings, frequencies, lengths and ranking
+  against a freshly built reference on real RocksDB. Unsupported rebuild
+  types must return an explicit error rather than silently doing nothing.
+- [ ] **P1: Bound secondary-index lifecycle resource use**
+  (Target: v3.0.0). Creation and online promotion can accumulate an entire
+  generation in one write batch, while offline rebuild collects live keys and
+  performs individual writes. Benchmark build, rebuild and cutover with
+  increasing recorded dataset sizes and concurrent writers; capture peak
+  memory, write amplification, throughput and p95/p99 latency alongside
+  correctness. Define configurable resource budgets and an operator-approved
+  baseline before changing batching; bounded work must not weaken generation
+  completeness or crash recovery.
+- [ ] **P0: Make incomplete fallback results explicit** (Target: v2.5.0).
+  In `src/index/vector_index.cpp`, the empty-cache brute-force scan skips
+  malformed entities and some decryption failures. Define and implement an
+  explicit error or documented partial-result contract, including iterator
+  failures; propagate it to query/server callers rather than reporting
+  unqualified complete results. Acceptance: real RocksDB tests inject corrupt
+  records, decryption and scan failures and verify no silent completeness
+  claim; normal empty results, cancellation and valid candidates retain their
+  specified behavior. Coordinate with the existing generation/publication
+  work below; do not claim the prefix proves namespace ownership.
+- [ ] **P1: Measure and bound search/write contention** (Target: v3.0.0).
+  Using `benchmarks/ann/bench_vector_search.cpp` or a production-backed
+  extension, compare warm-cache, empty-cache and enabled ANN paths under
+  concurrent reads/writes at recorded dataset sizes. Capture p50/p95/p99,
+  throughput, lock-wait time, backend/build, cache state and correctness;
+  approve a baseline and regression budget before changing locking. Preserve
+  commit ordering and cache/HNSW visibility in any optimization. Use isolated
+  benchmark directories and the benchmark runbook.
+
 - [~] Graph storage integrity: bounded property-graph BFS verifies both
   adjacency directions and the edge document in one snapshot. This is a
   detection guard, not a schema migration or proof of completeness or
@@ -198,9 +349,9 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 - [x] Add a range-index-specific versioned key codec; do not change the shared `encodeKeyComponent()` format used by equality, sparse, full-text, and partial indexes (Target: Q1 2027)
   - Implementation: v1 range keys use `ridx:v1:<table>:<column>:<encoded-value>:<pk>` and a separate decimal/exponent/text encoder.
   - Evidence: `tests/test_range_index.cpp` covers v1 creation, positive/negative decimals, integers, text, restart, update/delete, legacy migration, and rebuild resume.
-- [x] Backfill existing records and migrate persisted range indexes without exposing partially rebuilt keys; interrupted migration must resume safely or leave the index explicitly unavailable (Target: Q1 2027)
-  - Implementation: `createRangeIndex()`/`dropRangeIndex()` now use atomic write batches and backfill relational records.
-  - Evidence: create/backfill, legacy-marker migration, RocksDB close/open restart, and interrupted rebuild resume are covered by focused RangeIndexTests.
+- [~] Backfill existing records and migrate persisted range indexes without exposing partially rebuilt keys; interrupted migration must resume safely or leave the index explicitly unavailable (Target: Q1 2027)
+  - Implementation: `createRangeIndex()`/`dropRangeIndex()` stage mutations in write batches; creation scans existing relational records.
+  - Historical evidence: create/backfill, legacy-marker migration, RocksDB close/open restart, and interrupted rebuild resume are covered by focused RangeIndexTests. Unchecked scans, concurrent writers and offline rebuild remain open under the lifecycle tasks above.
 - [x] Keep insert, update, and delete maintenance on the same codec and reject or safely scan values outside the index's declared type contract (Target: Q1 2027)
 - [~] Validate negative integers, positive/negative decimals, exponent notation, integer precision boundaries, mixed numeric/text values, null/missing fields, inclusive/exclusive bounds, and restart/rebuild behavior (Target: Q1 2027)
   - Evidence: 16 RangeIndexTests pass for lifecycle, bound, update/delete, restart, legacy migration, and rebuild resume.
@@ -223,7 +374,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 - [x] Use exact full-scan filtering and ordering for indexed query range paths until legacy key ordering is proven safe (implementation updated 2026-11-23; 16 RangeIndexTests pass; regressions: `RangePredicatesUseExactFilteringForNegativeDecimals`, `RangeOrderByUsesExactNumericOrderingAndCursor`)
 - [x] Compare valid decimal/exponent range values without floating-point precision loss; define numeric-before-text ordering for mixed scalar values (implementation updated 2026-11-23; RangeIndexTest and QueryEngine regressions cover exact ordering)
 - [x] Reject or safely bypass index scans when persisted codec metadata is missing, unsupported, or inconsistent with a query's value types (Target: Q1 2027)
-- [x] Make rebuild publication atomic or keep the index unavailable until complete; interruption/retry must not expose partial keys or silently reactivate a generation that fails the declared semantics (Target: Q1 2027)
+- [~] Make rebuild publication atomic or keep the index unavailable until complete; interruption/retry must not expose partial keys or silently reactivate a generation that fails the declared semantics (Target: Q1 2027). Online range rebuild stages promotion and active state together, but offline rebuild and unchecked failures do not establish this contract; see the lifecycle task above.
 
 #### Phase 4: Tests
 - [~] Add storage-backed regression tests for negative integers, positive/negative decimals, exponent notation, precision boundaries, mixed numeric/text fields, null/missing values, and inclusive/exclusive bounds (Target: Q1 2027)
@@ -310,7 +461,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 - distributed and advanced acceleration edge scenarios need continued hardening.
 - benchmark breadth should continue expanding for specialized index workflows.
 - shard-aware routing metadata (ShardMetadata) uses fixed defaults; real cost/freshness injection is future work.
-- Secondary range indexes use a dedicated v1 codec under `ridx:v1:<table>:<column>:...`; the shared component encoder remains unchanged. `createRangeIndex()` atomically backfills existing records and records active lifecycle state. Legacy range metadata/keys are migrated during create. Interrupted online rebuilds retain rebuilding state and stale shadow entries are cleared before resume. Direct v1 range scans use the exact relational-scan comparator until index-key iteration is independently hardened.
+- Secondary range indexes use a dedicated v1 codec under `ridx:v1:<table>:<column>:...`; the shared component encoder remains unchanged. `createRangeIndex()` stages backfill and active state in one batch, but scan failures and concurrent writes require the lifecycle hardening above. Online rebuild attempts to record rebuilding state and clear stale shadows; those writes are unchecked. Direct v1 range scans use the exact relational-scan comparator until index-key iteration is independently hardened.
 
 ## Breaking Changes
 

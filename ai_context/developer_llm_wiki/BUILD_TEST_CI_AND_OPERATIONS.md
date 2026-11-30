@@ -89,6 +89,37 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   for the real 1,000-record workload; latency and rate thresholds are
   unchanged. After the audit hash-encoding change, both focused CTests
   completed but still failed their rate gate under a concurrent Debug build.
+- Focused Windows validation on 2026-11-30 passed for storage performance,
+  TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
+  WAL stress, lock contention, the three config benchmarks, timeseries adaptive
+  flush, branch manager, and comprehensive benchmarks. `bench_comprehensive`
+  required 144.37 seconds and now has a 300-second CTest timeout; the HNSW
+  benchmark guard was removed because the production index grows past its
+  initial 1,000-element capacity. Invalid-TEMP checks for WAL and the
+  two-thread timeseries setup recorded JSON case errors without hanging.
+- The user-storage encrypted lifecycle CTest passed after removing unused
+  fixed `/tmp` directory creation. Its workloads remain placeholder sleeps and
+  do not measure production encryption or mount operations.
+- `bench_mmdb`, `bench_metadata_cache`, `bench_security` audit append, and the
+  v1.3.0/v1.3.4 optimization benchmarks now use exclusively reserved RAII
+  temporary directories for their database, WAL, or audit files. Their five
+  focused CTests passed on 2026-11-30 in 267.27 seconds; this is path/lifecycle
+  evidence, not a performance-baseline result.
+- Snapshot-manager, GNN-embedding and project-workflow benchmarks now reserve
+  their own temporary directories, and the shared Wave-4 `TempDir` uses the
+  same exclusive RAII helper. `VectorBenchFixture` closes its index and RocksDB
+  before directory cleanup. All seven corresponding benchmark CTests passed
+  individually. `bench_w4a_release_gates` now has a 300-second CTest budget and
+  `bench_w4b_resilience` 180 seconds: loaded runs exceeded their former
+  120-second limits, while isolated reruns passed in 42.14 and 42.00 seconds
+  (W4A and the final W4B rerun).
+  Workloads and performance gates are unchanged.
+- Rotary-embedding, graph-optimizer, ingestion-KV, random-access-prefetch and
+  simple-insert benchmarks now reserve unique RAII-owned DB directories instead
+  of deleting/reusing fixed paths. Their focused benchmark CTests passed, and
+  the five benchmark processes left no matching temporary directories. Other
+  registered benchmark paths remain unclassified; do not treat this as full
+  benchmark-suite evidence.
 - Several other registered benchmarks use fixed shared paths or drive-root
   `/tmp` paths and can delete or overwrite existing data. The full suite must
   not run in a shared environment until these paths are individually isolated;

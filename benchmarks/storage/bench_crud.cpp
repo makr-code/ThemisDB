@@ -4,7 +4,7 @@
 #include "index/secondary_index.h"
 #include <random>
 #include <filesystem>
-#include <chrono>
+#include "../benchmark_cleanup.h"
 
 namespace {
     // Deterministic, fixed seed for reproducible benchmark measurements.
@@ -21,21 +21,14 @@ namespace {
         return s;
     }
 
-    void cleanupTestDB(const std::string& path) {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
-    }
 }
 
 class CRUDFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State&) override {
-        // Unique path under the OS temp directory prevents collisions between
-        // concurrent or repeated benchmark runs.
-        const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-        db_path_ = (std::filesystem::temp_directory_path() /
-                    ("themis_bench_crud_" + std::to_string(ts))).string();
-        cleanupTestDB(db_path_);
+        db_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themis_bench_crud");
+        db_path_ = db_directory_->path().string();
 
         themis::RocksDBWrapper::Config config;
         config.db_path = db_path_;
@@ -71,10 +64,10 @@ public:
     void TearDown(const ::benchmark::State&) override {
         secondary_.reset();
         db_.reset();
-        cleanupTestDB(db_path_);
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> db_directory_;
     std::string db_path_ = {};
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;

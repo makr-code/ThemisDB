@@ -1,20 +1,22 @@
-# Temporal Module Roadmap
-
-<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: current | source review: 2026-10-31 | historical validation: TEMPORAL_MODULE_STATUS_VALIDATION.md -->
-<!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · TEMPORAL_MODULE_STATUS_VALIDATION.md -->
-
+---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-07
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
 AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Contributors
+---
 
 Exact model backend not verifiable from final document text alone.
+
+# Temporal Module Roadmap
+
+<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
+<!-- Status: current | source review: 2026-10-31 | historical validation: TEMPORAL_MODULE_STATUS_VALIDATION.md -->
+<!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · TEMPORAL_MODULE_STATUS_VALIDATION.md -->
 
 ## Current Status
 
@@ -363,6 +365,94 @@ regression only after the baseline and configuration exist and are approved.
 
 ## In Progress
 
+### Temporal write-read contract follow-ups
+
+These refine Waves 1, 3, 4 and 6; the targets are proposed, not implemented
+guarantees. See the [source chains](ARCHITECTURE.md#write-historical-read-and-cleanup-observed-chains).
+
+- [ ] **TEMP-B01 — Scoped persisted history and publication** (Target: v2.5.0,
+  proposed). Owners: transaction/storage integration with temporal consumers;
+  files: `src/transaction/transaction_manager.cpp`,
+  `include/transaction/transaction_manager.h`, `src/storage/history_manager.cpp`,
+  `tests/test_mvcc_history.cpp`. Invariant: a historical read addresses exactly
+  the authorized tenant/table/key and only an atomically committed live/history
+  pair. Currently tenant-prefixed writes and unprefixed time-travel reads differ,
+  injection is optional, and a failed history/index stage leaves an active
+  transaction for the caller to handle. Define explicit scoped input and missing
+  manager, deleted, absent and storage/corruption outcomes without a universal
+  envelope; make failure abort/rollback ownership explicit and integrate only
+  where the service chooses history. Test identical table/key in two tenants
+  and unscoped mode; insert/update/delete, same-ms HLC ordering, history/index
+  stage failure followed by attempted commit, rollback, concurrent transactions,
+  and committed versus aborted records after real RocksDB reopen. Verify
+  publication ordering for a delayed commit and document any supported
+  compatibility/migration change. Do not equate history HLC events with the
+  temporal table's intervals.
+
+- [ ] **TEMP-B02 — Revision transitions and truthful backfill** (Target:
+  v2.5.0 for compatibility-preserving fixes and evidence; v3.0.0 if a new
+  revision or persistence contract is approved). Owner: temporal runtime;
+  files: `src/temporal/system_versioned_table.cpp`,
+  `src/temporal/bi_temporal.cpp`, `src/temporal/temporal_migrator.cpp`, their
+  public headers and `tests/temporal/test_system_versioned_table.cpp`,
+  `tests/temporal/test_bi_temporal.cpp`, migrator tests. Invariant: an accepted
+  transition cannot silently lose its current revision, produce reversed
+  intervals or report a backfill whose original interval was not installed.
+  Stage replacement before closing/publishing the previous row and choose an
+  explicit ordering/identity policy for same-ms and regressing clocks; validate
+  valid ranges and repeated deletion. Make backfill preserve exact input
+  key/data/system/valid intervals or return an explicit failure without mutation;
+  do not call a live insert an historical import. Test allocation/merge failure,
+  same-ms and backward clock, adjacency/overlap/empty ranges, missing and
+  duplicate revisions, delete/reinsert, concurrent readers/writers and
+  backfill failure. Restart expectations must state that this table is
+  currently volatile; any durable design requires approved format, atomicity
+  and recovery decisions, not an implied RocksDB connection.
+
+- [ ] **TEMP-B03 — Derived read freshness and scoped identity** (Target:
+  v2.5.0, proposed). Owner: temporal query/index; files:
+  `src/temporal/temporal_query_engine.cpp`,
+  `src/temporal/temporal_index.cpp`, corresponding headers and
+  `tests/temporal/test_temporal_query_engine.cpp`. Invariant: an indexed or
+  cached as-of result equals its authoritative table view at the declared
+  read boundary and never crosses distinct table/tenant identities.
+  Define direct ownership and version/invalidation coordination for populated,
+  partial, stale and rebuilding indexes, cache entries, writes and retention;
+  otherwise use an explicit safe non-indexed read. Preserve the special current
+  sentinel behavior and avoid a new pass-through service. Test two distinct
+  same-named tables, partial index, repeated interval candidates, same-ms
+  revisions, delete/purge, cache invalidation races and concurrent mutation;
+  compare indexed/cached/scan results including absent keys. Verify fresh state
+  after restart or explicitly reject reuse of derived state without a matching
+  source generation. Measure scan/copy costs only with a recorded workload.
+
+- [ ] **TEMP-B04 — Retention selection, archive and read boundary** (Target:
+  v2.5.0, proposed; durable archive design in Wave 6). Owner: temporal
+  retention/query lifecycle; files: `src/temporal/retention_manager.cpp`,
+  `src/temporal/system_versioned_table.cpp`,
+  `src/temporal/temporal_query_engine.cpp`,
+  `src/temporal/snapshot_manager.cpp`, corresponding headers and
+  `tests/temporal/test_retention_manager.cpp`. Invariant: selected historical
+  revisions, actual purges, archived records and counts refer to the same
+  scoped revisions; current rows survive, and readers receive a documented
+  consistent view or explicit partial/expired outcome. Specify cutoff equality,
+  ordering/ties, table identity and synchronization of selection, archive and
+  deletion; keep callbacks/lifetimes safe and reuse the scheduler ownership
+  item below. Test exact cutoff, same-ms collisions, unordered/backfilled
+  history, two same-named tenant tables, concurrent update/purge/range or
+  multi-table snapshot, failed archive/purge and retries, and interruption or
+  restart with no durable archive. If durable archiving is selected, require
+  actual storage fault/reopen evidence before deletion guarantees are claimed.
+
+- [ ] **P1: Verify retention scheduler ownership and archive guarantees**
+  (Target: v2.5.0, proposed). `RetentionManager::scheduleTable` retains a
+  non-owning table pointer for background work; its archive is in memory.
+  Stopping does not clear scheduled entries, so restart also requires valid
+  pointers. Define owner shutdown/restart ordering and whether durable archival belongs
+  to the deployment, without implying that retention itself persists it.
+  Test schedule/stop/destruction ordering and concurrent table activity under
+  a thread sanitizer, and test any approved durable archive integration with
+  failure and restart before claiming recovery.
 - [!] Temporal-specific CI, sanitizer, and representative-hardware evidence was not established by this source review. **TODO:** record canonical run/artifact links before making module release-readiness claims.
 - [!] Reconcile the historical diagnostics-hardening items below against current test/run evidence before marking them complete.
 - [!] Whether the temporal benchmark prototypes are active release gates is unverified; the module benchmark sources do not provide recorded runtime results or a gate configuration.

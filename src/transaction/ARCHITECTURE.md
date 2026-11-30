@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,72 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 ## 1. Overview
 
 The transaction module provides ACID-oriented lifecycle handling, isolation semantics, distributed coordination, SAGA orchestration, and operational helpers for batching/auditing.
+
+## Provider / consumer boundary
+
+**Current:** [`TransactionManager`](../../include/transaction/transaction_manager.h)
+provides begin/commit/rollback and entity operations to consumers including
+the gRPC service; it consumes borrowed storage and index collaborators.
+The database and collaborators must remain valid for the transaction's
+lifetime. A local commit, a staged operation failure and replica durability
+are separate outcomes, as explained below. [`tests/transaction`](../../tests/transaction/)
+contains test sources; their presence does not establish an execution pass.
+
+**Target:** Publish mutations through a domain-owned transaction and outcome
+contract only after the [transaction roadmap](ROADMAP.md) and
+[server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
+establish failed-operation, CDC and authorization semantics.
+
+`Transaction::putEntity` stages both a namespaced `entity:table:pk` value and
+the secondary-index path's relational key within its MVCC transaction.
+Namespace encoding differs between these keys. A later history or index error
+does not itself roll back all earlier staged work; the failed-operation policy
+is an open roadmap item. Non-transactional transport writes need not use this
+path or create both records.
+
+Bulk and optimistic mutations do not perform the normal entity methods'
+history, conflict-value and write-set bookkeeping. `setReadOnly` consults that
+write set, and the read-only commit path rolls back the underlying transaction
+while returning success; a bulk/OCC write followed by that transition is
+therefore a source-derived data-loss risk. The OCC counter is also not updated
+by ordinary or bulk mutations. These are pending
+[roadmap](ROADMAP.md) work, not runtime reproduction evidence.
+
+Named and unnamed savepoint methods operate on the same underlying RocksDB
+stack, but named bookkeeping records only named entries. Mixing the methods
+can therefore target a different savepoint than the caller named. Rollback
+also leaves the manager's write set and conflict-value maps unchanged;
+named rollback trims post-savepoint SAGA steps rather than compensating their
+external effects, while unnamed rollback does not trim them. These are
+source-derived contract risks, not proof of an observed production incident.
+The [roadmap](ROADMAP.md) owns stack, failure, bookkeeping and compensation
+acceptance criteria, including the dedicated test registration gap.
+
+Terminal methods atomically reject a second transaction-level decision, but
+manager-level outcome accounting and recovery logging are not owned by that
+same decision. The timeout worker can race with a consumer holding a shared
+transaction handle. A failed storage commit can also leave its wrapper active
+until the completed handle is destroyed; a reported abort is not proof of
+successful RocksDB rollback. Move construction transfers transaction identity,
+whereas move assignment retains destination identity and reference-bound
+collaborators while transferring the source transaction. The
+[roadmap](ROADMAP.md) tracks finalization, cleanup and move-contract work;
+these observations are not runtime or deployment evidence.
+
+`MergeEngine` consumes `DiffEngine` and `Changefeed`, and `BranchManager`
+can call it. Its apply step appends changefeed events individually; it does
+not update primary data or indexes. The branch manager uses creation
+sequences and an ancestor heuristic rather than independently identified
+branch histories. The [roadmap](ROADMAP.md) tracks atomic application,
+lineage, configurable ancestor selection and complete-history requirements.
+Successful source-level outcomes
+must not be interpreted as proof of a persisted data merge.
+
+`SnapshotManager` tags record a feed sequence and metadata, not a persistent
+RocksDB snapshot. Its `restoreToTag` reports a metadata/audit outcome without
+restoring database records. It is not the same operation as
+`PITRManager::restoreToTag`; their contracts are tracked in the
+[transaction](ROADMAP.md) and [storage](../storage/ROADMAP.md) roadmaps.
 
 ## 2. Design Principles
 
@@ -106,7 +172,30 @@ Compensation path
 ## 6. Integration Points (Detailed)
 
 ### Transaction → Storage
-`Transaction::commit()` delegates to its underlying RocksDB transaction. The header/source inspection does not establish a separate WAL append contract, a `kDurabilityError` result, or atomicity across arbitrary index/external-service effects. TODO: cite the RocksDB wrapper's configured write options before documenting durability details.
+`Transaction::commit()` delegates to its underlying RocksDB transaction;
+this alone does not establish atomicity across external-service effects.
+
+`Transaction` uses the ordinary RocksDB `beginTransaction` path, which copies
+configured write options; it does not use `beginDurableTransaction`. With the
+wrapper's default `force_sync_on_write=false`, a successful local commit must
+not be described as a power-loss-durable or replica-acknowledged commit.
+The optional `CrashRecoveryManager` writes a separate helper log, not the
+RocksDB WAL. Session lifecycle methods write begin/terminal entries but the
+inspected `src` tree has no caller of its `logOperation` method; direct
+`begin()` does not write those session records. The helper's `sync_on_write`
+uses stream flush, not an explicit fsync, and errors can be reported as a
+clean scan or successful recovery. Its in-flight scan also cannot distinguish
+reused manager IDs within a checkpoint epoch. These source observations do not
+establish that a particular deployment enables the helper or suffered loss;
+the [roadmap](ROADMAP.md) tracks safe recovery ownership and validation.
+`putEntity` stages an entity before invoking secondary-index maintenance;
+if that maintenance fails, the method returns an error without explicitly
+rolling back the staged work or marking the transaction finished. Callers must
+not assume operation-level rollback on that result. `readEntityJson` uses the
+optional-returning transactional `get`, conflating absence and read failure.
+See [`transaction_manager.cpp`](transaction_manager.cpp) and the
+[storage architecture](../storage/ARCHITECTURE.md); the required contract and
+regressions are tracked in [ROADMAP.md](ROADMAP.md).
 
 ### Critical Integration: Transaction ↔ Sharding (2PC Circular)
 **Files:** `src/transaction/distributed_transaction_manager.cpp` ↔ `include/sharding/truetime.h`; `src/sharding/cross_shard_transaction.cpp` ↔ `include/transaction/recoverable_two_phase_coordinator.h`

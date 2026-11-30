@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-21"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,6 +26,251 @@ Source level: 1; SOT domain: module-behavior. Canonical references: current tran
 The source tree contains local transaction lifecycle, MVCC-backed operations, savepoints, distributed-coordination, saga, audit, and batching components. Release maturity/active-deployment claims are governed by the root roadmap and release evidence, not established by this source inventory.
 
 ## In Progress
+### RocksDB transaction-to-API boundary (source review 2026-11-30)
+
+- [ ] **P0: Distinguish snapshot tags from recoverable snapshots**
+  (Target: v2.5.0). `SnapshotManager::createTag` persists a name, timestamp
+  and current changefeed sequence, not a RocksDB snapshot or backup atomically
+  coupled to source mutations. Its separate `restoreToTag` validates the tag,
+  optionally writes an audit tag and reports success, but does not restore
+  records; the audit write result is ignored. This is distinct from
+  `PITRManager::restoreToTag`, which attempts reverse replay. Define and
+  document metadata-tag versus recoverable-checkpoint semantics, feed/data
+  consistency, retention and truthful result/error behavior; coordinate the
+  restore implementation and migration with [storage](../storage/ROADMAP.md).
+  Verify tags during concurrent committed writes, missing feed history,
+  failed audit writes, invalid or duplicate audit names and reopen; compare
+  actual primary/index state, not just tag metadata or success flags.
+  `tests/test_snapshot_manager.cpp` uses a fixed recursively removed test
+  directory; establish a safe isolated fixture and registration before running.
+- [ ] **P0: Establish a real branch merge and publication contract**
+  (Target: v2.5.0). `MergeEngine` uses default `DiffOptions` (limit 1000)
+  for both sides, so larger diffs can omit changes and conflicts. The two
+  ranges are intervals in one changefeed, not independently identified branch
+  histories; overlapping intervals can treat a shared event as a conflict.
+  Base lookup scans at most the first 10,000 feed events and can miss the
+  relevant value. Most importantly, `applyChanges` appends individual CDC
+  events but does not mutate primary records or indexes; an append failure
+  can leave an earlier subset published. A fast-forward call invokes it
+  outside the later exception handler. Source/target sequences below the
+  base are treated as empty by `merge`, while `canFastForward` forwards an
+  equal base/target to `computeDiff`, which rejects equal bounds.
+  `BranchManager` uses creation sequences and the earlier sequence as an
+  ancestor heuristic; its fast-forward path reports success and records
+  status without updating the target branch record. Its existing
+  no-engine path also reports success without conflict detection.
+  Define supported lineage, ancestor, isolation and actual storage semantics
+  before claiming a branch merge. Make ancestor selection an explicit,
+  configurable policy: document supported policies, defaults, provenance
+  requirements and whether a caller may supply a base. Validate the selected
+  base against the supported lineage; an unknown or ambiguous ancestor must
+  not silently become the earlier creation sequence. Use the transaction
+  owner to commit primary data, indexes, branch state and CDC consistently,
+  or explicitly expose a non-mutating preview until the required guarantees
+  exist. Fail visibly on incomplete history, unsupported lineage, unresolved
+  conflicts and partial publication; do not introduce a new compatibility
+  fallback. Do not use a
+  response page size as a merge correctness limit: traverse all pages or use
+  a complete bounded-memory path. Make any merge resource limits
+  configurable, and abort explicitly without claiming success when they are
+  reached. Coordinate
+  diff completeness with [analytics](../analytics/ROADMAP.md) and HTTP
+  outcomes with [server](../server/ROADMAP.md).
+  Test more than 1000 changes, configurable limits and their exhaustion,
+  history beyond 10,000 events, each supported ancestor policy, explicit and
+  ambiguous bases, genuinely divergent and shared history, same/base-invalid
+  ranges, every resolution
+  strategy, append/commit failures and restart. Assert primary records,
+  indexes, branch metadata, CDC and API results together. Existing
+  `tests/test_merge_engine.cpp` predominantly exercises dry runs using
+  synthetic feed events and recursively removes a fixed directory; establish
+  safe isolated fixtures and registration before execution.
+- [ ] **P0: Specify transaction-integrated CDC capture** (Target: v3.0.0).
+  `TransactionManager::Transaction` does not itself call `Changefeed`; entity
+  HTTP capture is a separate post-commit path. With
+  [CDC](../cdc/ROADMAP.md), choose the supported mutation paths and define
+  whether outbox intent joins the same RocksDB transaction, including
+  savepoint/rollback, commit failure, recovery, event identity and ownership.
+  Validate committed versus aborted operations, retry and process crash with
+  real RocksDB; no external exactly-once guarantee is implied.
+- [ ] **P0: Make failed entity mutations safe to commit** (Target: v2.5.0).
+  `Transaction::putEntity` and `eraseEntity` in
+  `src/transaction/transaction_manager.cpp` stage primary changes before
+  history and secondary-index operations; a later error returns without
+  explicitly rolling back those staged changes. Define operation savepoint
+  rollback or a fail-closed transaction state, including history/index work
+  and previously successful operations. Do not silently change the public
+  transaction contract. Acceptance: unique-index conflict, history failure and
+  injected index/storage failures followed by an attempted commit cannot
+  persist partial failed operations; prior valid operations follow the chosen
+  documented policy. Test put and delete, explicit rollback, repeated
+  commit and real RocksDB reopen; exercise the gRPC caller as well.
+- [ ] **P0: Make read-only state account for every mutation**
+  (Target: v2.5.0). `setReadOnly(true)` rejects transitions based on
+  `write_set_`, but `bulkPutEntities`, `bulkEraseEntities`, `optimisticPut`
+  and `optimisticErase` stage writes without `trackWrite`. A successful
+  mutation followed by `setReadOnly(true)` can therefore enter the read-only
+  `commit()` branch, which rolls back the underlying transaction and reports
+  success. `hasWrites()` and `explain()` also use this incomplete write set.
+  Make the mutation and read-only state invariant independent of the chosen
+  entry point; preserve an explicit contract for savepoint rollback and
+  successful read-only commits. Test all four APIs plus normal entity/edge
+  operations, staged failure, rollback-to-savepoint and both read-only
+  transitions. After a successful write, switching to read-only must fail or
+  follow an explicitly approved non-lossy contract; reopen real RocksDB and
+  verify the reported commit result matches persisted state.
+- [ ] **P0: Bind OCC versions to every supported entity mutation**
+  (Target: v2.5.0). `optimisticPut/Erase` use `occ:ver:table:pk`, but ordinary
+  and bulk entity mutations do not maintain it. A committed ordinary update
+  can therefore leave a previously observed OCC version unchanged and allow a
+  later stale `optimisticPut` to pass. Missing, unreadable and malformed
+  version values can all become zero; optimistic erase deletes the counter,
+  allowing version reuse after recreation. Define shared version ownership,
+  checked reads, conditional update, deletion/recreation and overflow
+  semantics across all supported writers before choosing migration for
+  existing records and the separate gRPC `__ver/` keys. Test normal/bulk/OCC
+  interleavings, concurrent writers, corruption and read failure, delete/
+  recreate ABA, rollback, restart and HTTP transaction/version endpoints.
+  Assert stale conditions never overwrite a later supported mutation.
+- [ ] **P0: Align bulk and OCC mutation bookkeeping** (Target: v2.5.0).
+  Unlike `putEntity/eraseEntity`, the inspected bulk and OCC methods do not
+  call `HistoryManager::recordPut/recordDel`, populate `base_values_`/
+  `our_values_` or call `trackWrite`. Therefore configured history,
+  commit-conflict records and `explain()` cannot be assumed equivalent across
+  these paths. Define which audit/history/conflict evidence each mutation
+  contract requires; implement shared domain behavior without forwarding-only
+  wrappers, and document any approved exclusions. Test enabled/disabled
+  history, successful put/delete, injected history/commit failure, conflicts,
+  rollback, savepoints and reopen for single, bulk and OCC operations.
+- [ ] **P0: Unify savepoint stack and rollback bookkeeping**
+  (Target: v2.5.0). The named and unnamed APIs share the RocksDB savepoint
+  stack, but only named entries appear in `savepoints_`. For example, after
+  `createSavepoint("a")`, a write and `setSavePoint()`,
+  `rollbackToSavepoint("a")` rolls back the top unnamed savepoint while
+  removing `a` from the named list; the earlier write is not rolled back to
+  `a`. Conversely, an unnamed rollback/pop can consume a named savepoint
+  without updating the named list. Named rollback and release also ignore
+  `popSavePoint()` failures. Neither rollback API restores `write_set_`,
+  `base_values_` or `our_values_`: rolled-back writes can remain in
+  `hasWrites()`/`explain()`, block `setReadOnly(true)` and appear in a later
+  commit-conflict record. Named rollback discards post-savepoint SAGA steps
+  without executing them; unnamed rollback does not trim them. If a step
+  represents an already-performed external effect, neither behavior alone
+  establishes compensation.
+  Define one ordered stack and a consistent failure/state contract for both
+  APIs, including explicit treatment of external SAGA effects; do not infer
+  that a RocksDB rollback reverses external actions. Restore per-key conflict
+  values as well as write-set state, including repeated writes to the same
+  key. Acceptance: interleave named/unnamed savepoints in both orders, nested
+  rollback and release, duplicate/unknown names, pop/rollback failure
+  injection, prior and subsequent writes, conflict reporting, read-only
+  transition, and SAGA compensation failure. Verify returned status, stack,
+  visible/persisted values, history and bookkeeping with real RocksDB and
+  reopen; an injected storage failure must not report successful release.
+  `tests/test_savepoints.cpp` contains basic and named cases, but the
+  dedicated `TransactionSavepointTests` CMake block points to the absent
+  `tests/savepoints/test_savepoints.cpp`. Register the intended canonical
+  tests, add the missing cases and verify them through CTest; do not treat
+  the existing test source or its success-only failure-path case as a pass.
+- [ ] **P0: Make transaction finalization single-owner and outcome-aware**
+  (Target: v2.5.0). `commitTransaction` and `rollbackTransaction` obtain a
+  shared handle under `sessions_mutex_` but finalize and publish statistics,
+  recovery records and completed state outside that lookup. If two terminal
+  calls obtain the same handle, `Transaction::finished_` prevents a second
+  underlying commit/rollback, but the losing manager call can still count
+  an abort and write an abort record. `rollbackTransaction` returns true even
+  when its `Transaction::rollback()` skipped an already-finished handle.
+  The timeout sweep snapshots IDs and increments its timeout count even when
+  rollback loses a race or the ID is no longer active. The background sweep
+  also makes a single-owner consumer insufficient by itself to establish
+  safe mutation-versus-timeout behavior.
+  Separately, a storage prepare/commit error can leave the wrapper active:
+  `Transaction::commit()` marks the handle finished and returns an error
+  without explicitly rolling back that wrapper; the manager stores the
+  handle as completed. Its eventual destructor may roll it back, but retained
+  shared handles and completed entries can defer that cleanup. The wrapper's
+  rollback currently ignores the RocksDB rollback status. Do not equate an
+  abort log or an error response with confirmed resource release or a known
+  durable outcome.
+  Define one terminal decision and an explicit success/failure/unknown cleanup
+  contract across manager, storage and consumers; serialize or otherwise
+  safely coordinate operations against timeout/commit/rollback. Only the
+  winning outcome may publish final counters and recovery records. Check
+  rollback status and preserve an actionable error if cleanup fails. Test
+  deterministic commit/rollback and double-commit interleavings, timeout
+  versus mutation/commit, and prepare/commit/rollback failures with isolated
+  real RocksDB, retained handles, lock reacquisition, recovery logs, counters
+  and reopen. Exercise HTTP outcomes through the
+  [server roadmap](../server/ROADMAP.md); use race detection where available.
+- [ ] **P0: Preserve transaction identity and ownership on move assignment**
+  (Target: v2.5.0). The move constructor transfers ID, start time, isolation,
+  collaborators and transaction state. Move assignment instead retains the
+  destination's `id_`, `start_time_`, `isolation_` and reference-bound
+  database/index collaborators while transferring the source's RocksDB
+  handle, lock manager, tenant and other state. Even with one manager, the
+  transferred handle can report the wrong ID, duration or isolation and
+  release predicate locks using the destination ID. Across managers, storage
+  and index collaborators can refer to a different database from the moved
+  RocksDB transaction. This is a public-API source risk; a production call
+  site or incident has not been established.
+  Specify whether move assignment is supported, restricted or removed; do not
+  introduce a compatibility shim. Preserve a coherent ownership/identity
+  invariant and document any public API migration. Test move construction,
+  self-move and assignment between different IDs, isolation levels,
+  timeouts and managers, including predicate-lock release, tenant, history,
+  commit/rollback and database contents. If assignment is disallowed, verify
+  the compile-time contract and migrate actual callers deliberately.
+- [ ] **P0: Distinguish transactional read failure from absence**
+  (Target: v2.5.0). `readEntityJson` returns an empty optional for an inactive
+  transaction or failed `TransactionWrapper::get`, as well as a missing key.
+  Define a status-bearing API using the existing `getChecked` semantics,
+  migrate `src/api/themisdb_grpc_service.cpp` callers and document any public
+  API migration. Acceptance: present, missing, inactive and injected read
+  failure are distinct through the transaction and gRPC layers; failures
+  cannot become 404 or empty success. Use focused transaction and real
+  transport tests with isolated RocksDB fixtures.
+- [ ] **P1: Publish a local commit durability matrix** (Target: v2.5.0).
+  Trace ordinary versus durable transaction construction, WAL disable/sync
+  settings and HTTP, gRPC and wire-protocol entry points. Specify what a
+  successful local commit establishes for each supported configuration and
+  what it does not establish about replica ACKs. Validate process-crash
+  recovery with the actual configuration; power-loss behavior needs separate
+  platform/storage evidence. See [storage](../storage/ROADMAP.md) and
+  [replication](../replication/ROADMAP.md).
+- [ ] **P0: Define safe local crash-recovery ownership and evidence**
+  (Target: v2.5.0). `TransactionManager` logs session begin and terminal
+  records to its optional `CrashRecoveryManager`, after the corresponding
+  lifecycle actions. No `src` caller of `logOperation` was found; direct
+  `begin()` also bypasses the session logging path. Consequently this log
+  cannot be assumed to contain transaction undo data. The helper is separate
+  from RocksDB's WAL and the distributed coordinator logs; `sync_on_write`
+  calls `ofstream::flush`, not an explicit filesystem durability primitive.
+  `appendLine` warns on open failure and does not propagate append/flush
+  errors. A missing or unreadable log is treated as an empty scan, and
+  malformed entries are skipped. Recovery continues after a failed undo,
+  writes abort/checkpoint records and reports success. `pruneLog` rewrites
+  the log with truncation without checking output errors. Additionally,
+  manager IDs restart at 1; `scanInFlight` subtracts every terminal ID in
+  the checkpoint epoch from all begins, so a reused ID with an older terminal
+  record can hide a later unfinished transaction.
+  Decide whether RocksDB recovery alone owns local atomicity or this helper
+  has a separately justified role; do not merely add operation logging:
+  direct undo of old values after a committed RocksDB transaction or a newer
+  write can overwrite valid data. Specify authoritative commit decision,
+  identity across restarts, startup exclusivity, error and disabled/absent-log
+  semantics, append durability, recovery ordering and safe pruning. Never
+  report complete recovery or discard retry information after failed or
+  uncertain I/O/undo. Use isolated process-crash tests at begin, staged write,
+  RocksDB commit and helper-log boundaries; cover ID reuse, corrupt/truncated
+  logs, missing versus unreadable files, failed undo and prune, repeated
+  recovery, retained/newer committed values and database reopen. Test real
+  OS/process failure separately from power loss and platform durability.
+  `tests/test_crash_recovery_manager.cpp` uses direct test-written values and
+  explicitly recreates the helper rather than killing a process; its primary
+  fixture skips Windows. `tests/transaction/test_coordinator_crash_recovery.cpp`
+  includes detection-only simulated crash cases. Neither is by itself
+  end-to-end evidence for this local transaction path.
+
 - [~] Issue #7552 — Durable decisions and fail-closed recovery are implemented; HTTP distributed-transaction startup/readiness now consumes the runtime coordinator state, while the full coordinator/participant/replica crash matrix and CI evidence remain open (Target: WS1/WS2)
   - DTM and GlobalTransactionManager confirm WAL append+flush before Phase-2 decision delivery; delivery/completion failures remain unresolved.
   - DTM WAL now stores stable participant node IDs on BEGIN/PREPARE/decision/completion records; restart recovery requires a configured node-ID endpoint resolver and keeps legacy/malformed metadata unresolved.

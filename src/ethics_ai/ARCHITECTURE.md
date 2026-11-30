@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-07-28
-Last Updated: 2026-11-19
+Last Updated: 2026-11-30
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -74,6 +74,37 @@ The fixed `ETHICS_AI_SOURCES` list compiles 12 translation units, including the 
 | context contract | bounded argument memory and context retrieval behavior |
 | evaluation/ops contract | explicit scoring, metrics, and plugin lifecycle surfaces |
 | legal grounding input | `MetaVerdictBuilder` accepts a caller-supplied `LegalGrounding`; it does not retrieve legal documents itself |
+
+## Provider / consumer boundary
+
+- **Provides:** The in-tree
+  [`IEthicsAIPlugin`](../../include/ethics_ai/ethics_ai_plugin_interface.h)
+  contract offers debate, argument and decision operations; its
+  [plugin implementation](./ethics_ai_plugin.cpp) delegates decisions to
+  `EthicalDiscourseEngine`. [Plugin tests](../../tests/test_ethics_ai_plugin.cpp)
+  exercise the factory and lifecycle. The in-tree evaluator is also consumed by
+  [`CAIEthicsIntegration`](../ai/cai_ethics_integration.cpp); that is not a
+  call through the external canonical plugin.
+- **Consumes:** Plugin initialization composes shared loader, store, RAG and
+  discourse components. It passes `nullptr` to `ArgumentStore::initialize`,
+  selecting its in-memory standalone mode, not durable RocksDB. The separate
+  orchestrator accepts an inference callback; without it the helper uses
+  synthetic output, and plugin decision wiring does not call it. The
+  [CMake target](./CMakeLists.txt) is gated by `THEMIS_PLUGIN_ETHICS_AI`;
+  YAML support depends on `yaml-cpp`.
+- **Contract:** The plugin owns shared components and shuts down its store;
+  calls before initialization return errors. It reports `thread_safe` as a
+  capability and protects metrics with a mutex, but that alone does not establish
+  end-to-end lifecycle or dependency concurrency safety. The orchestrator does
+  not support concurrent calls from different threads; timeout marks ABSTAIN
+  without cancelling a callback. Dilemma data, authorization, retention and legal
+  grounding require host/owner controls; helpers do not prove legal compliance.
+  [LDM tests](../../tests/ethics_ai/test_ethics_ai_ldm_contract_focused.cpp)
+  use mock/deterministic fixtures, not a live model or legal database.
+- **Target:** Keep direct typed composition and establish the canonical external
+  plugin contract, real inference/grounding, failure and concurrency evidence
+  through the existing [roadmap](./ROADMAP.md) before proposing integration.
+  The external implementation's behavior remains unverified here.
 
 ## Datenfluss
 

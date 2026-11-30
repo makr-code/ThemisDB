@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-27"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: "preview"
 AI_Used: true
 AI_Models: "unknown"
@@ -219,6 +219,9 @@ their documented scopes.
   Use **Disable CodeQL Snapshot Read-Only MCP** to withdraw the definition;
   after a window restart it must be enabled and approved again. Existing host
   processes and model data handling are outside this extension's control.
+  Withdrawal does not guarantee process termination or revoke access or
+  credentials; check and stop running or forwarded servers in the host's MCP
+  controls.
 - `themis_trace_issue` checks only 1–20 distinct caller-selected PR numbers
   for exact stored `fixes` references to the requested issue. Missing records,
   invalid records, read errors and candidates not checked after a read error
@@ -281,6 +284,29 @@ cd tools\themisdb-devdb-vscode
 npm ci
 npm test
 ```
+
+For the focused provider-to-process integration test, using installed local
+dependencies and no live pilot:
+
+```powershell
+node .\node_modules\typescript\bin\tsc -p .
+node --test .\dist\test\providerProcess.test.js
+```
+
+The test activates the extension with a synthetic VS Code API and simulated
+approval, launches the actual MCP subprocess using the published definition,
+and exchanges stdio MCP messages with a synthetic numeric-loopback HTTP
+fixture. It verifies read-only tool discovery, a rejected write, selected reads,
+batch failure without partial output, absence of authorization headers, and
+definition withdrawal. It also checks that a process already launched by the
+test remains usable after withdrawal: withdrawal alone is not process
+termination or access revocation. The definition uses this test's Node
+executable, not the VS Code Electron executable. The child gets a minimal
+environment with synthetic inherited token and Node-option values overridden by
+the definition.
+On 2026-11-30 both commands passed (one test). This is not an OS-level network
+sandbox, VS Code Extension Host, packaged-VSIX, real ThemisDB, or Copilot Chat
+evidence; no natural-language or CRUD E2E is established.
 
 For an **optional offline plugin integration smoke test**, use Node.js 24 and
 provide absolute paths to a mutually compatible Copilot SDK entry point,
@@ -379,9 +405,9 @@ LicenseRef, not a standardized SPDX-listed license.
 | `ThemisDB DevDB Preview: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
 | `ThemisDB DevDB Preview: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
 | `ThemisDB DevDB Preview: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
-| `ThemisDB DevDB Preview: Disable Read-Only MCP` | Withdraw this window's server definition. Also stop/disable any independently forwarded Copilot server in the session's MCP controls. |
+| `ThemisDB DevDB Preview: Disable Read-Only MCP` | Withdraw this window's server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
 | `ThemisDB DevDB Preview: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
-| `ThemisDB DevDB Preview: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; also disable any independently forwarded server in the session's MCP controls. |
+| `ThemisDB DevDB Preview: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
 | `ThemisDB DevDB Preview: Check Local DevDB Health` | Explicit GET health and version check. |
 | `ThemisDB DevDB Preview: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
 | `ThemisDB DevDB Preview: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
@@ -411,6 +437,8 @@ transmission still requires an explicit choice on every operation.
    The extension neither contacts DevDB nor starts the server at enable time.
    Approval lasts only in the current window/extension-host session. Origin or
    timeout changes withdraw the definition; approve again for the new settings.
+   A later disable or configuration change also cancels an enable request that
+   is still waiting for its initial withdrawal or approval.
 3. In a connected VS Code Copilot session, open the MCP server/tool controls,
    enable or select **ThemisDB DevDB Read Only**, and ask to use
    `themis_health`, `themis_trace_pr` with a PR number, or
@@ -424,7 +452,7 @@ transmission still requires an explicit choice on every operation.
 
 The extension publishes a complete stdio definition using the stable
 `vscode.lm.registerMcpServerDefinitionProvider` API and the VS Code executable
-in Node mode. The packaged dependency-free server enforces its six-tool
+in Node mode. The packaged dependency-free server enforces its eight-tool
 allowlist, validates inputs, rejects arbitrary paths and non-loopback origins,
 and issues only fixed GETs and the fixed read-only scan/search POSTs described
 above. It does not expose general AQL, general entity access,
@@ -444,10 +472,12 @@ Fatal MCP startup or transport failures write a fixed, non-data-bearing
 message to stderr and exit unsuccessfully; input and error details are not
 included in that message.
 
-Disabling or changing settings withdraws the editor definition, but Copilot
-may run a forwarded copy independently. Stop or disable it in the Copilot
-session's MCP controls as well; do not assume withdrawal revokes an already
-running forwarded process. The host may start the enabled server automatically
+Disabling or changing settings withdraws the editor definition, but does not
+guarantee that an existing or forwarded process terminates, revoke access, or
+revoke credentials. Check and stop any running or forwarded servers in the
+host's MCP controls; the extension does not verify their termination. Clearing
+the extension's stored token is a separate command and is not server-side
+credential revocation. The host may start the enabled server automatically
 for discovery; no DevDB requests occur until a tool is called. Restarting the
 window requires new approval. The returned data has the same documented
 limitations as the adapter's tracing tools: closing-keyword references are
@@ -536,6 +566,17 @@ was not fully isolated and should not be repeated until their automatic startup
 can be suppressed. This verifies the VS Code MCP client test only—not a
 natural-language Copilot-session tool call, real DevDB access, or Docker
 end-to-end behavior.
+
+For the installed VS Code 1.148.0 build inspected on 2026-11-30,
+`--disable-extensions` disables user extensions, not built-in extensions.
+The bundled `GitHub.copilot-chat` extension contributes a GitHub MCP provider,
+and MCP autostart defaults to `newAndOutdated`. Empty user-data and extension
+directories alone therefore do not establish that ambient providers cannot
+start. Before another host test, prevent their startup before launching VS Code
+and verify that prevention in an isolated environment with OS-enforced
+loopback-only networking, access only to its own synthetic service, and no
+personal profiles or credentials. Proxy settings alone are not a network
+sandbox. These prerequisites have not yet been verified for this host test.
 
 The current Extension Host test source additionally checks discovery of
 `themis_get_entities`, ordered selected reads and failure without partial

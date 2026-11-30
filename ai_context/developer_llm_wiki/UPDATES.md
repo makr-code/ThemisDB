@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,11 +64,14 @@ planes. Detailed engineering references include the
   Signature verification is mandatory; `verify_signatures=false` rejects a
   download and no unsigned-update override is supported. Configuration also
   controls backups, dry-run, and post-update health-check rollback. Callers
-  must inspect results and retain rollback IDs.
+  must inspect results and retain rollback IDs. Apply paths do not consistently
+  check rollback results, so an error message alone does not prove restoration.
 - Canary membership is deterministic from version and node ID, but the
   controller does not coordinate nodes. Blue/green deployment tracks local
   active/standby slots. Multi-node consistency belongs to cluster/coordinated
-  managers and their caller-supplied topology.
+  managers and their caller-supplied topology. The cluster manager reports
+  no-op success when no node-update callback is supplied; this does not prove
+  installation.
 - The update library does not replace caller-side authentication,
   authorization, or approval policy. Keep credentials out of diagnostics and
   stored runbook evidence.

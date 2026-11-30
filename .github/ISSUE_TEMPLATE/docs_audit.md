@@ -6,6 +6,19 @@ labels: ["type:documentation", "status:open", "priority:medium"]
 assignees: []
 ---
 
+<!--
+Author: ThemisDB Team
+Created: 2026-02-23
+Last Updated: 2026-11-30
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+Exact model backend not verifiable from final document text alone.
+-->
+
 ## Summary
 
 A clear and concise description of the documentation gap or inaccuracy found during the audit.
@@ -72,6 +85,7 @@ Add these as acceptance criteria only when they apply:
 - Release-gate evidence is linked when the SOT domain is `build-test` or `release-versioning`.
 - Private-plugin findings do not leak confidential repository paths, URLs, or implementation details into public docs.
 - If AI coding context is affected, review `AI_WIKI_INTEGRATION_PLAYBOOK.md` and `ai_context/developer_llm_wiki/*` references for sync and drift.
+- For module integration gaps, verify the [provider/consumer boundary contract](../MODULE_DEVELOPER_DOCUMENTATION_GUIDELINES.md#provider-and-consumer-boundaries) against source, distinguish actual wiring from targets, separate artifact admission from operation authorization/publication, and link remaining work to the owning roadmap.
 
 ## Additional Context
 

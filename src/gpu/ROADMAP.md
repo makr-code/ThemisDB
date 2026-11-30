@@ -1,7 +1,7 @@
 # GPU Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Source-reviewed: 2026-11-06 for the release-plan section; no runtime validation performed -->
+<!-- Source-reviewed: 2026-11-30 for boundary updates; no runtime validation performed -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · PRODUCTION_REQUIREMENTS.md · PERFORMANCE_EXPECTATIONS.md · SECURITY.md -->
 <!-- Rollout Plan: ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §4 (Phase D), §7 (risk) -->
 <!--
@@ -212,7 +212,7 @@ or security boundary production-ready.
 | Users need clear workload eligibility and backend behavior, not an opaque “GPU enabled” switch. | Existing benchmark cases cover query acceleration, vector search, training, erasure encoding, transfer, and backend comparison; their target availability depends on build configuration. | Publish workload/backend support and break-even guidance so callers can predict supported operations and select CPU/GPU paths. |
 | Multi-backend source code does not establish feature or performance parity. | CUDA, ROCm, and Vulkan paths are represented in [`ARCHITECTURE.md`](ARCHITECTURE.md), while enabled features depend on build and device capabilities. | Publish an operation-by-backend capability matrix; unsupported operations must return a typed result or use a verified workload-specific CPU implementation. |
 | Test presence or CTest registration is not execution evidence. | [`tests/gpu/CMakeLists.txt`](../../tests/gpu/CMakeLists.txt) currently skips six suites that use a superseded API, including `test_gpu_resource_exhaustion`; CPU/stub tests do not establish device behavior. | Restore coverage by updating or replacing obsolete tests, then record actual CPU and hardware runs separately. Do not merely remove quarantine conditions. |
-| Fallback status is not equivalent to correct CPU computation. | [`include/gpu/GPU_CONTRACT.md`](../../include/gpu/GPU_CONTRACT.md) documents that `GPUModule::submitWork` can report fallback success without running the submitted work on CPU. | Verify each workload’s output and error contract; otherwise return an explicit failure and keep acceleration disabled for that operation. |
+| Fallback status is not equivalent to correct CPU computation. | [`GPUModule::submitWork`](gpu_module.cpp) requires a caller-supplied CPU callback for fallback success, as described in [`include/gpu/GPU_CONTRACT.md`](../../include/gpu/GPU_CONTRACT.md); the callback's success alone does not establish output correctness. | Verify each workload’s output and error contract; otherwise return an explicit failure and keep acceleration disabled for that operation. |
 | Existing isolation controls do not establish a sandbox for hostile kernels or tenant separation across all consumers. | [`wasm_kernel_sandbox.cpp`](wasm_kernel_sandbox.cpp) currently follows a CPU simulation path even with `THEMIS_ENABLE_WASM`; selected LLM/LoRA accounting call sites do not pass tenant IDs (see [`ARCHITECTURE.md`](ARCHITECTURE.md)). | Do not advertise arbitrary-kernel isolation or complete tenant quota enforcement until runtime and cross-tenant tests prove those properties. |
 | Historical CUDA-call reduction statements conflict and lack a current reproducible audit. | The root [`ROADMAP.md`](../../ROADMAP.md) records an estimated ~30% reduction, while [`GPU_CUDA_REDUCTION_TRACKING.md`](GPU_CUDA_REDUCTION_TRACKING.md) reports 75% in a historical snapshot but also says formal quantification is pending. | Re-audit the current tree against a reproducible baseline; do not use either percentage as a release result. |
 
@@ -228,6 +228,7 @@ required hardware evidence is unavailable.
 
 - [ ] Update obsolete failure/exhaustion suites for the current error API and register the intended `release_critical` cases; keep a suite quarantined until its assertions and linkage are valid (Target: v2.5.0).
 - [ ] Exercise workload-specific CPU/GPU output parity, cancellation/timeout, allocation failure, and device-unavailable behavior; distinguish “fallback executed” from “fallback unavailable” (Target: v2.5.0).
+- [ ] Resolve the `GPUSafeFail` configuration race: [`reset()` writes under a mutex but `executeWithFallback()` and `checkMemoryAvailable()` read configuration without it](safe_fail.cpp). Define concurrent reset semantics or require quiescence, then add focused concurrent reset/failure and memory-check regressions with ThreadSanitizer where supported (Target: v2.5.0).
 - [ ] Re-run the CUDA-call and RAII ownership audit on current `src/gpu/` and `include/gpu/` sources; compare with the exact baseline revision and the root roadmap’s ≥40% Wave A reduction gate (Target: v2.5.0).
 
 **Dependencies:** Current public error and dispatch contracts; working CPU CI; a

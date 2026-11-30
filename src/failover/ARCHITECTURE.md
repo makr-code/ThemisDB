@@ -1,13 +1,17 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-02"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source level: 1
+SOT domain: module-behavior
+Canonical references: include/failover/; src/failover/*.cpp; tests/failover/
+Related milestone: DOC-WEEKLY-2026-W49
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -21,6 +25,31 @@ recovery plans. Public declarations live in `include/failover/`; implementation
 is in `src/failover/`. It relies on replication, health-monitor, spare, and
 epoch-fencing managers supplied by its caller. It does not own authentication,
 the storage restore implementation, or traffic-management infrastructure.
+
+## Provider / consumer boundary
+
+- **Provides:** [`AutoFailoverManager`](../../include/failover/auto_failover_manager.h)
+  offers queued failover requests and results; [`DisasterRecoveryManager`](../../include/failover/disaster_recovery_manager.h)
+  executes plans using caller-provided hooks. [Focused tests](../../tests/failover/CMakeLists.txt)
+  compile and consume these implementations. A search of `src/` found no
+  external C++ manager construction; production composition remains unverified.
+- **Consumes:** auto failover accepts shared replication, health, spare and
+  fencing managers; DR accepts replication/fencing plus operation and
+  verification hooks. The [DR header](../../include/failover/disaster_recovery_manager.h)
+  requires real adapter effects and independent proof for non-dry-run steps.
+  Focused test CMake explicitly adds implementation sources; the inspected
+  [main](../../cmake/CMakeLists.txt) and [modular](../../cmake/ModularBuild.cmake)
+  source lists do not list the two manager implementations.
+- **Contract:** caller-provided dependencies define external side effects and
+  their trust boundary; these in-process managers do not authenticate callers.
+  Queue rejection, missing quorum/fencing or hooks, partial DR effects and
+  unbounded synchronous hook/join waits are detailed below. Test overrides in
+  [health timeout tests](../../tests/failover/test_failover_wave_a_health_timeout.cpp)
+  are not networked fault injection or failover proof.
+- **Target:** keep orchestration separate from adapters and authorization; the
+  [roadmap](ROADMAP.md) tracks shared metadata, bounded shutdown, and real
+  multi-process fault/recovery evidence. No failover latency or isolation claim
+  follows from the test registrations.
 
 ## Components and runtime flow
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-17"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,12 +21,16 @@ Canonical_References:
   - "include/tensor/tensor_fingerprint_graph.h"
   - "include/graph/knowledge_graph_reasoner.h"
   - "include/themis/base/interfaces/index_interface.h"
+  - "include/search/autocomplete.h"
+  - "include/search/faceted_search.h"
   - "src/search/hybrid_search.cpp"
   - "src/index/index_manager.cpp"
   - "src/index/vector_index.cpp"
   - "src/index/ann_frontdoor.cpp"
   - "src/search/distributed_hybrid_search.cpp"
   - "src/search/layered_retrieval_orchestrator.cpp"
+  - "src/search/autocomplete.cpp"
+  - "src/search/faceted_search.cpp"
   - "tests/search/CMakeLists.txt"
 Related_Issue: "#7489"
 Related_Milestone: "DOC-WEEKLY-2026-W44"
@@ -256,6 +260,40 @@ remains HTTP 200. RocksDB reads, synchronous ANN backend calls, sorting, and
 serialization are checkpoint-only. The session peer reset/error probe is
 observed only at cooperative poll sites; the server does not write after a
 detected reset/error. An orderly TCP half-close is not treated as cancellation.
+
+## Secondary-index-backed facets and autocomplete
+
+`FacetedSearch` returns a `SecondaryIndexManager::Status` with facet results,
+but current implementations do not preserve completeness on all paths:
+unfiltered facet enumeration stops at 10,000 keys without a truncation marker;
+range-bucket failures are skipped; failed active-facet lookups are omitted;
+and entity fetches use `scanEntitiesEqual(table, "id", pk)`, which depends on
+an `"id"` secondary index rather than a primary-key read. Treat these results
+as potentially incomplete until the [search roadmap](ROADMAP.md) contract is
+implemented and verified.
+
+`ISecondaryIndex::lookup` and `rangeScan` return only key vectors.
+`SecondaryIndexAdapter` maps manager errors to empty vectors, while
+`AutocompleteEngine::suggestByPrefix` also returns an empty vector on a failed
+range scan and can substitute a primary key when entity lookup fails. Their
+current return types cannot distinguish backend failure from a valid no-match.
+Do not interpret an empty vector from these paths as proof of a complete scan.
+The [index read contract](../index/ARCHITECTURE.md#index-read-error-boundary)
+and [search roadmap](ROADMAP.md) track error propagation and interface review.
+
+## HTTP search ingress notes
+
+Source review of the current HTTP routes found that `/search/fulltext` maps an
+observed request stop to HTTP 504, a non-OK scan to HTTP 500, and a missing
+index to HTTP 400; its request `limit` defaults to 1000 and the inspected
+handler does not visibly clamp it. `/search/hybrid` defaults `k` to 10 without
+an evident handler-level range check. The content-manager path can turn
+backend/KNN failure into an empty result that the handler serializes as HTTP
+200. These responses do not expose partial/degraded status; distinguish valid
+no-match from failed or incomplete execution before treating an empty success
+as complete. See the [search roadmap](ROADMAP.md) for ingress validation and
+failure-propagation acceptance tests. This is source evidence, not a runtime
+or HTTP integration-test result.
 
 ## Error taxonomy
 

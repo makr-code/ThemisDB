@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,22 @@ Exact model backend not verifiable from final document text alone.
 The base area contains two related foundations: module/plugin lifecycle APIs under `themis::modules` and shared resource-pool utilities under `themis::resource`. It owns module loading/verification, dependency resolution, sandbox/WASM integration, hot reload, and generic buffer/connection-pool support; it does not own plugin-specific business behavior.
 
 **Source ownership caveat:** `src/base/module_loader.cpp` identifies itself as a deprecated legacy copy. The canonical platform-independent loader implementation is [`src/themis/module_loader.cpp`](../themis/module_loader.cpp), with platform-specific sources alongside it. Do not infer current loader behavior from the legacy copy.
+
+## Provider / consumer boundary
+
+**Current:** The lifecycle interfaces and resource pools provide services to
+embedding hosts; [`main_server.cpp`](../main_server.cpp) constructs a
+`ModuleLoader` and injects it into `HttpServer`. The canonical loader consumes
+the acceleration verifier; optional sandbox and registry facilities are
+separate, not automatic for each load. Host ownership and callback/handle
+lifetimes remain essential; reload can have an availability gap and native
+in-process code is not isolated. See [TRUST.md](TRUST.md) and
+[`tests/base`](../../tests/base/) for source/test boundaries.
+
+**Target:** Keep artifact admission separate from per-operation authorization
+and preserve lifecycle ownership across provider/consumer composition; see
+the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+and [loader roadmap](../themis/ROADMAP.md).
 
 ## Components and public interfaces
 

@@ -142,9 +142,10 @@ static void validateDistributedRecoveryEntry(
             throw std::runtime_error("distributed COMMIT WAL decision has no timestamp");
         }
         const auto& timestamp = entry.data.at(timestamp_key);
-        if (!timestamp.is_number_integer() || timestamp.get<int64_t>() <= 0 ||
-            (has_decision && previous->second.commit_timestamp_ns &&
-             *previous->second.commit_timestamp_ns != timestamp.get<int64_t>())) {
+        const auto parsed_timestamp =
+            themis::transaction::detail::positive2PCCommitTimestamp(timestamp);
+        if (has_decision && previous->second.commit_timestamp_ns &&
+            *previous->second.commit_timestamp_ns != parsed_timestamp) {
             throw std::runtime_error("invalid or conflicting distributed commit timestamp");
         }
     }

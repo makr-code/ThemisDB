@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -120,6 +120,14 @@ unit tests, CTest discovery, optional model-backed integration test, and benchma
 
 #### Wave 2 — Input/resource and inference hardening (P0; 2–4 engineer-weeks)
 
+- [ ] Define and enforce initialization/reload versus in-flight transcription
+  and adapter shutdown lifetime semantics. `WhisperPlugin::initialize` calls
+  the transcriber without the request mutex, and adapter shutdown replaces the
+  owned plugin ([implementation](whisper_plugin.cpp),
+  [registrar](whisper_plugin_registrar.cpp)). Add focused concurrent
+  initialize/transcribe and shutdown tests, including failed initialization and
+  stale-instance prevention; run a thread sanitizer where supported.
+  Target: proposed v2.5.0; coordinate the adapter contract with its host.
 - [ ] Define and enforce configurable maximum WAV bytes, decoded PCM samples/duration, and model
   load/input failure behavior before allocation/inference (Target: v2.5.0-beta1).
 - [ ] Bound FFmpeg execution time and decoded output; verify content and decoder exit status, and

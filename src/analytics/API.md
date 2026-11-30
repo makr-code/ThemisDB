@@ -55,6 +55,46 @@ not a replacement for signatures or complete error details.
    capability absence is a not-supported condition, not a reason to reinterpret
    the output as another format.
 
+## ML and data-mining provider/consumer contracts
+
+### Process mining
+
+`ProcessMining` is a real provider for collection and graph extraction,
+directly-follows graphs and discovery algorithms. AQL/LET integration is a
+query-consumer seam that forwards a query-local engine and collection access
+callback; the public process-mining function registration itself remains
+logging-only for planned names rather than a parser-registered function
+contract. A Windows opt-in stub returns unsupported status for all operations.
+Collection extraction must receive caller authorization and collection scope;
+event fields and timestamp semantics are not an automatic tenant or workspace
+identity.
+
+Required result interpretation:
+- `Status::ok == false` is not an empty event log.
+- Malformed documents are skipped by extraction; a caller must not interpret
+  a partial log as complete without a completeness/skip count.
+- DFG/discovery/conformance models carry no independent data snapshot revision
+  or source-revision provenance.
+
+### Forecasting
+
+`ForecastModel` is an in-process ML provider. It owns fitted coefficients and
+in-memory state; `serialize()`/`deserialize()` snapshot that state but do not
+provide model-registry identity, tenant ownership, dataset lineage or retention.
+CRC-32 detects serialisation mismatch but is not cryptographic artifact trust.
+Auto-tuning and in-sample computation are synchronous work under a fit lock;
+callers must not assume cancellation or a hard training deadline.
+
+### External ML serving
+
+`MLServingClient` is a provider/consumer bridge: ONNX or TensorFlow Serving
+backend capability is provider state, while the caller owns model selection,
+input schema and retry policy. Tensor/DataPoint conversion is not a model
+schema discovery mechanism. `BoundedExecutionPolicy` controls implemented
+concurrency and wall-clock timeout boundaries; `queue_depth` is currently
+declarative and not an implemented waiting queue. Timeout does not cancel the
+backend future.
+
 ## Namespace and compatibility notes
 
 Analytics headers use both `themis::analytics` and `themisdb::analytics`

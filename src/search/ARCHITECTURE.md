@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,26 @@ Exact model backend not verifiable from final document text alone.
 | Result delivery | [`SearchResultStream`](../../include/search/search_result_stream.h) | Cursor/page-based result access over a hybrid-search result source. |
 
 ## Schnittstellen
+
+### Provider / consumer boundary
+
+**Provides:** [`HybridSearch`](../../include/search/hybrid_search.h)
+combines full-text and vector candidates; the separate
+[`DistributedHybridSearch`](../../include/search/distributed_hybrid_search.h)
+and [`SearchResultStream`](../../include/search/search_result_stream.h)
+consume a supplied local `HybridSearch` pointer. These relationships alone
+do not establish production host or protocol registration.
+
+**Consumes:** `HybridSearch` borrows its index pointers and is documented as
+not thread-safe when shared without external synchronization. Distributed
+search also borrows its resolver and remote executor; callers own their
+lifetimes and inspect partial/shard diagnostics. Authorization is an ingress
+and data-owner responsibility, not implied by ranking. Cancellation remains
+cooperative and some backend calls are not interruptible.
+
+**Target:** Verify actual host ownership and QRY-07 cancellation across real
+dependencies in the [roadmap](ROADMAP.md); [search tests](../../tests/search/)
+are definitions, not evidence of a current pass.
 
 Public search contracts are declared in the component headers above. The
 request-aware bounded retrieval contracts are summarized in the
@@ -95,6 +115,20 @@ request context, and returns each layer's outcome to the caller.
   backend calls may overrun until they return. QRY-07 remains open until all
   affected execution paths and the required slow-search cleanup trace are
   verified.
+
+### Secondary-index consumer boundary
+
+`FacetedSearch` currently converts some failed scans into successful empty or
+partial results: facet enumeration caps at 10,000 keys without a truncation
+marker, entity retrieval probes the `"id"` secondary index using a primary
+key, range-bucket errors are skipped, and failed active facets are omitted.
+`ISecondaryIndex::lookup`/`rangeScan` and `AutocompleteEngine` expose only
+vectors, so the index adapter and prefix suggestions cannot distinguish an
+ordinary no-match from a failed scan; autocomplete may substitute the primary
+key for the requested field value. These are source-derived behavior gaps,
+not observed runtime failures. Required completeness and error-carrying
+contracts are tracked in the [search roadmap](ROADMAP.md) and
+[API contract](API.md), aligned with the [index read boundary](../index/ARCHITECTURE.md#index-read-error-boundary).
 
 ## Nicht-Ziele
 

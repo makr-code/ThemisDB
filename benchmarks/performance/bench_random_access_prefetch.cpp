@@ -34,7 +34,6 @@
 #include <memory>
 #include <stdexcept>
 #include <filesystem>
-#include <cstdio>
 
 using namespace themis;
 using namespace themis::performance;
@@ -89,16 +88,13 @@ std::vector<size_t> generateRandomIndices(size_t count, size_t max_index) {
 class RandomAccessFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        // Create temporary database
-        test_db_path_ = "./bench_random_access_" + std::to_string(state.thread_index());
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            throw std::runtime_error("Failed to clear random access benchmark DB: " + cleanup_error.message());
-        }
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(),
+            "bench_random_access_t" + std::to_string(state.thread_index()));
         
         // Configure database
         RocksDBWrapper::Config config;
-        config.db_path = test_db_path_;
+        config.db_path = directory_->path().string();
         config.memtable_size_mb = 128;
         config.block_cache_size_mb = 256;
         // NOTE: WAL disabled for faster benchmark setup only
@@ -126,20 +122,18 @@ public:
     }
     
     void TearDown(const ::benchmark::State& state) override {
-        db_->close();
-        db_.reset();
-        std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(test_db_path_, cleanup_error)) {
-            std::fprintf(stderr, "Random access benchmark DB cleanup failed: %s\n",
-                         cleanup_error.message().c_str());
+        if (db_) {
+            db_->close();
+            db_.reset();
         }
+        directory_.reset();
     }
     
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     std::unique_ptr<RocksDBWrapper> db_;
     std::vector<std::string> all_keys_;
     std::vector<size_t> random_indices_;
-    std::string test_db_path_;
 };
 
 // ═══════════════════════════════════════════════════════════

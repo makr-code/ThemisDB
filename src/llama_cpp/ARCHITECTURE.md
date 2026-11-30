@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -25,6 +25,31 @@ and [`../../include/llm/llm_plugin_interface.h`](../../include/llm/llm_plugin_in
 CMake target is a static C++17 library; the `THEMIS_LLM_PLUGIN()` export macro
 provides C-linkage entry points when plugin export support is enabled.
 
+## Provider / consumer boundary
+
+- **Provides:** [`LlamaCppPlugin`](../../include/llama_cpp/llama_cpp_plugin.h)
+  implements typed generation, embedding and LoRA operations for `ILLMPlugin`;
+  [`LLMPluginManager`](../llm/llm_plugin_manager.cpp) also recognizes it for
+  identified embeddings. [`LlamaCppPluginRegistrar`](llama_cpp_registrar.cpp)
+  can transfer a plugin to the manager, but a repository source search found
+  `initFromServerConfig()` calls only in its focused tests, not server startup.
+- **Consumes:** the plugin composes `LlamaWrapper` and RAG assembly; its
+  [module build](CMakeLists.txt) is static and enables the wrapper bridge with
+  `THEMIS_ENABLE_LLM`. Focused [tests](../../tests/llama_cpp/CMakeLists.txt)
+  compile `THEMIS_LLAMA_CPP_STUB_MODE`; they are not production-model proof.
+- **Contract:** the registrar transfers a `unique_ptr` to the manager; plugin
+  destruction unloads its wrapper. Configured-path load failure is rejected in
+  non-stub builds, but `createPlugin()` ignores the load result. Generation
+  snapshots a raw wrapper pointer under the mutex and uses it after unlocking;
+  concurrent unload/reload lifetime safety is not established. Policy callbacks
+  are optional, not caller authorization. Native DLL admission, in-process
+  execution isolation and per-operation caller authorization are separate host
+  concerns; this static target does not establish a dynamic admission path.
+- **Target:** retain direct typed composition, and close registrar failure and
+  in-flight wrapper lifetime gaps under the existing
+  [roadmap waves](ROADMAP.md#v250--production-contract-and-evidence-closure).
+  Measure real backend behavior rather than infer performance from stubs.
+
 ## Komponenten
 
 | Component | Responsibility |
@@ -47,15 +72,16 @@ An optional `verify_model_digest` / `expected_model_digest` comparison is perfor
 only after wrapper loading succeeds; the current digest is FNV-64, not a
 cryptographic integrity or authenticity check.
 
-Wrapper construction/load exceptions are caught. If no wrapper is installed and
-the digest check has not failed, `loadModel()` still sets `model_loaded_` and
-returns `true`. Therefore the loaded flag, `getModelInfo()`, and the return value
-are not proof of usable model inference. Production readiness requires a real
-inference probe against the deployed model.
+Wrapper construction/load exceptions are caught. In non-stub builds a non-empty
+configured path returns `false` if no wrapper loaded; an empty path can still set
+the loaded flag without a real runtime. Stub-mode builds can also report loaded
+without a wrapper. `hasRealRuntimeLoaded()` distinguishes that condition;
+production readiness still requires a real inference probe.
 
-`unloadModel()` clears the plugin state, LoRA registry, and wrapper. Registrar
-startup is a no-op success when no non-empty `llm.model_path` is configured;
-otherwise it creates and registers the plugin.
+`unloadModel()` clears the plugin state, LoRA registry, and wrapper. The
+registrar's `initFromServerConfig()` is a no-op success when no non-empty
+`llm.model_path` is configured; otherwise it creates and registers the plugin.
+That entry point's server-startup wiring has not been established.
 
 ## Schnittstellen
 
@@ -71,7 +97,7 @@ include `model_path`, `context_length` or `n_ctx`, `n_gpu_layers`, `n_batch`,
 
 `generate()` snapshots the model-loaded flag, then evaluates an installed
 `PolicyFn`, checks that the plugin is marked loaded, and checks a supplied
-cancellation token before dispatch. Backend selection is:
+deadline and cancellation token before dispatch. Backend selection is:
 
 1. `LlamaWrapper::generate()` when a live wrapper exists.
 2. The injected `GenerateFn`, when configured.
@@ -92,19 +118,20 @@ The augmented request is dispatched through `generate()`.
 
 ### Embeddings
 
-`embed()` returns an empty vector when the plugin is not marked loaded. Otherwise
-it tries the wrapper and then an injected `EmbedFn`; absent a non-empty result, it
-returns 384 zeroes. The zero-vector path is a fallback contract, not a semantic
-embedding. Capability flags do not indicate that a usable embedding backend is
-active.
+`embed()` throws when unloaded or no backend is available. It uses the wrapper
+when present, otherwise the injected `EmbedFn`, and rejects empty, zero or
+non-finite results. Capability flags do not indicate that a usable embedding
+backend is active.
 
 ### LoRA
 
-`loadLoRA()` replaces/adds `{id, path, scale}` metadata in the plugin registry;
-that operation alone does not activate weights. `importLoRA()` rejects data below
-8 bytes, above 2 GiB, or without GGUF magic before delegating to a live wrapper.
-Without a wrapper, validation success does not load adapter weights. `exportLoRA()`
-returns an empty result if no wrapper is available.
+`loadLoRA()`, `unloadLoRA()` and `listLoRAs()` delegate to a live wrapper.
+Without one, non-stub load/unload fail and the list is empty; only empty-path
+test-stub mode uses the metadata-only `{id, path, scale}` registry.
+`importLoRA()` rejects data below 8 bytes, above 2 GiB, or without GGUF magic
+before delegating to a live wrapper. Without a wrapper, validation success does
+not load adapter weights. `exportLoRA()` returns an empty result if no wrapper
+is available.
 
 ## Sequenz (kritischer Ablauf)
 
@@ -140,13 +167,13 @@ test-stub routes have distinct behavior.
 ## Fehlerpfade und Resilienz
 
 - Digest mismatch returns `false` and leaves the plugin unloaded.
-- Wrapper initialization/load failure may leave no real wrapper while
-  `loadModel()` reports success; confirm readiness with actual inference.
+- A non-empty configured path fails if the wrapper cannot load in non-stub
+  builds; empty-path and test-stub states still require a real readiness probe.
 - An unloaded plugin, policy denial, pre-dispatch cancellation, or unavailable
   generation route returns a failure response. Test-only synthetic output
   requires `THEMIS_LLAMA_CPP_STUB_MODE` and does not bypass earlier state checks.
-- Embedding failure falls through to the injected callback and then a zero vector;
-  callers must reject fallback vectors before production indexing.
+- Embedding backend absence or invalid vectors raises an exception; a wrapper
+  failure is not retried through the injected callback.
 - The independent validation helpers do not establish that checks ran during
   normal loading.
 - `generateBatch()` invokes `generate()` sequentially and preserves request order.

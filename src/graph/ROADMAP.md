@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-10
+Last Updated: 2026-11-30
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -99,6 +99,66 @@ historical summary is not a current readiness assessment.
   - [~] hybrid retrieval rollout Phase A entry: error path and thread-safety hardening (Target: Q3-Q4 2026)
 
 ## Planned Features
+
+- [ ] Define and test the `GraphApiHandler` / `GraphQueryOptimizer` boundary
+  (Target: v2.5.0, proposed). The handler conditionally constructs an
+  optimizer borrowing its `GraphIndexManager`; define destruction and
+  concurrent-request ordering, failure and cancellation outcomes, and
+  trusted caller/resource authorization at the actual ingress. Test absent
+  index, denial, concurrent use and shutdown against real host wiring before
+  exposing the same operations through additional transports.
+
+### Edge mutation and traversal contract
+
+These are source-derived follow-ups to the handler boundary and Wave 2 below,
+not completed fixes. Coordinate with the index roadmap's existing graph
+storage-integrity/migration task; do not introduce a parallel key migration or
+claim that the wrapper-local fence covers raw handles, other wrappers or old binaries.
+Current contracts and source links are in
+[Edge mutation to traversal boundary](ARCHITECTURE.md#edge-mutation-to-traversal-boundary).
+
+- [ ] **GR-EDGE-01 — Make HTTP mutation outcomes match committed state**
+  (Target: v2.5.0, proposed). In `graph_api_handler.cpp`, coordinate with the
+  index and server owners so the graph manager is the single typed owner of
+  edge/document/adjacency mutation; remove redundant generic graph-key writes
+  without adding a pass-through service. Define when incremental query
+  notifications occur and how notification failure is reported. Acceptance:
+  real host/DB tests verify successful create/delete, invalid input, batch
+  commit failure and retry; an error cannot be reported after a committed create
+  merely because a redundant put was rejected, and notifications match the
+  committed change. Exercise actual ingress authorization separately.
+- [ ] **GR-EDGE-02 — Resolve rejected batch/transaction consumers**
+  (Target: v2.5.0, proposed). Coordinate `scheduled_edge_refresh.cpp`,
+  `transaction_manager.cpp` and the graph-index owner around an explicitly
+  fenced atomic multi-edge contract or an explicit unsupported outcome before
+  any staging. Never silently replace an atomic refresh with independent writes.
+  Acceptance: nonempty refresh add/remove commits all or none and publishes
+  audit/CEP only after commit, or reports unsupported without publication;
+  transaction add/delete with and without a tenant cannot leave staged writes
+  committable after failure. Test rollback, commit-after-error, conflicts and
+  concurrent writers using real RocksDB.
+- [ ] **GR-EDGE-03 — Align replacement and topology publication**
+  (Target: v2.5.0, proposed). Coordinate index owners for both graph encodings:
+  explicitly reject or atomically replace same-ID edge endpoints/type, cleaning
+  old adjacency/type keys, and publish or invalidate cached topology only after
+  a successful commit. Define cross-instance and rebuild concurrency alongside
+  the existing index migration/fencing work. Acceptance: same-ID repeat,
+  endpoint/type change, deletion after replacement, injected commit failure
+  and concurrent readers agree with a fresh persisted view; no duplicate or
+  phantom cached neighbors and no orphan old keys. Include restart and
+  ambiguous pre-existing data; do not assume lost legacy data is recoverable.
+- [ ] **GR-EDGE-04 — Bound the actual traversal consumers**
+  (Target: v2.5.0, proposed). Refine Wave 2 for HTTP `bfs` and optimizer
+  neighbor expansion as well as property-graph `boundedBfs`: define scoped
+  identity, explicit vertex/edge/byte/time and cancellation budgets, and
+  observable complete/error/partial outcomes at each consumer. Preserve the
+  bounded snapshot's integrity checks and distinguish depth-zero behavior.
+  Acceptance: high fan-out and disconnected graphs exercise the graph-wide
+  incoming preflight budget, unrelated corruption, type filtering, deadline,
+  meter denial and no-partial-result guarantees; HTTP/optimizer tests measure
+  work spent inside a large neighbor scan, verify cancellation/limit outcomes
+  and tenant authorization at ingress. Benchmark graph shapes and scales
+  under Wave 1, recording scanned entries, bytes, latency and peak memory.
 
 ### Hybrid Retrieval Rollout Gates (issue #5468)
 - [~] Phase A gate: fix 50% of error-handling gaps (195 → ~98) in exact traversal paths (Target: Q3 2026)

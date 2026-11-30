@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,124 @@ Exact model backend not verifiable from final document text alone.
 ## Kontext
 
 The server module composes gateway routing, middleware enforcement, endpoint dispatch, stream/session handling, and operational server surfaces into the client-facing runtime boundary of ThemisDB.
+
+## Provider / consumer boundary
+
+**Current:** `HttpServer` provides listener, dispatch and session services
+to clients, while consuming storage, index, transaction and CDC collaborators.
+`McpServer` provides registered tools/resources/prompts to its transports;
+[`attachDatabase`](mcp_server.cpp) also constructs its own query and index
+collaborators. Its `ToolHandler` accepts JSON arguments, not a trusted request
+context; [`start` and `stop`](../../include/server/mcp_server.h) have explicit
+lifetime limits and `stop` does not join in-flight handlers. The HTTP route
+enum and default MCP tools are centrally maintained. OpenAPI registry metadata
+or `APIGateway::registerHandler` alone does not establish production dispatch.
+The planned MCP backup tools are not in the inspected built-in registrations;
+custom host registration remains possible. Their confirmation, trusted
+identity and storage-recovery gates are tracked in [ROADMAP.md](ROADMAP.md).
+
+**Target:** Compose explicit module operations into HTTP/MCP adapters; publish
+only individually approved capabilities, preserve edge policies, and drain
+requests before destroying their dependencies. Do not equate transport
+composition with inheritance, a service locator, or a new wrapper per method.
+The [implementation plan](MODULAR_SERVER_IMPLEMENTATION_PLAN.md) records
+the migration, security, compatibility, testing and rollback gates.
+RPC/gRPC and wire servers follow the same provider/consumer role model as HTTP
+and MCP; the first HTTP/MCP slice is a rollout choice, not a server hierarchy.
+Plugin admission and operation authorization are independent gates, as
+specified in that plan. No signing or registry entry alone publishes an API.
+
+The HTTP `/stats` and MCP `get_stats` candidates do not currently consume the
+same operation: HTTP composes server counters and RocksDB statistics, whereas
+MCP reads metadata through its own `SchemaManager`. Their response shapes and
+edge policies differ. The [plan's candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
+records the evidence and leaves the shared-slice selection open.
+By contrast, HTTP `/api/v1/schema` and MCP `get_schema` both invoke
+`SchemaManager::toJSON()` on separately owned managers; they differ in
+authorization, response envelope and cache state. The
+[schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
+specifies the prerequisites before treating this as a shared vertical slice.
+The [RPC/wire inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc-and-wire)
+distinguishes per-collection RPC metadata from full-schema reads and the two
+different wire implementations; it does not assert optional listeners are live.
+
+For the entity HTTP path, `HttpServer` dispatches to `EntityApiHandler`, which
+holds a `RocksDBWrapper` and index/transaction collaborators directly; it does
+not universally pass through `StorageEngine`. `handleGet` maps the wrapper's
+empty optional to HTTP 404, including backend read failures. The
+`POST /v2/documents` NDJSON handler currently ignores the boolean return from
+`put` and increments its inserted count when the call returns normally. These
+are current implementation limits, not desired API guarantees. See
+[`entity_api_handler.cpp`](entity_api_handler.cpp) and the
+[storage architecture](../storage/ARCHITECTURE.md).
+
+HTTP, MCP, JSON wire, JSON RPC and gRPC entity reads do not currently use one
+key mapping. The [entity-read inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#entity-read-inventory)
+also records a graph tool that still calls the raw MCP read helper after
+`get_entity` is unregistered. Network MCP's admin/peer checks remain separate;
+actual deployment exposure has not been established.
+
+The target is a thin transport boundary over explicit, shared operation and
+error contracts, with authentication and HTTP response mapping remaining at
+the edge. This does not require adding a pass-through wrapper or imply that
+all entity, batch and query endpoints already share one write path. Tasks and
+integration requirements are in [ROADMAP.md](ROADMAP.md).
+
+`handlePut` commits the primary entity through `SecondaryIndexManager` before
+parsing and enforcing the requested write concern. The wait is skipped when
+the replication coordinator is absent or the feature is disabled; an
+unrecognized concern is parsed as ONE. When waiting fails, the response is an
+error after the primary write may already have committed. The separate RAID
+strategy has its own rules. See [`entity_api_handler.cpp`](entity_api_handler.cpp)
+and [sharding architecture](../sharding/ARCHITECTURE.md); do not infer a
+replica-durability guarantee from a successful primary write.
+
+Entity PUT/DELETE records CDC after the primary change and logs recording
+failures without failing the request. Batch CDC iterates validated operations
+after commit, not only the operations whose index staging succeeded.
+The batch handler can also commit partial writes from an operation it marked
+failed, and its index overloads read committed database state rather than
+earlier staged operations. The batch PUT path does not run the single PUT
+schema-encryption branch. Geo hooks are best-effort and ordered differently
+for single versus batch writes; DELETE probes `entity:` for geo cleanup while
+its primary deletion targets `rel:`. These are source-level failure paths,
+not claims of reproduced corruption.
+PUT's enabled schema-encryption path logs some dependency and encryption
+failures yet continues the write. When CDC is enabled, its event value and
+after-snapshot use the original request body even when primary-field encryption
+succeeds; the non-ONE replication branch also supplies that body to its logical
+WAL entry. These are configuration-dependent source paths, not evidence about
+any deployment's exposure or storage encryption. See the
+[protected-field task](ROADMAP.md).
+`ChangefeedApiHandler`'s fallback event-driven SSE queue can drop oldest
+events at capacity and tracks delivered events only after the stream run;
+the code does not establish end-to-end at-least-once delivery for this path.
+When the injected writer is absent, `AsyncSSEStream::run` subscribes to live
+events rather than replaying `from_seq`, sleeps in the handler, and appends
+to an in-memory response body returned only after the run ends. This path
+does not establish incremental network streaming or cursor-based catch-up.
+See the [CDC architecture](../cdc/ARCHITECTURE.md) and
+[`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
+
+With WebSocket enabled, the server validates dedicated `/v2/changes` and
+`/v2/cdc/stream` upgrades using `cdc:subscribe`. In both TCP and TLS rejection
+branches it prepares an HTTP error but returns without scheduling `doWrite`.
+The generic WebSocket route checks token validity at upgrade, but
+`WebSocketSession::processMessage` accepts CDC subscribe frames without a
+separate `cdc:subscribe` check. Dedicated upgrade identity is not passed into
+that session's CDC filtering. The HTTP changefeed GET/SSE/ACK handlers use
+scope checks and caller-supplied prefixes or consumer IDs; they do not call
+the tenant-resolving helper. These paths do not establish tenant/collection
+isolation or revocation handling. See [`http_server.cpp`](http_server.cpp),
+[`websocket_session.cpp`](websocket_session.cpp), and
+[`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
+
+`WebSocketManager` owns sessions in a `shared_ptr` map. The inspected server
+source has no caller of its `removeSession`; disconnect marks a session
+inactive, while `closeAll` clears the map. The CDC poll scans this map, and
+`isSubscribedToCDC` reads `cdc_subscribed_` without the mutex used by its
+writers. This makes connection-churn bounds and multi-worker synchronization
+open concerns rather than measured resource guarantees.
 
 ## Komponenten
 

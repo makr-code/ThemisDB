@@ -1,7 +1,11 @@
 ---
+Author: "ThemisDB Team"
+Created: "2026-02-24"
+Last Updated: "2026-11-30"
+Status: "review"
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: "ThemisDB documentation orchestrator"
+AI_Contributor: "ThemisDB documentation orchestrator, GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
@@ -15,7 +19,7 @@ Human_Author: "ThemisDB Team"
 <!-- Phase 6: Documentation enhanced with thread-safety, complexity analysis, failure modes -->
 
 Version: 1.1
-Last Updated: 2026-11-16
+Last Updated: 2026-11-30
 Module Path: src/rag/
 
 ## 1. Overview
@@ -29,6 +33,28 @@ implementations define the actual API behavior.
 
 ## 2. Architecture Surfaces
 
+### Provider / consumer boundary
+
+**Provides:** [`RAGProvider`](../../include/rag/rag_provider.h) materializes
+typed evidence for callers such as [`LLMAQLHandler`](../aql/llm_aql_handler.cpp)
+and the direct [`HttpServer`](../server/http_server.cpp) RAG route. This is
+retrieval, not generation or automatic publication. `RAGIngestionBridge`
+separately consumes caller-supplied writers and reports stage outcomes.
+
+**Consumes:** The provider borrows `QueryEngine`; its owner must keep the
+engine and indexes alive and configure their access policy. A retrieval
+context may supply trusted collection authorization, tenant scope, deadline
+and cancellation. Its default context has no collection callback and an
+empty tenant; it is not authorization. The direct HTTP vector route supplies
+the authorized collection and tenant, whereas
+[`LLMApiHandler::handleRAG`](../server/llm_api_handler.cpp) calls with the
+default context; its host exposure and engine checker require separate
+verification. Cancellation is cooperative and sink writes are not atomic.
+[RAG tests](../../tests/rag/) are source evidence, not a current pass.
+
+**Target:** Bind trusted request context for every published ingress and
+resolve partial persistence/recovery; see the [roadmap](ROADMAP.md).
+
 The common internal knowledge entry point is `RAGProvider::retrieve()`. It
 borrows an existing QueryEngine and returns model-independent `RAGCandidate`
 values. It does not require generation, own an index hierarchy or introduce a
@@ -41,7 +67,7 @@ provider-side code even when their historical filename contains "helpers".
 
 | Surface | Representative source files | Integration boundary |
 |---|---|---|---|
-| Common knowledge provider | `rag_provider.cpp` | Existing QueryEngine contracts for relational, graph, geo and vector access |---|
+| Common knowledge provider | `rag_provider.cpp` | Existing QueryEngine contracts for relational, graph, geo and vector access |
 | Retrieval fusion and ranking | `hybrid_retriever.cpp`, `reranker.cpp`, `replug_retriever.cpp` | Caller supplies candidates and composes stages |
 | Context assembly and orchestration | `streaming_retriever.cpp`, `rag_context_assembler.cpp`, `multi_step_rag.cpp` | Caller selects and invokes the desired component |
 | Ingestion bridge | `rag_ingestion_bridge.cpp`, `document_splitter.cpp` | Optional injected sinks; persistence must be verified separately |
@@ -57,9 +83,9 @@ provider-side code even when their historical filename contains "helpers".
    check and binds the request-local QueryEngine access checker to that
    collection and passes that boundary as a per-call collection predicate. It
    also propagates the live HTTP request timeout as a retrieval deadline and
-   returns 504 when that cooperative retrieval deadline expires. This does not
-   propagate caller identity, cancellation, tenant identity, or row-level
-   policy. The AQL RAG consumer passes its configured collection checker,
+   returns 504 when that cooperative retrieval deadline expires. It passes
+   the tenant from the authorization context, but does not propagate caller
+   identity, HTTP cancellation, or general row-level policy. The AQL RAG consumer passes its configured collection checker,
    timeout-manager cancellation token, and matching deadline through
    `RetrievalExecutionContext`. QueryEngine also enforces the request predicate
    before each graph vertex load/expansion. Deadline and cancellation checks

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,39 @@ and are outside this module's implementation boundary.
 | `validatePrompt` | local guardrail against malformed/oversized request text |
 | `generatePlugin` | end-to-end orchestration and error normalization |
 | `GeneratedPlugin` mapping | converts endpoint payload into typed plugin artifacts |
+
+## Provider / consumer boundary
+
+- **Provides:** [`AIPluginGenerator`](../../include/ai/ai_plugin_generator.h)
+  returns a typed artifact or error; the server's
+  [`AiPluginApiHandler`](../server/ai_plugin_api_handler.cpp) calls it.
+  [`CAIEthicsIntegration`](../../include/ai/cai_ethics_integration.h) separately
+  exposes evaluation and acceptance; focused tests are known callers, not proof
+  that it is wired to the generator's C1 callback.
+- **Consumes:** The generator copies configuration and selects a configured
+  endpoint callback, instance callback, or curl transport; C1, C2 and artifact
+  verification callbacks are opt-in. The CAI adapter owns a constitutional
+  engine and uses the in-tree ethics evaluator. In
+  [`http_server.cpp`](../server/http_server.cpp), handler construction is
+  conditional on `THEMIS_ENABLE_LLM`; dispatch checks `ai.plugins` access.
+  [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) gates the handler source
+  on HTTP and LLM; [`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake)
+  has its own HTTP-gated source list. These lists do not prove a successful
+  configured build or a reachable route.
+- **Contract:** The handler owns its generator and stores job records in memory.
+  It calls the generator synchronously; the HTTP dispatch holds the shared
+  handler mutex across that call. Direct users must not concurrently call one
+  generator instance without synchronization. The server checks authorization
+  before dispatch; the handler itself stores an auth pointer but does not
+  perform that check. Generator errors become failed jobs; callback deadlines
+  remain the callback's responsibility. Generated code is untrusted: artifact
+  round-trip is neither admission nor execution isolation. The
+  [generator tests](../../tests/ai/test_ai_plugin_generator.cpp) use injected
+  responses, not a live provider.
+- **Target:** Coordinate a narrower, lifetime-safe dispatch boundary and test
+  authorization, failure and contention as proposed in the
+  [roadmap](./ROADMAP.md); retain typed composition rather than a universal
+  provider base. No latency improvement is claimed without measurement.
 
 ## Datenfluss
 
@@ -143,12 +176,10 @@ callback transports without their own deadline.
 
 ### Direct Downstream Consumers (modules that use this module)
 
-> **Production consumer route: INTEGRATION-READY**
-> Handler header `include/server/ai_plugin_api_handler.h` has been created as the
-> production integration point. Wiring into `HttpServer` constructor and CMake
-> target linkage are the remaining steps before GA.
+> The in-tree server constructs and dispatches the handler conditionally;
+> configured build, runtime and security validation remain open.
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `server` | `include/server/ai_plugin_api_handler.h` → `AiPluginApiHandler` | Planned production route: `POST /ai/plugins/generate`, `GET /ai/plugins/list`, `GET /ai/plugins/{id}/status`. Handler header is implemented; `HttpServer` constructor wiring and CMake target linkage pending. |
-| _(tests)_ | `include/ai/ai_plugin_generator.h`, `include/ai/cai_ethics_integration.h` | `tests/test_ai_plugin_generator.cpp`, `tests/test_cai_safety_module.cpp` — current only verified consumers. |
+| `server` | `include/server/ai_plugin_api_handler.h` → `AiPluginApiHandler` | Conditional HTTP dispatch for generate, list, status and delete; build and runtime evidence still required. |
+| _(tests)_ | `include/ai/ai_plugin_generator.h`, `include/ai/cai_ethics_integration.h` | Focused tests use local fixtures; they are not provider-backed integration evidence. |

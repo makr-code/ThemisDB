@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-18"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,26 @@ The module is header-first. Its public contracts are in `include/document/`; the
 | Diagnostics and entity helpers | `document_diagnostics.h`, `encrypted_entities.h`, `document_manager.h` | Classifies/formats error codes; in-memory re-encryption records a key ID but does not transform stored bytes |
 
 ## Schnittstellen
+
+### Provider / consumer boundary
+
+**Provides:** [`IDocumentStore`](../../include/document/document_store.h)
+defines a caller-implemented document persistence interface; the in-memory
+implementation is a reference implementation, not a durable backend.
+[`StoreBackedRoundTripEditor`](round_trip_editor.cpp) and
+[`InMemoryDocumentDiffMerge`](../../include/document/document_diff_merge.h)
+consume a borrowed store reference. The inspected module does not establish a
+particular production server consumer.
+
+**Consumes:** The supplying owner keeps the store alive and determines its
+thread safety and durability. Store errors are propagated as `Result`;
+in-memory schema checks are explicit and are not automatically attached to
+writes. Authorization, encryption and recovery are integration obligations.
+[Focused tests](../../tests/document/) are definitions, not proof of a
+deployed durable backend.
+
+**Target:** Agree on any durable integration, validation and security
+ownership before changing contracts; see the [roadmap](ROADMAP.md).
 
 `IDocumentStore` is the persistence boundary used by store-backed diff/merge and round-trip code. `IDocumentSchemaEvolution::validate()` checks a document against one registered schema version. Lifecycle hooks are synchronous, and their methods are declared `noexcept`. Shared utility/error and encryption types are dependencies, not document-owned integrations.
 

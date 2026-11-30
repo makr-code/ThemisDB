@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,7 +38,10 @@ Doxygen comments.
   [`cdc_delivery_contract.h`](../../include/cdc/cdc_delivery_contract.h).
   It defines sequence constraints, at-least-once delivery, replay terminal
   states, transport failure classes, fail-closed cases, consumer-group rules,
-  and diagnostic obligations.
+  and diagnostic obligations. These declarations are not evidence of
+  conformance: the current implementation's sequence publication, list error
+  handling and group-offset boundaries are recorded in
+  [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
 - `Changefeed::ListOptions::from_sequence` is an exclusive lower bound;
   `to_sequence` is an inclusive upper bound when nonzero. A zero upper bound
   means no upper sequence bound.

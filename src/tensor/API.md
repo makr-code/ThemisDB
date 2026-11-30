@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-24"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,7 +38,30 @@ Contract notes:
   automatically construct HNSW or HYBRID implementations from a route.
 - `createIndex()` returns `nullptr` for an invalid `epsilon`;
   `getIndex()` returns `nullptr` when the key is not registered.
-- configuration and cleanup semantics are explicit; no silent fallback is expected for malformed state
+- If an existing `.ttidx` file fails to load, `createIndex()` logs a warning
+  and returns a newly created empty index; callers cannot distinguish this
+  from a valid empty index through the current return value.
+- The `RocksDBWrapper` passed to `create()` is not the storage backend for the
+  manager's `ITensorIndex` contents. Those contents are restored from and
+  explicitly flushed to `.ttidx` files in `data_dir`; host startup currently
+  flushes them during clean shutdown. Mutations are not automatically
+  persisted, so this is not a crash-durable write contract.
+- `dropTenantIndexes()` removes registered indexes and purges matching
+  RocksDB prefixes, but does not delete file-backed `.ttidx` snapshots.
+  `dropIndex()` deletes one corresponding file. Callers must not treat a
+  tenant-wide drop as complete persistent-data erasure until this is fixed.
+- If `dropIndex()` cannot remove its `.ttidx` file, it logs a warning but
+  still returns `true`; the return value does not prove persistent deletion.
+- Index filenames replace delimiters with `_`, which is not a collision-free
+  encoding of `(tenant, collection, field)`. Do not use the current file naming
+  as proof of tenant isolation.
+- `getIndex()` and `createIndex()` return manager-owned raw pointers. The
+  pointer expires on drop or manager destruction; external users must
+  coordinate those operations with access. Internally, `flushAll()` snapshots
+  raw pointers and releases the registry lock before saving, so concurrent
+  drop can invalidate a pointer during the save.
+- Malformed snapshot load and file-delete failures are logged, but current
+  return values do not expose these outcomes; see the failure cases above.
 - `ggmlCorePtrs()` is deprecated; use the owning `mapCores()` API. Its cached
   bridge keeps pointers valid across index mutations, but cache eviction or
   manager destruction invalidates them.
@@ -57,7 +80,10 @@ Responsibilities:
 Contract notes:
 
 - `findSimilar()` excludes the query key and other tenants' candidates; callers
-  must still authorize the query key themselves
+  must still authorize the query key themselves. Candidates are not restricted
+  to the query's domain or base model; the repository regression suite
+  intentionally expects a cross-base-model candidate. Callers must verify
+  compatibility before applying a returned adapter.
 - `findSimilarForTenant()` additionally rejects an empty or mismatching expected
   tenant while holding the graph lock; callers must authenticate that tenant
 - `snapshotSimilarForTenant()` returns the query domain and base model with the
@@ -90,7 +116,15 @@ Contract notes:
 - `store()` rejects trains that cannot be safely scored by the fingerprint
   graph before writing or replacing the stored adapter
 - `tenantId()` exposes the repository's fixed namespace, not caller authentication
-- the repository is responsible for adapter provenance and retrieval orchestration
+- although `store()` accepts `AdapterMetadata`, the current implementation
+  ignores it and serializes only the TT train; adapter provenance is therefore
+  not persisted by this API
+- `store()` writes the backend before attempting the optional fingerprint
+  graph update and ignores `addAdapter()`'s result. Attaching a graph with
+  `setFingerprintGraph()` does not hydrate it from existing backend records.
+  A restart or failed graph update can therefore leave repository and graph
+  state inconsistent; the API does not provide an atomic transaction across
+  them.
 - missing or malformed adapter state is treated as a fail-safe condition
 
 ### `TensorMidLayer`
@@ -101,6 +135,11 @@ Contract notes:
   context under the graph lock. Callers must still authenticate the tenant and
   authorize the scope. Injected similarity backends remain responsible for
   their own data access and candidate provenance.
+- `summarizeFederatedShards()` loops over caller-supplied scope IDs and invokes
+  the same local repository/graph dependencies; it does not fetch remote
+  shards. `TensorRAGPipeline` supplies tenant and scope from its instance
+  configuration, not from each `step()` request. These are host composition
+  boundaries, not distributed transport or per-request authentication.
 
 ### `TensorMmapBridge`
 

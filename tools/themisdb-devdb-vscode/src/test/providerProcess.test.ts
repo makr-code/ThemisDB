@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import Module from "node:module";
+import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+
+type Definition = { command: string; args: string[]; env: Record<string, string> };
+type Provider = { provideMcpServerDefinitions(): Definition[] };
+
+async function bounded<T>(promise: Promise<T>, description: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${description} timed out`)), 5000);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+test("provider definition launches read-only MCP process and withdrawal does not terminate it", { timeout: 30000 }, async () => {
+  const requests: Array<{ method: string | undefined; url: string | undefined; auth: string | undefined }> = [];
+  const server = createServer((request, response) => {
+    requests.push({ method: request.method, url: request.url, auth: request.headers.authorization });
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET" && request.url === "/entities/prs:42") {
+      response.end(JSON.stringify({ blob: JSON.stringify({ id: "pr:42", number: 42, title: "Synthetic" }) }));
+    } else if (request.method === "GET" && request.url === "/entities/prs:43") {
+      response.writeHead(404).end("{}");
+    } else if (request.method === "GET" && (request.url === "/health" || request.url === "/version")) {
+      response.end('{"marker":"synthetic"}');
+    } else {
+      response.writeHead(405).end("{}");
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const commands = new Map<string, () => Promise<void>>();
+  let provider: Provider | undefined;
+  let approve = false;
+  let secretReads = 0;
+  const vscode = {
+    EventEmitter: class { event() {} fire() {} dispose() {} },
+    McpStdioServerDefinition: class {
+      constructor(public label: string, public command: string, public args: string[], public env: Record<string, string>) {}
+    },
+    lm: {
+      registerMcpServerDefinitionProvider(id: string, value: Provider) {
+        if (id === "themisdbDevdbReadOnly") provider = value;
+        return { dispose() {} };
+      }
+    },
+    commands: {
+      registerCommand(name: string, handler: () => Promise<void>) {
+        commands.set(name, handler);
+        return { dispose() {} };
+      },
+      async executeCommand() {}
+    },
+    workspace: {
+      onDidChangeConfiguration() { return { dispose() {} }; },
+      getConfiguration() {
+        return { inspect(key: string) { return { globalValue: key === "baseUrl" ? origin : 2000 }; } };
+      }
+    },
+    window: {
+      createOutputChannel() { return { dispose() {} }; },
+      async showWarningMessage() { return approve ? "Enable MCP" : undefined; },
+      showInformationMessage() {},
+      showErrorMessage(message: string) { throw new Error(message); }
+    }
+  };
+  const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
+  const previous = loader._load;
+  let child: ChildProcessWithoutNullStreams | undefined;
+  let exit: Promise<unknown[]> | undefined;
+  try {
+    loader._load = function (request, parent, isMain) {
+      return request === "vscode" ? vscode : previous.call(this, request, parent, isMain);
+    };
+    const extension = require("../extension") as typeof import("../extension");
+    extension.activate({
+      subscriptions: [], extensionPath: resolve(__dirname, "../.."),
+      secrets: { async get() { secretReads++; return "synthetic-secret"; } }
+    } as unknown as import("vscode").ExtensionContext);
+    loader._load = previous;
+    assert.ok(provider);
+    const enable = commands.get("themisdbDevdb.enableMcp");
+    const disable = commands.get("themisdbDevdb.disableMcp");
+    assert.ok(enable && disable);
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    await enable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.deepEqual(requests, []);
+    approve = true;
+    await enable();
+    const definitions = provider.provideMcpServerDefinitions();
+    assert.equal(definitions.length, 1);
+    const definition = definitions[0];
+    assert.equal(definition.args[1], origin);
+    assert.equal(secretReads, 0);
+
+    child = spawn(definition.command, definition.args, {
+      env: {
+        ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {}),
+        THEMIS_DEVDB_BEARER_TOKEN: "synthetic-inherited-token",
+        NODE_OPTIONS: "--require synthetic-nonexistent-module",
+        ...definition.env
+      },
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    exit = once(child, "exit");
+    child.stderr.resume();
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const request = async (id: number, method: string, params: object = {}) => {
+      child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      const line = await bounded(lines.next(), method);
+      assert.equal(line.done, false);
+      const reply = JSON.parse(line.value as string);
+      assert.equal(reply.id, id);
+      assert.equal(reply.error, undefined);
+      return reply.result;
+    };
+    const call = (id: number, name: string, args: object) =>
+      request(id, "tools/call", { name, arguments: args });
+    assert.equal((await request(1, "initialize", { protocolVersion: "2025-03-26" })).protocolVersion, "2025-03-26");
+    child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    const list = await request(2, "tools/list");
+    assert.deepEqual(list.tools.map((tool: { name: string }) => tool.name), [
+      "themis_health", "themis_get_entity", "themis_trace_pr", "themis_analyze_pr_path_scope",
+      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
+    ]);
+    assert.equal((await call(3, "themis_put_entity", { table: "prs", number: 42 })).isError, true);
+    assert.deepEqual(requests, []);
+    const found = await call(4, "themis_get_entity", { table: "prs", number: 42 });
+    assert.equal(found.isError, false);
+    assert.equal(JSON.parse(found.content[0].text).id, "pr:42");
+    const failed = await call(5, "themis_get_entities", { table: "prs", numbers: [42, 43] });
+    assert.equal(failed.isError, true);
+    assert.equal(failed.content[0].text, "HTTP 404 GET /entities/prs:43.");
+    await disable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.equal((await call(6, "themis_health", {})).isError, false);
+    assert.deepEqual(requests, [
+      { method: "GET", url: "/entities/prs:42", auth: undefined },
+      { method: "GET", url: "/entities/prs:42", auth: undefined },
+      { method: "GET", url: "/entities/prs:43", auth: undefined },
+      { method: "GET", url: "/health", auth: undefined },
+      { method: "GET", url: "/version", auth: undefined }
+    ]);
+    assert.equal(secretReads, 0);
+    child.stdin.end();
+    assert.equal((await bounded(exit, "MCP process exit"))[0], 0);
+  } finally {
+    loader._load = previous;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      if (exit) await bounded(exit, "MCP process cleanup");
+    }
+    await new Promise<void>((done, fail) => server.close((error) => error ? fail(error) : done()));
+  }
+});

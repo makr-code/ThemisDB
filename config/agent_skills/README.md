@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,6 +26,7 @@ separately by the host:
 | `aql-read-query` | Draft bounded read-only AQL from a verified schema. |
 | `asset-impact-analysis` | Combine a bounded graph relation with time-series window comparisons. |
 | `evidence-answer` | Answer using authorized evidence and attributable sources. |
+| `excerpt-knowledge-entity` | Guide Domain/Personal Entity workflows with separate base/profile/evidence/skill contracts; use only exposed, authorized host operations. |
 | `file-edit` | Make minimal, authorized file edits and report validation. |
 | `file-import-planning` | Plan flat-file mappings, dry runs, and reconciliation without importing data. |
 | `file-inspection` | Inspect authorized files without executing their contents. |
@@ -42,6 +43,12 @@ separately by the host:
 
 The mutation skill only drafts a candidate; it never executes a query or
 grants write permission. Skills do not automatically invoke other skills.
+The Excerpt skill makes the entity method available as explicitly loadable
+guidance, with the package-local resource
+`excerpt-knowledge-entity/references/entity-contract-checklist.md`.
+Its underlying entity contracts are still a design proposal; the package does
+not implement persistence, publish tools, create entity bindings or grant
+execution rights. See the [data-contract design](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
 Some packages name optional reusable guidance dependencies in their
 instructions. These names are advisory text, not machine-validated metadata:
 the host must explicitly load any selected package and handle missing or

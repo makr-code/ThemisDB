@@ -64,10 +64,10 @@ using namespace themis;
 
 namespace {
 
-std::string uniqueDbPath(const char* tag) {
-    auto ns = static_cast<uint64_t>(
-        std::chrono::steady_clock::now().time_since_epoch().count());
-    return std::string("./data/w2c_") + tag + "_" + std::to_string(ns);
+std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> reserveDbDirectory(
+    const char* tag) {
+    return std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+        fs::temp_directory_path(), std::string("themis_w2c_") + tag);
 }
 
 /// @brief Open a RocksDB instance.
@@ -118,13 +118,8 @@ std::vector<float> randomVec(int dim, std::mt19937& rng) {
  */
 static void BM_W2C_ColdRead(benchmark::State& state) {
     const int numKeys = static_cast<int>(state.range(0));
-    const std::string dbPath = uniqueDbPath("cold");
-    std::error_code cleanup_error;
-    fs::remove_all(dbPath, cleanup_error);
-    if (cleanup_error) {
-        state.SkipWithError(("W2C initial cold DB cleanup failed: " + cleanup_error.message()).c_str());
-        return;
-    }
+    auto db_directory = reserveDbDirectory("cold");
+    const std::string dbPath = db_directory->path().string();
 
     // Populate data (not timed)
     {
@@ -163,9 +158,8 @@ static void BM_W2C_ColdRead(benchmark::State& state) {
     state.counters["latency_us"] = benchmark::Counter(
         total_read_latency_us / static_cast<double>(state.iterations()));
 
-    cleanup_error.clear();
-    fs::remove_all(dbPath, cleanup_error);
-    if (cleanup_error) {
+    std::error_code cleanup_error;
+    if (!db_directory->cleanup(cleanup_error)) {
         state.SkipWithError(("W2C final cold DB cleanup failed: " + cleanup_error.message()).c_str());
     }
 }
@@ -192,7 +186,8 @@ public:
     static constexpr int kWarmupReads = 500;
 
     void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = uniqueDbPath("warm");
+        db_directory_ = reserveDbDirectory("warm");
+        dbPath_ = db_directory_->path().string();
         db_     = openDb(dbPath_, /*wal=*/false);
 
         for (int i = 0; i < kWarmKeys; ++i) {
@@ -205,13 +200,18 @@ public:
         }
     }
 
-    void TearDown(::benchmark::State& /*state*/) override {
+    void TearDown(::benchmark::State& state) override {
         db_->close();
         db_.reset();
-        fs::remove_all(dbPath_);
+        std::error_code cleanup_error;
+        if (!db_directory_->cleanup(cleanup_error)) {
+            state.SkipWithError(("W2C warm DB cleanup failed: " +
+                                 cleanup_error.message()).c_str());
+        }
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> db_directory_;
     std::string                     dbPath_;
     std::unique_ptr<RocksDBWrapper> db_;
 };
@@ -258,13 +258,8 @@ BENCHMARK_REGISTER_F(W2C_WarmReadFixture, WarmRead)
  */
 static void BM_W2C_ReopenLatency_NoWAL(benchmark::State& state) {
     const int numKeys = static_cast<int>(state.range(0));
-    const std::string dbPath = uniqueDbPath("reopen_nowal");
-    std::error_code cleanup_error;
-    fs::remove_all(dbPath, cleanup_error);
-    if (cleanup_error) {
-        state.SkipWithError(("W2C initial DB cleanup failed: " + cleanup_error.message()).c_str());
-        return;
-    }
+    auto db_directory = reserveDbDirectory("reopen_nowal");
+    const std::string dbPath = db_directory->path().string();
 
     // Populate data outside timed loop
     {
@@ -285,10 +280,11 @@ static void BM_W2C_ReopenLatency_NoWAL(benchmark::State& state) {
     }
 
     if (db) { db->close(); db.reset(); }
-    cleanup_error.clear();
-    fs::remove_all(dbPath, cleanup_error);
-    if (cleanup_error) {
+    std::error_code cleanup_error;
+    if (!db_directory->cleanup(cleanup_error)) {
         state.counters["cleanup_failed"] = 1.0;
+        state.SkipWithError(("W2C reopen DB cleanup failed: " +
+                             cleanup_error.message()).c_str());
     }
 }
 
@@ -317,7 +313,8 @@ static void BM_W2C_WalReplayRead(benchmark::State& state) {
     for (auto _ : state) {
         // Setup: write with WAL outside timed section
         state.PauseTiming();
-        const std::string dbPath = uniqueDbPath("wal_replay");
+        auto db_directory = reserveDbDirectory("wal_replay");
+        const std::string dbPath = db_directory->path().string();
         {
             auto db = openDb(dbPath, /*wal=*/true);
             for (int i = 0; i < numKeys; ++i) {
@@ -338,7 +335,7 @@ static void BM_W2C_WalReplayRead(benchmark::State& state) {
         db->close();
         db.reset();
         std::error_code cleanup_error;
-        if (!themis::bench::removeBenchmarkDirectory(dbPath, cleanup_error)) {
+        if (!db_directory->cleanup(cleanup_error)) {
             state.counters["cleanup_failed"] = 1.0;
             state.SkipWithError(("W2C WAL replay cleanup failed: " + cleanup_error.message()).c_str());
         }
@@ -374,8 +371,8 @@ static void BM_W2C_AnnSearch_Cold(benchmark::State& state) {
 
     for (auto _ : state) {
         state.PauseTiming();
-        const std::string dbPath = uniqueDbPath("anncold");
-        fs::remove_all(dbPath);
+        auto db_directory = reserveDbDirectory("anncold");
+        const std::string dbPath = db_directory->path().string();
         auto db = openDb(dbPath, /*wal=*/false);
         auto vix = std::make_unique<VectorIndexManager>(*db);
         {
@@ -402,9 +399,10 @@ static void BM_W2C_AnnSearch_Cold(benchmark::State& state) {
         db->close();
         db.reset();
         std::error_code cleanup_error;
-        fs::remove_all(dbPath, cleanup_error);
-        if (cleanup_error) {
+        if (!db_directory->cleanup(cleanup_error)) {
             state.counters["cleanup_failed"] = 1.0;
+            state.SkipWithError(("W2C cold ANN cleanup failed: " +
+                                 cleanup_error.message()).c_str());
         }
         state.ResumeTiming();
     }
@@ -431,7 +429,8 @@ public:
     static constexpr int kTopK           = 10;
 
     void SetUp(::benchmark::State& /*state*/) override {
-        dbPath_ = uniqueDbPath("annwarm");
+        db_directory_ = reserveDbDirectory("annwarm");
+        dbPath_ = db_directory_->path().string();
         db_     = openDb(dbPath_, /*wal=*/false);
         vix_    = std::make_unique<VectorIndexManager>(*db_);
 
@@ -453,15 +452,19 @@ public:
         }
     }
 
-    void TearDown(::benchmark::State& /*state*/) override {
+    void TearDown(::benchmark::State& state) override {
         vix_.reset();
         db_->close();
         db_.reset();
         std::error_code cleanup_error;
-        fs::remove_all(dbPath_, cleanup_error);
+        if (!db_directory_->cleanup(cleanup_error)) {
+            state.SkipWithError(("W2C warm ANN cleanup failed: " +
+                                 cleanup_error.message()).c_str());
+        }
     }
 
 protected:
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> db_directory_;
     std::string                         dbPath_;
     std::unique_ptr<RocksDBWrapper>     db_;
     std::unique_ptr<VectorIndexManager> vix_;

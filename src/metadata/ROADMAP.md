@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-07
+**Last Updated:** 2026-11-30
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -26,6 +26,28 @@ Production metadata runtime exists across schema discovery, consistency tooling,
 
 ## In Progress
 
+- [ ] **P0: Hold the cache lock through stale-cache reads**
+  (Target: v2.5.0). In `SchemaManager::getAllTables` and
+  `getDatabaseMetadata`, the stale-cache branch releases its shared lock and
+  destroys the unique lock before copying or iterating cache contents;
+  `getDatabaseMetadata` also reads `last_refresh_` outside the lock. A
+  concurrent `refreshCache()` can rebuild those contents concurrently. Keep
+  the read snapshot protected through completion,
+  including the double-check case where another thread has refreshed first;
+  preserve the existing return contract and lock ordering. Add deterministic
+  stale/cold-cache versus refresh and mutation tests with real RocksDB and
+  repeated ThreadSanitizer runs; verify warm-cache reads and no deadlock.
+  The race is source-based and has not been reproduced.
+- [ ] **P1: Define schema snapshot and TTL concurrency**
+  (Target: v2.5.0). `toJSON()` reads tables, relationships and metadata
+  separately; concurrent refresh or mutation can change the generation between
+  reads. The fixed TTL setter writes without the cache or mutation mutex and
+  adaptive-enabled reads occur outside the mutex used by writers. Define
+  whether reconfiguration is startup-only or concurrently supported, enforce
+  the chosen contract and establish a consistent snapshot or explicitly
+  documented weaker semantics. Test controlled refresh/mutation interleavings
+  and permitted TTL changes with real `SchemaManager` and ThreadSanitizer;
+  cover lock ordering and avoid claiming database-wide transactional snapshots.
 - [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027)
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)
@@ -150,6 +172,10 @@ commitments to add durable lineage, snapshots, or a new storage model.
 - [x] expand focused regressions for metadata consistency and export edge scenarios (Target: Q4 2026)
 - [x] extend deterministic stress fixtures for metadata cache and schema mutation operations (Target: Q4 2026)
 - [x] Phase A: schema churn stress + SchemaVersionManager lock contract (MCH-S01..S08, MCH-L01..L04)
+  — historical delivery label; the inspected
+  [`test_metadata_schema_churn_stress_focused.cpp`](../../tests/metadata/test_metadata_schema_churn_stress_focused.cpp)
+  MCH-S01..S08 bodies exercise schema values and serialization, not concurrent
+  real-RocksDB cache churn. They do not close the open concurrency tasks above.
 - [x] Phase B: consistency edge cases + lineage traversal + export failure paths (MCH-C01..C08, MCH-LN01..LN04, MCH-EX01..EX04)
 - [x] Phase C: distributed catalog diagnostics + RBAC diagnostics (MCH-DC01..DC04, MCH-SEC01..SEC04)
 
@@ -157,7 +183,9 @@ commitments to add durable lineage, snapshots, or a new storage model.
 - [~] maintain benchmark cases and gate targets for metadata hot paths (Target: Q4 2026) — case presence is documented; a passing release run is not established by this source review
 - [?] validate p95/p99 and throughput behavior against recorded release baselines (Target: Q4 2026) — measurement output and baseline comparison not verified
 - [x] Phase D: broaden benchmarks to consistency/lineage hot paths (GATE-MCL-01..04)
-- [x] fix blocking_no_timeout gaps in schema_manager: removed unbounded shared-lock re-acquisition in getTable/getAllRelationships/getDatabaseMetadata; read under existing write lock instead (2026-08-04)
+- [x] fix blocking_no_timeout gaps in schema_manager: removed unbounded shared-lock re-acquisition in getTable/getAllRelationships/getDatabaseMetadata (2026-08-04)
+  — historical entry; in the current `getDatabaseMetadata` stale-cache path the
+  write-lock scope ends before the cache read. See the open P0 task above.
 - [x] fix circular_lock_ordering / deadlock_risk in statistics_collector: release refresh_mutex_ before acquiring cache_mutex_ in refreshLoop_ (2026-08-04)
 
 ### Phase 6: Documentation and Acceptance

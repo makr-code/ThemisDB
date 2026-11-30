@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,13 @@ Evidence reconciliation (2026-11-19):
 ## Planned Features
 
 ### Short-term (3-6 months)
+- [ ] Define and implement safe ownership/disconnect semantics for the
+  non-owning publisher used by
+  [`LLMPluginManager`](../llm/llm_plugin_manager.cpp); cover concurrent
+  load/unload versus disconnect/destruction and a throwing publish callback
+  after a successful plugin operation in focused tests, including a
+  sanitizer-enabled run where supported (Target: v2.5.0). Clarify the
+  resulting partial-success contract rather than assuming rollback.
 - [ ] tighten deterministic merge behavior under multi-shard timeout permutations (Target: Q4 2026)
 - [ ] expand regression coverage for replay/dedup and policy-gated sync scenarios (Target: Q4 2026)
 - [ ] refine operator-facing visibility for federation rounds and rollback events (Target: Q4 2026)

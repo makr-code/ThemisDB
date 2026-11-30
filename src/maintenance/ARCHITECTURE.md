@@ -3,13 +3,17 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
 AI_Contributor: GitHub Copilot
 Human_Review: false
 Human_Author: ThemisDB Team
+Source level: 1
+SOT domain: module-behavior
+Canonical references: include/maintenance/; src/maintenance/*.cpp; src/server/http_server.cpp
+Related milestone: DOC-WEEKLY-2026-W49
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -19,6 +23,34 @@ Exact model backend not verifiable from final document text alone.
 ## Overview
 
 The maintenance module provides an orchestration layer for schedule definition, job execution, optional persistence/reload, and handler-driven task dispatch.
+
+## Provider / consumer boundary
+
+- **Provides:** [`DatabaseMaintenanceOrchestrator`](../../include/maintenance/database_maintenance_orchestrator.h)
+  offers schedule CRUD, triggering and job/health reporting; the
+  [server handler](../server/maintenance_api_handler.cpp) translates requests.
+  [Production-path tests](../../tests/database/test_database_maintenance_orchestrator.cpp)
+  are distinct from maintenance model fixtures.
+- **Consumes:** a non-owning `TaskScheduler*`, optional storage/index/audit,
+  optional distributed lock and registered handlers. The
+  [HTTP server construction](../server/http_server.cpp) passes only its scheduler
+  to the orchestrator and then registers compaction and conditional MVCC/replica
+  handlers; that construction does not configure schedule persistence or direct
+  index maintenance. The [main](../../cmake/CMakeLists.txt) and
+  [modular](../../cmake/ModularBuild.cmake) lists gate orchestrator sources on
+  `THEMIS_ENABLE_HTTP_SERVER`.
+- **Contract:** the scheduler must outlive the orchestrator. Scheduled callbacks
+  capture `this`; `triggerNow` detaches a worker capturing `this`, while
+  `stop()` deregisters schedules without joining those workers
+  ([implementation](database_maintenance_orchestrator.cpp)). Safe destruction
+  with in-flight work is not established. Missing handlers skip, failed tasks
+  do not roll back prior effects, and the optional lock has no fencing token
+  ([interface](../../include/maintenance/i_distributed_lock.h)). HTTP route
+  checks for maintenance scopes are separate from in-process calls
+  ([server](../server/http_server.cpp)).
+- **Target:** retain handler-owned operations rather than duplicating storage
+  logic; prove lifecycle/drain safety, fencing and production-path performance
+  under the [roadmap](ROADMAP.md), not from proxy benchmarks.
 
 ## Main Execution Planes
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -24,6 +24,44 @@ Exact model backend not verifiable from final document text alone.
 ## Overview
 
 The exporters module serializes caller-supplied entities into format-specific artifacts and composes stream, incremental, and join workflows with optional export safety controls. It does not own source query planning or collection reads.
+
+## Provider / consumer boundary
+
+**Provides.** [`IExporter::exportEntities`](../../include/exporters/exporter_interface.h)
+accepts a caller-owned entity vector and options, returning counts/errors or
+throwing. The [server handler](../server/export_api_handler.cpp) attempts to
+load `jsonl_llm_exporter` via `PluginManager` and invokes its instance only
+after a successful load; this is not proof that the artifact is installed.
+[`TrainingDataIterator`](../../include/llm/training_data_iterator.h) holds a
+shared JSONL exporter for configuration and quality policy; its header alone
+does not establish streaming file emission by the exporter.
+
+**Consumes.** The server scans storage and supplies the vector; streaming
+instead accepts a caller cursor, while incremental export receives a vector
+([streaming](streaming_exporter.cpp), [incremental](incremental_exporter.cpp)).
+Options borrow raw policy/audit pointers, which must outlive the call; format
+support depends on build flags and backends. Arrow filter parity and optional
+Hub upload are path-specific ([roadmap](ROADMAP.md)).
+
+**Contract.** In [JSONL](jsonl_llm_exporter.cpp), policy denial occurs before
+opening output when a policy engine is supplied; a null engine is a no-op.
+[`StreamingExporter::exportFromCursor`](streaming_exporter.cpp) does not call
+the policy guard itself, unlike its `exportEntities` entry point.
+Optional tenant context checks scopes, not proof that every input belongs to
+that tenant. The server checks an admin token but takes `requesting_user` from
+the request body and passes an optional policy pointer: neither is evidence of
+trusted per-tenant identity. The caller owns authorization, source snapshot and
+output access. Stats/exception paths can leave partial artifacts; do not assume
+rollback or a universal cancellation operation. Buffer thresholds and join
+budget are not total-memory bounds. Caller synchronization and borrowed
+dependency lifetime are required where shared instances are used; no general
+thread-safety guarantee is established.
+
+**Target (proposed).** Keep serialization, upstream reads and authorization
+separate with direct typed dependencies. The [roadmap](ROADMAP.md) tracks
+trusted identity and policy wiring as well as existing recovery, feature
+matrix and measured-baseline work. [Focused tests](../../tests/exporters/CMakeLists.txt)
+register cases, not proof of a loaded server plugin or production performance.
 
 ## Main Execution Planes
 
@@ -56,7 +94,8 @@ The exporters module serializes caller-supplied entities into format-specific ar
 ## Failure Semantics
 
 - invalid export configs or unsupported format paths fail with explicit errors.
-- policy denials fail closed before export output activity.
+- Configured policy denials precede output on guarded entry points; the direct
+  streaming cursor entry point does not itself enforce the policy.
 - streaming processes cursor pages through a buffered writer; `max_buffer_bytes` is a flush trigger, not a cap on total process memory.
 - incremental watermark state is persisted by its path; input is still supplied as a vector and is not a cursor/CDC scan.
 - join memory is bounded by the configured right-side budget; this is not a general bound on all exporter inputs.
@@ -83,4 +122,4 @@ The exporters module serializes caller-supplied entities into format-specific ar
 | Module | Via | Notes |
 |--------|-----|-------|
 | `server` | `include/exporters/exporter_interface.h`, `include/exporters/aql_predicate_filter.h`, `include/exporters/exporter_errors.h` | Export API handler resolves exporter implementations and applies AQL predicate filters during export runs (`include/server/export_api_handler.h`, `src/server/export_api_handler.cpp`) |
-| `llm` | `include/exporters/jsonl_llm_exporter.h` | Training data iterator uses the JSONL LLM exporter for streaming fine-tuning dataset emission (`include/llm/training_data_iterator.h`) |
+| `llm` | `include/exporters/jsonl_llm_exporter.h` | Training data iterator holds the exporter for configuration and quality policy (`include/llm/training_data_iterator.h`); this does not establish exporter-driven file emission. |

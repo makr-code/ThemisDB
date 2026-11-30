@@ -7,6 +7,8 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
+#include <cstdio>
 #include <memory>
 #include <vector>
 #include <string>
@@ -62,7 +64,7 @@ public:
 class MultiThreadBenchEnv {
 private:
     std::shared_ptr<RocksDBWrapper> db_;
-    std::filesystem::path db_path_;
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory_;
     DeterministicRNG rng_{42}; // Deterministic seed
     bool initialized_ = false;
     std::mutex init_mutex_ = {};
@@ -79,12 +81,11 @@ public:
           return;
         }
 
-        db_path_ = std::filesystem::temp_directory_path() / ("bench_multithread_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
-        std::filesystem::remove_all(db_path_);
-        std::filesystem::create_directories(db_path_);
+        directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_multithread");
 
         RocksDBWrapper::Config cfg;
-        cfg.db_path = db_path_.string();
+        cfg.db_path = directory_->path().string();
         cfg.memtable_size_mb = 256;
         cfg.block_cache_size_mb = 512;
         cfg.disable_wal_for_benchmark = true;
@@ -96,6 +97,16 @@ public:
         db_ = std::make_shared<RocksDBWrapper>(cfg);
         if (!db_->open()) {
             throw std::runtime_error("Failed to open database for benchmark");
+        }
+        auto* raw_db = db_->getRawDB();
+        if (!raw_db) {
+            throw std::runtime_error("Benchmark database returned a null raw TransactionDB");
+        }
+        const auto shutdown_options =
+            raw_db->SetDBOptions({{"avoid_flush_during_shutdown", "true"}});
+        if (!shutdown_options.ok()) {
+            throw std::runtime_error("Failed to disable flush for ephemeral benchmark DB: " +
+                                     shutdown_options.ToString());
         }
 
         // Warmup: Pre-populate with data
@@ -125,10 +136,13 @@ public:
 
     void shutdown() {
         db_.reset();
-        if (!db_path_.empty()) {
+        if (directory_) {
             std::error_code cleanup_error;
-            std::filesystem::remove_all(db_path_, cleanup_error);
-            db_path_.clear();
+            if (!directory_->cleanup(cleanup_error)) {
+                std::fprintf(stderr, "Multi-thread benchmark DB cleanup failed: %s\n",
+                             cleanup_error.message().c_str());
+            }
+            directory_.reset();
         }
         initialized_ = false;
     }

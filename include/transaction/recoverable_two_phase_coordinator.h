@@ -29,7 +29,9 @@
 
 #include "transaction/in_doubt_recovery_coordinator.h"
 #include <cstddef>
+#include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace themis::transaction {
@@ -135,9 +137,14 @@ public:
 struct RecoverableTwoPhaseCoordinatorReport {
     std::string coordinator_name;  ///< Value from recoveryCoordinatorName().
     std::string backend_name;      ///< Value from recoveryBackendName().
-    size_t      in_doubt_before = 0; ///< All non-final transactions before recovery, including ACTIVE/PREPARING.
-    size_t      resolved        = 0; ///< Transactions successfully re-driven.
-    size_t      in_doubt_after  = 0; ///< All non-final transactions after recovery, including ACTIVE/PREPARING.
+    size_t      in_doubt_before = 0; ///< Observed non-final count before recovery; valid when in_doubt_before_known.
+    size_t      resolved        = 0; ///< Successfully re-driven count; valid when resolved_known.
+    size_t      in_doubt_after  = 0; ///< Observed non-final count after recovery; valid when in_doubt_after_known.
+    bool        in_doubt_before_known = false; ///< The before snapshot was obtained successfully.
+    bool        resolved_known = false; ///< Recovery returned a count successfully.
+    bool        in_doubt_after_known = false; ///< The after snapshot was obtained successfully.
+    bool        recovery_failed = false; ///< A coordinator reporting or recovery call threw.
+    std::string recovery_error; ///< Diagnostic for the first failed call.
 };
 
 /**
@@ -145,19 +152,23 @@ struct RecoverableTwoPhaseCoordinatorReport {
  */
 struct GlobalTwoPhaseCommitRecoveryReport {
     size_t coordinator_count = 0; ///< Number of coordinators visited.
-    size_t in_doubt_before   = 0; ///< Aggregate non-final count before recovery.
-    size_t resolved          = 0; ///< Aggregate transactions resolved.
-    size_t in_doubt_after    = 0; ///< Aggregate non-final count after recovery.
+    size_t in_doubt_before   = 0; ///< Sum of observed before counts; complete only when in_doubt_before_known.
+    size_t resolved          = 0; ///< Sum of returned resolved counts; complete only when resolved_known.
+    size_t in_doubt_after    = 0; ///< Sum of observed after counts; complete only when in_doubt_after_known.
+    bool in_doubt_before_known = true; ///< Every supplied coordinator yielded a before count.
+    bool resolved_known = true; ///< Every supplied coordinator returned a resolved count.
+    bool in_doubt_after_known = true; ///< Every supplied coordinator yielded an after count.
 
     /// Per-coordinator breakdown.
     std::vector<RecoverableTwoPhaseCoordinatorReport> coordinators;
 
-    /// False if a coordinator is missing or any non-COMPLETED transaction remains.
+    /// False if a coordinator is missing, a call failed, or a non-COMPLETED transaction remains.
     bool ready_for_service = false;
+    bool recovery_failed = false; ///< True if any coordinator recovery failed closed.
 
     /**
     * @brief Whether startup must remain blocked after the recovery pass.
-    * @return True if any coordinator is missing or any non-COMPLETED transaction remains,
+    * @return True if a coordinator is missing, a call failed, or any non-COMPLETED transaction remains,
     *         including ACTIVE, PREPARING, FAILED, and UNKNOWN states.
     */
     [[nodiscard]] bool startupBlocked() const noexcept {
@@ -187,7 +198,7 @@ struct GlobalTwoPhaseCommitRecoveryReport {
  *       &twoPhaseCoord, &globalTxnMgr, &distributedTxnMgr
  *   };
  *   auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll(coordinators);
- *   assert(report.in_doubt_after == 0);
+ *   assert(report.ready_for_service);
  * @endcode
  */
 class GlobalTwoPhaseCommitRecoveryManager {
@@ -199,13 +210,23 @@ public:
      * on each, and accumulates before/after counts and per-coordinator details.
      * Every state except COMPLETED counts as in-doubt; ACTIVE and PREPARING
      * transactions therefore continue to block readiness until resolved.
-     * Null pointers in the list are skipped and keep the result not ready.
+     * Null pointers are skipped and keep the result not ready. An exception in
+     * a coordinator's name, backend, snapshot, or recovery call is recorded
+     * and blocks readiness; the pass continues with the remaining coordinators.
+     * Unknown counts are marked by their corresponding *_known flags. Aggregate
+     * numbers are sums of observed values, not complete totals when a flag is false.
      *
-     * @param coordinators Recovery-capable coordinators to visit exactly once.
+     * @param coordinators Borrowed coordinators, kept alive by the caller for
+     *                     the duration of this synchronous call; null is allowed.
      * @return             Aggregated counts and per-coordinator results.
      *                      ready_for_service is false when a supplied coordinator
-     *                      is null or any non-COMPLETED transaction remains.
+     *                      is null, a coordinator call fails, or any non-COMPLETED
+     *                      transaction remains.
      *                     Use startupBlocked() to test readiness.
+     * @throws std::bad_alloc If the report or its diagnostics cannot be allocated.
+     * @note Callers must serialize this pass with each coordinator's lifecycle
+     *       and obey its concurrency and timeout requirements. This reporting
+     *       helper does not itself gate service or cancel coordinator operations.
      */
     [[nodiscard]] static GlobalTwoPhaseCommitRecoveryReport recoverAll(
         const std::vector<IRecoverableTwoPhaseCoordinator*>& coordinators
@@ -218,19 +239,37 @@ public:
         for (auto* coordinator : coordinators) {
             if (!coordinator) {
                 all_coordinators_present = false;
+                report.in_doubt_before_known = false;
+                report.resolved_known = false;
+                report.in_doubt_after_known = false;
                 continue;
             }
             RecoverableTwoPhaseCoordinatorReport coordinator_report;
-            coordinator_report.coordinator_name = coordinator->recoveryCoordinatorName();
-            coordinator_report.backend_name     = coordinator->recoveryBackendName();
-            coordinator_report.in_doubt_before  =
-                coordinator->getRecoverableTransactions().size();
+            try {
+                coordinator_report.coordinator_name = coordinator->recoveryCoordinatorName();
+                coordinator_report.backend_name = coordinator->recoveryBackendName();
+                coordinator_report.in_doubt_before =
+                    coordinator->getRecoverableTransactions().size();
+                coordinator_report.in_doubt_before_known = true;
+                coordinator_report.resolved =
+                    coordinator->recoverInDoubtTransactions();
+                coordinator_report.resolved_known = true;
+                coordinator_report.in_doubt_after =
+                    coordinator->getRecoverableTransactions().size();
+                coordinator_report.in_doubt_after_known = true;
+            } catch (const std::exception& error) {
+                coordinator_report.recovery_failed = true;
+                coordinator_report.recovery_error = error.what();
+                report.recovery_failed = true;
+            } catch (...) {
+                coordinator_report.recovery_failed = true;
+                coordinator_report.recovery_error = "unknown coordinator exception";
+                report.recovery_failed = true;
+            }
 
-            coordinator_report.resolved =
-                coordinator->recoverInDoubtTransactions();
-            coordinator_report.in_doubt_after =
-                coordinator->getRecoverableTransactions().size();
-
+            report.in_doubt_before_known &= coordinator_report.in_doubt_before_known;
+            report.resolved_known &= coordinator_report.resolved_known;
+            report.in_doubt_after_known &= coordinator_report.in_doubt_after_known;
             report.in_doubt_before += coordinator_report.in_doubt_before;
             report.resolved        += coordinator_report.resolved;
             report.in_doubt_after  += coordinator_report.in_doubt_after;
@@ -238,7 +277,8 @@ public:
         }
 
         report.ready_for_service =
-            all_coordinators_present && report.in_doubt_after == 0;
+            all_coordinators_present && !report.recovery_failed &&
+            report.in_doubt_after == 0;
         return report;
     }
 };

@@ -1,5 +1,6 @@
 #if 1
 #include <benchmark/benchmark.h>
+#include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
@@ -106,10 +107,6 @@ namespace {
         return syllables[n1] + syllables[n2] + syllables[n3];
     }
     
-    void cleanupTestDB(const std::string& path) {
-        std::error_code ec = {};
-        std::filesystem::remove_all(path, ec);
-    }
 }
 
 /**
@@ -134,9 +131,9 @@ namespace {
 class TPCCLiteFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
-        db_path_ = std::string("tmp/bench_tpcc_") +
-                   std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        cleanupTestDB(db_path_);
+        db_directory_ = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "bench_tpcc");
+        db_path_ = db_directory_->path().string();
         
         // Configure database for TPC-C workload
         themis::RocksDBWrapper::Config config;
@@ -166,7 +163,6 @@ public:
     void TearDown(const ::benchmark::State&) override {
         secondary_.reset();
         db_.reset();
-        cleanupTestDB(db_path_);
     }
     
 protected:
@@ -487,6 +483,7 @@ protected:
         benchmark::DoNotOptimize(low_stock_count);
     }
 
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> db_directory_;
     std::string db_path_;
     std::unique_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> secondary_;

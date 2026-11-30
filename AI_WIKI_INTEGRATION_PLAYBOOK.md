@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-07-28"
-Last Updated: "2026-11-19"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,6 +24,16 @@ Primary (Quelle der Wahrheit): ROADMAP.md, FUTURE_ENHANCEMENTS.md, DOCUMENTATION
 ## 1. Zielbild
 
 Dieses Dokument definiert, wie ThemisDB ein LLM-Wiki als produktives AI-Arbeitswerkzeug betreibt.
+
+**Abgrenzung:** Dieses Playbook beschreibt das **Developer Wiki** fuer Menschen
+und Coding-Agenten; Copilot ist ein Consumer. Davon getrennt ist das
+Laufzeitmodul `llm_wiki`, dessen
+[vorgeschlagener Nachfolger Themis Excerpt](docs/architecture/ADR-excerpt-knowledge-entities.md)
+Wissen als Domain Entity oder Personal Entity organisiert. Dieser Vorschlag
+ist keine bereits implementierte Umbenennung. Weder erfordert das Developer
+Wiki das Runtime-Plugin noch darf persoenliches/privates Runtime-Wissen
+automatisch in Repository-Dokumentation uebernommen werden. Root-SOT und
+Modulquellen behalten Vorrang vor abgeleiteten Wissensartefakten.
 
 Kernziel:
 - Kontextverlust in grossen, komplexen Modulen reduzieren

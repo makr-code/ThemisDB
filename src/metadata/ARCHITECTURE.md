@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-01  
+**Last Updated:** 2026-11-30<br>
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -22,6 +22,23 @@
 the compiled module. The module describes and operates on schema/catalog
 metadata. It does not own general entity storage, query execution, or embedding
 generation.
+
+## Provider / consumer boundary
+
+**Current:** [`SchemaManager`](../../include/metadata/schema_manager.h)
+provides schema and database metadata; [`McpServer`](../server/mcp_server.cpp)
+constructs one when attaching its database and uses it for `get_stats` and
+`get_schema`. HTTP constructs a separate manager and uses the same `toJSON()`
+operation for full schema reads; the two instances have independent caches.
+It consumes RocksDB and an optional index collaborator; the owner must retain
+those dependencies and respect each interface's synchronization contract.
+Sampled schema, absent data and backend errors are not interchangeable.
+[`tests/metadata`](../../tests/metadata/) contains test sources, not a pass.
+
+**Target:** Expose only individually authorized metadata operations with
+transport-specific response compatibility; `get_stats` and HTTP `/stats`
+must not be assumed equivalent. See [ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Komponenten
 
@@ -103,11 +120,22 @@ guarantee that unsampled records contain no additional fields.
 ## Fehlerpfade und Resilienz
 
 Thread-safety is per interface, not a module-wide guarantee. `SchemaManager`
-uses a shared mutex for cache access; `StatisticsCollector` uses a shared mutex
-for cache reads/writes. `SchemaVersionManager` and `SchemaConstraints` require
-external synchronization. `SchemaConsistencyChecker::runCheck()` is thread-safe,
-but its background start/stop calls must not race each other. Consult each
-owning header for other classes' guarantees and non-owning dependencies.
+uses a shared mutex for cache access, but [`getAllTables` and
+`getDatabaseMetadata`](schema_manager.cpp) release their shared lock for a
+stale cache and leave the write-lock scope before copying cache data. A
+concurrent refresh can therefore modify that data while it is being read.
+This is a source-based race risk, not a reproduced failure; the fix and
+concurrency evidence are tracked in [ROADMAP.md](ROADMAP.md).
+`toJSON()` obtains tables, relationships and metadata in separate calls, so a
+refresh or mutation between them can produce a mixed-generation result; an
+atomic snapshot is not established. Concurrent TTL reconfiguration is also
+not established as safe: the fixed TTL setter and adaptive-enabled reads do
+not consistently hold the mutex used by adaptive-TTL writers.
+`StatisticsCollector` uses a shared mutex for cache reads/writes.
+`SchemaVersionManager` and `SchemaConstraints` require external
+synchronization. `SchemaConsistencyChecker::runCheck()` is thread-safe, but its
+background start/stop calls must not race each other. Consult each owning
+header for other classes' guarantees and non-owning dependencies.
 
 Malformed input, missing records, storage errors, and external-service failures
 have API-specific outcomes (`bool`, `std::optional`, typed result objects,

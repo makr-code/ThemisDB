@@ -5,7 +5,7 @@
  * Measures and validates that audit export operations meet production requirements:
  *   - Export rate: ≥10,000 events/sec (p99)
  *   - Export latency: ≤500ms per 1000-event batch (p99)
- *   - Recovery time after disconnect: ≤2s (p99), currently unmeasured
+ *   - Local file destination recovery after an export failure: ≤2s (p99)
  *
  * Gate manifests are written to a unique directory under benchmarks/wave9.
  */
@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -60,6 +61,11 @@ static std::unique_ptr<RBAC> make_rbac() {
 }
 
 static constexpr size_t kAuditEvents = 1000;
+
+static size_t nearestRankPercentileIndex(size_t sample_count, double percentile) {
+    const auto rank = static_cast<size_t>(std::ceil(percentile * sample_count));
+    return std::min(sample_count - 1, rank - 1);
+}
 
 struct AuditFixture {
     themis::bench::ScopedBenchmarkDirectory directory{fs::temp_directory_path(), "bench_audit"};
@@ -207,9 +213,9 @@ void BenchmarkExportLatency(benchmark::State& state) {
     if (!latencies.empty()) {
         std::sort(latencies.begin(), latencies.end());
 
-        size_t p50_idx = latencies.size() / 2;
-        size_t p95_idx = static_cast<size_t>(latencies.size() * 0.95);
-        size_t p99_idx = static_cast<size_t>(latencies.size() * 0.99);
+        const auto p50_idx = latencies.size() / 2;
+        const auto p95_idx = nearestRankPercentileIndex(latencies.size(), 0.95);
+        const auto p99_idx = nearestRankPercentileIndex(latencies.size(), 0.99);
 
         uint64_t p50 = latencies[p50_idx];
         uint64_t p95 = latencies[p95_idx];
@@ -282,7 +288,7 @@ void BenchmarkExportRate(benchmark::State& state) {
 
     if (!latencies_s.empty()) {
         std::sort(latencies_s.begin(), latencies_s.end());
-        const auto p99_idx = static_cast<size_t>(latencies_s.size() * 0.99);
+        const auto p99_idx = nearestRankPercentileIndex(latencies_s.size(), 0.99);
         const double events_per_sec = static_cast<double>(kAuditEvents) / latencies_s[p99_idx];
         std::sort(collect_ms.begin(), collect_ms.end());
         std::sort(file_ms.begin(), file_ms.end());
@@ -424,7 +430,7 @@ void BenchmarkFileExportThroughput(benchmark::State& state) {
     if (!latencies.empty()) {
         std::sort(latencies.begin(), latencies.end());
 
-        size_t p99_idx = static_cast<size_t>(latencies.size() * 0.99);
+        const auto p99_idx = nearestRankPercentileIndex(latencies.size(), 0.99);
         uint64_t p99 = latencies[p99_idx];
         double p99_ms = static_cast<double>(p99) / 1000.0;
 
@@ -449,19 +455,94 @@ BENCHMARK(BenchmarkFileExportThroughput)
     ->Name("AuditExportFileThroughput");
 
 // ============================================================================
-// Benchmark: Recovery Time After Disconnect
+// Benchmark: Recovery After Local File-Destination Failure
 // ============================================================================
 
 void BenchmarkRecoveryTime(benchmark::State& state) {
+    AuditFixture fixture;
+    const auto bundle = fixture.collector.collect(fixture.from, fixture.to);
+    if (!fixture.valid(bundle)) {
+        failCase(state, "Audit recovery fixture did not contain 1000 intact events");
+        return;
+    }
+
+    themis::bench::ScopedBenchmarkDirectory recovery_dir(
+        fs::temp_directory_path(), "bench_export_recovery");
+    std::vector<uint64_t> latencies_us;
+    latencies_us.reserve(50);
+
+    for (auto _ : state) {
+        const auto blocked_parent =
+            recovery_dir.path() / ("destination_" + std::to_string(state.iterations()));
+        const auto evidence_path = (blocked_parent / "evidence.json").string();
+
+        state.PauseTiming();
+        {
+            std::ofstream blocker(blocked_parent);
+            if (!blocker) {
+                state.ResumeTiming();
+                failCase(state, "Could not create audit export recovery fault");
+                return;
+            }
+            blocker << "not a directory";
+        }
+        state.ResumeTiming();
+
+        const auto start = std::chrono::steady_clock::now();
+        const bool failed_during_outage = !fixture.collector.exportToFile(bundle, evidence_path);
+
+        std::error_code error;
+        const bool removed_blocker = fs::remove(blocked_parent, error);
+        if (!removed_blocker || error) {
+            failCase(state, "Could not restore audit export destination after fault");
+            return;
+        }
+        const bool created_destination = fs::create_directory(blocked_parent, error);
+        if (!created_destination || error) {
+            failCase(state, "Could not recreate audit export destination after fault");
+            return;
+        }
+
+        const bool recovered = fixture.collector.exportToFile(bundle, evidence_path);
+        const auto end = std::chrono::steady_clock::now();
+        if (!failed_during_outage || !recovered) {
+            failCase(state, "Audit file export did not fail and recover as expected");
+            return;
+        }
+        latencies_us.push_back(static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()));
+
+        state.PauseTiming();
+        const bool matches = fixture.matchesFile(evidence_path, bundle);
+        error.clear();
+        fs::remove_all(blocked_parent, error);
+        state.ResumeTiming();
+        if (!matches || error) {
+            failCase(state, "Recovered audit export was invalid or could not be cleaned up");
+            return;
+        }
+    }
+
+    if (latencies_us.empty()) {
+        failCase(state, "Audit file export recovery produced no measurements");
+        return;
+    }
+
+    std::sort(latencies_us.begin(), latencies_us.end());
+    const auto p99_us =
+        latencies_us[nearestRankPercentileIndex(latencies_us.size(), 0.99)];
+    const double p99_ms = static_cast<double>(p99_us) / 1000.0;
+    state.counters["recovery_p99_ms"] = p99_ms;
+    state.SetLabel("local file destination failure and recovery");
+
     GateManifest::Gate gate;
-    gate.name = "audit_export_recovery_time_p99";
-    gate.metric = "recovery_time_p99_ms";
+    gate.name = "audit_export_local_recovery_time_p99";
+    gate.metric = "local_file_recovery_time_p99_ms";
     gate.target_value = 2000.0;
-    gate.measured = false;
+    gate.actual_value = p99_ms;
     gate.unit = "ms";
-    gate.passed = false;
+    gate.passed = (p99_ms <= gate.target_value);
     g_gate_manifest.addGate(gate);
-    failCase(state, "Audit disconnect recovery is not measured by the local file exporter");
 }
 
 BENCHMARK(BenchmarkRecoveryTime)

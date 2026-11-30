@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,15 @@ performance threshold has passed.
 
 ## In Progress
 
+- [ ] **P1: Apply provider/consumer and plugin trust contracts to RPC**
+  (Target: v3.0.0, proposed). Align host registration and service lifetimes
+  with the [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md),
+  separately verifying artifact admission, explicit RPC publication and
+  application-level caller/tenant authorization. Keep mTLS and application
+  authorization distinct; resolve the insecure admin-listener policy before
+  production exposure. Test live authorized/denied requests, build-disabled
+  behavior, registered-service ownership, cancellation and shutdown with
+  in-flight streams.
 - [~] Establish live-server benchmark scenarios and a representative-hardware
   baseline before setting absolute throughput or latency promises (Target:
   v2.5.0 Wave 1).

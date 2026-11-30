@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/module/module_module_test_module_sandbox_wasm_injection_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/module/module_module_test_module_sandbox_wasm_injection_focused[1]_tests.cmake")
+else()
+  add_test(module_module_test_module_sandbox_wasm_injection_focused_NOT_BUILT module_module_test_module_sandbox_wasm_injection_focused_NOT_BUILT)
+endif()

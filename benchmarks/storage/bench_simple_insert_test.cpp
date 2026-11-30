@@ -4,26 +4,27 @@
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
 #include "../benchmark_cleanup.h"
-#include <chrono>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 
 using namespace themis;
 
 static void BM_SimpleInsert(benchmark::State& state) {
-    const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const std::string DB_PATH = (std::filesystem::temp_directory_path() /
-        ("themisdb_bench_simple_insert_" + std::to_string(timestamp))).string();
-    
-    std::error_code cleanup_error;
-    if (!themis::bench::removeBenchmarkDirectory(DB_PATH, cleanup_error)) {
-        state.SkipWithError(("Failed to clear SimpleInsert DB: " + cleanup_error.message()).c_str());
+    std::unique_ptr<themis::bench::ScopedBenchmarkDirectory> directory;
+    try {
+        directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
+            std::filesystem::temp_directory_path(), "themisdb_bench_simple_insert");
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
         return;
     }
+    const std::string db_path = directory->path().string();
     
     // Open database
     RocksDBWrapper::Config config;
-    config.db_path = DB_PATH;
+    config.db_path = db_path;
     config.compression_default = "lz4";
     config.block_cache_size_mb = 256;
     config.disable_wal_for_benchmark = false;  // Enable WAL for safety
@@ -71,9 +72,6 @@ static void BM_SimpleInsert(benchmark::State& state) {
     
     // Cleanup
     db.close();
-    if (!themis::bench::removeBenchmarkDirectory(DB_PATH, cleanup_error)) {
-        std::fprintf(stderr, "SimpleInsert DB cleanup failed: %s\n", cleanup_error.message().c_str());
-    }
 }
 
 BENCHMARK(BM_SimpleInsert);

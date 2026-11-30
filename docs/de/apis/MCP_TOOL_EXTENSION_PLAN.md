@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-17"
+Last Updated: "2026-11-30"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # MCP Tool Extension Plan — ThemisDB
 
 **Version:** 1.0  
@@ -35,10 +49,16 @@
 
 ## Ausgangslage
 
-Der ThemisDB MCP Server (`src/server/mcp_server.cpp`, `include/server/mcp_server.h`) ist produktionsreif und registriert aktuell **19 Tools** via `registerDefaultTools()` und `attachAIOrchestrator()`. Das Protokoll basiert auf JSON-RPC 2.0 über stdio, HTTP, und WebSocket-Transport.
+Der ThemisDB MCP Server (`src/server/mcp_server.cpp`, `include/server/mcp_server.h`)
+registriert eingebaute Tools via `registerDefaultTools()` und optional
+`attachAIOrchestrator()`. Die folgenden Gruppen sind ein Plan; Registrierung,
+Transport-Verfügbarkeit und Freigabe müssen je Tool im aktuellen Build
+nachgewiesen werden. Die [Server-Roadmap](../../../src/server/ROADMAP.md) führt
+die offenen Sicherheits- und Betriebs-Gates; ein Maturity-Score allein belegt
+keine Produktionsreife.
 
 **Bestehende Implementierung:**
-- Maturity Score: 86/100 (Gap Summary: 5 offene Punkte, davon 3 Stubs)
+- Historischer Maturity-Score: 86/100; kein Nachweis aktueller Freigabe
 - Registrierung via `McpServer::registerTool(name, description, input_schema, handler)`
 - Handler-Typ: `std::function<json(const json& args)>`
 
@@ -175,6 +195,19 @@ Die Tool-Palette des ThemisDB MCP Servers von 19 auf **~40 Tools** erweitern, um
 
 **Design Constraints:**
 - `backup_restore` ist destruktiv: erfordert `confirm_token` (einmaliges Token aus `backup_list`) zur Bestätigung
+- Die drei Backup-Tools und der Bestätigungs-Token sind im geprüften
+  eingebauten MCP-Toolset nicht implementiert; Host-Registrierungen können
+  abweichen. Die Bestätigung ersetzt keine Autorisierung.
+- Vor Veröffentlichung: vertrauenswürdige Identität und Berechtigung am
+  tatsächlichen Ingress prüfen; den einmaligen, ablaufenden Token an
+  Principal, Backup und genaue Restore-Operation binden und konkurrierende
+  Einlösung, Wiederholung, Abbruch und Ergebnis behandeln. Keine Identität
+  aus Tool-Argumenten als vertrauenswürdig übernehmen.
+- Backup/Restore als direkt komponierte Domain-Fähigkeit anbinden, nicht über
+  einen transportfremden Update-Handler. Erst nach den Wiederherstellungs-,
+  Integritäts- und Outcome-Gates der
+  [Storage-Roadmap](../../../src/storage/ROADMAP.md) und bei Shard-Backups der
+  [Sharding-Roadmap](../../../src/sharding/ROADMAP.md) veröffentlichen.
 - `update_apply` und `update_rollback` erfordern `admin`-Scope
 - Fehlercodes folgen dem Updates-Modul-Bereich [7400–7499]
 - `update_rollback` nutzt das bestehende Isolation-Modell aus dem Updates-Modul
@@ -489,7 +522,7 @@ json toolExplainQuery(const json& args);
 | `tests/server/test_mcp_search_tools.cpp` | 16 Tests: semantic_search (Text/Vektor-Input, threshold, filter), hybrid_search, rag_retrieve |
 | `tests/server/test_mcp_plugin_tools.cpp` | 12 Tests: plugin_list, plugin_load (Signatur OK/NOK), plugin_unload |
 | `tests/server/test_mcp_ops_tools.cpp` | 12 Tests: health_check (all-ok, shard-down), metrics_snapshot, shard_status, compaction_trigger |
-| `tests/server/test_mcp_update_tools.cpp` | 16 Tests: update_list_pending, update_apply, update_rollback, backup_create, backup_restore (mit/ohne Token) |
+| `tests/server/test_mcp_update_tools.cpp` | Geplant, derzeit nicht vorhanden: Updates sowie Backup-Registrierung, Identität, Token-Bindung/-Ablauf/-Wiederverwendung, Backendfehler und persistierter Restore-Zustand |
 | `tests/server/test_mcp_audit_tools.cpp` | 12 Tests: audit_log_query (RBAC-Filter), permission_check, token_validate |
 
 ### Integration-Tests

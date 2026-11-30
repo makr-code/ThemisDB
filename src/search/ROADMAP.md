@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-17"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,6 +54,15 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
 
 ### QRY-07 timeout and cancellation status (2026-11-17)
 
+- [ ] **P1: Specify search instance ownership across consumers** (Target:
+  v2.5.0, proposed). `HybridSearch` borrows its indexes and its public contract
+  says a shared instance is not thread-safe; `DistributedHybridSearch` and
+  `SearchResultStream` accept borrowed pointers. Inventory actual hosts and
+  enforce per-request instances or owner-managed synchronization and teardown,
+  without holding locks across unbounded remote calls. Test concurrent search,
+  configuration changes, cancellation, shard failure and host shutdown with
+  real dependencies under a thread sanitizer; record any API migration before
+  publishing additional transports.
 - [ ] **QRY-07 remains OPEN.** Multiple bounded slices are implemented; several
   backends and legacy transport paths are still not interruptible (see "Remaining gaps").
 
@@ -569,6 +578,45 @@ current status.
 
 ## In Progress
 
+- [ ] **P0: Preserve HTTP search degradation and enforce request budgets**
+  (Target: v2.5.0). The fulltext handler reads `limit` with a default of 1000
+  without an evident request-level bound; the hybrid handler reads `k` with a
+  default of 10 without an evident range check. The hybrid path can map an
+  unavailable vector/index or base-KNN failure to an empty result that the
+  handler returns as HTTP 200, with no partial/degraded status in its response.
+  Define validated request limits against server-configured resource budgets,
+  and preserve backend failure/degradation separately from a successful
+  no-match. Acceptance: real HTTP ingress tests cover missing/wrong-type,
+  zero, negative and oversized limits; valid empty results; vector, index and
+  base-KNN failures; and request timeout. Responses must not present failed or
+  incomplete execution as ordinary empty success.
+- [ ] **P0: Preserve facet completeness and index failures**
+  (Target: v2.5.0). `FacetedSearch::computeFacet` returns success with an empty
+  result when its range scan fails, caps unfiltered enumeration at 10,000
+  primary keys without a truncation signal, and attempts entity lookup through
+  `scanEntitiesEqual(table, "id", pk)`, which requires a separate indexed
+  `id` field instead of reading by primary key. `computeRangeFacet` skips
+  failed bucket scans and still returns success; `applyFacetFilters` skips
+  failed equality scans and returns candidates without enforcing that facet.
+  Define complete/truncated/error outcomes and a primary-key read path;
+  distinguish a deliberately absent optional facet index from a storage or
+  completeness failure. Acceptance: compare facet counts and filtered
+  candidates with a primary-data oracle for collections above the scan cap,
+  missing `id` indexes, empty candidate sets, and injected failures at each
+  scan/read stage. No incomplete count or unapplied filter may be reported as
+  complete success; configurable limits must expose truncation explicitly.
+- [ ] **P0: Preserve status across secondary-index consumers**
+  (Target: v2.5.0). `ISecondaryIndex::lookup` and `rangeScan` return only key
+  vectors; `SecondaryIndexAdapter` logs manager errors and maps them to empty
+  vectors. `AutocompleteEngine::suggestByPrefix` likewise maps range errors to
+  an empty list and uses the primary key as suggestion text if lookup by the
+  indexed `"id"` field fails. Define an error-carrying result contract across
+  these consumers, including the distinction between no matches, missing
+  capability, cancellation/deadline and backend failure. Review the public
+  interface migration before implementation; do not add a silent compatibility
+  fallback. Acceptance: inject each failure and prove it remains observable
+  from adapter/autocomplete callers; test values where primary key differs from
+  the indexed field and where no `"id"` index exists.
 - [~] **EPIC #5423 Phase 4 — Integration Tests** (Target: Q3 2026): wire real layer implementations into `LayeredRetrievalOrchestrator`; replace gmock NiceMock with production adapters.
 - [~] **EPIC #5423 Phase 5 — Performance & Hardening** (Target: Q3 2026): latency baselines, timeout enforcement, memory profiling, distributed tracing.
 - [~] **HybridSearch Production Hardening (#1323)** (Target: Q3 2026): `SearchStats` extension, configurable metrics, `PerQueryRetrievalGuardrails`.

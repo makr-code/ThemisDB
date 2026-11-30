@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,12 +31,13 @@ See [`PRODUCTION_REQUIREMENTS.md`](PRODUCTION_REQUIREMENTS.md).
   controlled by `THEMIS_LLAMA_CPP_STUB_MODE`.
 - **RAG prompt assembly:** `generateRAG()` builds bounded context using
   `RAGContextAssembler`, then dispatches through `generate()`.
-- **Embeddings:** wrapper or injected callback output when available; otherwise
-  the loaded-plugin fallback is a 384-element zero vector, not a semantic
-  embedding.
-- **LoRA operations:** an in-memory registry and size/GGUF-magic checks for
-  imports. Registry entries and accepted bytes do not themselves activate
-  adapter weights.
+- **Embeddings:** wrapper output when present, otherwise an injected callback;
+  unloaded/missing backends and empty, zero or non-finite vectors fail with an
+  exception. Backend exceptions propagate without fallback; see
+  [`EMBEDDING.md`](EMBEDDING.md).
+- **LoRA operations:** load/unload delegate to a live wrapper; the no-model
+  test-stub registry is metadata-only. Import size/GGUF-magic checks and
+  accepted bytes without a wrapper do not activate adapter weights.
 - **Integration helpers:** plugin/adapter creation and registration through
   `LlamaCppPluginRegistrar`; generation supports policy and pre-dispatch
   cancellation hooks, streaming callbacks, and sequential `generateBatch()`.

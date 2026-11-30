@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,27 @@ integration. The interface and component boundaries are defined in
 The CMake target's ONNX Runtime link dependency is not evidence that the current
 source calls ONNX Runtime. The implementation source does not use ONNX Runtime
 or OpenCV APIs.
+
+## Provider / consumer boundary
+
+- **Provides:** [`ONNXClipPlugin`](onnx_clip_plugin.h) implements typed image,
+  batch and text embedding operations from the
+  [shared interface](../../include/plugins/image_analysis_interface.h).
+  [Hot-swap tests](../../tests/onnx_clip/test_onnx_clip_hot_swap_focused.cpp)
+  construct it directly; an active production caller is not established here.
+- **Consumes:** The [build](CMakeLists.txt) requires the image ONNX option and
+  a discovered ONNX Runtime package, but
+  [implementation](onnx_clip_plugin.cpp) generates deterministic reference
+  vectors, not model inference. File mapping and optional hash callback are
+  resource/configuration hooks, not a model-backed provider.
+- **Contract:** Shared snapshots keep old `Impl` state alive across reload;
+  requests serialize per snapshot and shutdown releases the current mapping.
+  A drain timeout may return false after publication. A configured digest can
+  be skipped without OpenSSL or a callback; digest checking is not signer
+  trust, native DLL admission/isolation, or per-caller authorization.
+- **Target:** Keep typed direct composition; the [roadmap](ROADMAP.md) tracks
+  real model execution, fail-closed artifact checks, conformance and measured
+  performance. Fixture vectors do not demonstrate semantic quality.
 
 `getInfo()` reports plugin metadata version `1.0.0`, model label `CLIP`, model
 version `vit-b32`, advertised formats (`jpeg`, `jpg`, `png`, `bmp`, `webp`,

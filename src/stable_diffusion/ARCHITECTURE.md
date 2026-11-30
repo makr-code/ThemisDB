@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,7 +21,7 @@ Human_Author: "ThemisDB Team"
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 **Version:** 1.0
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-11-30
 **Module Path:** `src/stable_diffusion/`
 
 ---
@@ -54,6 +54,28 @@ The plugin separates three orthogonal concerns:
   prompt hashes are absent on some early error paths.
 - **Non-cryptographic prompt fingerprint** — `prompt_hash` uses FNV-1a 64-bit. Optional
   model SHA-256 verification is separate and requires the build-time SHA-256 gate/OpenSSL.
+
+## Provider / consumer boundary
+
+- **Provides:** [`SDPlugin`](../../include/stable_diffusion/sd_plugin.h)
+  implements typed generation, batch and img2img;
+  [`SDPluginAdapter` / registrar](sd_plugin_registrar.cpp) provide
+  PluginManager integration helpers, not evidence of a wired server route.
+- **Consumes:** The plugin owns an injected `ISDGenerator` and sanitizer.
+  [Build gates](CMakeLists.txt) select the optional linked
+  stable-diffusion.cpp backend or stub; the
+  [real-model E2E](tests/test_sd_plugin_real_backend_e2e.cpp) is opt-in,
+  whereas focused fixtures do not establish production inference.
+- **Contract:** Generation calls serialize; lifecycle concurrency is not
+  established. Adapter shutdown replaces the owned plugin. Invalid requests
+  return failure and some failure provenance is incomplete. An unreadable
+  configured blocklist leaves the baseline sanitizer in use
+  ([source](sd_plugin.cpp)); keyword screening is not comprehensive moderation.
+  The optional model digest is not a signer trust chain; DLL admission,
+  execution isolation and caller authorization are separate host concerns.
+- **Target:** Direct typed strategies, with no universal base or extra
+  pass-through. The [roadmap](ROADMAP.md) tracks real-backend evidence and
+  the blocklist and reload failure contracts.
 
 ---
 

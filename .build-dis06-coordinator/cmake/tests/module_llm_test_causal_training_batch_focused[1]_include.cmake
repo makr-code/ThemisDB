@@ -1,0 +1,5 @@
+if(EXISTS "C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/module_llm_test_causal_training_batch_focused[1]_tests.cmake")
+  include("C:/Projects/ThemisDB/.build-dis06-coordinator/cmake/tests/module_llm_test_causal_training_batch_focused[1]_tests.cmake")
+else()
+  add_test(module_llm_test_causal_training_batch_focused_NOT_BUILT module_llm_test_causal_training_batch_focused_NOT_BUILT)
+endif()

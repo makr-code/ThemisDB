@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,44 @@ The importers module contains connector implementations and shared schema,
 conflict, quality, audit, MDM, and specialized ingestion components. Availability
 and exact behavior are connector- and build-dependent; the shared interface does
 not imply that every connector implements every option.
+
+## Provider / consumer boundary
+
+**Provides.** [`IImporter`](../../include/importers/importer_interface.h)
+exposes synchronous and asynchronous import, stats/errors and cancellation.
+[`ImportApiHandler`](../server/import_api_handler.cpp) holds injected
+`shared_ptr` importers and calls `importDataAsync`; its MySQL route instead
+resolves a registry plugin, and its S3 route uses the injected S3 importer.
+The [`WikipediaIngestionPlugin`](wikipedia_plugin.cpp) owns the Wikipedia pipeline.
+The [Wikipedia LLM plugin](../llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp)
+does not currently call it: `ingestWikipediaDump()` ignores its inputs and
+returns fixed counts. Its reported counts are not ingestion evidence.
+
+**Consumes.** Connectors own their source-specific parsing and I/O; for
+example [`FlatFileImporter`](flatfile_importer.cpp) reads local files and
+checks the optional permission callback. Parquet depends on `ARROW_ENABLED`
+([build configuration](../../cmake/CMakeLists.txt)). Plugin declarations
+and registry lookup do not establish that an artifact is installed or loaded.
+
+**Contract.** Callers must supply authorization and tenant-scoped source,
+destination and artifact access: omitting `permission_check` is not a denial.
+Stats may contain failed or skipped rows; cancellation does not prove rollback.
+The server cancellation handler signals its default importer even for a
+registered job, and its comment warns that jobs sharing that importer share
+cancellation; do not assume per-job or S3/MySQL cancellation isolation.
+Flat-file asynchronous work captures `this` in a detached thread while its
+destructor only calls `cancel()`; the caller must keep the importer alive until
+the future completes. Cancellation alone is not a join. Flat-file capabilities
+declare it not thread-safe. The versioned visibility/replay rules remain a
+separate declared contract tested with mocks, not live coordinator evidence
+([BUILD_STATUS.md](BUILD_STATUS.md),
+[test registration](../../tests/importers/CMakeLists.txt)).
+
+**Target (proposed).** Preserve connector-specific typed composition rather
+than imposing a common wrapper. The [roadmap](ROADMAP.md) tracks async lifetime
+and job-specific cancellation alongside existing capability, security, replay
+and representative performance work; no throughput or durability is inferred
+from a fixture.
 
 ## Main Execution Planes
 
@@ -91,5 +129,5 @@ not imply that every connector implements every option.
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `server` | `include/importers/importer_interface.h`, `include/importers/importer_interfaces.h`, `include/importers/s3_importer.h` | Import API handler dispatches ingestion requests to the appropriate importer implementation (`include/server/import_api_handler.h`) |
-| `llm_wiki` | `include/importers/wikipedia_pipeline.hpp`, `include/importers/wikipedia_types.hpp` | Wikipedia LLM plugin drives Wikipedia corpus ingestion through the importer pipeline (`src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`) |
+| `server` | `include/importers/importer_interface.h`, `include/importers/importer_interfaces.h` | Handler invokes injected default/S3 importers or resolves MySQL through a registry; cancellation currently signals only the default importer. |
+| `llm_wiki` | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp` | Dump method returns fixed counts without invoking the importer pipeline; not a wired pipeline consumer. |

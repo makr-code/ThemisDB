@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-03"
-Last Updated: "2026-10-31"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,22 @@ transaction boundary.
   source. Demotion writes the destination before invalidating the source.
 - The default worker count is four and the default queue capacity is 10,000;
   the capacity can be set through the factory overload.
+
+## Provider / consumer boundary
+
+**Current:** [`AccessCoordinator`](../../include/access_model/access_coordinator.h)
+provides tier-transition requests and event handling to an embedding host; it
+consumes host-supplied [`AccessTier`](../../include/access_model/access_tier_interface.h)
+adapters. The host owns adapter construction, listener bridges and their
+lifetimes. Stop event producers and unregister listeners before coordinator
+destruction; bounded queue rejection and non-atomic cross-tier failures are
+described below. [`tests/access_model`](../../tests/access_model/) contains
+focused test sources, not evidence that they passed in this worktree.
+
+**Target:** Document and compose each tier provider explicitly without
+confusing this data-placement module with caller authorization. See
+[ROADMAP.md](ROADMAP.md) and the
+[server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
 ## Datenfluss
 

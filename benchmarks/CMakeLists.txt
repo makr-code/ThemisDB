@@ -5921,7 +5921,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_comprehensive
       TARGET bench_comprehensive
       MODULE "base"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_compression)
@@ -8835,7 +8835,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w4a_release_gates
       TARGET bench_w4a_release_gates
       MODULE "wavew"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_w4b_resilience)
@@ -8843,7 +8843,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w4b_resilience
       TARGET bench_w4b_resilience
       MODULE "wavew"
-      TIMEOUT 120
+      TIMEOUT 180
     )
   endif()
   if(TARGET bench_w4c_determinism)

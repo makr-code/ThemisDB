@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -54,7 +54,9 @@ The CMake test definition marks source-focused targets with `THEMIS_LLAMA_CPP_ST
 ## Change checklist
 
 1. Check public declaration, implementation and relevant test together.
-2. Preserve failure distinctions: unloaded, policy denied, cancelled, wrapper failure/fallback, and test stub.
+2. Preserve failure distinctions: unloaded, policy denied, cancelled, wrapper
+   failure, explicitly injected callback, and test stub. An embedding wrapper
+   failure does not fall back to the callback.
 3. If changing inference or embedding configuration, verify real backend behavior as well as stub contract tests.
 4. If changing registrar behavior, test absent/empty/nonempty `llm.model_path` cases and registration ownership.
 5. If changing trust-sensitive path handling, review [`TRUST.md`](TRUST.md) and module [`SECURITY.md`](SECURITY.md).
