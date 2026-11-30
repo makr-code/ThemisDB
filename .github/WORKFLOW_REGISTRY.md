@@ -234,6 +234,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | Workflow | Purpose | Status |
 |----------|---------|--------|
 | `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (shared release-matrix provider plus reusable Linux CTest, benchmark, and macOS kqueue gates) | active |
+| `maintenance-ctest-evidence-monitor.yml` | Maintenance: inspect missing or expired Linux CTest evidence from the latest successful `develop` run | active |
 | `build-clang-fast.yml` | Build: Clang Fast (Quick clang-only validation) | active |
 | `build-benchmarks.yml` | Build: Benchmarks (Specialized benchmark matrix; manual runs are read-only) | active |
 | `build-sanitizer-nightly.yml` | Build: Sanitizer Nightly (scheduled/manual cache-free ASan+UBSan suite and TSan transaction/sharding/LLM; run evidence) | active |

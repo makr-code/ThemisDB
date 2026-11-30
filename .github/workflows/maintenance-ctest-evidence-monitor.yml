@@ -1,0 +1,65 @@
+---
+name: "Maintenance: CTest Evidence Expiry Monitor"
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ctest-evidence-expiry-monitor
+  cancel-in-progress: false
+
+jobs:
+  inspect-latest-develop-evidence:
+    name: "Validate: Latest develop CTest evidence retention"
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Inspect latest successful develop run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_json="$(
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build-mainline.yml/runs?branch=develop&status=success&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "develop")] | sort_by(.created_at) | last'
+          )"
+          test -n "$run_json" && test "$run_json" != "null" || {
+            echo "::error::No successful develop Build: Mainline run is available for CTest evidence inspection"
+            exit 1
+          }
+          run_id="$(jq -er '.id' <<<"$run_json")"
+          commit_sha="$(jq -er '.head_sha' <<<"$run_json")"
+          expected_name="ctest-evidence-linux-${commit_sha}-${run_id}"
+          artifacts_json="$(
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100"
+          )"
+          artifact="$(
+            jq -c --arg expected "$expected_name" \
+              '.artifacts[] | select(.name == $expected) | {name,expired,expires_at,id}' \
+              <<<"$artifacts_json"
+          )"
+          test -n "$artifact" || {
+            echo "::error::Missing required CTest evidence artifact ${expected_name} for run ${run_id}"
+            exit 1
+          }
+          expired="$(jq -er '.expired' <<<"$artifact")"
+          expires_at="$(jq -er '.expires_at' <<<"$artifact")"
+          if [[ "$expired" == "true" || "$expires_at" == "null" ]]; then
+            echo "::error::CTest evidence artifact ${expected_name} is expired or has no expiry metadata"
+            exit 1
+          fi
+          {
+            echo "## CTest evidence retention monitor"
+            echo ""
+            echo "- Run: [${run_id}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id})"
+            echo "- Commit: \`${commit_sha}\`"
+            echo "- Artifact: \`${expected_name}\`"
+            echo "- Expires: \`${expires_at}\`"
+            echo "- Windows full-run evidence: not monitored because EVD-01 remains open"
+          } >> "$GITHUB_STEP_SUMMARY"

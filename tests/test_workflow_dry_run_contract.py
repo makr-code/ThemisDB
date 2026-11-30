@@ -73,6 +73,16 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["develop"])
 
+    def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
+        workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        self.assertEqual(triggers["schedule"], [{"cron": "30 4 * * *"}])
+        job = workflow["jobs"]["inspect-latest-develop-evidence"]
+        self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
+        script = job["steps"][0]["run"]
+        self.assertIn("Missing required CTest evidence artifact", script)
+        self.assertIn("expired or has no expiry metadata", script)
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",

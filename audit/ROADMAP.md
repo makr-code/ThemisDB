@@ -553,7 +553,9 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Teilstand: Der Linux-Mainline-Gate baut vor CTest, deaktiviert On-Demand-Builds und schließt keine
     Test-Labels mehr aus; sein JUnit-Bericht wird gegen das aktivierte Inventar geprüft. `Build: Mainline`
     startet auf jedem `develop`-Push. Windows-Volllauf, kryptografische Signatur, Ablaufüberwachung und gültige
-    Plattformartefakte bleiben offen.
+    Plattformartefakte bleiben offen. Ein täglicher Read-only-Monitor prüft das
+    commit-keyed Linux-Artefakt auf fehlende oder abgelaufene Retention-Metadaten;
+    er ersetzt keine Windows-Evidenz und führt keine neue Frischefrist ein.
   - Exit: CTest-Volllauf auf `develop` für Linux und Windows mit JUnit-Artefakt, Pass-Rate je Modul, Retention ≥ 90 Tage,
     eingebunden in `.github/workflows/release-evidence-chain.yml`.
 - [ ] **P0 · OPS-01/CI-03 – Gate-Workflows ohne stille Toleranz** (Target: M0 · 2026-11-20)
