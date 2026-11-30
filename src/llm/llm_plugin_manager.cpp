@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 
 #if defined(THEMIS_ROCKSDB_AVAILABLE) || defined(THEMIS_ENABLE_ROCKSDB_TRANSACTIONS) || \
     (defined(__has_include) && __has_include(<rocksdb/db.h>))
@@ -90,7 +91,7 @@ private:
     std::string model_id_;
 };
 
-std::string admissionModelId(const ILLMPlugin& plugin, const std::string& requested_model_id) {
+std::string admissionModelId(const ILLMPlugin& plugin) {
     if (const auto model = plugin.getModelInfo()) {
         if (!model->model_id.empty()) {
             return model->model_id;
@@ -99,10 +100,7 @@ std::string admissionModelId(const ILLMPlugin& plugin, const std::string& reques
             return model->name;
         }
     }
-    if (!requested_model_id.empty() && requested_model_id != "default") {
-        return requested_model_id;
-    }
-    return "default";
+    return "plugin:" + std::to_string(reinterpret_cast<std::uintptr_t>(&plugin));
 }
 
 } // namespace
@@ -447,7 +445,7 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    InferenceAdmissionSlot slot(admissionModelId(*plugin, request.model_id));
+    InferenceAdmissionSlot slot(admissionModelId(*plugin));
     return plugin->generate(request);
 }
 
@@ -500,7 +498,7 @@ InferenceResponse LLMPluginManager::generateRAG(
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    InferenceAdmissionSlot slot(admissionModelId(*plugin, request.model_id));
+    InferenceAdmissionSlot slot(admissionModelId(*plugin));
     auto response = plugin->generateRAG(rag_context, request);
     spdlog::info(
         "LLMPluginManager::generateRAG complete: success={} tokens_generated={} inference_time_ms={:.2f} cache_hit={} error_len={}",
@@ -560,7 +558,7 @@ std::vector<float> LLMPluginManager::embed(const std::string& text) {
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
-    InferenceAdmissionSlot slot(admissionModelId(*plugin, "default"));
+    InferenceAdmissionSlot slot(admissionModelId(*plugin));
     return plugin->embed(text);
 }
 
@@ -572,7 +570,7 @@ IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
-    InferenceAdmissionSlot slot(admissionModelId(*plugin, "default"));
+    InferenceAdmissionSlot slot(admissionModelId(*plugin));
     if (auto* wrapper = dynamic_cast<LlamaWrapper*>(plugin.get())) {
         return wrapper->embedIdentified(text);
     }
