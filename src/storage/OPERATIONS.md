@@ -69,6 +69,12 @@ durable: Microsoft documents no equivalent directory flush in the supported
 Win32 path used here. Process-kill recovery tests do not establish that
 stronger Windows power-loss guarantee.
 
+If a frame write fails after writing a prefix, the active segment is truncated
+back to its pre-append byte offset before another append can proceed. If that
+rollback fails, the current WAL instance rejects subsequent appends; close and
+reopen it to run recovery before retrying. Do not treat the failed write as
+acknowledged.
+
 For standalone `WALStorage`, inspect both the `open()` result and its optional
 `RecoveryResult`. Strict mode is the default. `recovery_timeout` is configured
 through `WALStorage::Config`; zero means unlimited and negative values are

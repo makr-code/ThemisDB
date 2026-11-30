@@ -81,8 +81,9 @@ namespace themis {
  * descriptor (fd_), current segment ID, and segment state is protected by
  * mutex_. Exception safety is guaranteed:
  * - **open()**: Factory method; if openOrCreate() throws, the partial object is cleaned up.
- * - **append operations**: If an operation fails, fd_ and segment state remain valid for
- *   retry or further operations. No state corruption on exception.
+ * - **append operations**: A failed frame write is rolled back to its starting
+ *   byte offset before retry is allowed. If rollback itself fails, this instance
+ *   rejects further appends until reopened and recovered.
  * - **Destructor (~WALStorage)**: Guarantees fd_ is closed even during exception unwinding.
  *   Uses RAII (ScopedFileDescriptor) for file descriptor lifecycle.
  * - **Segment open/close**: fd_ transitions are atomic; old segment is fsynced and closed
@@ -92,8 +93,9 @@ namespace themis {
  *
  * - **open()**: Storage failures return Result; callback exceptions propagate. Factory
  *   success means a valid WALStorage object was returned.
- * - **appendPut/appendDelete/appendBatch()**: Return Result. On error, WAL state unchanged
- *   and ready for retry.
+ * - **appendPut/appendDelete/appendBatch()**: Return Result. A failed partial
+ *   frame write is truncated to its starting offset; failed truncation disables
+ *   further appends on this instance.
  * - **checkpoint()**: Return Result. May write CHECKPOINT entry; fsync is "best-effort"
  *   in timeout cases.
  * - **Destructor**: No-throw; uses lock (may block but never throws).
@@ -436,6 +438,7 @@ private:
     uint64_t              current_segment_{0};// index of current segment file
     uint64_t              segment_bytes_{0};  // bytes written to current segment
     uint64_t              next_seq_{1};       // next sequence number to assign
+    bool                  append_blocked_{false}; // rollback failed after a partial write
 
     // Track segment IDs present on disk for cleanup
     std::vector<uint64_t> segments_;

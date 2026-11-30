@@ -22,9 +22,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#if !defined(_WIN32)
 #include <cstdlib>
-#endif
 
 #include <spdlog/spdlog.h>
 
@@ -175,6 +173,43 @@ TEST_F(WALStorageTest, AppendPut_ReturnsSequence) {
     EXPECT_EQ(*r1, 1u);
     EXPECT_EQ(*r2, 2u);
     EXPECT_EQ((*wal)->lastSequence(), 2u);
+}
+
+TEST_F(WALStorageTest, PartialAppendFailureRollsBackBeforeNextAppend) {
+    const auto segment_path = fs::path(dir_) / WALStorage::segmentName(1);
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value()) << wal.error().message();
+
+#if defined(_WIN32)
+        ASSERT_EQ(_putenv_s("THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE", "1"), 0);
+#else
+        ASSERT_EQ(::setenv("THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE", "1", 1), 0);
+#endif
+        auto rejected = (*wal)->appendPut("partial", "record");
+#if defined(_WIN32)
+        ASSERT_EQ(_putenv_s("THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE", ""), 0);
+#else
+        ::unsetenv("THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE");
+#endif
+        ASSERT_FALSE(rejected);
+        EXPECT_EQ(fs::file_size(segment_path), 0u);
+
+        auto accepted = (*wal)->appendPut("complete", "record");
+        ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
+        EXPECT_EQ(*accepted, 1u);
+    }
+
+    std::vector<WALStorage::Entry> recovered;
+    WALStorage::RecoveryCallback callback = [&](const WALStorage::Entry& entry) {
+        recovered.push_back(entry);
+        return true;
+    };
+    auto reopened = WALStorage::open(config(), callback);
+    ASSERT_TRUE(reopened.has_value()) << reopened.error().message();
+    ASSERT_EQ(recovered.size(), 1u);
+    EXPECT_EQ(recovered.front().key, "complete");
+    EXPECT_EQ(recovered.front().value, "record");
 }
 
 TEST_F(WALStorageTest, AppendDelete_ReturnsSequence) {

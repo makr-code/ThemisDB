@@ -65,6 +65,37 @@ static int themis_open_fd(const char* path, int flags, int mode) {
     return _open(path, flags | _O_BINARY, mode);
 }
 /**
+ * @brief Truncate an open WAL segment to a previously recorded append offset.
+ * @param[in] fd Open segment descriptor.
+ * @param[in] size Target byte length.
+ * @return Zero on success, or -1 with errno set on failure.
+ */
+static int themis_truncate_fd(int fd, uint64_t size) {
+    if (size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        errno = EFBIG;
+        return -1;
+    }
+    const auto rc = _chsize_s(fd, static_cast<int64_t>(size));
+    if (rc != 0) {
+        errno = static_cast<int>(rc);
+        return -1;
+    }
+    return 0;
+}
+
+#if defined(THEMIS_TEST_BUILD)
+static bool themis_test_flag_once(const char* name) {
+    const char* value = std::getenv(name);
+    if (value == nullptr || value[0] == '\0' ||
+        (value[0] == '0' && value[1] == '\0')) {
+        return false;
+    }
+    _putenv_s(name, "");
+    return true;
+}
+#endif
+
+/**
  * @brief Themis close fd.
  * @param[in] fd Input parameter.
  * @return Return value.
@@ -133,6 +164,26 @@ static int themis_open_fd(const char* path, int flags, int mode) {
  * @details Calls: close().
  */
 static int themis_close_fd(int fd) { return ::close(fd); }
+/**
+ * @brief Truncate an open WAL segment to a previously recorded append offset.
+ * @param[in] fd Open segment descriptor.
+ * @param[in] size Target byte length.
+ * @return Zero on success, or -1 with errno set on failure.
+ */
+static int themis_truncate_fd(int fd, uint64_t size) {
+    for (;;) {
+        if (size > static_cast<uint64_t>(std::numeric_limits<off_t>::max())) {
+            errno = EFBIG;
+            return -1;
+        }
+        if (::ftruncate(fd, static_cast<off_t>(size)) == 0) {
+            return 0;
+        }
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+}
 /**
  * @brief Themis fsync fd.
  * @param[in] fd Input parameter.
@@ -1243,6 +1294,11 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
  * @details Calls: OkVoid(), openNewSegment().
  */
 Result<void> WALStorage::rotateIfNeeded() {
+    if (append_blocked_) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                       "WAL append disabled after failed partial-write rollback");
+    }
+
     if (segment_bytes_ < config_.rotation_threshold_bytes) {
         return OkVoid();
     }
@@ -1294,6 +1350,11 @@ Result<uint64_t> WALStorage::appendEntry(EntryType type,
 Result<uint64_t> WALStorage::appendEntryLocked(EntryType type,
                                                  std::string_view key,
                                                  std::string_view value) {
+    if (append_blocked_) {
+        return Err<uint64_t>(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                             "WAL append disabled after failed partial-write rollback");
+    }
+
     uint64_t seq  = next_seq_++;
     uint32_t klen = static_cast<uint32_t>(key.size());
     uint32_t vlen = static_cast<uint32_t>(value.size());
@@ -1326,15 +1387,43 @@ Result<uint64_t> WALStorage::appendEntryLocked(EntryType type,
 
     // The independently checksummed footer marks a complete v2 frame boundary.
     themis_ssize_t total_written = static_cast<themis_ssize_t>(total);
-    if (!write_all_fd(fd_, hdr, HEADER_SIZE_V2) ||
+#if defined(THEMIS_TEST_BUILD)
+    bool header_written = write_all_fd(fd_, hdr, HEADER_SIZE_V2);
+    const bool inject_partial_write_failure =
+        header_written && themis_test_flag_once(
+                              "THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE");
+    if (inject_partial_write_failure) {
+        errno = EIO;
+    }
+#else
+    const bool header_written = write_all_fd(fd_, hdr, HEADER_SIZE_V2);
+#endif
+    if (!header_written ||
+#if defined(THEMIS_TEST_BUILD)
+        inject_partial_write_failure ||
+#endif
         !write_all_fd(fd_, key.data(), klen) ||
         !write_all_fd(fd_, value.data(), vlen) ||
         !write_all_fd(fd_, crc_buf, PAYLOAD_CRC_SIZE) ||
         !write_all_fd(fd_, commit, COMMIT_SIZE_V2)) {
+        const int write_error = errno;
+        if (themis_truncate_fd(fd_, segment_bytes_) == 0) {
+            next_seq_ = seq;
+        } else {
+            const int rollback_error = errno;
+            append_blocked_ = true;
+            return Err<uint64_t>(
+                errors::ErrorCode::ERR_STORAGE_DISK_FULL,
+                "WAL write failed and rollback to byte " +
+                    std::to_string(segment_bytes_) + " failed (write errno " +
+                    std::to_string(write_error) + ", rollback errno " +
+                    std::to_string(rollback_error) + "); appends disabled");
+        }
         return Err<uint64_t>(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
                              "WAL write failed (expected " +
                                  std::to_string(total_written) +
-                                 " bytes)");
+                                 " bytes); partial frame rolled back (errno " +
+                                 std::to_string(write_error) + ")");
     }
     segment_bytes_ += total;
     return Ok(seq);
