@@ -193,12 +193,19 @@ tests.
 
 The source-backed gap is not another inference wrapper: AutoML's
 [`ModelServingEngine`](../../include/analytics/model_serving.h) keeps a
-thread-safe in-memory `name:version` registry and provides serialization/load
+thread-safe in-memory `(name, version)` registry and provides serialization/load
 helpers ([`model_serving.cpp:240`](model_serving.cpp),
 [`model_serving.cpp:487`](model_serving.cpp)). `ForecastModel` can serialize
 and deserialize its fitted state
 ([`forecasting.h:318`](../../include/analytics/forecasting.h)), but that
-format does not supply durable registry identity or authorization. An internal
+format does not supply durable registry identity or authorization.
+`AutoMLModel::serialize()` saves metadata only, not the trained model or
+preprocessing state; `deserialize()` does not restore the model pointer
+([`automl.cpp`](automl.cpp)). The serving registry rejects untrained model
+instances and rejects metadata-only loads even when the supplied digest matches.
+Direct AutoML prediction and explanation reject untrained and moved-from
+instances with `std::logic_error`. These fail-closed changes do not implement
+trained-model persistence. An internal
 [`ModelArtifactStore`](model_artifact_store.h) provides a bounded, RocksDB-backed
 core for immutable tenant/kind/model/version payloads. Each artifact is one
 canonical `BaseEntity` record containing metadata and a binary payload field;
@@ -227,6 +234,14 @@ Thus store state `ACTIVE` means retrievable and digest-verified, not validated
 or safe to load for inference. Per-tenant cardinality/total-byte quotas,
 lineage, aliases, serving activation, MCP/AQL/Skill integration, retention,
 purge and recovery remain unimplemented.
+
+The MCP network ingress currently rejects tenant-scoped identities in
+[`HttpServer::authorizeMcpRequest`](../server/http_server.cpp), while
+[`McpServer::ToolHandler`](../../include/server/mcp_server.h) receives only
+JSON arguments. A client-supplied tenant argument is not an authorization
+context. Artifact MCP exposure therefore requires a trusted request-scoped
+identity and tool-specific authorization; simply removing the existing
+network guard would also expose tools that lack tenant isolation.
 
 The store keeps one BaseEntity per artifact in RocksDB rather than using
 `BlobStorageManager`; that first slice can commit the complete entity

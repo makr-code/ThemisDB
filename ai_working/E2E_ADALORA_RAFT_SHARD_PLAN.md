@@ -34,14 +34,52 @@ response-cache enablement, propagates snapshot storage failures, checks
 adapter registration identity, and rejects sync success without transport.
 These changes do not constitute distributed publication or serving. Isolated
 Windows tests using newly compiled objects and existing libraries passed for
-the snapshot scan and pin-failure cases (11 cases, repeated twice), adapter
-identity and failure paths (5 passed, 1 skipped), no-transport sync, HTTP
+the snapshot scan, pin-failure, registry lifecycle and job-lifecycle cases
+(32 cases; an earlier selector revision repeated twice), the guarded pruner
+path (9 cases), adapter identity
+and batch paths (6 passed), no-transport sync, HTTP
 fail-closed routes, and wrapper cache rejection. Pin recovery also rejects
-failed storage scans, and unreleased pins are exposed for operator follow-up.
+failed storage scans, and unreleased pins are exposed before terminal job
+states for operator follow-up. Job cancellation now signals the backend;
+the captured reader remains bound to its job and `waitForJob` waits or
+times out. The successful batch test used a real local base model with a
+test-generated compatible GGUF adapter, not a trained adapter.
 A prior intermittent pin-release failure with a shared corrupted backend was
 not reproduced after separating the test's pin backend; its root cause remains
-unconfirmed. A compatible adapter is still needed for the skipped successful
-batch test, and a clean CMake build and standard CTest runs remain required.
+unconfirmed. A clean CMake build and standard CTest runs remain required.
+An isolated CPU-only CMake configuration succeeded with dependency installation
+disabled. Its two focused targets expanded to 1,463 build steps; the build was
+stopped early to avoid a prolonged workload on the shared machine, so it is
+not clean-build or CTest evidence.
+`updateAdapter` rejects unsupported incremental warm starts and sends
+non-incremental updates to the real training job path. The separate update
+HTTP handler returns 503 until a truthful update lifecycle is wired.
+MVCC stores sharing a RocksDB wrapper now fix one pin registry at first
+binding or observation, rejecting replacement, detachment and access after
+expiry. GC outside these stores must use the same registry. A pin database
+wrapper rejects a second live persistent registry. Its lifecycle lock is
+separate from the store binding lock; concurrent construction and a last
+release racing a rejected binding have focused tests.
+Stores sharing data also need a coordinated HLC; separate default clocks and
+explicitly backdated writes are not fenced by the shared pin registry.
+Each snapshot read uses one RocksDB sequence for its key and version scans;
+verification uses a new sequence. An in-flight transaction may commit a
+timestamp at or below T after pre-signing verification.
+Verification only detects changes already visible at that point. A durable
+commit barrier or equivalent reproducible snapshot contract covering all
+writer paths is a prerequisite for cluster publication; a pin alone is not
+that barrier.
+Direct `deleteVersions` calls now hold the GC guard through deletion, while the
+pruner retains its existing guard across selection, archive and deletion.
+Callers must no longer hold the guard when invoking the public deletion method;
+all dependent binaries need rebuilding after the wrapper and store layout
+changes. The
+isolated Windows pruner link initially selected no tests with GMock linked;
+removing GMock from that diagnostic link allowed all nine tests to run.
+Snapshot-backed training and regeneration reject absent or in-memory leases,
+and requested pin acquisition during verification fails when no registry is
+bound. Capture issues its timestamp while holding the GC interlock through
+pin publication. Persistent pin acquisition and release use synchronous WAL.
 
 Continue in this order, with independent training and cluster tracks parallel
 only after their contracts are fixed:

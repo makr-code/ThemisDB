@@ -48,6 +48,7 @@ protected:
         scfg.host = "127.0.0.1";
         scfg.port = 18099; // unique port to avoid clashes
         scfg.num_threads = 2;
+        scfg.trusted_single_tenant_entity_crud = true;
 
         server_ = std::make_unique<themis::server::HttpServer>(scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
         server_->start();

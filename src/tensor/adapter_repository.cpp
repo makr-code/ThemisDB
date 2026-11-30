@@ -139,6 +139,7 @@ void AdapterRepository::clearExactSimilarityFn() {
  * @details Calls: std::move().
  */
 void AdapterRepository::setAnnFrontdoor(std::shared_ptr<index::AnnFrontdoor> frontdoor) {
+    std::unique_lock lock(graph_mutex_);
     ann_frontdoor_ = std::move(frontdoor);
 }
 
@@ -220,9 +221,11 @@ bool AdapterRepository::store(const std::string&      domain,
     }
 
     std::shared_ptr<TensorFingerprintGraph> graph;
+    std::shared_ptr<index::AnnFrontdoor> frontdoor;
     {
         std::shared_lock graph_lock(graph_mutex_);
         graph = fingerprint_graph_;
+        frontdoor = ann_frontdoor_;
     }
     if (graph) {
         const auto rollback = [&]() {
@@ -274,8 +277,8 @@ bool AdapterRepository::store(const std::string&      domain,
         stats_.total_param_bytes += adapter_train.totalParams() * sizeof(float);
     }
 
-    if (ann_frontdoor_) {
-        ann_frontdoor_->registerScopeKind(key, scopeKindForDomain(domain));
+    if (frontdoor) {
+        frontdoor->registerScopeKind(key, scopeKindForDomain(domain));
     }
     return true;
 }
@@ -320,16 +323,18 @@ bool AdapterRepository::remove(const std::string& domain,
 
         // Deregister fingerprint from the graph (if wired).
         std::shared_ptr<TensorFingerprintGraph> graph;
+        std::shared_ptr<index::AnnFrontdoor> frontdoor;
         {
             std::shared_lock glock(graph_mutex_);
             graph = fingerprint_graph_;
+            frontdoor = ann_frontdoor_;
         }
         if (graph) {
             graph->removeAdapter(key);
         }
 
-        if (ann_frontdoor_) {
-            ann_frontdoor_->registerScopeKind(key, scopeKindForDomain(domain));
+        if (frontdoor) {
+            frontdoor->registerScopeKind(key, scopeKindForDomain(domain));
         }
     }
     return ok;
@@ -430,8 +435,13 @@ AdapterRepository::loadAdapter(const std::string& domain,
         return desc;
     }
 
-    if (ann_frontdoor_) {
-        ann_frontdoor_->registerScopeKind(desc.adapter_key, scopeKindForDomain(domain));
+    std::shared_ptr<index::AnnFrontdoor> frontdoor;
+    {
+        std::shared_lock graph_lock(graph_mutex_);
+        frontdoor = ann_frontdoor_;
+    }
+    if (frontdoor) {
+        frontdoor->registerScopeKind(desc.adapter_key, scopeKindForDomain(domain));
     }
 
     desc.train = std::move(*train_opt);
@@ -555,42 +565,31 @@ void AdapterRepository::setFingerprintGraph(
         persisted.push_back({key, domain, base_model_id, std::move(*train)});
     }
 
-    std::vector<std::string> registered_keys;
+    TensorFingerprintGraph validated_graph;
     std::size_t hydrated_param_bytes = 0;
-    try {
-        for (const auto& key : graph->adapterKeys()) {
-            const auto existing = graph->entry(key);
-            if (existing && existing->tenant_id == tenant_id_) {
-                (void)graph->removeAdapter(key);
-            }
+    for (const auto& adapter : persisted) {
+        if (!validated_graph.addAdapter(adapter.key, adapter.train, adapter.domain,
+                                        adapter.base_model_id, tenant_id_)) {
+            throw std::runtime_error(
+                "AdapterRepository::setFingerprintGraph: graph rejected a valid persisted adapter");
         }
+        const std::size_t params = adapter.train.totalParams();
+        if (params > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+            throw std::runtime_error(
+                "AdapterRepository::setFingerprintGraph: adapter parameter size overflows");
+        }
+        const std::size_t bytes = params * sizeof(float);
+        if (bytes > std::numeric_limits<std::size_t>::max() -
+                        hydrated_param_bytes) {
+            throw std::runtime_error(
+                "AdapterRepository::setFingerprintGraph: aggregate parameter size overflows");
+        }
+        hydrated_param_bytes += bytes;
+    }
 
-        registered_keys.reserve(persisted.size());
-        for (const auto& adapter : persisted) {
-            registered_keys.push_back(adapter.key);
-            if (!graph->addAdapter(adapter.key, adapter.train, adapter.domain,
-                                   adapter.base_model_id, tenant_id_)) {
-                throw std::runtime_error(
-                    "AdapterRepository::setFingerprintGraph: graph rejected a valid persisted adapter");
-            }
-            const std::size_t params = adapter.train.totalParams();
-            if (params > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
-                throw std::runtime_error(
-                    "AdapterRepository::setFingerprintGraph: adapter parameter size overflows");
-            }
-            const std::size_t bytes = params * sizeof(float);
-            if (bytes > std::numeric_limits<std::size_t>::max() -
-                            hydrated_param_bytes) {
-                throw std::runtime_error(
-                    "AdapterRepository::setFingerprintGraph: aggregate parameter size overflows");
-            }
-            hydrated_param_bytes += bytes;
-        }
-    } catch (...) {
-        for (const auto& key : registered_keys) {
-            (void)graph->removeAdapter(key);
-        }
-        throw;
+    if (!graph->replaceTenantEntries(tenant_id_, validated_graph)) {
+        throw std::runtime_error(
+            "AdapterRepository::setFingerprintGraph: graph rejected tenant replacement");
     }
 
     {
@@ -616,12 +615,19 @@ AdapterRepository::findSimilarAdapters(const std::string& domain,
     }
 
     const std::string key = makeKey(domain, base_model_id);
+    std::shared_ptr<TensorFingerprintGraph> graph;
+    std::shared_ptr<index::AnnFrontdoor> frontdoor;
+    {
+        std::shared_lock graph_lock(graph_mutex_);
+        graph = fingerprint_graph_;
+        frontdoor = ann_frontdoor_;
+    }
 
     // Diagnostic: always emit that this function was called so tests can
     // verify whether the injected exact-similarity override was considered.
     try {
         std::fprintf(stderr, "[AR] findSimilarAdapters called key='%s' k=%llu graph_present=%d\n",
-                 key.c_str(), static_cast<unsigned long long>(k), (fingerprint_graph_ ? 1 : 0));
+                 key.c_str(), static_cast<unsigned long long>(k), (graph ? 1 : 0));
     } catch (...) {}
 
     // Delegate to injected exact-similarity backend when available (BRIDGE_REF #266).
@@ -635,12 +641,12 @@ AdapterRepository::findSimilarAdapters(const std::string& domain,
             auto results = exact_fn_copy(key, k, backend_);
             std::fprintf(stderr, "[AR] exactSimilarityFn present for key='%s' -> returned=%llu\n",
                          key.c_str(), static_cast<unsigned long long>(results.size()));
-            if (ann_frontdoor_) {
+            if (frontdoor) {
                 index::AnnQueryContext context;
                 context.scope_id = key;
                 context.dataset_size = results.size();
                 context.hot_tier = true;
-                (void)ann_frontdoor_->planRetrieval(context);
+                (void)frontdoor->planRetrieval(context);
             }
             return results;
         } catch (const std::exception& e) {
@@ -662,27 +668,17 @@ AdapterRepository::findSimilarAdapters(const std::string& domain,
     // STUB/SIMULATION NOTE (AR-02 / BRIDGE_REF #266):
     // Delegates to TensorFingerprintGraph::findSimilar() which uses
     // column-mean fingerprint cosine similarity (not full TT inner-product).
-    std::shared_ptr<TensorFingerprintGraph> graph;
-    {
-        /**
-         * @brief Lock.
-         * @param[in] graph_mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::shared_lock lock(graph_mutex_);
-        graph = fingerprint_graph_;
-    }
     if (!graph) {
         return {};
     }
 
-    if (ann_frontdoor_) {
-        ann_frontdoor_->registerScopeKind(key, scopeKindForDomain(domain));
+    if (frontdoor) {
+        frontdoor->registerScopeKind(key, scopeKindForDomain(domain));
         index::AnnQueryContext context;
         context.scope_id = key;
         context.dataset_size = graph->size();
         context.hot_tier = true;
-        (void)ann_frontdoor_->planRetrieval(context);
+        (void)frontdoor->planRetrieval(context);
     }
 
     return graph->findSimilar(key, k);

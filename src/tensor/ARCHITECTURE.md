@@ -143,18 +143,25 @@ backend capability, numerical/quality tests and runtime evidence. See
   when `flushAll()` is called; the host calls it during clean shutdown, not on
   each index mutation. Versioned snapshots encode tenant, collection and field
   independently. Restore, flush, and drop share a persistence lock; flush
-  atomically replaces each snapshot. Tenant-wide drop removes the tenant
-  snapshot directory; `tryDropTenantIndexes()` reports filesystem or RocksDB
-  deletion failures while the existing void API logs them. Ambiguous
-  flat-layout snapshots from prior versions are not imported, and their
+  atomically replaces each snapshot. `mapCores()` holds the lifecycle lock
+  through the manager-owned lookup and bridge copy, so concurrent index drop
+  cannot invalidate that read. Tenant-wide drop removes the tenant snapshot
+  directory; `tryDropTenantIndexes()` uses checked RocksDB scans and reports
+  scan errors explicitly, then deletes matching database keys in one atomic
+  WriteBatch. Filesystem cleanup, database mutation, and registry/cache cleanup
+  are not one cross-resource transaction; a reported failure may require a
+  retry. The existing void API logs failures. Ambiguous flat-layout snapshots from prior
+  versions are not imported, and their
   presence blocks restore/deletion until they are rebuilt or explicitly
   removed; the tensor module cannot infer their owner.
 - **Adapter to RAG:** `AdapterRepository::store()` rejects non-empty
   `AdapterMetadata` until the storage format supports it. It checks graph
   registration and rolls back a backend write when graph registration fails;
   failed rollback is surfaced as an exception. `setFingerprintGraph()` loads
-  and validates existing tenant records before exposing the rebuilt graph.
-  Backend and graph remain separate stores without a shared transaction. The
+  and validates existing tenant records into a staging graph, then atomically
+  replaces only the repository tenant's graph entries; malformed records or
+  key collisions leave the shared graph unchanged. Backend and graph remain
+  separate stores without a shared transaction. The
   RAG pipeline's configured tenant and scope are fixed per pipeline instance;
   hosts serving multiple tenants must not share that context without an
   external per-request authorization boundary.

@@ -317,6 +317,9 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             case PutStatus::Conflict:
                 return makeErrorResponse(http::status::conflict,
                     "Artifact identity already contains different or tombstoned content", req);
+            case PutStatus::TooLarge:
+                return makeErrorResponse(http::status::payload_too_large,
+                    "Stored artifact exceeds the configured maximum", req);
             case PutStatus::InvalidInput:
                 return makeErrorResponse(http::status::bad_request,
                     "Invalid artifact identity or payload", req);

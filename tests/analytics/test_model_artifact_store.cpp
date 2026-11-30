@@ -216,8 +216,31 @@ TEST_F(ModelArtifactStoreTest, AppliesCurrentPayloadBoundBeforeReturningStoredBy
 
     EXPECT_EQ(store_->get(identity, 1024).status,
               ModelArtifactStore::ReadStatus::TooLarge);
+    EXPECT_EQ(store_->put(identity, "new"),
+              ModelArtifactStore::PutStatus::TooLarge);
     EXPECT_EQ(store_->tombstone(identity),
               ModelArtifactStore::TombstoneStatus::TooLarge);
+
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    EXPECT_EQ(store_->put(identity, "payload"),
+              ModelArtifactStore::PutStatus::Unchanged);
+}
+
+TEST_F(ModelArtifactStoreTest, DetectsCorruptionBeforeDifferentLengthConflict) {
+    const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(identity, "payload"), ModelArtifactStore::PutStatus::Stored);
+    const auto key = artifactKey(identity);
+    const auto bytes = db_->get(key);
+    ASSERT_TRUE(bytes);
+    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    entity.setField("payload", toBytes("damaged"));
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    EXPECT_EQ(store_->put(identity, "new"), ModelArtifactStore::PutStatus::Corrupt);
+    EXPECT_EQ(store_->get(identity, 1024).status, ModelArtifactStore::ReadStatus::Corrupt);
+    const auto after = db_->get(key);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(*after, entity.serialize());
 }
 
 TEST_F(ModelArtifactStoreTest, DistinguishesMissingAndUnavailableStorage) {

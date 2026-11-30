@@ -632,9 +632,9 @@ endif()
 # after the core targets exist. Keeping the root-level add_subdirectory here would
 # attempt to inject the submodule before `themis_core`/`themis_geo` are created.
 
-# Enable CTest infrastructure at root level so `ctest --preset` can find tests
-# registered inside add_subdirectory(cmake). Without this, CTestTestfile.cmake
-# is only generated in build-dir/cmake/, not in the root binary dir.
+# Enable root-level CTest discovery and generate the dashboard configuration
+# required by CMake Tools when reporting test results.
+include(CTest)
 enable_testing()
 
 # Main build logic

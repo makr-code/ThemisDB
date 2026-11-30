@@ -28,6 +28,7 @@ namespace themis {
 namespace tensor {
 
 class PersistentTensorFingerprintGraph;
+class AdapterRepository;
 
 // ============================================================================
 // FingerprintEntry — per-adapter fingerprint record
@@ -284,9 +285,13 @@ public:
 
 private:
     friend class PersistentTensorFingerprintGraph;
+    friend class AdapterRepository;
 
     [[nodiscard]] bool replaceTenantDomainEntries(
         const std::string& tenant_id, const std::string& domain,
+        const TensorFingerprintGraph& validated);
+    [[nodiscard]] bool replaceTenantEntries(
+        const std::string& tenant_id,
         const TensorFingerprintGraph& validated);
 
     [[nodiscard]] std::vector<SimilarityResult> findSimilarImpl(

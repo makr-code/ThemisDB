@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-29"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -602,7 +602,11 @@ older versions are not protected by this guard. In-process tests do not
 establish remote timestamp agreement. A coordinated fail-closed mixed-version
 wire contract and a durable participant apply path remain required. The binary
 WAL encoding is unchanged; this does not make the participant or replication
-logs compatible with coordinator logs. `getTransactionRecord()` exposes a
+logs compatible with coordinator logs. CrossShard's timestamp is in
+nanoseconds, whereas `MVCCStore` uses an HLC encoding with milliseconds and a
+logical counter (`include/storage/hlc.h`). A correct mapping and atomic,
+crash-idempotent storage apply have not been established; the two values must
+not be treated as interchangeable. `getTransactionRecord()` exposes a
 value snapshot for lifecycle/participant status synchronization; it does not
 transfer ownership of internal state.
 

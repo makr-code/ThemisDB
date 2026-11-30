@@ -940,6 +940,19 @@ HttpServer::HttpServer(
         }
         return std::nullopt;
     };
+    auto themis_env_enabled = [&themis_get_env](const char* name) {
+        const auto value = themis_get_env(name);
+        if (!value) {
+            return false;
+        }
+        std::string normalized = *value;
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                       [](unsigned char ch) {
+                           return static_cast<char>(std::tolower(ch));
+                       });
+        return normalized == "1" || normalized == "true" ||
+               normalized == "yes" || normalized == "on";
+    };
     // Admin token
     if (auto t = themis_get_env("THEMIS_TOKEN_ADMIN")) {
         themis::AuthMiddleware::TokenConfig cfg;
@@ -1432,6 +1445,15 @@ HttpServer::HttpServer(
     entity_config.shard_rpc_tls_key_path = config_.shard_rpc_tls_key_path;
     entity_config.shard_rpc_tls_ca_cert_path = config_.shard_rpc_tls_ca_cert_path;
     entity_config.shard_rpc_allow_insecure = config_.shard_rpc_allow_insecure;
+    entity_config.tenant_id = config_.entity_tenant_id;
+    if (entity_config.tenant_id.empty()) {
+        if (auto tenant = themis_get_env("THEMIS_ENTITY_TENANT_ID")) {
+            entity_config.tenant_id = *tenant;
+        }
+    }
+    entity_config.trusted_single_tenant_mode =
+        config_.trusted_single_tenant_entity_crud ||
+        themis_env_enabled("THEMIS_ENTITY_TRUSTED_SINGLE_TENANT");
     
     entity_api_ = std::make_unique<themis::server::EntityApiHandler>(
         storage_,
@@ -2162,6 +2184,9 @@ HttpServer::HttpServer(
         } catch (const std::exception& e) {
             THEMIS_WARN("Failed to initialize OPA evaluator: {}; native policy evaluation will be used", e.what());
         }
+    }
+    if (entity_api_) {
+        entity_api_->setPolicyEngine(policy_engine_.get());
     }
     // ExportApiHandler expects themis::governance::PolicyEngine while HttpServer
     // currently owns themis::PolicyEngine. Keep exports operational without
@@ -7507,7 +7532,7 @@ http::response<http::string_body> HttpServer::routeRequest(
             if (!ensure_handler_ready("Entity API handler", entity_api_.get())) {
                 break;
             }
-            response = entity_api_->handlePut(req);
+            response = entity_api_->handlePost(req);
             break;
         case Route::EntitiesBatchPost:
             if (!ensure_handler_ready("Entity API handler", entity_api_.get())) {

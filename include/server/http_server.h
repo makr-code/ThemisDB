@@ -251,6 +251,13 @@ public:
     struct Config {
         std::string host = "0.0.0.0";
         uint16_t port = 8080;
+        /** @brief Sole tenant owning this dedicated database for authenticated entity CRUD. */
+        std::string entity_tenant_id;
+        /**
+         * @brief Allows unauthenticated entity CRUD only for an explicitly trusted
+         *        single-tenant deployment; provides no tenant or collection isolation.
+         */
+        bool trusted_single_tenant_entity_crud = false;
         size_t num_threads = std::thread::hardware_concurrency();
         size_t max_request_size_mb = 10;
         size_t max_header_size_bytes = 8192; // 8 KB default max header size

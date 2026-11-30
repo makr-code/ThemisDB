@@ -1039,6 +1039,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PutEntityResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or missing collection policy }
         '500': { $ref: '#/components/responses/InternalError' }
   /entities/{key}:
     get:
@@ -1060,6 +1062,8 @@ paths:
                 $ref: '#/components/schemas/GetEntityResponse'
         '404': { $ref: '#/components/responses/NotFound' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or missing collection policy }
         '500': { $ref: '#/components/responses/InternalError' }
     put:
       summary: Entity anlegen/ersetzen (Upsert) mit Key in der URL
@@ -1078,6 +1082,9 @@ paths:
             schema:
               type: object
               properties:
+                key:
+                  type: string
+                  description: Optional; if supplied, must exactly match the key in the URL.
                 blob:
                   type: string
                   description: Beliebiger JSON-Inhalt als String. Server speichert binär.
@@ -1090,6 +1097,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PutEntityResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or missing collection policy }
         '500': { $ref: '#/components/responses/InternalError' }
     delete:
       summary: Entity löschen
@@ -1108,6 +1117,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeleteEntityResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or missing collection policy }
         '500': { $ref: '#/components/responses/InternalError' }
   /index/create:
     post:
@@ -2405,6 +2416,7 @@ paths:
                   success: { type: boolean }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or any operation lacks an exact collection policy; no batch writes are committed }
 
   /config:
     get:
@@ -2506,7 +2518,7 @@ paths:
 
   /entities/batch:
     post:
-      summary: Batch entity creation
+      summary: Batch entity writes and deletes
       operationId: batchCreateEntities
       tags: [entities]
       security:
@@ -2518,27 +2530,49 @@ paths:
             schema:
               type: object
               properties:
-                entities:
+                operations:
                   type: array
+                  minItems: 1
+                  maxItems: 10000
                   items:
-                    $ref: '#/components/schemas/PutEntityRequest'
-              required: [entities]
+                    oneOf:
+                      - type: object
+                        properties:
+                          op: { type: string, enum: [put] }
+                          key: { type: string, description: Entity key in table:primary-key form }
+                          blob: { type: string, description: JSON entity content encoded as a string }
+                        required: [op, key, blob]
+                      - type: object
+                        properties:
+                          op: { type: string, enum: [delete] }
+                          key: { type: string, description: Entity key in table:primary-key form }
+                        required: [op, key]
+              required: [operations]
       responses:
         '200':
-          description: Batch result
+          description: Batch result; inspect failed and errors because invalid operations can be excluded
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  inserted: { type: integer }
-                  errors: { type: integer }
-                  results:
+                  success: { type: boolean }
+                  total: { type: integer }
+                  succeeded: { type: integer }
+                  failed: { type: integer }
+                  errors:
                     type: array
                     items:
-                      $ref: '#/components/schemas/PutEntityResponse'
+                      type: object
+                      properties:
+                        index: { type: integer }
+                        key: { type: string }
+                        error: { type: string }
+                      required: [error]
+                required: [success, total, succeeded, failed]
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Tenant mismatch or any operation lacks an exact collection policy; no batch writes are committed }
 
   /index/stats:
     get:
@@ -5231,7 +5265,9 @@ paths:
         entity within an active transaction, without acquiring a pessimistic lock.
         Pass the result as `expected_version` in a subsequent `optimistic_put` or
         `optimistic_erase` operation to perform a conditional write.
-        Returns version 0 when the entity does not exist yet.
+        Returns version 0 when no version marker exists. A malformed or
+        unreadable marker fails with HTTP 500 rather than being treated as
+        version 0.
       security:
         - bearerAuth: []
       requestBody:
@@ -5266,13 +5302,13 @@ paths:
                   version:
                     type: integer
                     format: int64
-                    description: Current entity version (0 = entity does not exist)
+                    description: Current OCC marker version (0 = marker is absent)
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404':
           description: Transaction not found or already completed
-        '410':
-          description: Transaction is no longer active
+        '500':
+          description: Version marker could not be read or decoded
 
   /dtxn/begin:
     post:

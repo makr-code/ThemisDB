@@ -2,87 +2,13 @@
 // Copyright (c) 2026 ThemisDB Contributors
 
 #include "excerpt/knowledge_entity.h"
-
-#include <nlohmann/json.hpp>
-
-#include <algorithm>
-#include <initializer_list>
-#include <stdexcept>
-#include <string>
-#include <unordered_set>
-#include <vector>
+#include "excerpt/excerpt_draft.h"
+#include "contract_json.h"
 
 namespace themis::excerpt {
 namespace {
 
-using Json = nlohmann::json;
-
-class ContractError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-KnowledgeEntityError invalid(std::string message) {
-    return KnowledgeEntityError(std::move(message));
-}
-
-void fields(const Json& value, std::initializer_list<std::string_view> names) {
-    if (!value.is_object() || value.size() != names.size()) {
-        throw ContractError("missing, extra, or non-object fields");
-    }
-    for (const auto name : names) {
-        if (!value.contains(std::string(name))) {
-            throw ContractError("missing or unknown field");
-        }
-    }
-}
-
-std::string text(const Json& object, const char* key, std::size_t limit,
-                 bool identifier) {
-    const auto& value = object.at(key);
-    if (!value.is_string()) {
-        throw ContractError("field must be a string");
-    }
-    auto result = value.get<std::string>();
-    if (result.empty() || result.size() > limit ||
-        std::any_of(result.begin(), result.end(), [identifier](unsigned char c) {
-            return c == 0 || (identifier && (c <= 0x20 || c == 0x7f));
-        }) ||
-        (!identifier && std::all_of(result.begin(), result.end(),
-                                    [](unsigned char c) {
-                                        return c == ' ' || (c >= '\t' && c <= '\r');
-                                    }))) {
-        throw ContractError("invalid string field");
-    }
-    return result;
-}
-
-std::string id(const Json& object, const char* key) {
-    return text(object, key, 256, true);
-}
-
-std::uint64_t number(const Json& object, const char* key, bool positive) {
-    const auto& value = object.at(key);
-    if (!value.is_number_unsigned()) {
-        throw ContractError("field must be an unsigned integer");
-    }
-    const auto result = value.get<std::uint64_t>();
-    if (positive && result == 0) {
-        throw ContractError("revision must be positive");
-    }
-    return result;
-}
-
-void version(const Json& object) {
-    if (number(object, "schema_version", true) != 1) {
-        throw ContractError("unsupported schema version");
-    }
-}
-
-KnowledgeEntityReference reference(const Json& value) {
-    fields(value, {"tenant_id", "knowledge_entity_id"});
-    return {id(value, "tenant_id"), id(value, "knowledge_entity_id")};
-}
+using namespace detail;
 
 KnowledgeBaseEntity base(const Json& value) {
     fields(value, {"schema_version", "knowledge_entity_id", "knowledge_entity_kind",
@@ -126,18 +52,6 @@ void checkReference(const KnowledgeBaseEntity& entity, const KnowledgeEntityRefe
     }
 }
 
-void checkSize(std::string_view value, std::size_t limit) {
-    if (value.size() > limit) {
-        throw ContractError("string field exceeds size limit");
-    }
-}
-
-Json encodeReference(const KnowledgeEntityReference& ref) {
-    checkSize(ref.tenant_id, 256);
-    checkSize(ref.knowledge_entity_id, 256);
-    return {{"tenant_id", ref.tenant_id}, {"knowledge_entity_id", ref.knowledge_entity_id}};
-}
-
 } // namespace
 
 KnowledgeEntityResult<KnowledgeEntityDocument> decodeKnowledgeEntity(std::string_view input) {
@@ -145,27 +59,7 @@ KnowledgeEntityResult<KnowledgeEntityDocument> decodeKnowledgeEntity(std::string
         return invalid("entity document exceeds size limit");
     }
     try {
-        std::vector<std::unordered_set<std::string>> keys;
-        bool duplicate = false;
-        const auto callback = [&keys, &duplicate](int depth, Json::parse_event_t event, Json& parsed) {
-            if (depth > 32) {
-                throw ContractError("entity document exceeds nesting limit");
-            }
-            if (event == Json::parse_event_t::object_start) {
-                keys.emplace_back();
-            } else if (event == Json::parse_event_t::key) {
-                if (!keys.back().insert(parsed.get<std::string>()).second) {
-                    duplicate = true;
-                }
-            } else if (event == Json::parse_event_t::object_end) {
-                keys.pop_back();
-            }
-            return true;
-        };
-        const auto document = Json::parse(input.begin(), input.end(), callback);
-        if (duplicate) {
-            throw ContractError("duplicate field");
-        }
+        const auto document = parseDocument(input);
         if (!document.is_object() || !document.contains("base")) {
             throw ContractError("missing base");
         }
@@ -196,6 +90,118 @@ KnowledgeEntityResult<KnowledgeEntityDocument> decodeKnowledgeEntity(std::string
         return invalid("invalid entity JSON");
     } catch (const Json::out_of_range&) {
         return invalid("entity JSON number out of range");
+    } catch (const ContractError& error) {
+        return invalid(error.what());
+    }
+}
+
+KnowledgeEntityResult<ExcerptDraft> decodeExcerptDraft(std::string_view input) {
+    if (input.size() > 65536) {
+        return invalid("draft document exceeds size limit");
+    }
+    try {
+        const auto document = parseDocument(input);
+        fields(document, {"schema_version", "excerpt_id", "knowledge_entity_ref",
+                          "revision", "question", "state", "entries", "annotations"});
+        version(document);
+        if (id(document, "state") != "draft") {
+            throw ContractError("invalid draft state");
+        }
+        ExcerptDraft draft;
+        draft.schema_version = 1;
+        draft.excerpt_id = id(document, "excerpt_id");
+        draft.knowledge_entity_ref = reference(document.at("knowledge_entity_ref"));
+        draft.revision = number(document, "revision", true);
+        draft.question = text(document, "question", 4096, false);
+        const auto& entries = document.at("entries");
+        if (!entries.is_array() || entries.empty() || entries.size() > 64) {
+            throw ContractError("invalid draft entries");
+        }
+        draft.entries.reserve(entries.size());
+        for (const auto& entry : entries) {
+            fields(entry, {"kind", "text", "source"});
+            const auto kind_text = id(entry, "kind");
+            ExcerptEntryKind kind;
+            if (kind_text == "quotation") {
+                kind = ExcerptEntryKind::Quotation;
+            } else if (kind_text == "paraphrase") {
+                kind = ExcerptEntryKind::Paraphrase;
+            } else {
+                throw ContractError("invalid entry kind");
+            }
+            const auto& source = entry.at("source");
+            fields(source, {"source_id", "revision_id", "scheme", "value"});
+            SourceLocator locator{id(source, "source_id"), id(source, "revision_id"),
+                                  id(source, "scheme"), text(source, "value", 4096, false)};
+            draft.entries.push_back({kind, text(entry, "text", 8192, false), std::move(locator)});
+        }
+        const auto& annotations = document.at("annotations");
+        if (!annotations.is_array() || annotations.size() > 64) {
+            throw ContractError("invalid draft annotations");
+        }
+        draft.annotations.reserve(annotations.size());
+        for (const auto& annotation : annotations) {
+            fields(annotation, {"entry_index", "text"});
+            const auto index = number(annotation, "entry_index", false);
+            if (index >= draft.entries.size()) {
+                throw ContractError("annotation entry index out of range");
+            }
+            draft.annotations.push_back({index, text(annotation, "text", 4096, false)});
+        }
+        return draft;
+    } catch (const Json::parse_error&) {
+        return invalid("invalid draft JSON");
+    } catch (const Json::out_of_range&) {
+        return invalid("draft JSON number out of range");
+    } catch (const ContractError& error) {
+        return invalid(error.what());
+    }
+}
+
+KnowledgeEntityResult<std::string> encodeExcerptDraft(const ExcerptDraft& draft) {
+    try {
+        checkSize(draft.excerpt_id, 256);
+        checkSize(draft.question, 4096);
+        if (draft.entries.empty() || draft.entries.size() > 64 || draft.annotations.size() > 64) {
+            throw ContractError("invalid draft collection size");
+        }
+        Json entries = Json::array();
+        for (const auto& entry : draft.entries) {
+            checkSize(entry.text, 8192);
+            checkSize(entry.source.source_id, 256);
+            checkSize(entry.source.revision_id, 256);
+            checkSize(entry.source.scheme, 256);
+            checkSize(entry.source.value, 4096);
+            const char* kind = nullptr;
+            switch (entry.kind) {
+            case ExcerptEntryKind::Quotation: kind = "quotation"; break;
+            case ExcerptEntryKind::Paraphrase: kind = "paraphrase"; break;
+            default: throw ContractError("invalid entry kind");
+            }
+            entries.push_back({{"kind", kind}, {"text", entry.text}, {"source", {
+                {"source_id", entry.source.source_id}, {"revision_id", entry.source.revision_id},
+                {"scheme", entry.source.scheme}, {"value", entry.source.value}
+            }}});
+        }
+        Json annotations = Json::array();
+        for (const auto& annotation : draft.annotations) {
+            checkSize(annotation.text, 4096);
+            annotations.push_back({{"entry_index", annotation.entry_index}, {"text", annotation.text}});
+        }
+        const Json output = {
+            {"schema_version", draft.schema_version}, {"excerpt_id", draft.excerpt_id},
+            {"knowledge_entity_ref", encodeReference(draft.knowledge_entity_ref)},
+            {"revision", draft.revision}, {"question", draft.question}, {"state", "draft"},
+            {"entries", std::move(entries)}, {"annotations", std::move(annotations)}
+        };
+        auto encoded = output.dump();
+        const auto validated = decodeExcerptDraft(encoded);
+        if (!validated) {
+            return validated.error();
+        }
+        return encoded;
+    } catch (const Json::type_error&) {
+        return invalid("invalid UTF-8 in draft document");
     } catch (const ContractError& error) {
         return invalid(error.what());
     }

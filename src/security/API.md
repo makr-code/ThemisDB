@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-19
-Last Updated: 2026-10-31
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -85,7 +85,9 @@ be verified in the corresponding implementation and tests.
 - `include/security/security_evidence_collector.h` declares
   `themis::security::SecurityEvidenceCollector` and structured evidence types,
   including audit-log, metrics, key-rotation, access-control, network-control,
-  and change-management fields.
+  and change-management fields. Its audit report and raw entries come from one
+  `AuditLogger` file scan; JSON output keeps the same schema with insignificant
+  whitespace omitted, and export remains an atomic temporary-file rename.
 
 ## Contract and implementation boundary
 

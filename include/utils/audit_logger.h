@@ -462,14 +462,43 @@ public:
     };
 
     /**
+     * @brief A compliance report and matching raw audit entries from one log scan.
+     *
+     * The report validates the full hash chain, while entries contain only
+     * records in the requested time window and remain in chronological order.
+     */
+    struct ComplianceReportWithEntries {
+        ComplianceReport report;
+        std::vector<AuditLogEntry> entries;
+    };
+
+    /**
+     * @brief Generate a compliance report and enumerate its matching records.
+     *
+     * The report aggregates the same time window as @p entries, but chain
+     * integrity is checked across the complete log. The start time is
+     * inclusive and the end time is exclusive. A missing log returns an empty
+     * report with an intact chain and no entries; malformed records are
+     * omitted, and mark the chain invalid when hash chaining is enabled.
+     *
+     * @param from Inclusive start of the reporting period.
+     * @param to Exclusive end of the reporting period.
+     * @return The populated report and matching entries in chronological order.
+     */
+    [[nodiscard]] ComplianceReportWithEntries generateComplianceReportWithEntries(
+        std::chrono::system_clock::time_point from,
+        std::chrono::system_clock::time_point to) const;
+
+    /**
      * @brief Generate a compliance report for the specified time window.
      *
-     * Aggregates event counts, identifies top users, and verifies chain
-     * integrity across the window.
+     * Aggregates event counts and top users within the requested time window,
+     * while verifying chain integrity across the complete log.
      *
-     * @param from  Start of the reporting period.
-     * @param to    End of the reporting period.
-     * @return      Populated ComplianceReport.
+     * @param from Inclusive start of the reporting period.
+     * @param to Exclusive end of the reporting period.
+     * @return Populated report; a missing log yields an empty report with an
+     *         intact chain, while a filesystem inspection error marks it invalid.
      */
     ComplianceReport generateComplianceReport(
         std::chrono::system_clock::time_point from,
@@ -539,6 +568,10 @@ private:
     void saveChainState();
     std::string computeEntryHash(const nlohmann::json& entry) const;
     static std::string securityEventTypeToString(SecurityEventType type);
+    [[nodiscard]] ComplianceReportWithEntries scanComplianceReportWithEntries(
+        std::chrono::system_clock::time_point from,
+        std::chrono::system_clock::time_point to,
+        bool include_entries) const;
     
     // SIEM format converters
     std::string formatAsJson(const nlohmann::json& event) const;

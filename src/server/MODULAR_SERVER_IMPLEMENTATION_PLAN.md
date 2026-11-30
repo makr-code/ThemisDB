@@ -632,6 +632,53 @@ parity, a ready future with successful completion or accepted JSON settings
 with effective generation parameters. Reuse typed domain contracts and
 existing backend ownership; runtime/model and performance evidence stays open.
 
+#### Training artifacts and project-state contracts
+
+Training sample selection, optimizer completion, artifact registration and
+runtime activation are separate handoffs. Project definitions, lifecycle,
+document snapshots and collaboration notifications likewise have distinct
+state owners; they are not one demonstrated transactional workspace.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Training pipeline -> selected dataset keys -> trainer/provider samples -> objective | The incremental trainer rereads selected `_key`/`input`/`output` rows in a separate query and loses sample identity/revision. Its character-hash-seeded feature MSE is distinct from native AdaLoRA target-token cross-entropy; quality/drift placeholders do not validate data. | Selection and consumed data can diverge. Native providers also omit part of source identity, and supplied sample weights cancel under the inspected single-sample normalization. [TRN-DATA-01/TRN-OBJECTIVE-02](../training/ROADMAP.md) own immutable dataset identity, exact objective/weight semantics and honest measured-versus-placeholder reporting. |
+| Trainer/checkpoint/export -> version registration -> RAG/model consumer | Incremental registration is process-local and checkpoint loading is a warm start, not established exact resume. Native export/checkpoint metadata omits training identity and later failures can leave files. RAG `runLoRARetraining` selects samples without handing them to a trainer, yet can increment its counter and deploy an existing adapter ID. | A retraining event, version entry or checkpoint file is not proof of new trained weights or activated artifact identity. [TRN-RECOVERY-03](../training/ROADMAP.md) coordinates checked artifact publication, resume and actual consumer acknowledgement, preserving the separate native AdaLoRA publication work. |
+| Project template -> definition objects -> lifecycle state/audit | `project:<id>` and `template_obj:<id>:<type>:<name>` are JSON definitions, not demonstrated collection/index creation. Lifecycle initialization is separate; state at `lifecycle:<id>` precedes its `lifecycle_log:<id>:<ns>` record. Deletion is logical, not a cascade. | Template rollback uses the failed object's type for earlier objects and ignores delete failures. Audit failure is not reported; locking only covers one manager instance. [PRJ-CONTRACT-01/02](../projects/ROADMAP.md) own definition/effect separation, checked compensation and atomic/versioned lifecycle evidence. |
+| Project document keys -> snapshot/restore/diff; collaboration -> grants/feed/callbacks | Snapshots read `doc_proj:<project>:<doc>` into `snap:<uuid>`/`snap_data:<uuid>` without a common storage snapshot. Restore is a per-record overlay. A regular document-manager producer of those source keys was not found. Collaboration grants, notification persistence and manager-local feed are separate effects. | Missing/invalid snapshot content can appear empty; restored state need not equal the snapshot. Grant/revoke/notification failures and restart-local feed require explicit outcomes. [PRJ-CONTRACT-03/04](../projects/ROADMAP.md) own document handoff, consistent snapshot/restore semantics and scoped collaboration publication. |
+
+The [training architecture](../training/ARCHITECTURE.md) and
+[projects architecture](../projects/ARCHITECTURE.md) retain source traces
+and wiring limits. The minimal target is preserving source/revision identity
+through each confirmed effect: sample to artifact to consumer, or project
+command to definition/data/lifecycle. Do not equate synthetic/offline training
+paths with production language-model training, registered versions with
+activation, or persisted project metadata with provisioned domain objects.
+Actual host deployment, recovery and performance evidence remains open.
+
+#### Authenticated-context and observability contracts
+
+Validated token claims, a session record and a deferred requester ID are
+different identity/lifetime contracts. Similarly, a recorded WAL frame,
+completed domain effect and published metric are different observations.
+These distinctions matter at the actual consuming operation, not just at
+the middleware or collector interface.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| HTTP token validation -> middleware identity -> artifact/session consumer | JWT validation has issuer/audience/tenant/roles/scopes/expiry, while the inspected middleware returns user/tenant/groups. Sessions receive user ID without the token's tenant/issuer/expiry context and live in a separate in-memory manager. | Mapping and dotted-token dispatch differ across methods; session idle/absolute expiry is not token expiry and session termination does not itself revoke a JWT. [AUTH-FUNC-01/02](../auth/ROADMAP.md) own scoped subject mapping and explicit session/token lifecycle semantics, without assuming all providers return one equivalent principal. |
+| Separate federation cache / network MCP dispatch -> deferred consumer | Federation token-cache hits precede realm lookup and persist until token expiry; realm removal does not clear them. Production federation-manager composition was not established. Enabled network MCP currently rejects tenant-scoped identities; synchronous dispatch borrows thread-local principal state. | Deferred approval copies requester ID/arguments/handler, not expiry or authority generation. [AUTH-FUNC-03/04](../auth/ROADMAP.md) own generation-bound cache invalidation and requester-versus-approver lifetime at execution, preserving existing transport restrictions rather than expanding exposure. |
+| WAL replay measurement -> metrics collector -> HTTP scrape | WAL metrics count replay frames/bytes, attempt status and elapsed milliseconds through separate best-effort updates; they do not prove downstream apply/commit. Summary quantiles cover a rolling 1,000-value sample and sort during scrape. | Collector locking, signed counter deltas, unannotated resets, default-disabled cardinality limits and fixed build-info version need a coherent exported contract. [OBS-CONTRACT-01](../observability/ROADMAP.md) owns units, scope, attempt-versus-success meaning, reset/snapshot semantics and configurable work/cardinality bounds. |
+| HTTP request span / separate OTLP exporter / query profiler -> diagnostic consumer | HTTP uses `utils::Tracer`; server wiring to `OpenTelemetryTracer` was not found. The separate OTLP path queues spans, retries/evicts and drains on stop. Query profiles are returned as mutable shared pointers; no production query-execution producer or handler registration was established. | Tracer flush does not flush the exporter queue and late spans can enqueue after shutdown. Profile access does not establish immutable concurrent snapshots. [OBS-CONTRACT-02/03](../observability/ROADMAP.md) own actual tracing/exporter binding, loss/flush/shutdown outcomes and producer-backed profile snapshots, not synthetic timing evidence. |
+
+The [auth architecture](../auth/ARCHITECTURE.md) and
+[observability architecture](../observability/ARCHITECTURE.md) retain source
+traces and activation limits. The minimal target is preserving explicit
+identity/expiry and observation semantics through the real consumer, with
+observable invalidation/loss and bounded shutdown. Reuse existing middleware,
+providers and collectors; do not infer a shared principal, complete trace or
+successful data application from similarly named interfaces or counters.
+Runtime, concurrency and performance evidence remains open.
+
 ### Phase 2 — composition and operation contracts
 
 - [ ] Define the selected domain operation's typed input, result/error,

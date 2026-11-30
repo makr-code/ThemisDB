@@ -247,16 +247,27 @@ BENCHMARK_F(TensorPipelineFixture, FederatedShardSummarization_10Shards)(benchma
 
 static void BM_CompressionStrategy_TTSVDDecomposition(benchmark::State& state) {
     TTDecompositionStrategy strategy;
-    storage::TTTrain train;
-    train.cores.resize(3);
+    const std::vector<std::size_t> mode_sizes{8, 8, 8};
+    std::vector<float> dense(8 * 8 * 8);
+    for (std::size_t i = 0; i < 8; ++i) {
+        for (std::size_t j = 0; j < 8; ++j) {
+            for (std::size_t k = 0; k < 8; ++k) {
+                dense[(i * 8 + j) * 8 + k] =
+                    static_cast<float>((i + 1) * (j + 1) + (k + 1));
+            }
+        }
+    }
 
     CompressionConfig config;
-    config.algorithm = CompressionAlgorithm::TT_SVD;
-    config.target_rank = 2;
-    config.tt_epsilon = 1e-6f;
+    config.max_tt_rank = 2;
+    config.tt_epsilon = 1e-4f;
 
     for (auto _ : state) {
-        auto result = strategy.compressTTTrain(train, config);
+        auto result = strategy.compress(dense.data(), dense.size(), mode_sizes, config);
+        if (!result.success) {
+            state.SkipWithError(result.error_message.c_str());
+            break;
+        }
         benchmark::DoNotOptimize(result);
     }
 }

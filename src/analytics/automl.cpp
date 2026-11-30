@@ -1755,16 +1755,18 @@ struct AutoMLModel::Impl {
     std::vector<CandidateModelInfo> candidates;
     std::map<std::string, double> feat_importance;
 
+    void requireTrained() const {
+        if (!model) {
+            throw std::logic_error("AutoMLModel: no trained model implementation");
+        }
+    }
+
     std::vector<double> prepareRow(const DataPoint &p) const {
         std::vector<double> row(feat_names.size(), 0.0);
+        const size_t raw_feature_count = use_poly ? feat_names.size() / 2 : feat_names.size();
         for (size_t j = 0; j < feat_names.size(); ++j) {
-            // Handle poly-expanded names like "x^2"
-            std::string base = feat_names[j];
-            bool is_sq       = false;
-            if (base.size() > 2 && base.substr(base.size() - 2) == "^2") {
-                base  = base.substr(0, base.size() - 2);
-                is_sq = true;
-            }
+            const bool is_sq = use_poly && j >= raw_feature_count;
+            const auto &base = feat_names[is_sq ? j - raw_feature_count : j];
             auto it = p.fields.find(base);
             if (it != p.fields.end()) {
                 double v = 0.0;
@@ -1791,8 +1793,25 @@ AutoMLModel::~AutoMLModel()                                  = default;
 AutoMLModel::AutoMLModel(AutoMLModel &&) noexcept            = default;
 AutoMLModel &AutoMLModel::operator=(AutoMLModel &&) noexcept = default;
 
-std::vector<std::string> AutoMLModel::predict(const std::vector<DataPoint> &data) const {
+AutoMLModel::Impl& AutoMLModel::checkedImpl() const {
+    if (!impl_) {
+        throw std::logic_error("AutoMLModel: model has been moved from");
+    }
+    return *impl_;
+}
+
+bool AutoMLModel::isTrained() const {
+    if (!impl_) {
+        return false;
+    }
     std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
+    return static_cast<bool>(impl_->model);
+}
+
+std::vector<std::string> AutoMLModel::predict(const std::vector<DataPoint> &data) const {
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
     std::vector<std::string> out = {};
 
     out.reserve(data.size());
@@ -1803,7 +1822,9 @@ std::vector<std::string> AutoMLModel::predict(const std::vector<DataPoint> &data
 }
 
 std::string AutoMLModel::predictOne(const DataPoint &p) const {
-    std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
     auto row = impl_->prepareRow(p);
     if (impl_->task == AutoMLTask::CLASSIFICATION) {
         int cls = impl_->model->predictOneCls(row);
@@ -1813,7 +1834,9 @@ std::string AutoMLModel::predictOne(const DataPoint &p) const {
 }
 
 std::vector<std::map<std::string, double>> AutoMLModel::predictProba(const std::vector<DataPoint> &data) const {
-    std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
     std::vector<std::map<std::string, double>> out;
     out.reserve(data.size());
     for (const auto &p : data) {
@@ -1830,7 +1853,9 @@ std::vector<std::map<std::string, double>> AutoMLModel::predictProba(const std::
 }
 
 std::vector<ModelExplanation> AutoMLModel::explain(const std::vector<DataPoint> &data) const {
-    std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
     std::vector<ModelExplanation> out = {};
 
     out.reserve(data.size());
@@ -1841,7 +1866,9 @@ std::vector<ModelExplanation> AutoMLModel::explain(const std::vector<DataPoint> 
 }
 
 ModelExplanation AutoMLModel::explainOne(const DataPoint &point) const {
-    std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
     ModelExplanation exp;
     exp.id = point.id;
 

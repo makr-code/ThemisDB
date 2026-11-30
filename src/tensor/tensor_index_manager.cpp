@@ -315,7 +315,8 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
 /**
  * @brief Drop Tenant Indexes.
  * @param[in] tenant_id Identifier of the tenant.
- * @details Calls: lock(), begin(), end(), substr(), size(), erase(), scanPrefix(), emplace_back().
+ * @details Calls: lock(), begin(), end(), substr(), size(), erase(),
+ *          scanPrefixChecked(), createWriteBatch(), emplace_back().
  */
 void TensorIndexManager::dropTenantIndexes(const std::string& tenant_id) {
     (void)tryDropTenantIndexes(tenant_id);
@@ -355,10 +356,16 @@ bool TensorIndexManager::tryDropTenantIndexes(const std::string& tenant_id) {
         const std::string idx_prefix = "__ttidx__:" + tenant_id + ":";
 
         for (const auto& pfx : {prefix, idx_prefix}) {
-            db_->scanPrefix(pfx, [&](std::string_view k, std::string_view) -> bool {
-                to_del.emplace_back(k);
-                return true;
-            });
+            const auto scan = db_->scanPrefixChecked(
+                pfx, [&](std::string_view key, std::string_view) -> bool {
+                    to_del.emplace_back(key);
+                    return true;
+                });
+            if (!scan) {
+                throw std::runtime_error(
+                    "TensorIndexManager::tryDropTenantIndexes: failed to scan "
+                    "tenant index keys: " + scan.error().context());
+            }
         }
         std::sort(to_del.begin(), to_del.end());
         to_del.erase(std::unique(to_del.begin(), to_del.end()), to_del.end());
@@ -388,13 +395,19 @@ bool TensorIndexManager::tryDropTenantIndexes(const std::string& tenant_id) {
     }
 
     bool deleted = true;
-    if (db_) {
-        for (const auto& key : to_del) {
-            if (!db_->del(key)) {
-                deleted = false;
-                THEMIS_WARN("TensorIndexManager: failed to remove tenant index key '{}'",
-                            key);
+    if (db_ && !to_del.empty()) {
+        auto batch = db_->createWriteBatch();
+        if (!batch) {
+            deleted = false;
+        } else {
+            for (const auto& key : to_del) {
+                batch->del(key);
             }
+            deleted = batch->commit();
+        }
+        if (!deleted) {
+            THEMIS_WARN("TensorIndexManager: failed to atomically remove {} tenant index database keys",
+                        to_del.size());
         }
     }
 

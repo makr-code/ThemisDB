@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-28"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,6 +59,18 @@ Exact model backend not verifiable from final document text alone.
   - Documentation with both code comments and test suite
 
 #### Remaining
+- [~] Enforce HTTP entity CRUD tenant and exact collection authorization for
+  `POST /entities`, GET/PUT/DELETE, and `POST /entities/batch` (Target: Q1 2027).
+  The current slice binds an authenticated database to one configured tenant
+  (`THEMIS_ENTITY_TENANT_ID`), requires exact `PolicyEngine` resources
+  `collection:<table>` with `read`/`write`/`delete`, denies empty native policy
+  sets unless configured OPA returns an explicit allow, and has no implicit
+  admin bypass. Unavailable OPA falls back to native fail-closed evaluation.
+  Unauthenticated CRUD requires explicit
+  trusted single-tenant mode. This does not provide per-record tenant
+  namespaces, multi-tenant database sharing, or authorization for other
+  transports and direct storage/query paths. Authenticated `/v2/documents`
+  remains denied until its raw keys can be mapped to canonical collections.
 - [ ] Before enabling MCP entity/index operations over network transports, route entity CRUD through canonical operations and enforce authenticated caller, tenant, and collection policy for immediate and delayed approval execution; keep unscoped index DDL disabled until it has the same policy context. Test cross-tenant and cross-collection denial, approval replay, and revocation (Target: Q1 2027).
 - [x] Make the 64-slot MCP SSE capacity/disconnect-reuse regression repeatable and reduce its 84,199 ms runtime; investigate the unbounded parallel-establishment timeout at subscription 3; then test token/policy revocation and concurrent shutdown at full capacity. Assert stream closure, capacity release, off-I/O-thread authorization, and observed revocation within 10 seconds when callbacks complete normally (Target: Q1 2027 — completed 2026-11-27).
   - Evidence: the network fixture now uses a thread-safe in-memory audit logger instead of synchronous file output. The 64-slot revocation/slot-reuse, simultaneous 64-client admission, and full-capacity shutdown tests passed together in 11.543 s; the complete `test_mcp_network_server_FocusedTests` CTest passed twice in the current Windows Release worktree (212.26 s and 141.77 s). This is focused fixture evidence, not production-profile or sustained-load evidence.

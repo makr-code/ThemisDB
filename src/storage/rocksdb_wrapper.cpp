@@ -203,6 +203,13 @@ RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
     #endif
     
     cf_handles_ = std::move(other.cf_handles_);
+    mvcc_pin_registry_ = std::move(other.mvcc_pin_registry_);
+    mvcc_pin_configured_ = other.mvcc_pin_configured_;
+    mvcc_pin_is_null_ = other.mvcc_pin_is_null_;
+    mvcc_pin_registry_live_ = other.mvcc_pin_registry_live_;
+    other.mvcc_pin_configured_ = false;
+    other.mvcc_pin_is_null_ = false;
+    other.mvcc_pin_registry_live_ = false;
     
     #ifdef THEMIS_DEBUG_THREADING
     // Reset flag BEFORE clearing source object to avoid race window
@@ -249,6 +256,13 @@ RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
         read_options_ = std::move(other.read_options_);
         write_options_ = std::move(other.write_options_);
         secondary_index_metadata_cache_ = std::move(other.secondary_index_metadata_cache_);
+        mvcc_pin_registry_ = std::move(other.mvcc_pin_registry_);
+        mvcc_pin_configured_ = other.mvcc_pin_configured_;
+        mvcc_pin_is_null_ = other.mvcc_pin_is_null_;
+        mvcc_pin_registry_live_ = other.mvcc_pin_registry_live_;
+        other.mvcc_pin_configured_ = false;
+        other.mvcc_pin_is_null_ = false;
+        other.mvcc_pin_registry_live_ = false;
         
         cf_handles_ = std::move(other.cf_handles_);
         

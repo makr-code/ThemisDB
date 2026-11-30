@@ -12,6 +12,7 @@
 #include "storage/hlc.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -32,14 +33,15 @@ class RocksDBWrapper;
  * version that is *visible* at @c P (the newest version with
  * `timestamp <= P`, including tombstones) is never deleted by MVCC garbage
  * collection while the pin is held.  This is exactly the set of versions
- * needed to re-read the store as of @c P, so a pinned snapshot stays
- * reproducible regardless of the GC watermark.
+ * needed to re-read the store as of @c P with respect to participating GC.
+ * Pins do not prevent delayed commits or explicitly backdated writes from
+ * changing which version is visible at @c P.
  *
  * ## Persistence
  * When constructed with a RocksDB instance, every pin is persisted under
  * `__mvcc_snapshot_pin__:<lease_id>` (value: 8-byte big-endian HLC
- * timestamp followed by the UTF-8 owner string) and reloaded on
- * construction, so pins survive process restarts.  Lease ids are lowercase
+ * timestamp followed by the UTF-8 owner string) using synchronous WAL
+ * transactions and reloaded on construction. Lease ids are lowercase
  * hex strings and therefore never contain the `\0` byte that MVCCStore uses
  * as its version separator, so pin records are never mistaken for versioned
  * keys.  With a null database the registry is in-memory only.
@@ -75,8 +77,11 @@ public:
      *           pins in memory only (lost on restart).
      * @throws std::runtime_error if a persisted pin record is malformed or
      *         the pin scan fails; a partial registry is never published.
+     * @throws std::logic_error if another persistent registry is already
+     *         active on the same RocksDB wrapper.
      */
     explicit MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper> db = nullptr);
+    ~MVCCSnapshotPinRegistry();
 
     MVCCSnapshotPinRegistry(const MVCCSnapshotPinRegistry&) = delete;
     MVCCSnapshotPinRegistry& operator=(const MVCCSnapshotPinRegistry&) = delete;
@@ -88,6 +93,28 @@ public:
      * @return The created pin, or std::nullopt if persisting it failed.
      */
     std::optional<Pin> acquire(HLCTimestamp ts, std::string_view owner);
+
+    /**
+     * @brief Issue a fresh timestamp and publish its pin under the GC interlock.
+     * @param next_timestamp Callable producing the timestamp after prior GC
+     *        passes complete; it must not re-enter this registry or its GC guard.
+     * @param owner Owner tag stored with the pin.
+     * @return The created pin and timestamp, or nullopt if persistence fails.
+     * @throws std::invalid_argument if the callable is empty; exceptions from
+     *         the callable propagate without publishing a pin.
+     * @note The callable executes synchronously under the exclusive GC guard.
+     *       This prevents GC between timestamp issuance and pin publication.
+     */
+    std::optional<Pin> acquireFresh(const std::function<HLCTimestamp()>& next_timestamp,
+                                    std::string_view owner);
+
+    /**
+     * @brief Whether this registry writes leases to a RocksDB instance.
+     * @return False for an in-memory-only registry.
+     * @note Persistence operations report failures separately; the database
+     *       must remain available and its storage must honor synchronous WAL.
+     */
+    [[nodiscard]] bool isPersistent() const noexcept { return static_cast<bool>(db_); }
 
     /**
      * @brief Release the pin identified by @p lease_id.
@@ -116,6 +143,7 @@ public:
 private:
     static std::string generateLeaseId();
     bool persist(const Pin& pin);
+    std::optional<Pin> acquireGuarded(HLCTimestamp ts, std::string_view owner);
 
     std::shared_ptr<RocksDBWrapper> db_;
     mutable std::shared_mutex gc_mu_;   ///< GC interlock (see class docs).

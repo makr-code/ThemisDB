@@ -150,6 +150,20 @@ public:
             const SnapshotExportOptions& options
         ) const;
 
+        /**
+         * @brief Select live MVCC records from one fixed RocksDB sequence.
+         * @param prefix Logical-key prefix, which may be empty.
+         * @param timestamp Maximum eligible HLC timestamp.
+         * @param limit Maximum live records to return; must be nonzero.
+         * @return First live records in bytewise key order, or an error on
+         *         invalid input, iterator creation, or incomplete storage reads.
+         * @note Tombstones and keys with no eligible version do not count
+         *       toward the limit. The snapshot does not fence later commits.
+         */
+        [[nodiscard]] Result<std::vector<SnapshotRecord>> selectVisiblePrefix(
+            std::string_view prefix, HLCTimestamp timestamp, size_t limit
+        ) const;
+
     private:
         friend class MVCCStore;
         SnapshotReader(std::shared_ptr<RocksDBWrapper> db,
@@ -249,7 +263,8 @@ public:
     /**
      * @brief Read the most-recent version of @p key committed at or before @p ts.
      *
-     * This provides a consistent snapshot read without acquiring any lock.
+     * This is a timestamp-filtered live read, not a multi-key storage snapshot.
+     * A later commit with a timestamp at or before @p ts can change the result.
      *
      * @param key  The logical record key.
      * @param ts   The read timestamp (snapshot point).
@@ -381,15 +396,24 @@ public:
     // ─── Snapshot pins (GC retention) ────────────────────────────────────────
 
     /**
-     * @brief Attach a snapshot pin registry consulted by all GC paths.
-     *
-     * When set, gcVersionsBefore() (and MVCCChainPruner) never delete a
-     * version that is visible at any pinned timestamp.  Pass nullptr to
-     * detach.  Thread-safe.
+     * @brief Bind the registry consulted by this store's GC paths.
+     * @param pins Shared registry, or nullptr to explicitly bind no registry.
+     * @throws std::logic_error if @p pins differs from the registry fixed by
+     *         the first binding or observation.
+     * @note Bind before exposing any store on this RocksDB wrapper to readers
+     *       or GC. The first binding or observation fixes the registry for
+     *       the wrapper's lifetime; rebinding the same pointer is harmless.
+     *       All such stores share the binding. Thread-safe.
      */
     void setSnapshotPinRegistry(std::shared_ptr<MVCCSnapshotPinRegistry> pins);
 
-    /** @brief Currently attached pin registry (may be null). */
+    /**
+     * @brief Observe and permanently fix this store's pin registry.
+     * @return Shared registry, or nullptr if none was bound.
+     * @throws std::logic_error if the previously bound registry expired.
+     * @note Thread-safe. Stores using the same wrapper share this binding.
+     *       GC paths that bypass these stores must use the same registry.
+     */
     std::shared_ptr<MVCCSnapshotPinRegistry> snapshotPinRegistry() const;
 
     /**
@@ -416,12 +440,14 @@ public:
     /**
      * @brief Delete specific versions of @p key, re-checking snapshot pins.
      *
-     * Used by MVCCChainPruner after it has archived exactly these versions.
-     * The caller should hold MVCCSnapshotPinRegistry::gcGuard() across
-     * selection, archiving and this call.  Any version that is (now)
-     * protected by a pin is skipped.
-     *
+     * Acquires the registry's GC guard before checking pins and holds it until
+     * deletion completes. Do not call while already holding that guard.
+     * Versions protected by a pin and the newest version are skipped.
+     * @param key Logical base key.
+     * @param timestamps Candidate version timestamps; empty is a no-op.
      * @return Number of versions actually deleted.
+     * @note Callers performing a multi-step selection or archive need their
+     *       own coordinated operation; this method protects deletion only.
      */
     uint64_t deleteVersions(std::string_view key,
                             const std::vector<HLCTimestamp>& timestamps);
@@ -464,6 +490,11 @@ public:
     static HLCTimestamp decodeTimestamp(std::string_view versioned_key);
 
 private:
+    friend class MVCCChainPruner;
+    // The pruner holds the registry's GC guard throughout its full operation.
+    uint64_t deleteVersionsGuarded(std::string_view key,
+                                   const std::vector<HLCTimestamp>& timestamps);
+
     std::shared_ptr<RocksDBWrapper>     db_;
     std::shared_ptr<HybridLogicalClock> clock_;
 
@@ -478,8 +509,7 @@ private:
     mutable std::shared_mutex                    latest_mu_;
     std::unordered_map<std::string, HLCTimestamp> latest_ts_map_;
 
-    mutable std::mutex                        pins_mu_;
-    std::shared_ptr<MVCCSnapshotPinRegistry>  pins_;
+    mutable std::shared_ptr<MVCCSnapshotPinRegistry> pins_;
 };
 
 } // namespace themis

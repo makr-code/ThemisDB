@@ -368,24 +368,34 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [~] DevDB Phase-1b: add an immutable startup full-scan entry budget to the shared AQL handler (Target: Q4 2026)
   - Default zero remains unlimited; request input must not increase the configured budget.
   - Verify handler and real dispatch where available; document execution paths outside the single-FOR fallback and outstanding protocol evidence.
-- [?] DevDB CRUD: enforce independent trusted tenant and collection authorization
-  for entity and document writes and reads (Target: Q1 2027).
-  - `EntityApiHandler` currently checks only `data:read` or `data:write`;
-    it discards action/resource and does not carry the authorized tenant.
-    Verified JWT/static-token tenant context exists in `AuthResult`, but the
-    entity key schema and handler do not establish tenant ownership or isolation.
-  - Include `POST /entities`, entity GET/PUT/DELETE, every operation in
-    `POST /entities/batch`, and `POST /v2/documents`. The latter currently
-    writes caller-selected raw storage keys, not canonical entity keys.
-  - Before implementation, define the authoritative tenant-to-storage and
-    collection-grant model, missing-tenant/admin/auth-disabled semantics,
-    document import key contract, and migration for existing unscoped data.
-    Do not infer identity or grants from request headers, paths, or bodies.
-  - Require enforcement before reads, side effects, and mutations, including
-    mixed-collection batches and imports; prove cross-tenant and cross-collection
-    denial, missing context/policy denial, and no unauthorized mutation through
-    real HTTP dispatch and direct handler entry points. Cover other access paths
-    separately before claiming database-wide tenant isolation.
+- [~] DevDB CRUD: enforce trusted tenant and collection authorization
+  for entity writes and reads (Target: Q1 2027).
+  - Selected contract for the dedicated developer database: one configured
+    tenant owns the whole database. Authenticated requests require a verified
+    tenant equal to `THEMIS_ENTITY_TENANT_ID` and an exact `PolicyEngine`
+    grant for `collection:<table>` plus `read`, `write`, or `delete`. An empty
+    native policy set fails closed unless the configured OPA evaluator returns
+    an explicit allow; unavailable OPA falls back to native fail-closed
+    evaluation. Admin has no implicit bypass.
+  - `HttpServer::Config::trusted_single_tenant_entity_crud` or
+    `THEMIS_ENTITY_TRUSTED_SINGLE_TENANT=true` explicitly enables the
+    unauthenticated trusted-local mode. It is not a multi-tenant boundary;
+    the developer Compose service publishes only on loopback.
+  - Existing unscoped rows are treated as belonging to the configured sole
+    database tenant. Do not share that database with other tenants. A
+    per-record tenant namespace and migration remain future work; assess other
+    transports and direct storage/query paths separately before claiming
+    database-wide isolation.
+  - `POST /entities`, entity GET/PUT/DELETE, and every valid operation in
+    `POST /entities/batch` are authorized before storage reads, side effects,
+    or writes. A mixed batch is rejected as a whole if any collection/action
+    is not granted. Authenticated `POST /v2/documents` fails closed because
+    its caller-selected raw keys do not identify a canonical collection;
+    trusted-local raw import remains unsupported as a multi-tenant boundary.
+  - Focused HTTP-dispatch and direct-handler tests cover tenant mismatch,
+    missing tenant, missing collection grant, mixed-batch denial, raw-import
+    denial, and absence of unauthorized mutations. Full cross-transport and
+    per-record migration evidence remains open.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.

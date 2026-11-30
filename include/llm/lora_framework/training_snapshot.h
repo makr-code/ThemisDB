@@ -8,20 +8,18 @@
  * selector specification and the HLC snapshot timestamp are stored in the
  * adapter metadata (`themis.training.snapshot.*`).
  *
- * ## Consistency guarantee
- * Snapshot-provenanced datasets are read exclusively from the MVCCStore via
- * MVCCStore::getVersionAtTimestamp() at one HLC timestamp `T` captured at
- * job start.  Every record of a job is therefore the version visible at `T`
- * (newest version with commit ts ≤ T); later writes are invisible.  AQL
- * collection scans (LoRADatasetLoader::load) read live data and cannot be
- * pinned to a timestamp, so they are NOT used for provenanced jobs.
- *
- * Residual window: MVCCStore::put() assigns its HLC timestamp before the
- * RocksDB write lands, so a write in flight at capture time may receive a
- * timestamp ≤ T but become visible only after the capture read.  This is
- * detected (never silently accepted): the orchestrator re-reads the snapshot
- * after training and before signing and fails the job if the Merkle root
- * changed (TrainingSnapshotReader::verify()).
+ * ## Consistency limitation
+ * Each read selects versions with HLC timestamp <= `T` from one RocksDB
+ * sequence, but a later verification uses a new sequence. HLC timestamps can
+ * be allocated before writes or transactions commit, and
+ * explicit timestamps and independent clocks can also introduce older writes.
+ * A pin protects versions from participating GC; it does not fence writers.
+ * Reverification before signing detects a changed Merkle root only if the
+ * change is already visible at that check. A delayed commit after verification
+ * can invalidate reproducibility without being detected at publication.
+ * A commit barrier or an equivalent durable snapshot contract is required
+ * before claiming reproducible snapshot provenance across concurrent writes.
+ * AQL collection scans are not used by this snapshot reader.
  *
  * ## Key layout
  * Dataset records of collection `c` live under MVCC base keys
@@ -200,6 +198,8 @@ struct TrainingSnapshotRead {
     /// On success, the acquired lease. On failure, a lease whose release
     /// failed or could not be confirmed, requiring operator follow-up.
     std::optional<std::string> lease_id;
+    /// True only when the acquired lease uses synchronous persistent storage.
+    bool lease_durable = false;
 };
 
 /**
@@ -218,11 +218,13 @@ public:
     /**
      * @brief Capture a new snapshot at a fresh HLC timestamp T and read it.
      *
-     * Order: T = fresh HLC tick → acquire pin at T (if a registry is
-     * attached; failure aborts) → read all records at T.  Because the pin
-     * protects the versions visible at T before any GC can run, the snapshot
-     * remains reproducible until the lease is released.
+     * With a registry, the fresh HLC tick and pin acquisition execute under
+     * the same exclusive GC interlock before reading at T. Without a registry
+     * the returned snapshot is unpinned and is not retained against GC.
      *
+     * @param selector Dataset and record limit; must pass selector validation.
+     * @param split_seed Seed recorded for reproducible training/holdout splits.
+     * @param holdout_fraction Fraction in [0, 1).
      * @param owner Owner tag for the pin (e.g. "lora:<adapter_id>").
      * @return ok=false on invalid selector, pin failure, invalid record or
      *         storage scan failure. On failure, release is attempted; if it
@@ -248,14 +250,18 @@ public:
     /**
      * @brief Re-read the data described by @p expected and compare.
      *
-     * If @p acquire_pin is true and a registry is attached, a lease at
+     * If @p acquire_pin is true, a registry is required and a lease at
      * expected.hlc_ts is acquired first (release is attempted on failure) so
      * that the verified data cannot be pruned before it is used.
      *
+     * @param expected Previously recorded fingerprint and selector.
+     * @param acquire_pin Whether to acquire a retention lease before reading.
+     * @param owner Owner tag for an acquired pin.
      * @return ok=true with rows on exact match.  Otherwise
      *         SnapshotUnavailable (record count lower than recorded, i.e. a
      *         referenced version was pruned or never existed),
-     *         FingerprintMismatch (any other difference), or another error.
+     *         FingerprintMismatch (any other difference), PinFailed if the
+     *         requested registry or lease is unavailable, or another error.
      *         A failed or unconfirmed pin release is reported in error and
      *         lease_id, even when ok=false; the original error code is retained.
      */

@@ -531,9 +531,10 @@ submit through it.
 
 Every LoRA/AdaLoRA adapter trained through
 `LoRAOrchestrator::createAdapterFromSnapshot()` or
-`LoRAOrchestrator::regenerateAdapter()` carries a signed, hash-only
-reference to the exact MVCC snapshot of its training data. The training data
-itself is never written into adapter metadata.
+`LoRAOrchestrator::regenerateAdapter()` can carry a hash-only fingerprint
+of the records read for training. Signing depends on the configured policy.
+The training data itself is not written into adapter metadata. This is not
+yet a reproducible snapshot guarantee under concurrent writers.
 
 - **Snapshot source and guarantee**
   (`include/llm/lora_framework/training_snapshot.h`).
@@ -545,10 +546,12 @@ itself is never written into adapter metadata.
     ascending key order, up to `limit` records.
   - AQL reads (`LoRADatasetLoader::load`) see live data and cannot be pinned
     to T, so they are not used for snapshot-bound jobs.
-  - A concurrent `MVCCStore::put` whose timestamp is ≤ T but whose write
-    lands after the read is **not prevented**. Before the adapter is signed,
-    the orchestrator re-verifies the snapshot, so such a write fails the job
-    instead of producing a wrong reference.
+  - Each capture or verification uses one RocksDB sequence for both key
+    enumeration and version reads, but verification takes a new sequence.
+    Transactions can allocate a timestamp ≤ T and commit after capture or
+    even after the pre-signing re-verification. That check detects only changes
+    visible at its execution; it cannot fence later commits. Pins prevent
+    participating GC, not backdated or delayed writes.
 - **Fingerprint.**
   - Merkle root (SHA-256) over leaves
     `0x00‖len‖collection‖len‖key‖u64be(version_ts)‖sha256(value bytes)`,
@@ -566,7 +569,10 @@ itself is never written into adapter metadata.
     `snapshot_unreleased_lease_id` for operator follow-up. Admission and
     worker failures also report an unconfirmed release before the job becomes
     terminal. Jobs retain the reader that acquired the pin even when the
-    configured reader is replaced.
+    configured reader is replaced. Training cancellation is cooperative and
+    waits for pin cleanup; publication is not interruptible. `waitForJob`
+    waits for a terminal state or the requested timeout and rejects
+    non-terminal jobs without managed workers instead of waiting indefinitely.
   - When the registry is attached through
     `MVCCStore::setSnapshotPinRegistry()` (the HTTP server does this), all
     GC paths keep the version visible at every pinned timestamp:
@@ -575,7 +581,19 @@ itself is never written into adapter metadata.
   - Victim selection (`MVCCStore::selectGcVictims`) runs under the registry's
     shared GC guard. `acquire()` takes that guard exclusively, so a pin and a
     concurrent GC cannot race.
-  - A pin cannot bring back versions that were already pruned.
+  - All stores on the same RocksDB wrapper share a registry fixed at first
+    binding or observation. Replacement, detachment, and access after expiry
+    are rejected. External GC paths must use the same registry. A pin database
+    wrapper rejects a second live persistent registry.
+    Stores sharing data also require a coordinated HLC; the registry does
+    not fence independent clocks or explicitly backdated writes.
+    Direct `deleteVersions` calls acquire
+    the guard themselves; the pruner holds it across selection and deletion.
+  - A pin cannot bring back versions that were already pruned. New capture
+    issues its timestamp and publishes its pin under the same GC interlock.
+    Snapshot-backed training and regeneration reject absent or in-memory
+    pins. Verification with `acquire_pin=true` fails when no registry is
+    bound. Persistent pin acquisition and release use synchronous WAL.
   - The lease of a successful job is kept and recorded in the artifact
     (`snapshot_lease_id`); `releaseSnapshotPin()` frees it.
 - **Metadata binding** (`include/llm/lora_framework/adapter_provenance.h`).
@@ -606,6 +624,8 @@ itself is never written into adapter metadata.
     `SnapshotUnavailable` (data pruned) or `FingerprintMismatch`, and has no
     fallback.
 - **Known gaps.**
+  - Durable reproducibility across concurrent writes requires a commit barrier
+    or an equivalent durable snapshot contract, including all writer paths.
   - GGUF tensor bytes are not covered by the signature; only the safetensors
     tensor hash is signed, and the manifest records `gguf_sha256`.
   - Adapters trained from inline/AQL datasets carry no snapshot reference.

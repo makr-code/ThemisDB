@@ -282,19 +282,22 @@ public:
     /**
      * @brief Train a new adapter on an MVCC snapshot of `lora_ds:<collection>:*`.
      *
-     * Captures one HLC snapshot (with a GC retention pin if the store has a
-     * pin registry), reads all records at that timestamp, and trains on them.
+     * Captures one HLC snapshot with a durable GC retention pin, reads all
+     * records at that timestamp, and trains on them. A missing or in-memory
+     * pin rejects the job.
      * The resulting adapter carries `themis.training.snapshot.*` metadata;
      * before signing, the snapshot is re-read and the job fails if the Merkle
      * root changed.  The pin lease id is recorded in the job / adapter
      * metadata as `snapshot_lease_id` (not signed).
-     * If cleanup after a failed capture cannot release its pin, the failed
-     * job's metadata contains `snapshot_unreleased_lease_id` for follow-up.
+     * If cleanup after failure or cancellation cannot release its pin, the
+     * terminal job metadata contains `snapshot_unreleased_lease_id` for follow-up.
      *
      * @param adapter_id Adapter id.
      * @param collection Dataset collection (identifier syntax).
      * @param limit      Maximum records (1..LoRADatasetLoader::kMaxSamples).
-     * @return Job id (Failed immediately on capture/validation errors).
+     * @param hyperparameters Optional training overrides.
+     * @param async Whether to run the admitted job asynchronously.
+     * @return Job id (Failed immediately on capture, pin or validation errors).
      */
     std::string createAdapterFromSnapshot(
         const std::string& adapter_id,
@@ -310,13 +313,17 @@ public:
      * provenance signature (policy require_signed_imports), parses
      * `themis.training.snapshot.*`, pins and re-reads the data at `hlc_ts`
      * and recomputes the Merkle root.  On mismatch or if the snapshot is no
-     * longer available (pruned) the job is Failed BEFORE the training backend
-     * is invoked.  Split seed and holdout fraction are taken from the source.
-     * Failed verification cleanup reports `snapshot_unreleased_lease_id` in
-     * the failed job's metadata when release could not be confirmed.
+     * longer available (pruned), or the pin is not durable, the job is Failed
+     * BEFORE the training backend is invoked. Split parameters are taken from
+     * the source.
+     * Failed verification, admission, or worker cleanup reports
+     * `snapshot_unreleased_lease_id` in the terminal job metadata when
+     * release could not be confirmed.
      *
      * @param source_adapter_id Adapter whose snapshot is reused.
      * @param target            New adapter id and base model.
+     * @param hyperparameters   Optional training overrides.
+     * @param async             Whether to run the admitted job asynchronously.
      * @return Job id.
      */
     std::string regenerateAdapter(
@@ -446,10 +453,13 @@ public:
 
     /**
      * @brief Train a new version of @p adapter_id on @p training_data.
-     * @note The backend contract has no warm-start input, so each version is
-     *       trained from the base model; @p incremental is recorded in the job
-     *       metadata only.
-     * @return Job id (same semantics as createAdapter()).
+     * @param adapter_id Adapter identifier.
+     * @param training_data Training samples.
+     * @param incremental Warm-start request. The current backend contract
+     *        cannot satisfy it, so true produces a failed job.
+     * @param async Queue instead of running the job on the calling thread.
+     * @return Job id. Non-incremental updates train from the configured base
+     *         model and use the same validation and publication as createAdapter().
      */
     std::string updateAdapter(
         const std::string& adapter_id,
@@ -515,11 +525,13 @@ public:
     std::vector<JobInfo> listJobs(const std::optional<JobStatus>& status = std::nullopt) const;
     
     /**
-     * @brief Cancel a Pending or Running job.
+     * @brief Request cooperative cancellation of a training job.
      * @param[in] job_id Identifier of the job.
-     * @return True if a cancellation was requested (Pending jobs become
-     *         Cancelled immediately; Running training jobs are signalled and
-     *         become Cancelled once the backend stops).
+     * @return True if cancellation was requested. Pending jobs become
+     *         Cancelled when a worker processes them; running jobs become
+     *         Cancelled after the backend stops and pin cleanup completes.
+     *         Returns false for unknown, terminal, unsupported, or already
+     *         publishing jobs. Publication cannot be interrupted.
      */
     bool cancelJob(const std::string& job_id);
 
@@ -528,6 +540,8 @@ public:
      * @param timeout_seconds 0 = wait without timeout.
      * @return Latest job state (may still be non-terminal after a timeout);
      *         status Failed with "Job not found" for unknown ids.
+     * @throws std::invalid_argument if timeout_seconds is negative.
+     * @throws std::logic_error for a non-terminal job without a managed worker.
      */
     JobInfo waitForJob(const std::string& job_id, int timeout_seconds = 0);
     

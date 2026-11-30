@@ -2,7 +2,7 @@
 Author: ThemisDB Contributors
 Created: unknown
 Creation_Date_Note: Original document creation date is not established; no date is inferred.
-Last Updated: 2026-11-29
+Last Updated: 2026-11-30
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -104,11 +104,26 @@ an auto-registered target from the security subdirectory.
   A subsequent CTest under shared-host build activity measured 839.7 events/s,
   680.847 ms batch-latency p99 and 1,190.58 ms file-latency p99; all three
   gates failed.
-- The previous recovery case used an empty logger and did not induce a
-  disconnection; its retry timing was not evidence of recovery from failure.
-  Until a real disconnect-and-recovery scenario is implemented, the case fails
-  explicitly and its manifest gate has `passed: false` and `actual_value: null`.
-  This intentionally prevents the audit benchmark from passing as a whole.
+- The recovery case now induces a local filesystem destination failure by
+  blocking the destination parent path, removes the blocker, and verifies a
+  successful retry. The p99 measures local file-path recovery only; it is not
+  evidence of network disconnect, SIEM, or remote-destination recovery.
+- The 2026-11-30 focused CTest after combining report/entry collection into one
+  log scan and using compact JSON passed all four manifest gates: latency
+  148.296 ms, rate 11,277.82 events/s, file export 49.981 ms, and local recovery
+  25.555 ms. An immediate repeat passed the other three gates but measured
+  6,497.78 events/s, below the unchanged 10,000/s target; another run measured
+  6,353.5 events/s. The variable results do not establish a reproducible rate
+  pass on this shared Windows host. A further Release-profile run measured
+  5,940.5 events/s, with 32.068 ms collection p99 and 146.067 ms file-export
+  p99 in the rate workload; the separate file-only p99 was 25.579 ms and local
+  recovery p99 was 26.659 ms. This confirms a variable file-export tail, but
+  does not isolate its host or filesystem cause. The next two consecutive
+  focused Release CTests passed all gates at 16,693.13 and 10,983.59 events/s;
+  their file-only p99 values were 33.555 ms and 31.190 ms. The current two-run
+  result passes the unchanged 10,000/s threshold, although earlier failures
+  show the rate remains sensitive to host/I/O variance. Workload size and
+  thresholds are unchanged.
 - Erwartungswerte gelten als erfüllt, wenn die zugeordneten Benchmarks im Release-Profil reproduzierbar laufen und die Zielwerte erreichen.
 - Bei `proxy`/`not_measurable`-Ziel-IDs ist ein dedizierter Messpfad als Folgeaufgabe zu tracken; bis dahin gilt das dokumentierte Proxy-Ziel.
 

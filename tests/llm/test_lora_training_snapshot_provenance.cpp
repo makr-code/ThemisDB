@@ -27,15 +27,20 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -120,6 +125,18 @@ std::shared_ptr<RocksDBWrapper> openDb(const fs::path& dir) {
     auto db = std::make_shared<RocksDBWrapper>(cfg);
     if (!db->open()) return nullptr;
     return db;
+}
+
+fs::path largestSst(const fs::path& directory) {
+    fs::path largest;
+    std::uintmax_t largest_size = 0;
+    for (const auto& entry : fs::directory_iterator(directory)) {
+        if (entry.path().extension() == ".sst" && entry.file_size() > largest_size) {
+            largest = entry.path();
+            largest_size = entry.file_size();
+        }
+    }
+    return largest;
 }
 
 SnapshotRecordRef ref(const std::string& key, uint64_t ts, const std::string& value) {
@@ -289,7 +306,6 @@ TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
     ASSERT_TRUE(at->has_value());
     EXPECT_EQ(at->value().timestamp.value, 1000u);
 
-    // deleteVersions (pruner path) re-checks pins.
     EXPECT_EQ(store_->deleteVersions(key, {HLCTimestamp(1000)}), 0u);
     EXPECT_EQ(versionCount(key), 2u);
 
@@ -298,20 +314,318 @@ TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
     EXPECT_EQ(versionCount(key), 1u);
 }
 
+TEST_F(MvccSnapshotStoreTest, RegistryCannotBeReplacedOrDetachedDuringGc) {
+    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "registry";
+    store_->putWithTimestamp(key, bytes(sample("q", "v1")), HLCTimestamp(1000));
+    store_->putWithTimestamp(key, bytes(sample("q", "v2")), HLCTimestamp(2000));
+    auto pin = pins_->acquire(HLCTimestamp(1500), "test");
+    ASSERT_TRUE(pin);
+    auto replacement = std::make_shared<MVCCSnapshotPinRegistry>();
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    auto gc = std::async(std::launch::async, [&] {
+        gate.wait();
+        for (int i = 0; i < 100; ++i) {
+            store_->gcVersionsBefore(key, HLCTimestamp(5000));
+        }
+    });
+    start.set_value();
+    for (int i = 0; i < 100; ++i) {
+        EXPECT_THROW(store_->setSnapshotPinRegistry(replacement), std::logic_error);
+        EXPECT_THROW(store_->setSnapshotPinRegistry(nullptr), std::logic_error);
+    }
+    gc.get();
+    EXPECT_NO_THROW(store_->setSnapshotPinRegistry(pins_));
+    auto version = store_->getVersionAtTimestamp(key, HLCTimestamp(1500));
+    ASSERT_TRUE(version);
+    ASSERT_TRUE(version->has_value());
+    EXPECT_EQ(version->value().timestamp.value, 1000u);
+    EXPECT_TRUE(pins_->release(pin->lease_id));
+}
+
+TEST_F(MvccSnapshotStoreTest, InitialBindingAndGcObservationAreSerialized) {
+    auto observed_db = openDb(dir_ / "observed");
+    ASSERT_TRUE(observed_db);
+    auto observed = std::make_shared<MVCCStore>(observed_db);
+    observed->gcVersionsBefore("no-versions", HLCTimestamp(5000));
+    auto late_registry = std::make_shared<MVCCSnapshotPinRegistry>();
+    EXPECT_THROW(observed->setSnapshotPinRegistry(late_registry), std::logic_error);
+    EXPECT_NO_THROW(observed->setSnapshotPinRegistry(nullptr));
+
+    for (int i = 0; i < 8; ++i) {
+        auto race_db = openDb(dir_ / ("race-" + std::to_string(i)));
+        ASSERT_TRUE(race_db);
+        auto store = std::make_shared<MVCCStore>(race_db);
+        auto gc_store = std::make_shared<MVCCStore>(race_db);
+        auto registry = std::make_shared<MVCCSnapshotPinRegistry>();
+        std::promise<void> start;
+        auto gate = start.get_future().share();
+        auto gc = std::async(std::launch::async, [&] {
+            gate.wait();
+            gc_store->gcVersionsBefore("no-versions", HLCTimestamp(5000));
+        });
+        start.set_value();
+        bool attached = true;
+        try {
+            store->setSnapshotPinRegistry(registry);
+        } catch (const std::logic_error&) {
+            attached = false;
+        }
+        gc.get();
+        EXPECT_EQ(store->snapshotPinRegistry(), attached ? registry : nullptr);
+        EXPECT_EQ(gc_store->snapshotPinRegistry(), attached ? registry : nullptr);
+        if (!attached) {
+            EXPECT_THROW(store->setSnapshotPinRegistry(registry), std::logic_error);
+        }
+    }
+}
+
+TEST_F(MvccSnapshotStoreTest, RegistryIsSharedAcrossStoresOnSameWrapper) {
+    auto other = std::make_shared<MVCCStore>(db_);
+    EXPECT_EQ(other->snapshotPinRegistry(), pins_);
+    EXPECT_NO_THROW(other->setSnapshotPinRegistry(pins_));
+    auto replacement = std::make_shared<MVCCSnapshotPinRegistry>();
+    EXPECT_THROW(other->setSnapshotPinRegistry(replacement), std::logic_error);
+    EXPECT_THROW(other->setSnapshotPinRegistry(nullptr), std::logic_error);
+
+    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "shared";
+    store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
+    store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
+    const auto pin = pins_->acquire(HLCTimestamp(1500), "shared-test");
+    ASSERT_TRUE(pin);
+    EXPECT_EQ(other->gcVersionsBefore(key, HLCTimestamp(5000)), 0u);
+    const auto version = other->getVersionAtTimestamp(key, HLCTimestamp(1500));
+    ASSERT_TRUE(version);
+    ASSERT_TRUE(version->has_value());
+    EXPECT_EQ(version->value().timestamp.value, 1000u);
+    EXPECT_TRUE(pins_->release(pin->lease_id));
+}
+
+TEST_F(MvccSnapshotStoreTest, ExpiredRegistryFailsClosedForOtherStores) {
+    auto isolated = openDb(dir_ / "expired");
+    ASSERT_TRUE(isolated);
+    std::string lease;
+    {
+        auto first = std::make_shared<MVCCStore>(isolated);
+        auto registry = std::make_shared<MVCCSnapshotPinRegistry>(isolated);
+        first->setSnapshotPinRegistry(registry);
+        auto pin = registry->acquire(HLCTimestamp(1500), "expired-test");
+        ASSERT_TRUE(pin);
+        lease = pin->lease_id;
+    }
+    auto other = std::make_shared<MVCCStore>(isolated);
+    EXPECT_THROW(other->gcVersionsBefore("some-key", HLCTimestamp(5000)), std::logic_error);
+    auto recovered = std::make_shared<MVCCSnapshotPinRegistry>(isolated);
+    EXPECT_TRUE(recovered->find(lease));
+    EXPECT_THROW(other->setSnapshotPinRegistry(recovered), std::logic_error);
+    EXPECT_TRUE(recovered->release(lease));
+}
+
+TEST_F(MvccSnapshotStoreTest, ConcurrentPersistentRegistryConstructionHasOneWinner) {
+    auto isolated = openDb(dir_ / "registry-construction");
+    ASSERT_TRUE(isolated);
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    std::vector<std::future<std::shared_ptr<MVCCSnapshotPinRegistry>>> attempts;
+    for (int i = 0; i < 8; ++i) {
+        attempts.push_back(std::async(std::launch::async, [isolated, gate] {
+            gate.wait();
+            try {
+                return std::make_shared<MVCCSnapshotPinRegistry>(isolated);
+            } catch (const std::logic_error&) {
+                return std::shared_ptr<MVCCSnapshotPinRegistry>{};
+            }
+        }));
+    }
+    start.set_value();
+    std::vector<std::shared_ptr<MVCCSnapshotPinRegistry>> winners;
+    for (auto& attempt : attempts) {
+        if (auto registry = attempt.get()) winners.push_back(std::move(registry));
+    }
+    ASSERT_EQ(winners.size(), 1u);
+    winners.clear();
+    EXPECT_NO_THROW(MVCCSnapshotPinRegistry recovered(isolated));
+}
+
+TEST_F(MvccSnapshotStoreTest, LastRegistryReleaseRacesRejectedBinding) {
+    for (int i = 0; i < 8; ++i) {
+        auto isolated = openDb(dir_ / ("last-release-" + std::to_string(i)));
+        ASSERT_TRUE(isolated);
+        auto first = std::make_shared<MVCCStore>(isolated);
+        auto other = std::make_shared<MVCCStore>(isolated);
+        auto registry = std::make_shared<MVCCSnapshotPinRegistry>(isolated);
+        first->setSnapshotPinRegistry(registry);
+        auto replacement = std::make_shared<MVCCSnapshotPinRegistry>();
+        std::promise<void> start;
+        auto gate = start.get_future().share();
+        auto release = std::async(std::launch::async,
+                                  [first = std::move(first), registry = std::move(registry), gate]() mutable {
+            gate.wait();
+            first.reset();
+            registry.reset();
+        });
+        auto bind = std::async(std::launch::async, [other, replacement, gate] {
+            gate.wait();
+            try {
+                other->setSnapshotPinRegistry(replacement);
+                return false;
+            } catch (const std::logic_error&) {
+                return true;
+            }
+        });
+        start.set_value();
+        release.get();
+        EXPECT_TRUE(bind.get());
+        EXPECT_THROW(other->snapshotPinRegistry(), std::logic_error);
+    }
+}
+
+TEST_F(MvccSnapshotStoreTest, FreshTimestampAndPinAreAtomicWithGc) {
+    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "fresh";
+    store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
+    store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
+    std::promise<void> entered;
+    std::promise<void> resume;
+    auto can_resume = resume.get_future().share();
+    auto capture = std::async(std::launch::async, [&] {
+        return pins_->acquireFresh([&] {
+            entered.set_value();
+            can_resume.wait();
+            return HLCTimestamp(1500);
+        }, "fresh-test");
+    });
+    entered.get_future().wait();
+    std::promise<void> deleting;
+    auto started = deleting.get_future();
+    auto deletion = std::async(std::launch::async, [&] {
+        deleting.set_value();
+        return store_->deleteVersions(key, {HLCTimestamp(1000)});
+    });
+    started.wait();
+    const auto state = deletion.wait_for(std::chrono::milliseconds(300));
+    resume.set_value();
+    const auto pin = capture.get();
+    const auto deleted = deletion.get();
+    EXPECT_EQ(state, std::future_status::timeout);
+    ASSERT_TRUE(pin);
+    EXPECT_EQ(pin->ts.value, 1500u);
+    EXPECT_EQ(deleted, 0u);
+    EXPECT_TRUE(pins_->release(pin->lease_id));
+    EXPECT_THROW(pins_->acquireFresh({}, "invalid"), std::invalid_argument);
+    EXPECT_THROW(pins_->acquireFresh([]() -> HLCTimestamp {
+        throw std::runtime_error("clock failure");
+    }, "invalid"), std::runtime_error);
+    EXPECT_TRUE(pins_->list().empty());
+}
+
 TEST_F(MvccSnapshotStoreTest, PinsArePersistedAcrossRegistryInstances) {
     auto pin = pins_->acquire(HLCTimestamp(4242), "lora:adapter-x");
     ASSERT_TRUE(pin.has_value());
-    MVCCSnapshotPinRegistry reloaded(db_);
-    auto found = reloaded.find(pin->lease_id);
-    ASSERT_TRUE(found.has_value());
-    EXPECT_EQ(found->ts.value, 4242u);
-    EXPECT_EQ(found->owner, "lora:adapter-x");
-    ASSERT_TRUE(reloaded.release(pin->lease_id));
+    EXPECT_THROW(MVCCSnapshotPinRegistry duplicate(db_), std::logic_error);
+    store_.reset();
+    pins_.reset();
+    db_->close();
+    db_.reset();
+    db_ = openDb(dir_ / "db");
+    ASSERT_TRUE(db_);
+    {
+        MVCCSnapshotPinRegistry reloaded(db_);
+        auto found = reloaded.find(pin->lease_id);
+        ASSERT_TRUE(found.has_value());
+        EXPECT_EQ(found->ts.value, 4242u);
+        EXPECT_EQ(found->owner, "lora:adapter-x");
+        ASSERT_TRUE(reloaded.release(pin->lease_id));
+    }
     MVCCSnapshotPinRegistry again(db_);
     EXPECT_FALSE(again.find(pin->lease_id).has_value());
 }
 
+TEST_F(MvccSnapshotStoreTest, DelayedTransactionCanCommitAfterSnapshotVerification) {
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    store_->put(prefix + "a", bytes(sample("first", "answer")));
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn);
+    ASSERT_TRUE(txn->isActive());
+    const auto pending_ts = store_->putInTxn(*txn, prefix + "b", bytes(sample("late", "answer")));
+
+    TrainingSnapshotReader reader(store_);
+    const auto captured = reader.capture(SnapshotSelector{"docs", 10}, 1, 0.1, "delayed");
+    ASSERT_TRUE(captured.ok) << captured.error;
+    ASSERT_TRUE(captured.lease_id);
+    EXPECT_LE(pending_ts.value, captured.fingerprint.hlc_ts);
+    EXPECT_EQ(captured.fingerprint.record_count, 1u);
+    EXPECT_TRUE(reader.verify(captured.fingerprint, false, {}).ok);
+
+    ASSERT_TRUE(txn->commit());
+    const auto after_commit = reader.verify(captured.fingerprint, false, {});
+    EXPECT_FALSE(after_commit.ok);
+    EXPECT_EQ(after_commit.code, SnapshotErrorCode::FingerprintMismatch);
+    EXPECT_TRUE(reader.releasePin(*captured.lease_id));
+}
+
 // ─── Snapshot capture / regeneration verification ──────────────────────────
+
+TEST_F(MvccSnapshotStoreTest, TrainingAndPinnedVerificationRejectMissingRegistry) {
+    auto unpinned_db = openDb(dir_ / "unpinned");
+    ASSERT_TRUE(unpinned_db);
+    auto unpinned_store = std::make_shared<MVCCStore>(unpinned_db);
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    unpinned_store->put(prefix + "a", bytes(sample("qa", "aa")));
+    unpinned_store->put(prefix + "b", bytes(sample("qb", "bb")));
+    auto reader = std::make_shared<TrainingSnapshotReader>(unpinned_store);
+    const auto captured = reader->capture(SnapshotSelector{"docs", 10}, 42, 0.1, "test");
+    ASSERT_TRUE(captured.ok) << captured.error;
+    EXPECT_FALSE(captured.lease_id);
+    EXPECT_FALSE(captured.fingerprint.pinned);
+    const auto verified = reader->verify(captured.fingerprint, true, "test");
+    EXPECT_FALSE(verified.ok);
+    EXPECT_EQ(verified.code, SnapshotErrorCode::PinFailed);
+    EXPECT_FALSE(verified.lease_id);
+    EXPECT_TRUE(reader->verify(captured.fingerprint, false, "test").ok);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(reader);
+    const auto id = orchestrator.createAdapterFromSnapshot("unpinned", "docs", 10);
+    const auto job = orchestrator.getJob(id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("requires a retention pin"), std::string::npos);
+}
+
+TEST_F(MvccSnapshotStoreTest, SnapshotTrainingRejectsInMemoryPinAndReleasesIt) {
+    auto memory_db = openDb(dir_ / "memory-pin");
+    ASSERT_TRUE(memory_db);
+    auto memory_store = std::make_shared<MVCCStore>(memory_db);
+    auto memory_pins = std::make_shared<MVCCSnapshotPinRegistry>();
+    memory_store->setSnapshotPinRegistry(memory_pins);
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    memory_store->put(prefix + "a", bytes(sample("qa", "aa")));
+    memory_store->put(prefix + "b", bytes(sample("qb", "bb")));
+    auto reader = std::make_shared<TrainingSnapshotReader>(memory_store);
+    const auto snapshot = reader->capture(SnapshotSelector{"docs", 10}, 42, 0.1, "test");
+    ASSERT_TRUE(snapshot.ok) << snapshot.error;
+    ASSERT_TRUE(snapshot.lease_id);
+    EXPECT_FALSE(snapshot.lease_durable);
+    EXPECT_TRUE(reader->releasePin(*snapshot.lease_id));
+    const auto verified = reader->verify(snapshot.fingerprint, true, "regeneration-test");
+    ASSERT_TRUE(verified.ok) << verified.error;
+    ASSERT_TRUE(verified.lease_id);
+    EXPECT_FALSE(verified.lease_durable);
+    EXPECT_TRUE(reader->releasePin(*verified.lease_id));
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(reader);
+    const auto id = orchestrator.createAdapterFromSnapshot("in-memory", "docs", 10);
+    const auto job = orchestrator.getJob(id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("requires a durable retention pin"), std::string::npos);
+    EXPECT_TRUE(memory_pins->list().empty());
+}
 
 TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord) {
     const std::string prefix = SnapshotSelector::keyPrefixFor("docs");
@@ -323,6 +637,7 @@ TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord) {
     auto cap = reader.capture(SnapshotSelector{"docs", 100}, 42, 0.2, "lora:test");
     ASSERT_TRUE(cap.ok) << cap.error;
     ASSERT_TRUE(cap.lease_id.has_value());
+    EXPECT_TRUE(cap.lease_durable);
     EXPECT_TRUE(cap.fingerprint.pinned);
     EXPECT_EQ(cap.fingerprint.record_count, 3u);
     EXPECT_EQ(cap.rows.size(), 3u);
@@ -372,7 +687,10 @@ TEST_F(MvccSnapshotStoreTest, VerifyReportsUnavailableWhenSnapshotWasPruned) {
 TEST_F(MvccSnapshotStoreTest, ClosedDatabaseIsStorageFailureNotEmptySnapshot) {
     TrainingSnapshotReader reader(store_);
     db_->close();
-    EXPECT_THROW(MVCCSnapshotPinRegistry reloaded(db_), std::runtime_error);
+    auto closed_pin_db = openDb(dir_ / "closed-pin-db");
+    ASSERT_TRUE(closed_pin_db);
+    closed_pin_db->close();
+    EXPECT_THROW(MVCCSnapshotPinRegistry reloaded(closed_pin_db), std::runtime_error);
     const auto at = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
     EXPECT_FALSE(at.ok);
     EXPECT_EQ(at.code, SnapshotErrorCode::StorageFailure);
@@ -410,6 +728,29 @@ TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
     EXPECT_TRUE(verified.fingerprint.sameData(result.fingerprint));
 }
 
+TEST_F(MvccSnapshotStoreTest, PrefixSelectionUsesOneRocksDbSequence) {
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    store_->putWithTimestamp(prefix + "a", bytes(sample("old", "a")), HLCTimestamp(10));
+    store_->putWithTimestamp(prefix + "b", bytes(sample("old", "b")), HLCTimestamp(10));
+    auto snapshot = store_->beginSnapshot();
+    ASSERT_TRUE(snapshot);
+
+    store_->putWithTimestamp(prefix + "a", {}, HLCTimestamp(20));
+    store_->putWithTimestamp(prefix + "b", bytes(sample("new", "b")), HLCTimestamp(20));
+    store_->putWithTimestamp(prefix + "c", bytes(sample("new", "c")), HLCTimestamp(20));
+
+    auto records = snapshot->selectVisiblePrefix(prefix, HLCTimestamp(25), 2);
+    ASSERT_TRUE(records);
+    ASSERT_EQ(records->size(), 2u);
+    EXPECT_EQ((*records)[0].key, prefix + "a");
+    EXPECT_EQ((*records)[1].key, prefix + "b");
+    EXPECT_EQ((*records)[0].timestamp.value, 10u);
+    EXPECT_EQ((*records)[1].timestamp.value, 10u);
+    EXPECT_EQ((*records)[0].value, bytes(sample("old", "a")));
+    EXPECT_EQ((*records)[1].value, bytes(sample("old", "b")));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix(prefix, HLCTimestamp(25), 0));
+}
+
 TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
     const auto key = SnapshotSelector::keyPrefixFor("docs") + "many-versions";
     uint32_t rng = 0x12345678;
@@ -424,15 +765,11 @@ TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
         store_->putWithTimestamp(key, bytes(payload), HLCTimestamp(i));
     }
     db_->flush();
-    std::set<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(dir_ / "db")) {
-        if (entry.path().extension() == ".sst") files.insert(entry.path());
-    }
-    ASSERT_EQ(files.size(), 1u);
-    const auto file_path = *files.begin();
+    db_->close();
+    const auto file_path = largestSst(dir_ / "db");
+    ASSERT_FALSE(file_path.empty());
     const auto size = fs::file_size(file_path);
     ASSERT_GT(size, 100000u);
-    db_->close();
     {
         std::fstream file(file_path, std::ios::in | std::ios::out | std::ios::binary);
         ASSERT_TRUE(file.is_open());
@@ -460,6 +797,16 @@ TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
 }
 
 TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestratedJob) {
+    // Keep pin writes separate so dataset corruption cannot poison their backend.
+    auto pin_db = openDb(dir_ / "pin-db");
+    ASSERT_TRUE(pin_db);
+    store_.reset();
+    pins_.reset();
+    db_ = openDb(dir_ / "corrupt-data");
+    ASSERT_TRUE(db_);
+    store_ = std::make_shared<MVCCStore>(db_);
+    pins_ = std::make_shared<MVCCSnapshotPinRegistry>(pin_db);
+    store_->setSnapshotPinRegistry(pins_);
     const auto prefix = SnapshotSelector::keyPrefixFor("docs");
     uint32_t rng = 0x12345678;
     for (int i = 0; i < 256; ++i) {
@@ -477,22 +824,12 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     ASSERT_TRUE(expected.ok) << expected.error;
     ASSERT_TRUE(expected.lease_id);
     ASSERT_TRUE(reader.releasePin(*expected.lease_id));
-    // Keep pin writes on a separate real RocksDB so a dataset corruption does
-    // not nondeterministically poison the pin backend during this scan test.
-    auto pin_db = openDb(dir_ / "pin-db");
-    ASSERT_TRUE(pin_db);
-    pins_ = std::make_shared<MVCCSnapshotPinRegistry>(pin_db);
-    store_->setSnapshotPinRegistry(pins_);
     db_->flush();
-    std::set<fs::path> files;
-    for (const auto& entry : fs::directory_iterator(dir_ / "db")) {
-        if (entry.path().extension() == ".sst") files.insert(entry.path());
-    }
-    ASSERT_EQ(files.size(), 1u);
-    const auto file_path = *files.begin();
+    db_->close();
+    const auto file_path = largestSst(dir_ / "corrupt-data");
+    ASSERT_FALSE(file_path.empty());
     const auto size = fs::file_size(file_path);
     ASSERT_GT(size, 100000u);
-    db_->close();
     {
         std::fstream file(file_path, std::ios::in | std::ios::out | std::ios::binary);
         ASSERT_TRUE(file.is_open());
@@ -546,7 +883,7 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     const auto job = orchestrator.getJob(id);
     ASSERT_TRUE(job);
     EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
-    EXPECT_NE(job->error_message.find("training snapshot key scan failed"), std::string::npos);
+    EXPECT_NE(job->error_message.find("training snapshot scan failed"), std::string::npos);
     EXPECT_FALSE(job->metadata.contains("snapshot"));
     EXPECT_TRUE(pins_->list().empty());
 }
@@ -559,6 +896,12 @@ struct PinWalFault {
     std::atomic<int> pin_writes{0};
     std::atomic<bool> armed{false};
     std::atomic<bool> triggered{false};
+    std::atomic<int> sync_calls{0};
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool block_acquire = false;
+    bool entered = false;
+    bool resume = false;
 };
 
 class PinWalFile final : public rocksdb::WritableFileWrapper {
@@ -568,12 +911,26 @@ public:
 
     rocksdb::Status Append(const rocksdb::Slice& data) override {
         const std::string_view bytes(data.data(), data.size());
-        if (fault_.armed && bytes.find(MVCCSnapshotPinRegistry::kKeyPrefix) != std::string_view::npos &&
-            ++fault_.pin_writes == 2) {
-            fault_.triggered = true;
-            return rocksdb::Status::IOError("injected snapshot pin WAL release failure");
+        if (bytes.find(MVCCSnapshotPinRegistry::kKeyPrefix) != std::string_view::npos) {
+            {
+                std::unique_lock<std::mutex> lock(fault_.mutex);
+                if (fault_.block_acquire) {
+                    fault_.entered = true;
+                    fault_.cv.notify_all();
+                    fault_.cv.wait(lock, [&] { return fault_.resume; });
+                }
+            }
+            if (fault_.armed && ++fault_.pin_writes == 2) {
+                fault_.triggered = true;
+                return rocksdb::Status::IOError("injected snapshot pin WAL release failure");
+            }
         }
         return rocksdb::WritableFileWrapper::Append(data);
+    }
+
+    rocksdb::Status Sync() override {
+        ++fault_.sync_calls;
+        return rocksdb::WritableFileWrapper::Sync();
     }
 
 private:
@@ -637,8 +994,9 @@ protected:
         EXPECT_TRUE(persisted->has_value());
         pin_db_->close();
         ASSERT_TRUE(pin_db_->open());
-        MVCCSnapshotPinRegistry reloaded(pin_db_);
-        EXPECT_TRUE(reloaded.find(lease));
+        const auto reopened = pin_db_->getWithStatus(key);
+        ASSERT_TRUE(reopened);
+        EXPECT_TRUE(reopened->has_value());
         ASSERT_TRUE(pins_->release(lease));
         const auto removed = pin_db_->getWithStatus(key);
         ASSERT_TRUE(removed);
@@ -656,12 +1014,12 @@ protected:
 
 class FailingSnapshotBackend final : public ILoRATrainingBackend {
 public:
-    std::function<void()> before_failure;
+    std::function<void(const std::atomic<bool>&)> before_failure;
     std::string error = "backend failure";
 
     TrainingJobResult train(const TrainingJobRequest&, const ProgressCallback&,
-                            const std::atomic<bool>&) override {
-        if (before_failure) before_failure();
+                            const std::atomic<bool>& cancel) override {
+        if (before_failure) before_failure(cancel);
         TrainingJobResult result;
         result.error = error;
         return result;
@@ -669,6 +1027,67 @@ public:
 
     std::string name() const override { return "test-failure"; }
 };
+
+TEST_F(SnapshotPinWriteFailureTest, DirectDeletionWaitsForPinAcquisition) {
+    const auto key = SnapshotSelector::keyPrefixFor("docs") + "concurrent";
+    store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
+    store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
+    {
+        std::lock_guard<std::mutex> lock(fault_.mutex);
+        fault_.block_acquire = true;
+    }
+    auto pin = std::async(std::launch::async, [&] {
+        return pins_->acquire(HLCTimestamp(1500), "concurrent-test");
+    });
+    bool entered;
+    {
+        std::unique_lock<std::mutex> lock(fault_.mutex);
+        entered = fault_.cv.wait_for(lock, std::chrono::seconds(30), [&] {
+            return fault_.entered;
+        });
+        if (!entered) {
+            fault_.resume = true;
+            fault_.cv.notify_all();
+        }
+    }
+    if (!entered) {
+        pin.get();
+        FAIL() << "pin write did not reach the WAL interlock";
+    }
+    std::promise<void> deleting;
+    auto started = deleting.get_future();
+    auto deletion = std::async(std::launch::async, [&] {
+        deleting.set_value();
+        return store_->deleteVersions(key, {HLCTimestamp(1000)});
+    });
+    started.wait();
+    const auto state = deletion.wait_for(std::chrono::milliseconds(300));
+    {
+        std::lock_guard<std::mutex> lock(fault_.mutex);
+        fault_.resume = true;
+    }
+    fault_.cv.notify_all();
+    const auto acquired = pin.get();
+    const auto deleted = deletion.get();
+    EXPECT_EQ(state, std::future_status::timeout);
+    ASSERT_TRUE(acquired);
+    EXPECT_EQ(deleted, 0u);
+    const auto version = store_->getVersionAtTimestamp(key, HLCTimestamp(1500));
+    ASSERT_TRUE(version);
+    ASSERT_TRUE(version->has_value());
+    EXPECT_EQ(version->value().timestamp.value, 1000u);
+    EXPECT_TRUE(pins_->release(acquired->lease_id));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, PinAcquireAndReleaseSynchronizeWal) {
+    const auto before = fault_.sync_calls.load();
+    const auto pin = pins_->acquire(HLCTimestamp(1500), "durability-test");
+    ASSERT_TRUE(pin);
+    const auto after_acquire = fault_.sync_calls.load();
+    EXPECT_GT(after_acquire, before);
+    ASSERT_TRUE(pins_->release(pin->lease_id));
+    EXPECT_GT(fault_.sync_calls.load(), after_acquire);
+}
 
 TEST_F(SnapshotPinWriteFailureTest, CaptureReturnsUnreleasedPersistedLease) {
     store_->put(SnapshotSelector::keyPrefixFor("docs") + "bad", bytes("invalid-json"));
@@ -756,7 +1175,7 @@ TEST_F(SnapshotPinWriteFailureTest, FailedWorkerUsesCapturedReaderAndExposesLeas
     LoRAOrchestrator orchestrator(config);
     orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
     auto backend = std::make_shared<FailingSnapshotBackend>();
-    backend->before_failure = [&] { orchestrator.setTrainingSnapshotReader(nullptr); };
+    backend->before_failure = [&](const std::atomic<bool>&) { orchestrator.setTrainingSnapshotReader(nullptr); };
     orchestrator.setTrainingBackend(backend);
     auto policy = orchestrator.getAdapterSignaturePolicy();
     policy.require_signed_training = false;
@@ -780,7 +1199,7 @@ TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterRepl
     LoRAOrchestrator orchestrator(config);
     orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
     auto backend = std::make_shared<FailingSnapshotBackend>();
-    backend->before_failure = [&] { orchestrator.setTrainingSnapshotReader(nullptr); };
+    backend->before_failure = [&](const std::atomic<bool>&) { orchestrator.setTrainingSnapshotReader(nullptr); };
     orchestrator.setTrainingBackend(backend);
     auto policy = orchestrator.getAdapterSignaturePolicy();
     policy.require_signed_training = false;
@@ -793,6 +1212,124 @@ TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterRepl
     ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
     EXPECT_FALSE(job.metadata.contains("snapshot_unreleased_lease_id"));
     EXPECT_TRUE(pins_->list().empty());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, CancellationWaitsForCleanupAndReportsUnreleasedLease) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    fault_.armed = true;
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    std::promise<void> started;
+    auto started_future = started.get_future();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    auto backend = std::make_shared<FailingSnapshotBackend>();
+    backend->error = "cancelled";
+    backend->before_failure = [&](const std::atomic<bool>& cancel) {
+        started.set_value();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!cancel.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    orchestrator.setTrainingBackend(backend);
+    auto policy = orchestrator.getAdapterSignaturePolicy();
+    policy.require_signed_training = false;
+    orchestrator.setAdapterSignaturePolicy(policy);
+    orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
+        return TrainingJobResult{};
+    });
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    ASSERT_EQ(started_future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_EQ(orchestrator.waitForJob(id, 1).status, LoRAOrchestrator::JobStatus::Running);
+    EXPECT_THROW(orchestrator.waitForJob(id, -1), std::invalid_argument);
+    ASSERT_TRUE(orchestrator.cancelJob(id));
+    const auto job = orchestrator.waitForJob(id, 10);
+    ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Cancelled);
+    EXPECT_FALSE(orchestrator.cancelJob(id));
+    ASSERT_TRUE(job.metadata.contains("snapshot_unreleased_lease_id"));
+    checkAndRecoverPin(job.metadata["snapshot_unreleased_lease_id"].get<std::string>());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, PendingCancellationIsProcessedBeforeTraining) {
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.max_concurrent_jobs = 1;
+    std::promise<void> started;
+    auto started_future = started.get_future();
+    std::atomic<int> calls{0};
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    auto backend = std::make_shared<FailingSnapshotBackend>();
+    backend->error = "cancelled";
+    backend->before_failure = [&](const std::atomic<bool>& cancel) {
+        ++calls;
+        started.set_value();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!cancel.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    orchestrator.setTrainingBackend(backend);
+    auto policy = orchestrator.getAdapterSignaturePolicy();
+    policy.require_signed_training = false;
+    orchestrator.setAdapterSignaturePolicy(policy);
+    orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
+        return TrainingJobResult{};
+    });
+    const auto first = orchestrator.createAdapterFromSnapshot("first", "docs", 10, std::nullopt, true);
+    ASSERT_EQ(started_future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    const auto second = orchestrator.createAdapterFromSnapshot("second", "docs", 10, std::nullopt, true);
+    ASSERT_TRUE(orchestrator.cancelJob(second));
+    EXPECT_EQ(orchestrator.waitForJob(second, 1).status, LoRAOrchestrator::JobStatus::Pending);
+    ASSERT_TRUE(orchestrator.cancelJob(first));
+    EXPECT_EQ(orchestrator.waitForJob(first, 10).status, LoRAOrchestrator::JobStatus::Cancelled);
+    EXPECT_EQ(orchestrator.waitForJob(second, 10).status, LoRAOrchestrator::JobStatus::Cancelled);
+    EXPECT_EQ(calls.load(), 1);
+    EXPECT_TRUE(pins_->list().empty());
+}
+
+TEST_F(SnapshotPinWriteFailureTest, WaitRejectsUnmanagedNonterminalJob) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    const auto id = orchestrator.loadAdapter("unmanaged", true);
+    EXPECT_THROW(orchestrator.waitForJob(id), std::logic_error);
+    EXPECT_FALSE(orchestrator.cancelJob(id));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, UpdateRejectsWarmStartAndRequiresRealBackend) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    TrainingData data;
+    data.samples = {{"in", "out", json::object()}, {"in2", "out2", json::object()}};
+    const auto warm = orchestrator.getJob(orchestrator.updateAdapter("adapter", data, true));
+    ASSERT_TRUE(warm);
+    EXPECT_EQ(warm->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(warm->error_message.find("warm-start"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("adapter"));
+    const auto full = orchestrator.getJob(orchestrator.updateAdapter("adapter", data, false));
+    ASSERT_TRUE(full);
+    EXPECT_EQ(full->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(full->error_message.find("no training backend"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("adapter"));
+    std::atomic<int> calls{0};
+    auto backend = std::make_shared<FailingSnapshotBackend>();
+    backend->before_failure = [&](const std::atomic<bool>&) { ++calls; };
+    orchestrator.setTrainingBackend(backend);
+    auto policy = orchestrator.getAdapterSignaturePolicy();
+    policy.require_signed_training = false;
+    orchestrator.setAdapterSignaturePolicy(policy);
+    const auto attempted = orchestrator.getJob(orchestrator.updateAdapter("adapter", data, false));
+    ASSERT_TRUE(attempted);
+    EXPECT_EQ(attempted->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_EQ(attempted->error_message, "backend failure");
+    EXPECT_EQ(calls.load(), 1);
+    EXPECT_FALSE(orchestrator.exists("adapter"));
 }
 
 } // namespace

@@ -46,8 +46,10 @@
 #include "tensor/tensor_index_manager.h"
 #include "tensor/tensor_mmap_bridge.h"
 #include "storage/tensor_router.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <fstream>
@@ -819,6 +821,51 @@ TEST(TensorIndexManagerPersistence, TenantDropRemovesSnapshotsAcrossRestart) {
 
     std::filesystem::remove_all(dir);
 }
+
+#ifdef THEMIS_ROCKSDB_AVAILABLE
+TEST(TensorIndexManagerPersistence, TenantDropRemovesOnlyMatchingDatabaseKeys) {
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto db_dir = std::filesystem::temp_directory_path() /
+        ("themis_tensor_index_manager_drop_db_" + std::to_string(suffix));
+    std::filesystem::remove_all(db_dir);
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_dir.string();
+    config.create_if_missing = true;
+    config.enable_blobdb = false;
+    auto db = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(db->open());
+
+    IndexHandle tenant_index;
+    tenant_index.tenant_id = "tenant";
+    tenant_index.collection = "collection";
+    tenant_index.field = "field";
+    IndexHandle other_index;
+    other_index.tenant_id = "tenant-extra";
+    other_index.collection = "collection";
+    other_index.field = "field";
+
+    const std::string tenant_data_key = "__ttidx__:tenant:collection:field";
+    const std::string other_data_key = "__ttidx__:tenant-extra:collection:field";
+    ASSERT_TRUE(db->put(tenant_index.key(), "metadata"));
+    ASSERT_TRUE(db->put(other_index.key(), "metadata"));
+    ASSERT_TRUE(db->put(tenant_data_key, "tensor"));
+    ASSERT_TRUE(db->put(other_data_key, "tensor"));
+
+    auto manager = TensorIndexManager::create(db);
+    EXPECT_TRUE(manager->tryDropTenantIndexes("tenant"));
+
+    EXPECT_FALSE(db->get(tenant_index.key()).has_value());
+    EXPECT_FALSE(db->get(tenant_data_key).has_value());
+    EXPECT_TRUE(db->get(other_index.key()).has_value());
+    EXPECT_TRUE(db->get(other_data_key).has_value());
+
+    manager.reset();
+    db->close();
+    db.reset();
+    std::filesystem::remove_all(db_dir);
+}
+#endif
 
 // ============================================================================
 // TensorMmapBridge — TIM-19..TIM-24

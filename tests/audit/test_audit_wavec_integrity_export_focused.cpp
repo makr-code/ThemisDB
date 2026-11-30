@@ -438,6 +438,40 @@ TEST_F(AuditWaveCProductionTest, VerifiesExistingChainAndDetectsModifiedPayload)
     first["payload"]["data"]["action"] = "write";
     writeLines(log_path_, {first.dump(), second.dump()});
     EXPECT_FALSE(logger.verifyChainIntegrity());
+
+    const auto report = logger.generateComplianceReport(
+        std::chrono::system_clock::time_point::min(),
+        std::chrono::system_clock::time_point::max());
+    EXPECT_FALSE(report.chain_intact);
+    EXPECT_EQ(report.total_events, 2u);
+}
+
+TEST_F(AuditWaveCProductionTest, ComplianceExportReturnsMatchingReportAndEntries) {
+    auto logger = makeLogger();
+    constexpr int kEvents = 4;
+    for (int i = 0; i < kEvents; ++i) {
+        logger.logEvent(makeEvent("DATA_READ", "auditor", "/record/" + std::to_string(i),
+                                  "read"));
+    }
+
+    const auto from = std::chrono::system_clock::time_point::min();
+    const auto to = std::chrono::system_clock::time_point::max();
+    const auto combined = logger.generateComplianceReportWithEntries(from, to);
+    const auto report = logger.generateComplianceReport(from, to);
+    AuditLogger::SearchQuery query;
+    query.from = from;
+    query.to = to;
+    const auto entries = logger.searchEntries(query);
+
+    EXPECT_TRUE(combined.report.chain_intact);
+    EXPECT_EQ(combined.report.total_events, kEvents);
+    EXPECT_EQ(combined.report.total_events, report.total_events);
+    ASSERT_EQ(combined.entries.size(), entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        EXPECT_EQ(combined.entries[i].entry_number, entries[i].entry_number);
+        EXPECT_EQ(combined.entries[i].timestamp, entries[i].timestamp);
+        EXPECT_EQ(combined.entries[i].record, entries[i].record);
+    }
 }
 
 TEST_F(AuditWaveCProductionTest, HighVolumeExportHandlesSustainedLoad) {

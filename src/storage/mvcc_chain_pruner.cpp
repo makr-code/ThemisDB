@@ -134,7 +134,7 @@ MVCCChainPruner::PruneStats MVCCChainPruner::pruneKey(
     }
 
     // 4. Delete the migrated versions (and only those) from the MVCC store.
-    const uint64_t deleted = mvcc_->deleteVersions(key, victim_ts);
+    const uint64_t deleted = mvcc_->deleteVersionsGuarded(key, victim_ts);
     stats.versions_deleted = deleted;
 
     if (deleted > 0) {

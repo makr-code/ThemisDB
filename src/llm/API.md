@@ -16,6 +16,11 @@ AI provenance note: Exact model backend not verifiable from final document text 
 
 This page summarizes the module-level API contract visible in the public LLM headers and the concrete implementation files under `src/llm`.
 
+`LoRAOrchestrator::updateAdapter` rejects incremental warm-start requests:
+the backend has no warm-start input. Non-incremental updates use the real
+training job path. The separate LoRA HTTP update handler returns 503 rather
+than reporting a fabricated version or training job.
+
 ## Public API surface
 
 The canonical public interfaces are defined in:

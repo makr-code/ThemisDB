@@ -44,7 +44,8 @@ public:
         Conflict,
         InvalidInput,
         Corrupt,
-        StorageError
+        StorageError,
+        TooLarge
     };
 
     enum class ReadStatus {
@@ -112,11 +113,13 @@ public:
      * @param payload Complete serialized payload; its byte size must not exceed the store limit.
      * @return Stored for new content, Unchanged for an identical retry, Conflict for a
      *         different payload at an existing identity, Corrupt for inconsistent stored
-     *         metadata/payload, or an explicit validation/storage error.
+     *         metadata/payload, TooLarge when an existing active artifact exceeds the
+     *         current store limit, or an explicit validation/storage error.
      * @throws std::runtime_error if SHA-256 computation fails.
      * @note Replays with identical bytes are idempotent and do not rewrite the entity. A
      *       tombstoned identity cannot be recreated or overwritten. Payload format is not
      *       deserialized or validated here; the storage layer can accept an empty byte sequence.
+     *       Oversized existing payloads are not integrity-verified.
      */
     [[nodiscard]] PutStatus put(
         const ModelArtifactIdentity& identity,

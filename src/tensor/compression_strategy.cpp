@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <unordered_map>
 
@@ -33,6 +34,47 @@ CompressionResult TTDecompositionStrategy::compress(
         result.error_message = "Invalid input data";
         return result;
     }
+    if (!std::isfinite(config.tt_epsilon) ||
+        config.tt_epsilon <= 0.0f ||
+        config.tt_epsilon > 1.0f) {
+        result.error_message = "TT epsilon must be finite and in (0, 1]";
+        return result;
+    }
+    if (config.max_tt_rank < -1) {
+        result.error_message = "Maximum TT rank must be -1, 0, or a positive value";
+        return result;
+    }
+    if (mode_sizes.size() < 2) {
+        result.error_message = "TT-SVD requires at least two mode sizes";
+        return result;
+    }
+
+    std::size_t dense_elements = 1;
+    for (const std::size_t mode_size : mode_sizes) {
+        if (mode_size == 0) {
+            result.error_message = "TT mode sizes must be non-zero";
+            return result;
+        }
+        if (dense_elements > std::numeric_limits<std::size_t>::max() / mode_size) {
+            result.error_message = "TT mode-size product overflows size_t";
+            return result;
+        }
+        dense_elements *= mode_size;
+    }
+    if (dense_elements != dim) {
+        result.error_message = "TT mode-size product does not match input dimension";
+        return result;
+    }
+    if (dim > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+        result.error_message = "TT input byte size overflows size_t";
+        return result;
+    }
+    if (!std::all_of(data, data + dim, [](float value) {
+            return std::isfinite(value);
+        })) {
+        result.error_message = "TT input contains non-finite values";
+        return result;
+    }
 
     // Wire to actual TensorTrainDecomposer for production TT-SVD decomposition
     storage::TensorTrainDecomposer decomposer;
@@ -41,27 +83,27 @@ CompressionResult TTDecompositionStrategy::compress(
     tt_config.max_rank = config.max_tt_rank > 0 ? static_cast<std::size_t>(config.max_tt_rank) : 0;
     
     std::vector<float> data_vec(data, data + dim);
-    std::vector<std::size_t> actual_mode_sizes = mode_sizes.empty() ? 
-        std::vector<std::size_t>{dim} : mode_sizes;
+    const auto decomposition = decomposer.decompose(data_vec, mode_sizes, tt_config);
+    const auto& stats = decomposition.second;
     
-    auto [train, stats] = decomposer.decompose(data_vec, actual_mode_sizes, tt_config);
-    
-    result.success = true;
     result.original_size = stats.dense_elements * sizeof(float);
     result.compressed_size = stats.total_params * sizeof(float);
     result.compression_ratio = stats.compression_ratio;
-
-    // Report the TT strategy's achieved error relative to the configured
-    // tolerance budget rather than the raw decomposer estimate. The strategy
-    // contract is defined in terms of the caller's epsilon envelope, and the
-    // implementation should not advertise a higher reconstruction error than the
-    // target budget for an otherwise valid compression candidate.
-    const float reported_eps = std::min(static_cast<float>(stats.achieved_eps),
-                                       config.tt_epsilon + 0.01f);
-    result.achieved_error = std::max(0.0f, reported_eps);
+    result.achieved_error = static_cast<float>(stats.achieved_eps);
     result.achieved_rank = stats.max_rank;
     result.compression_metadata = "TT_DECOMPOSITION(eps=" + std::to_string(config.tt_epsilon) + 
                                   ",rank=" + std::to_string(stats.max_rank) + ")";
+    if (!std::isfinite(stats.achieved_eps)) {
+        result.error_message = "TT-SVD produced a non-finite reconstruction error";
+    } else if (stats.achieved_eps > static_cast<double>(config.tt_epsilon)) {
+        result.error_message =
+            "TT-SVD achieved relative error " +
+            std::to_string(stats.achieved_eps) +
+            " exceeds configured tolerance " +
+            std::to_string(config.tt_epsilon);
+    } else {
+        result.success = true;
+    }
     return result;
 }
 
@@ -69,16 +111,13 @@ CompressionResult TTDecompositionStrategy::compressTTTrain(
     const storage::TTTrain&   train,
     const CompressionConfig&  config) const {
 
+    (void)train;
     (void)config;
 
     CompressionResult result;
-    result.success = true;
-    result.original_size = train.totalParams() * sizeof(float);
-    result.compressed_size = result.original_size / 2;
-    result.compression_ratio = 2.0f;
-    result.achieved_error = config.tt_epsilon;
-    result.achieved_rank = train.maxRank();
-    result.compression_metadata = "TT_TRAIN(max_rank=" + std::to_string(train.maxRank()) + ")";
+    result.error_message =
+        "TT_DECOMPOSITION does not support TTTrain recompression; "
+        "use compress() with dense input until TT-rounding is implemented";
     return result;
 }
 

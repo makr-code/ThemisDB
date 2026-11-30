@@ -115,7 +115,7 @@ validity must be checked before interpreting results.
 
 | Evidence | Implication for this module | Planned response |
 |---|---|---|
-| Oseledets, [Tensor-Train Decomposition](https://doi.org/10.1137/090752286) (2011): low-rank TT approximation and rounding | Rank, storage and reconstruction error trade off; dimension alone does not prove compressibility. `compress()` caps reported error and `compressTTTrain()` reports a fixed 2× ratio ([source](./compression_strategy.cpp)). | Wave 1 measures actual error/bytes; Wave 2 makes results truthful and evaluates routing. |
+| Oseledets, [Tensor-Train Decomposition](https://doi.org/10.1137/090752286) (2011): low-rank TT approximation and rounding | Rank, storage and reconstruction error trade off; dimension alone does not prove compressibility. `compress()` validates shape/rank/finite inputs, reports measured error and rejects non-finite/over-budget results; `compressTTTrain()` rejects unsupported TT rounding instead of reporting a fixed 2× ratio ([source](./compression_strategy.cpp)). | Wave 1 measures actual error/bytes; Wave 2 makes results truthful and evaluates routing. |
 | Williams et al., [Roofline](https://doi.org/10.1145/1498765.1498785) (2009); Yang et al., [hierarchical Roofline](https://arxiv.org/abs/2009.05257) (2020) | Arithmetic intensity and measured bandwidth help distinguish memory and compute limits; neither predicts end-to-end latency. | Waves 1/3 measure actual operations, memory traffic and latency before optimization. |
 | Micikevicius et al., [Mixed Precision Training](https://arxiv.org/abs/1710.03740) (2018); [PyTorch numerical accuracy](https://pytorch.org/docs/stable/notes/numerical_accuracy.html) | Reduced precision can change results and reduction order is not generally bitwise portable. Training evidence does not establish TT-retrieval quality. | Waves 2/4 compare reconstruction and retrieval against higher-precision references, including non-finite inputs. |
 | [PyTorch benchmark guidance](https://github.com/pytorch/pytorch/blob/main/torch/utils/benchmark/README.md) and [reproducibility](https://pytorch.org/docs/stable/notes/randomness.html) | Warmup, synchronization, repeated runs and recorded environment matter; a seed alone does not guarantee cross-platform identity. | Wave 1 establishes a repeatable manifest and distributions, not a single headline result. |
@@ -197,8 +197,10 @@ the same hardware; baseline and proposed limits below are not measured results.
 
 Tensor-boundary progress (2026-11-30): index identities and v2 snapshot paths
 are collision-resistant; failed restore/delete is explicit; tenant drops remove
-versioned files; flush/drop lifetime is serialized with atomic snapshot
-replacement. Adapter graph attachment rehydrates persisted records, graph
+versioned files; checked scans and a single atomic WriteBatch remove matching
+tenant database keys; flush/drop lifetime is serialized with atomic snapshot
+replacement. Cross-resource cleanup is not transactional. Adapter graph
+attachment rehydrates persisted records, graph
 write failures roll back or throw, unsupported metadata is rejected, and
 in-process scope aggregation no longer claims remote transport or empty-scope
 participation. Focused regression tests are added, but build/test validation is
@@ -375,9 +377,10 @@ not prove a successful build. Reconcile this aggregate with release owners.
 
 ## Wave 3 Gap-Closure Tracking (2026-08-31)
 
-- [~] `compression_strategy.cpp` — `compress()` calls the decomposer but caps
-  reported error; `compressTTTrain()` still reports a fixed 2× ratio. Validate
-  actual output/error semantics (W2; Target: v2.5.0).
+- [~] `compression_strategy.cpp` — `compress()` validates dense input and
+  reports measured error; `compressTTTrain()` explicitly rejects unsupported
+  TT rounding rather than reporting a fixed 2× ratio. Focused source tests are
+  present, with runtime validation pending (W2; Target: v2.5.0).
 - [~] `compression_strategy.cpp` — `registerStrategy()` populates a registry,
   but `create()` constructs a `unique_ptr` from its `shared_ptr`'s raw pointer.
   Correct ownership and concurrency semantics (W2; Target: v2.5.0).

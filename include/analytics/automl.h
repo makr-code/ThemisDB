@@ -196,34 +196,47 @@ public:
 
 
     /**
-     * @brief Predict.
-     * @param[in] data Input parameter.
-     * @return Return value.
+     * @brief Predict labels or numeric strings for a batch.
+     * @param[in] data Input points; an empty batch produces an empty result.
+     * @return Predictions in input order.
+     * @throws std::logic_error if the model has no trained implementation,
+     *         including for an empty batch or a moved-from instance.
      */
     std::vector<std::string> predict(const std::vector<DataPoint>& data) const;
 
     /**
-     * @brief Predict One.
-     * @param[in] point Input parameter.
-     * @return Return value.
+     * @brief Predict a label or numeric string for one point.
+     * @param[in] point Input point whose numeric fields are used as features.
+     * @return The prediction.
+     * @throws std::logic_error if the model has no trained implementation or was moved from.
      */
     std::string predictOne(const DataPoint& point) const;
 
+    /**
+     * @brief Predict per-class probabilities for a batch.
+     * @param[in] data Input points; an empty batch produces an empty result.
+     * @return Per-point label-to-probability maps in input order.
+     * @throws std::logic_error if the model has no trained implementation,
+     *         including for an empty batch or a moved-from instance.
+     */
     std::vector<std::map<std::string, double>>
     predictProba(const std::vector<DataPoint>& data) const;
 
 
     /**
-     * @brief Explain.
-     * @param[in] data Input parameter.
-     * @return Return value.
+     * @brief Explain predictions for a batch.
+     * @param[in] data Input points; an empty batch produces an empty result.
+     * @return Explanations in input order.
+     * @throws std::logic_error if the model has no trained implementation,
+     *         including for an empty batch or a moved-from instance.
      */
     std::vector<ModelExplanation> explain(const std::vector<DataPoint>& data) const;
 
     /**
-     * @brief Explain One.
-     * @param[in] point Input parameter.
-     * @return Return value.
+     * @brief Explain one prediction.
+     * @param[in] point Input point whose numeric fields are used as features.
+     * @return The prediction explanation.
+     * @throws std::logic_error if the model has no trained implementation or was moved from.
      */
     ModelExplanation explainOne(const DataPoint& point) const;
 
@@ -262,6 +275,15 @@ public:
     std::map<std::string, double> featureImportance() const;
 
     /**
+     * @brief Reports whether this instance owns a trained model implementation.
+     * @return False for a default-constructed, moved-from or metadata-only
+     *         deserialized model; true when a trained implementation is present.
+     * @note This does not validate artifact provenance or feature-schema compatibility.
+     *       Concurrent moves or destruction require external synchronization.
+     */
+    [[nodiscard]] bool isTrained() const;
+
+    /**
      * @brief Serialize.
      * @return Return value.
      */
@@ -282,6 +304,7 @@ public:
 
 private:
     struct Impl;
+    [[nodiscard]] Impl& checkedImpl() const;
     std::unique_ptr<Impl> impl_;
 
     friend class AutoML;

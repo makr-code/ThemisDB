@@ -326,6 +326,66 @@ TEST(DistributedTransactionRecovery, MissingLegacyParticipantStateRemainsInDoubt
     removeTempWalDir(wal_dir);
 }
 
+TEST(DistributedTransactionRecovery, EvictedRealWalHistoryBlocksReadiness) {
+    ScopedTempWalDir dir("evicted-history");
+    {
+        themis::sharding::WALManagerConfig cfg;
+        cfg.wal_directory = dir.path();
+        cfg.sync_on_write = false;
+        themis::sharding::WALManager wal(cfg);
+        themis::sharding::WALEntry begin;
+        begin.type = themis::sharding::WALEntryType::BEGIN_TX;
+        begin.transaction_id = "old";
+        wal.append(begin);
+        themis::sharding::WALEntry filler;
+        filler.type = themis::sharding::WALEntryType::CHECKPOINT;
+        for (int i = 0; i < 10001; ++i) wal.append(filler);
+        ASSERT_TRUE(wal.flushDurable());
+        const auto cached = wal.readRange(wal.getOldestLSN());
+        ASSERT_EQ(cached.size(), 10000u);
+        EXPECT_TRUE(std::none_of(cached.begin(), cached.end(),
+            [](const auto& entry) { return entry.transaction_id == "old"; }));
+    }
+    DistributedTxnManagerConfig cfg;
+    cfg.wal_directory = dir.path();
+    cfg.sync_wal_writes = false;
+    DistributedTransactionManager recovered("coord", cfg);
+    for (int i = 0; i < 2; ++i) {
+        const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
+        EXPECT_TRUE(report.startupBlocked());
+        EXPECT_TRUE(report.recovery_failed);
+    }
+}
+
+TEST(DistributedTransactionRecovery, IncompleteTailRemainsBlockedAcrossOpens) {
+    ScopedTempWalDir dir("incomplete-tail");
+    {
+        themis::sharding::WALManagerConfig cfg;
+        cfg.wal_directory = dir.path();
+        cfg.sync_on_write = false;
+        themis::sharding::WALManager wal(cfg);
+        themis::sharding::WALEntry entry;
+        entry.type = themis::sharding::WALEntryType::BEGIN_TX;
+        entry.transaction_id = "old";
+        wal.append(entry);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    std::filesystem::path segment;
+    for (const auto& file : std::filesystem::directory_iterator(dir.path())) {
+        if (file.path().extension() == ".log") segment = file.path();
+    }
+    ASSERT_FALSE(segment.empty());
+    const auto size = std::filesystem::file_size(segment);
+    ASSERT_GT(size, 1u);
+    std::filesystem::resize_file(segment, size - 1);
+    DistributedTxnManagerConfig cfg;
+    cfg.wal_directory = dir.path();
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_THROW((DistributedTransactionManager("coord", cfg)), std::runtime_error);
+        EXPECT_EQ(std::filesystem::file_size(segment), size - 1);
+    }
+}
+
 TEST(DistributedTransactionRecovery, PersistedParticipantsAreRedrivenAfterRestart) {
     const auto wal_dir = makeTempWalDir("participant_restart");
     std::string txn_id;

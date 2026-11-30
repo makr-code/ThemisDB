@@ -18,6 +18,17 @@ Human_Author: "ThemisDB Contributors"
 
 This module exposes a small set of public tensor-facing contracts that are used by other parts of ThemisDB:
 
+### Compression strategies
+
+- `TTDecompositionStrategy::compress()` performs TT-SVD on dense input and
+  reports the decomposer's measured relative error. It returns `success=false`
+  with the measured metrics if the error is non-finite or exceeds
+  `config.tt_epsilon`; it rejects non-finite data, invalid or overflowing mode
+  shapes, invalid rank limits, and epsilon values outside finite `(0, 1]`.
+- `TTDecompositionStrategy::compressTTTrain()` currently returns an explicit
+  unsuccessful result: TT rounding is not implemented by this strategy, so it
+  does not claim synthetic compressed sizes, ranks, or error metrics.
+
 ### `TensorIndexManager`
 
 Location: `include/tensor/tensor_index_manager.h`
@@ -51,6 +62,10 @@ Contract notes:
   persisted, so this is not a crash-durable write contract.
 - `tryDropTenantIndexes()` returns `false` on file/database deletion failures;
   for file-backed snapshots it removes the complete encoded tenant directory.
+  Matching RocksDB keys are collected by checked prefix scans and deleted in
+  one atomic database batch. Filesystem, database, and in-memory cleanup do not
+  share a cross-resource transaction; retry tenant deletion after a reported
+  failure.
   The existing `dropTenantIndexes()` void API delegates to this checked path
   and logs failures. `dropIndex()` returns `false` if its persisted file cannot
   be removed and leaves the live registry entry intact.
@@ -58,8 +73,10 @@ Contract notes:
   scope component independently, preventing delimiter and path aliases.
 - `getIndex()` and `createIndex()` return manager-owned raw pointers. The
   pointer expires on drop or manager destruction; external users must
-  coordinate those operations with access. `flushAll()`, restore, and drop
-  are serialized so the manager does not destroy an index during its save.
+  coordinate those operations with access. `mapCores()` serializes its
+  lookup-and-copy against manager drops and returns an independently owned
+  bridge. `flushAll()`, restore, and drop are serialized so the manager does
+  not destroy an index during its save.
 - `flushAll()` writes a temporary snapshot and atomically replaces the
   destination. It remains an explicit flush operation, not per-mutation or
   power-loss durability; the host currently flushes during clean shutdown.
@@ -122,10 +139,13 @@ Contract notes:
 - `store()` currently rejects non-empty `AdapterMetadata`; it does not report
   success while silently discarding provenance.
 - `setFingerprintGraph()` rebuilds the tenant's graph entries from persisted
-  adapters and fails explicitly for corrupt records or rejected graph updates.
-  A failed graph update after `store()` rolls the backend record back; if that
-  rollback fails, the method throws. The backend and graph still do not share
-  a cross-component transaction.
+  adapters by staging and atomically replacing only that tenant's graph
+  entries. Corrupt records or key collisions fail without partially changing
+  the graph. A failed graph update after `store()` rolls the backend record
+  back; if that rollback fails, the method throws. The backend and graph still
+  do not share a cross-component transaction.
+- `setAnnFrontdoor()` may run concurrently with repository reads and writes;
+  operations take a shared pointer snapshot under the repository graph lock.
 - missing or malformed adapter state is treated as a fail-safe condition
 
 ### `TensorMidLayer`

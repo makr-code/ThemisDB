@@ -144,6 +144,9 @@ public:
         bool        fsync_on_write = true;            ///< fsync every individual entry (max durability)
         RecoveryMode recovery_mode = RecoveryMode::Strict; ///< Strictly reject corruption unless explicitly overridden
         std::chrono::milliseconds recovery_timeout{0}; ///< Zero means no recovery timeout
+        /** Reject an incomplete tail without modifying or quarantining it,
+         *  including on subsequent opens and in SkipCorrupted mode. */
+        bool reject_incomplete_tail = false;
     };
 
     /**
@@ -189,7 +192,9 @@ public:
      *         Corrupt records, recovery timeouts, I/O errors, or a callback
      *         that aborts replay are reported as errors. A physically
      *         incomplete final record is truncated to the last complete record
-     *         before the segment is reopened for appends. Corruption is skipped
+     *         before the segment is reopened for appends, unless
+     *         reject_incomplete_tail is set, in which case open fails without
+     *         changing the tail. Corruption is skipped
      *         only in SkipCorrupted mode, after the affected segment is quarantined.
      * @note POSIX segment activation fsyncs directory metadata through the
      *       directory ancestry and fails on sync errors. On Windows, `_commit`

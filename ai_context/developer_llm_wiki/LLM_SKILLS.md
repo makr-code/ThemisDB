@@ -160,7 +160,10 @@ edge type, metric, and principal scope; the tool accepts a start asset and
 bounded time-window/depth arguments. Traversal overflow or storage errors fail
 the whole request rather than returning a partial graph. Optional GeoJSON
 radius filtering is also bounded. Graph and TSStore reads are synchronous and
-do not share a snapshot. For host-side delegated execution, register with
+do not share a snapshot. `edges_examined` counts incoming preflight and outgoing
+traversal entries, not unique edges. JSON-backed node serialization and field
+updates preserve nested locations; previously discarded fields are not
+recoverable. For host-side delegated execution, register with
 `registerDelegatedAssetImpactAnalysisTool()` and issue exact `graph.read`
 and `timeseries.read` grants for the bound graph ID and metric. The handler
 meters adjacency entries, node documents, time-series records/chunks, decoded
@@ -184,11 +187,10 @@ of context-free or legacy-handler dispatch. The bounded graph API coverage is
 registered as `test_graph_bounded_bfs_GraphFocusedTests`.
 `tests/llm/test_skill_registry.cpp` also covers delegated asset-impact grants,
 shared candidate/content exhaustion, and metering of compressed TSStore chunks;
-the focused registry target was built successfully during the Excerpt package
-addition. Test execution remains unverified: CMake Tools reported a build-stage
-failure before running the selected CTest entry. The shipped-package case now
-includes discovery/loading of `excerpt-knowledge-entity` and its checklist.
-This focused build does not verify the separate orchestrator or graph targets.
+the CPU-only modular LLM build ran 14 cases with 13 passing before the JSON
+round-trip correction. A post-correction integration rerun is still pending.
+The shipped-package case includes `excerpt-knowledge-entity` and its checklist.
+The focused build does not verify the separate orchestrator or graph targets.
 
 ## Canonical sources
 

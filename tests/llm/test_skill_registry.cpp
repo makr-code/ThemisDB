@@ -506,7 +506,7 @@ TEST(SkillRegistryTest, NativeAssetImpactToolCombinesScopedGraphAndTimeSeries) {
     auto result = tools.invokeTool("analyze_asset_impact", args, mode);
     ASSERT_FALSE(result.contains("error")) << result.dump();
     ASSERT_EQ(result["assets"].size(), 3u);
-    EXPECT_EQ(result["edges_examined"], 2u);
+    EXPECT_EQ(result["edges_examined"], 4u);
     const auto pump = std::find_if(
         result["assets"].begin(), result["assets"].end(),
         [](const auto& asset) { return asset["asset_id"] == "pump"; });
@@ -597,6 +597,24 @@ TEST(SkillRegistryTest, NativeAssetImpactToolCombinesScopedGraphAndTimeSeries) {
     ASSERT_FALSE(result.contains("error")) << result.dump();
     ASSERT_EQ(result["assets"].size(), 2u);
     EXPECT_EQ(result["missing_location"], 0u);
+
+    ASSERT_TRUE(propertyGraph.addNodeLabel("pump", "critical", graphId).ok);
+    result = tools.invokeTool("analyze_asset_impact", args, mode);
+    ASSERT_FALSE(result.contains("error")) << result.dump();
+    EXPECT_EQ(result["assets"].size(), 2u);
+
+    ASSERT_TRUE(addNode("root", R"({"id":"root"})").ok);
+    result = tools.invokeTool("analyze_asset_impact", args, mode);
+    ASSERT_FALSE(result.contains("error")) << result.dump();
+    EXPECT_EQ(result["assets"].size(), 1u);
+    EXPECT_EQ(result["missing_location"], 1u);
+    ASSERT_TRUE(addNode(
+        "root", R"({"id":"root","location":{"type":"Point","coordinates":[10,50]}})").ok);
+    ASSERT_TRUE(addNode(
+        "remote", R"({"id":"remote","location":{"type":"Point","coordinates":[10,95]}})").ok);
+    EXPECT_TRUE(tools.invokeTool("analyze_asset_impact", args, mode).contains("error"));
+    ASSERT_TRUE(addNode(
+        "remote", R"({"id":"remote","location":{"type":"Point","coordinates":[12,50]}})").ok);
 
     args["max_depth"] = 4;
     EXPECT_TRUE(tools.invokeTool("analyze_asset_impact", args, mode).contains("error"));

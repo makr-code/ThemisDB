@@ -568,8 +568,8 @@ http::response<http::string_body> TransactionApiHandler::handleGetVersion(
 
         auto version = txn->getEntityVersion(table, key);
         if (!version.has_value()) {
-            return makeErrorResponse(http::status::gone,
-                "Transaction " + std::to_string(txn_id) + " is no longer active", req);
+            return makeErrorResponse(http::status::internal_server_error,
+                "Entity version marker could not be read or decoded", req);
         }
 
         json response = {

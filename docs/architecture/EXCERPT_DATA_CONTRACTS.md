@@ -18,9 +18,9 @@ Exact model backend not verifiable from final document text alone.
 
 This is the data-contract specification for the
 [entity/skill ADR](ADR-excerpt-knowledge-entities.md). A separate
-`KnowledgeBaseEntity` and a bounded version-1 JSON codec are implemented as the
-first slice described below; endpoints, persistence, authorization and the
-remaining contracts are proposals. The user authorized continuation on
+`KnowledgeBaseEntity`, its bounded version-1 JSON codec and separate excerpt
+and synthesis draft codecs are implemented as the slices described below; endpoints,
+persistence, authorization and the remaining contracts are proposals. The user authorized continuation on
 2026-11-30; this does not establish the remaining contract details or the gate
 evidence described in the [ADR](ADR-excerpt-knowledge-entities.md#proceeding-authorization-and-baseline).
 
@@ -178,7 +178,7 @@ authority or persist the result.
 The focused CMake target uses the repository's test registration and an
 explicit test main. It was configured and run in an isolated MSVC Release
 harness against `src/excerpt/CMakeLists.txt` and `tests/excerpt/CMakeLists.txt`;
-seven tests passed with strict empty/skip detection. A separately configured
+the original seven base/profile tests passed with strict empty/skip detection. A separately configured
 full project (Windows MSVC, Release, COMMUNITY, modular, LLM disabled) also
 built and ran this focused target. Standalone installation exports
 `ThemisExcerpt::themis_excerpt` through `find_package(ThemisExcerpt CONFIG)`
@@ -204,6 +204,81 @@ The [existing Wiki schema](../../src/llm_wiki/schema/llm_wiki_entity.schema.json
 must retain its original `entity_type`/`entity_id` meaning during mapping.
 Those fields do not become `knowledge_entity_kind`/`knowledge_entity_id`.
 Old chunks can become source fragments, not automatically accepted excerpts.
+
+#### Version-1 draft slice
+
+The bounded draft codec uses an independent `schema_version`, `excerpt_id`,
+entity reference, positive `revision`, question, `state: "draft"`, entries
+and separately stored annotations. An entry has a `quotation` or `paraphrase`
+kind, text and a source locator containing opaque source and revision IDs plus
+an explicit locator scheme and value. An annotation points to a zero-based
+entry index and remains separate from the source statement. A draft must have
+1–64 entries and at most 64 annotations. The document is limited to 65536
+bytes and 32 nesting levels; identifiers have the base contract's 256-byte
+limit, and question, locator value and annotation text are at most 4096 bytes.
+Entry text is at most 8192 bytes. Text must be nonempty UTF-8, without NUL and
+not entirely ASCII whitespace. Unknown, duplicate or missing fields, invalid
+versions, kinds, references or indices, and non-draft states are rejected.
+
+These are syntactic draft records, not validated or accepted quotations.
+Neither the source and revision IDs nor the locator establish existence,
+precision, source fidelity, rights or authorization. The host must resolve and
+check each separately before any review or publication. Full source and
+skill-binding schemas, publication and persistent storage remain open.
+The standalone CTest and the configured Community project focused target ran
+six draft cases alongside the seven base/profile cases. The standalone CTest
+also compiled and ran the installed, relocated package consumer.
+
+#### Version-1 synthesis draft slice
+
+The separate synthesis draft has its own schema, synthesis ID, positive
+revision, entity reference and draft-only state. It contains 1–64 claims;
+each claim has text, 1–64 supporting excerpt-revision selectors and 0–64
+counterevidence selectors. Selectors contain an excerpt ID and positive
+revision and are resolved within the enclosing tenant/entity, never through an
+unscoped lookup. Zero to 64 unresolved questions are kept separately. The
+65536-byte and 32-level document limits and 256-byte ID rules are the same as
+the other codecs; claim text and questions use the draft's 4096-byte text
+rules. Fields are closed and unknown, duplicate, malformed and non-draft
+documents are rejected.
+
+```json
+{
+  "schema_version": 1,
+  "synthesis_id": "synthesis-1",
+  "knowledge_entity_ref": {"tenant_id": "tenant-1", "knowledge_entity_id": "entity-1"},
+  "revision": 1,
+  "state": "draft",
+  "claims": [{
+    "text": "A claim",
+    "supporting_excerpts": [{"excerpt_id": "excerpt-1", "revision": 2}],
+    "counterevidence": [{"excerpt_id": "excerpt-2", "revision": 1}]
+  }],
+  "unresolved_questions": [{"text": "What remains unknown?"}]
+}
+```
+
+The codec does not resolve selectors, prove that a claim follows from a
+source, verify counterevidence, source rights or authorization, or publish a
+synthesis. It cannot itself establish the transitive source provenance or
+freshness needed for accepted evidence. Only references to excerpt revisions,
+not other syntheses, are representable in this slice.
+
+The bounded in-memory reference check revalidates the synthesis and every
+caller-supplied excerpt draft, rejects cross-tenant/entity records and duplicate
+`(excerpt_id, revision)` pairs, and requires every supporting and opposing
+selector to match the exact pair. Different revisions of the same ID are
+allowed. It accepts at most 8192 candidate excerpts and at most 8 MiB of
+their combined version-1 JSON representations. Failure does not disclose
+record contents. Success proves consistency only against the supplied
+snapshot; it does not establish that the drafts exist in trusted storage,
+that a revision is current, or that the caller may access or publish them.
+Source-resolution, rights, fidelity and a publication fence remain host duties.
+
+The standalone and configured Community focused targets ran four synthesis
+contract cases and four reference-check cases alongside the base/profile and
+excerpt draft cases; the standalone installed-package consumer also used the
+reference-check API.
 
 ### Binding is not a skill or an execution grant
 

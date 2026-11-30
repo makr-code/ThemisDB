@@ -23,8 +23,11 @@ qualification.
 
 On Windows/MSVC, both the standalone target and the modular root focused
 target built and ran: 13 registry cases passed and 5 symlink cases were
-skipped because symlink creation was not permitted. This does not validate
-LLM adapter dispatch or the monolithic product target.
+skipped because symlink creation was not permitted. The modular LLM focused
+target also built with GPU and Vulkan disabled: its three adapter tests passed,
+but the full 14-case suite failed one native Asset Impact test before the JSON
+round-trip correction. A post-correction integration rerun is pending. The
+monolithic product target remains unvalidated.
 The standalone development install also staged the library and public headers;
 an installed consumer build has not yet been verified.
 
@@ -61,6 +64,9 @@ an installed consumer build has not yet been verified.
 
 There is no immutable package revision, atomic path-open protection against
 concurrent untrusted writers, or automatic authorization from skill text.
+The earlier LLM integration run failed its Asset Impact graph-count and
+GeoJSON-location expectations; the correction still requires integration
+verification.
 
 ## Breaking Changes
 

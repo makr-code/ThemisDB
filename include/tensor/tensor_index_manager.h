@@ -167,6 +167,9 @@ public:
      * @return true when file and database state was removed; false when
      *         filesystem or database deletion failed.
      * @throws std::runtime_error if the backing database scan fails.
+     * @note Matching database keys are deleted in one atomic WriteBatch, but
+     *       filesystem, database, and in-memory cleanup do not share a
+     *       transaction. Retry deletion after a reported failure.
      */
     [[nodiscard]] bool tryDropTenantIndexes(const std::string& tenant_id);
 

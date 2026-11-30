@@ -44,6 +44,7 @@ protected:
         scfg.port = 18090; // dedicated port for this suite
         scfg.num_threads = 2;
         scfg.feature_cdc = true; // enable CDC
+        scfg.trusted_single_tenant_entity_crud = true;
 
         server_ = std::make_unique<themis::server::HttpServer>(scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
         server_->start();

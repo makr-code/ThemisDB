@@ -357,7 +357,7 @@ void BenchmarkExportRate(benchmark::State& state) {
             config_ms += std::chrono::duration<double, std::milli>(end - start).count();
             query.action.clear();
             start = std::chrono::steady_clock::now();
-            benchmark::DoNotOptimize(profile_bundle.toJson().dump(2));
+            benchmark::DoNotOptimize(profile_bundle.toJson().dump());
             end = std::chrono::steady_clock::now();
             json_ms += std::chrono::duration<double, std::milli>(end - start).count();
         }

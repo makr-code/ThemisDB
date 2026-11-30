@@ -89,6 +89,34 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   for the real 1,000-record workload; latency and rate thresholds are
   unchanged. After the audit hash-encoding change, both focused CTests
   completed but still failed their rate gate under a concurrent Debug build.
+- On 2026-11-30, audit report and entry collection were combined into one
+  locked scan and evidence JSON serialization was made compact without changing
+  its JSON structure. One focused CTest passed at 11,277.82 events/s; its
+  immediate repeat failed only the unchanged rate gate at 6,497.78 events/s.
+  A further run measured 6,353.5 events/s. The result is not a reproducible
+  performance pass on the shared Windows host. Local file-path recovery is
+  covered; remote/network recovery is not. The focused audit unit target builds,
+  but its test is absent from the active benchmark profile's CMake Tools test
+  discovery; the benchmark CTest itself and its setup/postprocessing fixtures
+  are discoverable and were run.
+- A further Release-profile run failed only the audit rate gate at 5,940.5
+  events/s. Collection p99 was 32.068 ms and rate-workload file-export p99 was
+  146.067 ms, while the separate file-only p99 was 25.579 ms and local-recovery
+  p99 was 26.659 ms. This confirms a variable file-export tail but does not
+  isolate its host or filesystem cause; thresholds and workload are unchanged.
+- The next two focused Release CTests passed all three setup, benchmark, and
+  postprocessing cases. Their audit rate results were 16,693.13 and 10,983.59
+  events/s; all four manifest gates passed in each run. These latest results
+  meet the unchanged threshold, while earlier failures still show host/I/O
+  sensitivity.
+- On 2026-11-30, an isolated original-failure rerun passed Advanced Patterns
+  (363.36 s), Branch Manager (43.58 s), Chaos Stress (5.86 s), and the LLM
+  RAID pipeline (3.11 s), together with setup and postprocessing. Strict JSON
+  validation found no non-finite values in the newest Advanced Patterns,
+  Branch Manager, Chaos Stress, or RAID result files. Branch Manager reports
+  38.746 us for DeleteBranch and 55.213 us for fast-forward merge in the
+  current JSON. RAID's model-backed cases are explicitly skipped without a
+  configured GGUF model path, so CTest completion is not a model-load result.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive

@@ -152,6 +152,9 @@ or the cooperative 500 ms graph deadline. Each node document is limited to
 filtering uses a radius up to 1,000 km; missing locations are skipped and
 counted, while malformed location data fails the request. Empty windows
 produce null means; `delta` is null unless both means exist.
+The `edges_examined` count includes both graph-wide incoming preflight entries
+and reachable outgoing entries. JSON-backed node reads preserve nested
+locations; locations already discarded by earlier writes cannot be recovered.
 
 `GraphIndexManager::boundedBfs()` uses graph-scoped persisted adjacency keys
 and reports iterator errors through `RocksDBWrapper::SafeIterator`. These

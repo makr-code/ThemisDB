@@ -109,10 +109,12 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 - [~] **P1: Define durable, tenant-scoped ML artifact identity, CRUD and serving lifecycle**
   (Target: v2.5.0 contract; v3.0.0 implementation, proposed). `ForecastModel`
   has in-process fit/predict/update/serialization, while `ModelServingEngine`
-  has a thread-safe in-memory `name:version` registry and serialization/load
+  has a thread-safe in-memory `(name, version)` registry and serialization/load
   helpers. `AutoMLModel::serialize()` stores metadata only, not the model
   weights or preprocessing state; its deserialized output is not a usable
-  inference snapshot. Neither owns durable tenant identity, dataset revision lineage,
+  inference snapshot. `ModelServingEngine` now rejects those snapshots and
+  untrained instances instead of registering them; this guard does not supply
+  serialization. Neither owns durable tenant identity, dataset revision lineage,
   retention or activation. CRC-32 in forecast serialization is corruption
   detection, not artifact authentication; the existing AutoML SHA-256 load
   overload verifies supplied bytes but does not persist or authorize them.
@@ -215,9 +217,22 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   Per-tenant cardinality/total-byte quotas and request-duration limits remain
   open. Focused real-RocksDB tests assert the BaseEntity representation and
   restart behavior; HTTP adapter tests cover tenant scope, immutable CRUD,
-  binary transfer and request limits. Neither configured build/CTest result
-  has yet been verified, and this partial source implementation does not
-  satisfy Phase 2 acceptance.
+  binary transfer, request limits and a handler-level database reopen after
+  create and tombstone. These tests do not exercise actual network ingress or
+  crash recovery. Neither configured build/CTest result has yet been verified,
+  and this partial source implementation does not satisfy Phase 2 acceptance.
+  **MCP prerequisite:** `HttpServer::authorizeMcpRequest` currently rejects
+  tenant-scoped identities and the MCP `ToolHandler` receives only JSON
+  arguments, not an authorized tenant and artifact-specific grants. Do not
+  remove the network tenant guard globally: existing tools also lack tenant and
+  collection authorization. Introduce a request-scoped trusted identity and
+  authorization contract at the MCP dispatch boundary, then permit only
+  explicitly tenant-safe artifact metadata operations to use it.
+  Acceptance: authenticated tenants can list only their own artifacts;
+  forged tenant arguments and cursors fail; missing identity or artifact scope
+  fails closed on every enabled transport; concurrent calls retain separate
+  contexts; existing non-tenant-safe tools remain unavailable to tenant-scoped
+  callers; storage errors remain errors rather than empty pages.
 - [ ] **P0: Make incremental view results and replay semantics explicit**
   (Target: v2.5.0, proposed). `IncrementalView` holds aggregate state in
   memory; its `ChangeRecord` has no event identity or checkpoint. Reapplying

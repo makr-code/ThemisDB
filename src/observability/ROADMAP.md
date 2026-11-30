@@ -1,9 +1,13 @@
 # Observability Module Roadmap
 
-<!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: current | evidence snapshot: 2026-11-07 | Last Updated: 2026-11-13 -->
+<!-- Checkbox markers: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
+<!-- Evidence freshness: source-contract review 2026-11-30; earlier benchmark/status snapshots remain historical | Last Updated: 2026-11-30 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 <!--
+Author: ThemisDB Contributors
+Created: 2026-11-30
+Last Updated: 2026-11-30
+Status: active
 AI_Used: true
 AI_Models: unknown
 AI_Contributor: GitHub Copilot
@@ -12,9 +16,20 @@ Human_Author: ThemisDB Contributors
 Exact model backend not verifiable from final document text alone.
 -->
 
+Provenance note: `Created` records the first metadata declaration because the
+existing roadmap header did not contain an original creation date; it does not
+claim that the roadmap file itself originated on 2026-11-30.
+
 ## Current Status
 
-Production observability runtime exists across metrics, tracing, profiling, alerting, anomaly detection, and operational diagnostics surfaces.
+Observability runtime components exist across metrics, tracing, profiling,
+alerting, anomaly detection, and diagnostics. Source inspection on 2026-11-30
+establishes a WAL-recovery metric path to the HTTP Prometheus scrape and an
+HTTP request span call through the separately gated utility `Tracer`; it does
+not establish that the independent `OpenTelemetryTracer` is wired into that
+host, that all `DistributedTraceSpan`s export, or that executed queries feed
+the observability `QueryProfiler`. See
+[source-traced runtime chains](ARCHITECTURE.md#source-traced-runtime-chains).
 
 ## In Progress
 
@@ -34,6 +49,43 @@ Production observability runtime exists across metrics, tracing, profiling, aler
 - [ ] broaden benchmark depth for distributed observability workflows (Target: Q1 2027)
 - [ ] harden long-running reliability under sustained telemetry pressure (Target: Q1 2027)
 - [ ] inventory and specify versioned GenAI semantic-convention instrumentation across LLM and RAG paths, including privacy and cardinality controls (Target: Q2 2027 proposal)
+
+## Source-verified contract gaps (reviewed 2026-11-30)
+
+The tasks below reconcile source behavior with the declared contracts; the
+inspection is not a runtime measurement, configured-build result, or release
+sign-off. The three findings refine v2.5.0 Waves 1–3 rather than introducing a
+new shared telemetry abstraction.
+
+### OBS-CONTRACT-01 — Metric type, unit, reset, and scrape-snapshot contract
+
+- [ ] Reconcile each in-scope metric's producer semantics with its declared type, unit, label scope, and published representation (Target: v2.5.0).
+  - **Owner:** observability; storage owner confirms WAL recovery event meanings.
+  - **Files:** `include/observability/observability_api_contract.h`, `include/observability/metrics_collector.h`, `src/observability/metrics_collector.cpp`, `src/storage/wal_storage.cpp`, `src/server/monitoring_api_handler.cpp`, `cmake/ModularBuild.cmake`.
+  - **Violated invariant/evidence:** the frozen contract requires monotonic counters and an explicit `counter_reset` signal, while `addCounter()` accepts signed deltas and `reset()` clears the maps without that annotation. The collector defaults cardinality control to disabled; declared `kMaxMetricCardinality` / `kMaxScrapeMetrics` are not enforced by this output path. Histograms are rolling last-1,000-value samples exported as summary quantiles, so `_count` / `_sum` are not lifetime totals. The collector also emits a fixed `themis_build_info` version placeholder.
+  - **Minimal change:** document or implement the already-declared type, reset, and limit semantics at the existing collector boundary; classify affected domain wrappers by actual update behavior. Do not add a new interface or invent a second cap. Keep WAL replay-frame counts/bytes distinct from recovery-attempt status and from downstream application/RocksDB outcome.
+  - **Input/output shape:** `name + kind + unit + labels + numeric observation` enters synchronously; `/metrics` returns the collector's text snapshot alongside other providers. Preserve explicit units (`storage_wal_recovery_duration_ms` in milliseconds; `storage_wal_recovery_bytes_total` in bytes) and state that histogram summaries cover only retained observations.
+  - **Acceptance:** test increment/decrement and reset transitions against the published counter contract; verify label validation and configured-cardinality boundary behavior; verify histogram eviction, quantiles, `_count` / `_sum`, and the actual Prometheus type text; race updates, reset, and scrape to check the snapshot contract. Force/reproduce a rejected or failed telemetry update and prove it is not counted as successful application work. `MetricsCollector` has no asynchronous flush queue or shutdown lifecycle; acceptance must not claim either.
+
+### OBS-CONTRACT-02 — Query-profile producer, identity, and diagnostic consumer
+
+- [ ] Establish whether production query execution owns and populates the observability `QueryProfiler`; if profiling is intended to be live, connect the existing profiler at the actual query lifecycle boundary and specify its diagnostic output contract (Target: v2.5.0).
+  - **Owner:** query and observability; server owner verifies handler publication/build registration.
+  - **Files:** `src/query/` query execution owner, `src/observability/query_profiler.cpp`, `src/server/profiling_api_handler.cpp`, `cmake/ModularBuild.cmake`, and focused query/observability/server tests.
+  - **Violated invariant/evidence:** the profiler stores query text and profile data in an in-process map, and `ProfilingApiHandler` consumes an injected `shared_ptr`; the inspected `src/` contains no production construction/registration of that handler and no query-execution call of this profiler. Existing tests seed it directly. The profiling handler source is both conditionally listed and listed again unconditionally in the same CMake source list, so its effective HTTP-server gate is not established by that list.
+  - **Minimal change:** either keep this API explicitly diagnostic-only/unwired or instrument the existing query lifecycle directly; do not introduce a global event bus, service locator, or pass-through wrapper. Specify a caller-owned query identity and profile finalization across error, cancellation, and any asynchronous continuation. Define query-text retention/redaction before publication.
+  - **Input/output shape:** query identity/text plus phase/operator/result events produce one `QueryProfile` (microsecond phase/operator durations, row/byte/resource fields, result metadata) returned by diagnostic query/export methods. Distinguish attempted, completed, failed, and cancelled queries rather than inferring success from a profile's existence.
+  - **Acceptance:** exercise successful, failed, cancelled, and empty queries through the real owner path; verify phase/operator totals and exact identity through the handler; test duplicate/reused IDs, concurrent update/read snapshots, retention eviction, and handler/profile lifetime while work is in flight. If no production producer is approved, tests and docs must preserve the explicit unwired status. There is no profiler flush/shutdown queue today; specify and test any new lifecycle instead of implying one.
+
+### OBS-CONTRACT-03 — Trace activation, exporter ownership, delivery, and shutdown
+
+- [ ] Reconcile the HTTP `utils::Tracer`, standalone `OpenTelemetryTracer`, API `OtlpExporter`, and `DistributedTraceSpan` contracts into one source-backed caller/export/lifecycle map before claiming end-to-end span export (Target: v2.5.0).
+  - **Owner:** observability and server.
+  - **Files:** `src/server/http_server.cpp`, `src/utils/tracing.cpp`, `src/observability/opentelemetry_tracer.cpp`, `src/observability/distributed_trace_span.cpp`, `src/api/otlp_exporter.cpp`, `cmake/features/SecurityFeatures.cmake`, `cmake/editions/`.
+  - **Violated invariant/evidence:** the server calls `utils::Tracer::startSpanFromHeaders()` under `THEMIS_ENABLE_TRACING` / `THEMIS_HAS_OPENTELEMETRY`, but source inspection found no server wiring to `OpenTelemetryTracer`. `OpenTelemetryTracer::flush()` only republishes local counters; its dropped-span gauge does not include exporter queue/export loss. The API exporter evicts the oldest item at capacity and counts terminal export failures, while a span whose weak exporter reference has expired cannot enqueue. `DistributedTraceSpan::flushInternal()` remains a no-op; the standalone callback does not invoke configured Jaeger/Zipkin delegates.
+  - **Minimal change:** name the active host and compile/runtime configuration, preserve trace/parent identity through the chosen path, and align `flush()`, stop, outliving-span, queue-loss, and configured-backend behavior. Reuse typed existing dependencies; do not add a universal exporter interface or parallel fallback solely to make APIs appear uniform.
+  - **Input/output shape:** inbound `traceparent`/request context -> sampled or dropped span -> completed `SpanRecord` / `SpanData` -> bounded exporter queue -> OTLP response or explicit loss. Keep sampling drops separate from queue eviction and export failures; report the selected backend's real delivery outcome.
+  - **Acceptance:** test tracing-enabled and tracing-disabled builds; malformed/missing parent context; sampled-out spans; queue-full oldest-span loss; transient retry and terminal failure; flush followed by export; stop/drain; repeated shutdown; and span completion after tracer shutdown/destruction. Confirm every lost span has an observable outcome and that telemetry failure does not alter the request result. Use only in-process/controlled test collectors; no external endpoint is release evidence.
 
 ## Implementation Phases
 
@@ -225,7 +277,7 @@ References (accessed 2026-11-07): [OpenTelemetry cardinality limits](https://ope
 - **Target / effort / priority:** v2.5.0; 1–2 engineer-weeks; P0 prerequisite.
 - **Goal:** make configured trace-export behavior and existing performance claims agree with code.
 - **Tasks:**
-  - [ ] Decide whether to define or reuse an exporter interface (the source tree currently references `ISpanExporter` only in comments); specify `DistributedTraceSpan::flush()` lifecycle, ownership, shutdown, and delivery/drop semantics; reconcile header, implementation, and `OpenTelemetryTracer` claims (Target: v2.5.0).
+  - [ ] Reconcile the distinct paths: `DistributedTraceSpan::flushInternal()` is a no-op, `ObservabilityTracer` retains local spans, `OpenTelemetryTracer` can enqueue to `api::OtlpExporter`, and the HTTP host calls `utils::Tracer`. Name the intended production host, configuration/build gate, ownership, shutdown, and delivery/drop semantics; decide whether the no-op path is independently required before proposing any exporter interface (Target: v2.5.0).
   - [ ] Record runnable test/benchmark targets, hardware/compiler/build profile, and artifact locations for each gate (Target: v2.5.0).
 - **Dependencies:** existing API OTLP exporter contract if reused, and `include/observability/observability_api_contract.h`.
 - **Risk:** resolving API/implementation mismatch may reveal downstream consumers relying on local-only behavior.
@@ -236,8 +288,8 @@ References (accessed 2026-11-07): [OpenTelemetry cardinality limits](https://ope
 - **Target / effort / priority:** v2.5.0, after Wave 1; 3–5 engineer-weeks; P0.
 - **Goal:** deliver spans through the configured exporter without blocking application request completion or hiding loss.
 - **Tasks:**
-  - [ ] Wire `flushInternal()` to the agreed exporter path (Target: v2.5.0).
-  - [ ] Enforce a finite queue/batch bound, deterministic shutdown/flush behavior, and explicit counters for enqueue, export, retry, and drop outcomes (Target: v2.5.0).
+  - [ ] Wire only the selected production span producer to its agreed exporter path; do not infer that the independent `OpenTelemetryTracer` exporter already serves HTTP requests (Target: v2.5.0).
+  - [ ] Verify the selected path's existing finite queue/batch behavior and define deterministic shutdown/flush semantics plus explicit enqueue, export, retry, and drop outcomes. For `api::OtlpExporter`, source defaults are queue 8,192 and batch 64; retain or revise them only from owner evidence, not by adding an arbitrary cap (Target: v2.5.0).
   - [ ] Define bounded retry/backoff and make exporter recovery observable without unbounded memory growth (Target: v2.5.0).
 - **Dependencies:** Wave 1 contract decision; API exporter lifecycle and transport semantics.
 - **Risk:** synchronous I/O or destructor-time waits can add request latency; buffering can turn outages into memory pressure if bounds are not enforced.

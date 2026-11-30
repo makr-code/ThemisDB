@@ -1,11 +1,17 @@
 # Auth Module Roadmap
 
+- **Author:** ThemisDB Contributors
+- **Created:** 2026-11-30
+- **Last Updated:** 2026-11-30
+- **Status:** review
 - **AI_Used:** true
 - **AI_Models:** unknown
 - **AI_Contributor:** GitHub Copilot
 - **Human_Review:** false
 - **Human_Author:** unknown
 Exact model backend not verifiable from final document text alone.
+
+Created is the metadata declaration date, not the original file creation date.
 
 > Roadmap checkmarks identify implementation or test artifacts cited below;
 > they do not prove that a build, CI run, benchmark, or production deployment
@@ -55,6 +61,66 @@ The distributed blacklist has a TBLK/v1 TCP protocol, leader push/follower pull 
 - [x] Comprehensive test coverage for distributed scenarios (tests/auth/test_auth_distributed_blacklist.cpp, DBL-01..DBL-17)
 
 ## Planned Features
+
+### Functional identity contract follow-ups
+
+These refine the existing v3 Wave 1 identity contract and v2.5 Wave 3
+revocation evidence, rather than asserting those broader waves are complete.
+Current chains, host gates and source evidence are in
+[ARCHITECTURE.md](ARCHITECTURE.md#functional-identity-chains-source-inspection-2026-11-30).
+`access_model` concerns data tier placement, not identity authorization.
+The work below is proposed; no runtime behavior or release status changes here.
+
+- [ ] **AUTH-FUNC-01 — Provider-to-consumer identity mapping** (Target: v3.0.0)
+  - Define the minimal owned identity needed by the actual artifact and session
+    consumers: provider/issuer-qualified subject, explicit tenant, groups,
+    roles, capabilities and expiration, preserving absent versus empty values.
+    Clarify API-key roles versus JWT groups and actual `scope`/`scp` and
+    role-map precedence; resolve the unreachable `scope_claim` branch and
+    dotted-token dispatch mismatch without introducing a generic provider
+    base or silent compatibility path. Decide migration for stored identities.
+  - Acceptance: integration cases for equal subjects across issuers/tenants,
+    empty subject/tenant, static/JWT/API key, conflicting scope/scp and group/
+    role mappings, audience and issuer mismatch, token expiry and role-map
+    change on concurrent requests; verify the artifact store gets the intended
+    tenant and typed errors without trusting request-derived tenant values.
+    Record measured validation/lock wait under configurable request and provider
+    budgets; no fixed performance guarantee is implied.
+- [ ] **AUTH-FUNC-02 — Session identity and independent lifetime** (Target: v3.0.0)
+  - Specify issuer/tenant-qualified ownership, session versus bearer expiry,
+    role update and session/token revocation semantics for the existing
+    SessionApiHandler and SessionManager, including the deliberate restart
+    behavior. Do not claim a session ID is a bearer until explicitly wired.
+  - Acceptance: same user in two tenants/issuers, missing identity, role change
+    after creation, idle/absolute/token deadline boundaries and clock shifts,
+    concurrent create/list/terminate/eviction and token revocation, restart,
+    and storage/provider failure cases; verify no cross-owner list or terminate
+    and state separately whether session termination changes token validity.
+    Measure scan/lock costs with configurable session limits and observable
+    counts and latency.
+- [ ] **AUTH-FUNC-03 — Federation cache generation and freshness** (Target: v3.0.0)
+  - Refine existing federation/revocation waves with cache validity against
+    realm removal/replacement, key/revocation and policy generations. Choose
+    bounded freshness and in-flight publication rules explicitly; distinguish
+    provider audience configuration from HTTP host policy.
+  - Acceptance: cache hit/miss at expiry and skew boundaries, realm removal
+    and re-add during validation, key rotation/revocation, user/role updates,
+    concurrent invalidation and insertion, provider failure, eviction and
+    restart; demonstrate stale entries cannot outlive the selected generation
+    or freshness bound. Measure hit, promotion and invalidation under
+    configurable cache/workload budgets and expose freshness/eviction signals.
+- [ ] **AUTH-FUNC-04 — Deferred MCP identity ownership** (Target: v3.0.0)
+  - With the MCP owner, define the owned, minimally necessary requester
+    identity and authority snapshot or revalidation rule for queued operations,
+    distinct from the approver; preserve current tenant restriction until an
+    explicit tenant-aware tool contract is approved.
+  - Acceptance: HTTP and WebSocket request-to-tool attribution, concurrent
+    isolated requests, deferred execution after requester expiry, role change,
+    revocation or provider failure, approval expiry, duplicate approval and
+    restart; verify whether execution is denied or revalidated according to the
+    chosen contract, not merely attributed. Bound queue/freshness work using
+    configurable budgets and observable outcomes. Do not broaden transport
+    authorization or add pass-through wrappers as part of this task.
 
 ### Wave 4-B: Auth Audit Events + OAuth Retry + mTLS Hardening (Target: Q4 2026)
 

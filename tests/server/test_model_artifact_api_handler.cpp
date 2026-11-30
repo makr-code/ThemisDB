@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "server/model_artifact_api_handler.h"
+#include "storage/base_entity.h"
 
 #include <atomic>
 #include <chrono>
@@ -9,6 +10,7 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -128,6 +130,46 @@ TEST_F(ModelArtifactApiHandlerTest, ProvidesTenantScopedBoundedImmutableCrud) {
     EXPECT_EQ(handler_->handle(remove).result(), http::status::ok);
 }
 
+TEST_F(ModelArtifactApiHandlerTest, RetainsTenantScopedCrudAndTombstoneAcrossRestart) {
+    const std::string target = "/api/v1/ml/artifacts/automl/risk/v1";
+    auto put = makeRequest(http::verb::put, target, "writer-a", "data");
+    put.set(http::field::content_type, "application/octet-stream");
+    ASSERT_EQ(handler_->handle(put).result(), http::status::created);
+
+    auto reopen = [&] {
+        handler_.reset();
+        storage_.reset();
+        themis::RocksDBWrapper::Config config;
+        config.db_path = db_path_;
+        config.enable_wal = true;
+        storage_ = std::make_shared<themis::RocksDBWrapper>(config);
+        if (!storage_->open()) {
+            return false;
+        }
+        handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
+            storage_, auth_, 4, 1);
+        return true;
+    };
+    ASSERT_TRUE(reopen());
+
+    EXPECT_EQ(handler_->handle(put).result(), http::status::ok);
+    auto read_a = makeRequest(http::verb::get, target, "writer-a");
+    auto read_b = makeRequest(http::verb::get, target, "writer-b");
+    const auto read_response = handler_->handle(read_a);
+    EXPECT_EQ(read_response.result(), http::status::ok);
+    EXPECT_EQ(read_response.body(), "data");
+    EXPECT_EQ(handler_->handle(read_b).result(), http::status::not_found);
+    auto remove = makeRequest(http::verb::delete_, target, "writer-a");
+    ASSERT_EQ(handler_->handle(remove).result(), http::status::ok);
+
+    ASSERT_TRUE(reopen());
+
+    EXPECT_EQ(handler_->handle(read_a).result(), http::status::gone);
+    EXPECT_EQ(handler_->handle(read_b).result(), http::status::not_found);
+    EXPECT_EQ(handler_->handle(put).result(), http::status::conflict);
+    EXPECT_EQ(handler_->handle(remove).result(), http::status::ok);
+}
+
 TEST_F(ModelArtifactApiHandlerTest, FailsClosedAndRejectsUnsupportedBoundsAndMediaTypes) {
     auto unauthenticated = makeRequest(
         http::verb::get, "/api/v1/ml/artifacts", {});
@@ -156,6 +198,29 @@ TEST_F(ModelArtifactApiHandlerTest, FailsClosedAndRejectsUnsupportedBoundsAndMed
     auto page_too_large = makeRequest(
         http::verb::get, "/api/v1/ml/artifacts?page_size=2", "reader-a");
     EXPECT_EQ(handler_->handle(page_too_large).result(), http::status::bad_request);
+}
+
+TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPayloadLimit) {
+    const std::string target = "/api/v1/ml/artifacts/automl/risk/v1";
+    auto put = makeRequest(http::verb::put, target, "writer-a", "data");
+    put.set(http::field::content_type, "application/octet-stream");
+    ASSERT_EQ(handler_->handle(put).result(), http::status::created);
+
+    handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
+        storage_, auth_, 3, 1);
+    auto shorter = makeRequest(http::verb::put, target, "writer-a", "new");
+    shorter.set(http::field::content_type, "application/octet-stream");
+    EXPECT_EQ(handler_->handle(shorter).result(), http::status::payload_too_large);
+
+    handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
+        storage_, auth_, 4, 1);
+    const std::string key = "_ml_model_artifacts:74656e616e742d61/6175746f6d6c/7269736b/7631";
+    const auto bytes = storage_->get(key);
+    ASSERT_TRUE(bytes);
+    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    entity.setField("payload", std::vector<uint8_t>{'b', 'a', 'd', '!'});
+    ASSERT_TRUE(storage_->put(key, entity.serialize()));
+    EXPECT_EQ(handler_->handle(shorter).result(), http::status::internal_server_error);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, AcceptsEncodedCursorAndKeepsPaginationTenantScoped) {

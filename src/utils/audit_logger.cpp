@@ -1800,16 +1800,29 @@ std::vector<AuditLogger::AuditLogEntry> AuditLogger::searchEntries(
  * @param[in] from Input parameter.
  * @param[in] to Input parameter.
  * @return Return value.
- * @details Calls: verifyChainIntegrity(), nlohmann::json::object(), std::filesystem::exists(), lk(), ifs(), std::getline(), empty(), nlohmann::json::parse().
+ * @details Validates the hash chain during the same file pass used to aggregate the report.
  */
 AuditLogger::ComplianceReport AuditLogger::generateComplianceReport(
     std::chrono::system_clock::time_point from,
     std::chrono::system_clock::time_point to) {
+    return scanComplianceReportWithEntries(from, to, false).report;
+}
 
-    ComplianceReport report;
+AuditLogger::ComplianceReportWithEntries AuditLogger::generateComplianceReportWithEntries(
+    std::chrono::system_clock::time_point from,
+    std::chrono::system_clock::time_point to) const {
+    return scanComplianceReportWithEntries(from, to, true);
+}
+
+AuditLogger::ComplianceReportWithEntries AuditLogger::scanComplianceReportWithEntries(
+    std::chrono::system_clock::time_point from,
+    std::chrono::system_clock::time_point to,
+    bool include_entries) const {
+    ComplianceReportWithEntries result;
+    ComplianceReport& report = result.report;
     report.from = from;
     report.to   = to;
-    report.chain_intact = verifyChainIntegrity();
+    report.chain_intact = true;
 
     nlohmann::json type_counts = nlohmann::json::object();
     nlohmann::json user_counts = nlohmann::json::object();
@@ -1821,21 +1834,63 @@ AuditLogger::ComplianceReport AuditLogger::generateComplianceReport(
                          auditFileLabel(cfg_.log_path));
             report.chain_intact = false;
         }
-        return report;
+        return result;
     }
 
     std::scoped_lock lk(file_mu_);
     std::ifstream ifs(cfg_.log_path);
     std::string line = {};
+    std::string expected_prev_hash(64, '0');
+    uint64_t line_num = 0;
+    uint64_t entry_num = 0;
+    bool chain_failure_logged = false;
 
     while (std::getline(ifs, line)) {
         if (line.empty()) {
           continue;
         }
-        try {
-            auto record = nlohmann::json::parse(line);
+        ++line_num;
 
-            std::chrono::system_clock::time_point ts;
+        nlohmann::json record;
+        try {
+            record = nlohmann::json::parse(line);
+        } catch (const std::exception &) {
+            if (cfg_.enable_hash_chain) {
+                report.chain_intact = false;
+            }
+            continue;
+        }
+        ++entry_num;
+
+        if (cfg_.enable_hash_chain && report.chain_intact) {
+            try {
+                if (!record.contains("chain_entry") || !record.contains("prev_hash")) {
+                    THEMIS_WARN("Entry {} missing chain fields", line_num);
+                } else {
+                    const std::string prev_hash = record["prev_hash"];
+                    if (prev_hash != expected_prev_hash) {
+                        THEMIS_ERROR("Chain integrity violation at entry {}: expected prev_hash={}, got={}",
+                                     line_num,
+                                     expected_prev_hash.substr(0, 16),
+                                     prev_hash.substr(0, 16));
+                        report.chain_intact = false;
+                        chain_failure_logged = true;
+                    } else {
+                        const std::string to_hash = prev_hash + record.dump();
+                        const std::vector<uint8_t> bytes(to_hash.begin(), to_hash.end());
+                        const auto hash_bytes = sha256(bytes);
+                        expected_prev_hash =
+                            themis::hash::bytes_to_hex(hash_bytes.data(), hash_bytes.size());
+                    }
+                }
+            } catch (const std::exception &) {
+                report.chain_intact = false;
+            }
+        }
+
+        std::chrono::system_clock::time_point ts;
+        bool in_window = false;
+        try {
             if (record.contains("ts")) {
                 auto ms = record["ts"].get<int64_t>();
                 ts = std::chrono::system_clock::time_point(
@@ -1844,6 +1899,7 @@ AuditLogger::ComplianceReport AuditLogger::generateComplianceReport(
             if (ts < from || ts >= to) {
               continue;
             }
+            in_window = true;
 
             ++report.total_events;
 
@@ -1892,7 +1948,6 @@ AuditLogger::ComplianceReport AuditLogger::generateComplianceReport(
             // Track per-user counts
             std::string user = payload.value("user_id", payload.value("user", std::string{"system"}));
             user_counts[user] = user_counts.value(user, 0) + 1;
-
         } catch (const nlohmann::json::exception &) {
             // Skip malformed lines
         } catch (const std::exception &) {
@@ -1902,11 +1957,24 @@ AuditLogger::ComplianceReport AuditLogger::generateComplianceReport(
         } catch (const char *) {
             // Skip malformed lines
         }
+
+        if (include_entries && in_window) {
+            result.entries.push_back(AuditLogEntry{
+                entry_num, ts, std::move(record)});
+        }
+    }
+
+    if (!report.chain_intact && !chain_failure_logged) {
+        THEMIS_ERROR("Audit chain verification failed for {}",
+                     auditFileLabel(cfg_.log_path));
+    } else if (cfg_.enable_hash_chain) {
+        THEMIS_INFO("Audit log chain verified: {} entries, last_hash={}...",
+                    line_num, expected_prev_hash.substr(0, 16));
     }
 
     report.event_counts_by_type = std::move(type_counts);
     report.top_users            = std::move(user_counts);
-    return report;
+    return result;
 }
 
 // ===========================================================================

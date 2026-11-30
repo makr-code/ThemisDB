@@ -258,7 +258,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1162
+- Functions extracted: 1169
 
 ### ChaosInjector
 
@@ -1041,7 +1041,7 @@ source_weight: 60
 ### bench_tensor_integration_baseline.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:361
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:372
 - Brief: n/a
 - Parameters: none
 
@@ -2031,357 +2031,357 @@ source_weight: 60
 ### test_tensor_index_manager.cpp
 
 #### `TEST(FlatTensorIndexPersistence, TFI01_SaveEmptyIndexSucceeds)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:235
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:237
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI01_SaveEmptyIndexSucceeds): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI02_LoadEmptyIndexRestoresSizeZero)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:249
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:251
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI02_LoadEmptyIndexRestoresSizeZero): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI03_SaveNonEmptyIndexSucceeds)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:264
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:266
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI03_SaveNonEmptyIndexSucceeds): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI04_LoadAfterSaveRestoresAllVectors)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:279
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:281
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI04_LoadAfterSaveRestoresAllVectors): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI05_LoadedIndexIsSearchable)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:303
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:305
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI05_LoadedIndexIsSearchable): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI06_LoadNonExistentPathReturnsFalse)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:328
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:330
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI06_LoadNonExistentPathReturnsFalse): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI07_TruncatedFileRejectedAndContentsKept)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:381
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:383
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI07_TruncatedFileRejectedAndContentsKept): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI08_HugeEntryCountRejectedWithoutThrowing)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:397
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:399
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI08_HugeEntryCountRejectedWithoutThrowing): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI09_CoreSizeMismatchRejected)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:412
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:414
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI09_CoreSizeMismatchRejected): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI10_BrokenRankChainRejected)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:426
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:428
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI10_BrokenRankChainRejected): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI11_ModeSizeMismatchRejectedAndContentsKept)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:441
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:443
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI11_ModeSizeMismatchRejectedAndContentsKept): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI13_ModeCoreCountMismatchRejected)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:487
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:489
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI13_ModeCoreCountMismatchRejected): n/a
 
 #### `TEST(FlatTensorIndexPersistence, TFI14_MixedEntryModeSizesRejectedAndContentsKept)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:512
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:514
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexPersistence): n/a
   - `<unnamed>` (TFI14_MixedEntryModeSizesRejectedAndContentsKept): n/a
 
 #### `TEST(FlatTensorIndexSearch, TFI12_IncompatibleQueryModeSizesRejected)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:469
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:471
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (FlatTensorIndexSearch): n/a
   - `<unnamed>` (TFI12_IncompatibleQueryModeSizesRejected): n/a
 
 #### `TEST(TensorIndexManager, TIM06_CreateIndexReturnsNonNull)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:116
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:118
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM06_CreateIndexReturnsNonNull): n/a
 
 #### `TEST(TensorIndexManager, TIM07_CreateIndexIdempotent)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:122
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:124
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM07_CreateIndexIdempotent): n/a
 
 #### `TEST(TensorIndexManager, TIM08_GetIndexReturnsNullForMissing)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:129
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:131
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM08_GetIndexReturnsNullForMissing): n/a
 
 #### `TEST(TensorIndexManager, TIM09_DropIndexRemovesFromRegistry)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:135
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:137
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM09_DropIndexRemovesFromRegistry): n/a
 
 #### `TEST(TensorIndexManager, TIM09b_DropNonExistentReturnsFalse)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:145
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:147
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM09b_DropNonExistentReturnsFalse): n/a
 
 #### `TEST(TensorIndexManager, TIM10_DropTenantIndexesRemovesAll)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:150
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:152
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM10_DropTenantIndexesRemovesAll): n/a
 
 #### `TEST(TensorIndexManager, TIM11_RouteForLargeDimYieldsTensorTrain)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:168
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:170
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM11_RouteForLargeDimYieldsTensorTrain): n/a
 
 #### `TEST(TensorIndexManager, TIM12_RouteForMediumDimYieldsHybrid)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:174
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:176
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM12_RouteForMediumDimYieldsHybrid): n/a
 
 #### `TEST(TensorIndexManager, TIM13_RouteForSmallDimYieldsHNSW)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:180
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:182
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM13_RouteForSmallDimYieldsHNSW): n/a
 
 #### `TEST(TensorIndexManager, TIM14_ListIndexesFiltersbyTenant)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:190
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:192
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM14_ListIndexesFiltersbyTenant): n/a
 
 #### `TEST(TensorIndexManager, TIM27_CreateIndexRejectsInvalidEpsilon)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:549
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:551
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM27_CreateIndexRejectsInvalidEpsilon): n/a
 
 #### `TEST(TensorIndexManager, TIM28_MaxRankIsAppliedToAddFlat)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:558
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:560
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManager): n/a
   - `<unnamed>` (TIM28_MaxRankIsAppliedToAddFlat): n/a
 
 #### `TEST(TensorIndexManagerPersistence, AmbiguousLegacySnapshotBlocksRestoreAndTenantDrop)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:772
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:774
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (AmbiguousLegacySnapshotBlocksRestoreAndTenantDrop): n/a
 
 #### `TEST(TensorIndexManagerPersistence, CorruptSnapshotDoesNotRegisterAnEmptyIndex)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:734
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:736
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (CorruptSnapshotDoesNotRegisterAnEmptyIndex): n/a
 
 #### `TEST(TensorIndexManagerPersistence, IndexScopesWithLegacyPathAliasesRemainIsolated)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:678
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:680
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (IndexScopesWithLegacyPathAliasesRemainIsolated): n/a
 
 #### `TEST(TensorIndexManagerPersistence, LengthPrefixedRegistryKeysDoNotAliasColonScopes)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:721
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:723
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (LengthPrefixedRegistryKeysDoNotAliasColonScopes): n/a
 
 #### `TEST(TensorIndexManagerPersistence, TIM15_FlushAllWritesFile)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:583
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:585
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (TIM15_FlushAllWritesFile): n/a
 
 #### `TEST(TensorIndexManagerPersistence, TIM16_CreateIndexLoadsExistingFile)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:606
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:608
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (TIM16_CreateIndexLoadsExistingFile): n/a
 
 #### `TEST(TensorIndexManagerPersistence, TIM17_DropIndexDeletesFile)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:638
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:640
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (TIM17_DropIndexDeletesFile): n/a
 
 #### `TEST(TensorIndexManagerPersistence, TIM18_FlushAllEmptyManagerReturnsZero)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:672
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:674
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (TIM18_FlushAllEmptyManagerReturnsZero): n/a
 
 #### `TEST(TensorIndexManagerPersistence, TenantDropRemovesSnapshotsAcrossRestart)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:792
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:794
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIndexManagerPersistence): n/a
   - `<unnamed>` (TenantDropRemovesSnapshotsAcrossRestart): n/a
 
 #### `TEST(TensorMmapBridge, MMB_INJ_01_no_fn_data_matches_original)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:989
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:1036
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (MMB_INJ_01_no_fn_data_matches_original): n/a
 
 #### `TEST(TensorMmapBridge, MMB_INJ_02_injected_sst_fn_is_called)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:1012
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:1059
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (MMB_INJ_02_injected_sst_fn_is_called): n/a
 
 #### `TEST(TensorMmapBridge, MMB_INJ_03_clear_fn_reverts_to_anonymous_mmap)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:1036
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:1083
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (MMB_INJ_03_clear_fn_reverts_to_anonymous_mmap): n/a
 
 #### `TEST(TensorMmapBridge, TIM19_MapCoresReturnsNonNullForExistingVector)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:847
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:894
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM19_MapCoresReturnsNonNullForExistingVector): n/a
 
 #### `TEST(TensorMmapBridge, TIM20_MapCoresReturnsNullForMissingId)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:857
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:904
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM20_MapCoresReturnsNullForMissingId): n/a
 
 #### `TEST(TensorMmapBridge, TIM21_MapCoresReturnsNullForMissingIndex)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:865
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:912
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM21_MapCoresReturnsNullForMissingIndex): n/a
 
 #### `TEST(TensorMmapBridge, TIM22_CoreDataMatchesOriginalTTCoreValues)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:872
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:919
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM22_CoreDataMatchesOriginalTTCoreValues): n/a
 
 #### `TEST(TensorMmapBridge, TIM23_TotalBytesMatchesSumOfCoreSizes)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:904
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:951
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM23_TotalBytesMatchesSumOfCoreSizes): n/a
 
 #### `TEST(TensorMmapBridge, TIM24_ReleaseInvalidatesRegions)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:922
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:969
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM24_ReleaseInvalidatesRegions): n/a
 
 #### `TEST(TensorMmapBridge, TIM25_GgmlCorePtrsReturnsNonEmptySlicesForExistingVector)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:941
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:988
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM25_GgmlCorePtrsReturnsNonEmptySlicesForExistingVector): n/a
 
 #### `TEST(TensorMmapBridge, TIM26_GgmlCorePtrsDataMatchesStoredTrainCores)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:955
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:1002
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMmapBridge): n/a
   - `<unnamed>` (TIM26_GgmlCorePtrsDataMatchesStoredTrainCores): n/a
 
 #### `TEST(TensorRouterDecide, TIM03_LargeDimHighKappaYieldsTensorTrain)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:66
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:68
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorRouterDecide): n/a
   - `<unnamed>` (TIM03_LargeDimHighKappaYieldsTensorTrain): n/a
 
 #### `TEST(TensorRouterDecide, TIM04_MediumDimMediumKappaYieldsHybrid)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:75
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:77
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorRouterDecide): n/a
   - `<unnamed>` (TIM04_MediumDimMediumKappaYieldsHybrid): n/a
 
 #### `TEST(TensorRouterDecide, TIM05_LowKappaYieldsHNSW)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:84
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:86
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorRouterDecide): n/a
   - `<unnamed>` (TIM05_LowKappaYieldsHNSW): n/a
 
 #### `TEST(TensorRouterDecide, TIM05b_HighKappaButSmallDimYieldsHybridNotTensorTrain)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:93
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:95
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorRouterDecide): n/a
   - `<unnamed>` (TIM05b_HighKappaButSmallDimYieldsHybridNotTensorTrain): n/a
 
 #### `TEST(TensorRouterDecide, TIM05c_ZeroKappaAlwaysHNSW)`
-- Source: `tests/tensor/test_tensor_index_manager.cpp`:103
+- Source: `tests/tensor/test_tensor_index_manager.cpp`:105
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorRouterDecide): n/a
@@ -3265,64 +3265,64 @@ source_weight: 60
 
 ### test_tensor_utr.cpp
 
-#### `TEST(UTRConverter, ClearEmbedFnRevertsToFnv1aFallback)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:730
+#### `TEST(UTRConverter, ClearEmbedFnAllowsExplicitLexicalFallback)`
+- Source: `tests/tensor/test_tensor_utr.cpp`:735
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
-  - `<unnamed>` (ClearEmbedFnRevertsToFnv1aFallback): n/a
+  - `<unnamed>` (ClearEmbedFnAllowsExplicitLexicalFallback): n/a
 
 #### `TEST(UTRConverter, ClearImageEmbedFnRevertsToRawPixelFallback)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:805
+- Source: `tests/tensor/test_tensor_utr.cpp`:811
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ClearImageEmbedFnRevertsToRawPixelFallback): n/a
 
 #### `TEST(UTRConverter, ClearImageEncoderRevertsToPatchFallback)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1029
+- Source: `tests/tensor/test_tensor_utr.cpp`:1036
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ClearImageEncoderRevertsToPatchFallback): n/a
 
-#### `TEST(UTRConverter, ClearTextEncoderRevertsToLexicalFallback)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:956
+#### `TEST(UTRConverter, ClearTextEncoderAllowsExplicitLexicalFallback)`
+- Source: `tests/tensor/test_tensor_utr.cpp`:962
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
-  - `<unnamed>` (ClearTextEncoderRevertsToLexicalFallback): n/a
+  - `<unnamed>` (ClearTextEncoderAllowsExplicitLexicalFallback): n/a
 
 #### `TEST(UTRConverter, EmbedFnBridgeIsCalledFromDocument)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:708
+- Source: `tests/tensor/test_tensor_utr.cpp`:711
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (EmbedFnBridgeIsCalledFromDocument): n/a
 
 #### `TEST(UTRConverter, EmbedFnWrongSizeThrows)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:750
+- Source: `tests/tensor/test_tensor_utr.cpp`:756
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (EmbedFnWrongSizeThrows): n/a
 
 #### `TEST(UTRConverter, FromDocumentLexicalEmbeddingChangesAcrossTopics)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:423
+- Source: `tests/tensor/test_tensor_utr.cpp`:425
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (FromDocumentLexicalEmbeddingChangesAcrossTopics): n/a
 
 #### `TEST(UTRConverter, FromDocumentParagraphVsSentenceProduceDifferentShapes)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:403
+- Source: `tests/tensor/test_tensor_utr.cpp`:404
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (FromDocumentParagraphVsSentenceProduceDifferentShapes): n/a
 
 #### `TEST(UTRConverter, FromDocumentRejectsEmptyText)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:398
+- Source: `tests/tensor/test_tensor_utr.cpp`:399
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
@@ -3413,161 +3413,168 @@ source_weight: 60
   - `<unnamed>` (FromImageRejectsZeroDimension): n/a
 
 #### `TEST(UTRConverter, FromTabularRejectsEmptyRows)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:472
+- Source: `tests/tensor/test_tensor_utr.cpp`:475
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (FromTabularRejectsEmptyRows): n/a
 
 #### `TEST(UTRConverter, FromTabularRejectsSchemaWithOneColumn)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:462
+- Source: `tests/tensor/test_tensor_utr.cpp`:465
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (FromTabularRejectsSchemaWithOneColumn): n/a
 
 #### `TEST(UTRConverter, FromTabularReturnValidHyperIndex)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:454
+- Source: `tests/tensor/test_tensor_utr.cpp`:457
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (FromTabularReturnValidHyperIndex): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderBucketAssignmentBridgeAccessor)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:537
+- Source: `tests/tensor/test_tensor_utr.cpp`:540
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderBucketAssignmentBridgeAccessor): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderBucketAssignmentBridgeIsInvoked)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:557
+- Source: `tests/tensor/test_tensor_utr.cpp`:560
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderBucketAssignmentBridgeIsInvoked): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderBucketAssignmentBridgeRejectsInvalidSize)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:580
+- Source: `tests/tensor/test_tensor_utr.cpp`:583
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderBucketAssignmentBridgeRejectsInvalidSize): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderFkCycleTraversalIsProtected)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:638
+- Source: `tests/tensor/test_tensor_utr.cpp`:641
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderFkCycleTraversalIsProtected): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderFkJoinSignalPropagatesAcrossTwoHopPath)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:596
+- Source: `tests/tensor/test_tensor_utr.cpp`:599
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderFkJoinSignalPropagatesAcrossTwoHopPath): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderMissingFkStatsUsesConfiguredFallback)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:669
+- Source: `tests/tensor/test_tensor_utr.cpp`:672
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderMissingFkStatsUsesConfiguredFallback): n/a
 
 #### `TEST(UTRConverter, HyperIndexBuilderQuantileBucketingPreservesTailSignal)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:500
+- Source: `tests/tensor/test_tensor_utr.cpp`:503
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexBuilderQuantileBucketingPreservesTailSignal): n/a
 
 #### `TEST(UTRConverter, HyperIndexTensorContractPinnedModeReturnsSubset)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:492
+- Source: `tests/tensor/test_tensor_utr.cpp`:495
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexTensorContractPinnedModeReturnsSubset): n/a
 
 #### `TEST(UTRConverter, HyperIndexTensorContractReturnPositive)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:482
+- Source: `tests/tensor/test_tensor_utr.cpp`:485
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (HyperIndexTensorContractReturnPositive): n/a
 
 #### `TEST(UTRConverter, ImageEmbedFnBridgeIsCalledFromImage)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:772
+- Source: `tests/tensor/test_tensor_utr.cpp`:778
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ImageEmbedFnBridgeIsCalledFromImage): n/a
 
 #### `TEST(UTRConverter, ImageEncoderBridgeIsCalledFromImage)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1012
+- Source: `tests/tensor/test_tensor_utr.cpp`:1019
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ImageEncoderBridgeIsCalledFromImage): n/a
 
 #### `TEST(UTRConverter, ImageEncoderEmptyResultThrowsRuntimeError)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1043
+- Source: `tests/tensor/test_tensor_utr.cpp`:1050
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ImageEncoderEmptyResultThrowsRuntimeError): n/a
 
 #### `TEST(UTRConverter, LexicalEncoderProducesNonZeroEmbedding)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1056
+- Source: `tests/tensor/test_tensor_utr.cpp`:1063
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (LexicalEncoderProducesNonZeroEmbedding): n/a
 
 #### `TEST(UTRConverter, LexicalFallbackMetadataSurvivesSerialization)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1107
+- Source: `tests/tensor/test_tensor_utr.cpp`:1115
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (LexicalFallbackMetadataSurvivesSerialization): n/a
 
+#### `TEST(UTRConverter, MissingEmbeddingProviderRejectsByDefault)`
+- Source: `tests/tensor/test_tensor_utr.cpp`:1171
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (UTRConverter): n/a
+  - `<unnamed>` (MissingEmbeddingProviderRejectsByDefault): n/a
+
 #### `TEST(UTRConverter, ProductionModeRejectsMissingEmbeddingProvider)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1162
+- Source: `tests/tensor/test_tensor_utr.cpp`:1181
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (ProductionModeRejectsMissingEmbeddingProvider): n/a
 
 #### `TEST(UTRConverter, RequiredEmbeddingProviderRejectsMissingProvider)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1150
+- Source: `tests/tensor/test_tensor_utr.cpp`:1159
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (RequiredEmbeddingProviderRejectsMissingProvider): n/a
 
 #### `TEST(UTRConverter, TextEncoderBridgeIsCalledFromDocument)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:938
+- Source: `tests/tensor/test_tensor_utr.cpp`:944
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (TextEncoderBridgeIsCalledFromDocument): n/a
 
 #### `TEST(UTRConverter, TextEncoderTakesPriorityOverEmbedFn)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:1082
+- Source: `tests/tensor/test_tensor_utr.cpp`:1090
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (TextEncoderTakesPriorityOverEmbedFn): n/a
 
 #### `TEST(UTRConverter, TextEncoderWrongSizeThrowsRuntimeError)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:971
+- Source: `tests/tensor/test_tensor_utr.cpp`:978
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
   - `<unnamed>` (TextEncoderWrongSizeThrowsRuntimeError): n/a
 
 #### `TEST(UTRConverter, UnavailableTextEncoderFallsBackToEmbedFn)`
-- Source: `tests/tensor/test_tensor_utr.cpp`:986
+- Source: `tests/tensor/test_tensor_utr.cpp`:993
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (UTRConverter): n/a
@@ -3797,7 +3804,7 @@ source_weight: 60
 - Details: Return value. Calls: lock().
 
 #### `std::unordered_map< std::string, std::shared_ptr< ICompressionStrategy > > & getStrategyRegistry()`
-- Source: `src/tensor/compression_strategy.cpp`:311
+- Source: `src/tensor/compression_strategy.cpp`:350
 - Brief: n/a
 - Parameters: none
 
@@ -3892,7 +3899,7 @@ source_weight: 60
 - Details: Retrieves the serialised TTTrain and deserialises it into a GgmlCoreDescriptor. In the current implementation (STUB #172) the TT-core data is heap-copied; the production path uses mmap. domain Domain tag. base_model_id Base model identifier. GgmlCoreDescriptor with valid = true on success, valid = false if the adapter is not found.
 
 #### `std::string makeKey(const std::string &domain, const std::string &base_model_id) const`
-- Source: `include/tensor/adapter_repository.h`:326
+- Source: `include/tensor/adapter_repository.h`:329
 - Brief: Build the RocksDB key for a given (domain, base_model_id) pair.
 - Parameters:
   - `domain` (const std::string &): n/a
@@ -3908,11 +3915,11 @@ source_weight: 60
 - Details: Remove. true if the adapter was found and deleted, false otherwise. domain Input parameter. base_model_id Identifier of the base model. True when the operation succeeds. Calls: makeKey(), get(), has_value(), del(), lock(), glock(), removeAdapter(), registerScopeKind().
 
 #### `void setAnnFrontdoor(std::shared_ptr< index::AnnFrontdoor > frontdoor)`
-- Source: `include/tensor/adapter_repository.h`:322
+- Source: `include/tensor/adapter_repository.h`:325
 - Brief: Inject an ANN frontdoor for adapter-scoped routing metadata.
 - Parameters:
   - `frontdoor` (std::shared_ptr< index::AnnFrontdoor >): Input parameter.
-- Details: Set Ann Frontdoor. When configured, findSimilarAdapters() exposes the adapter scope to the ANN frontdoor so the retrieval plan can be tracked uniformly alongside other ANN consumers. frontdoor Input parameter. Calls: std::move().
+- Details: Set Ann Frontdoor. When configured, findSimilarAdapters() exposes the adapter scope to the ANN frontdoor so the retrieval plan can be tracked uniformly alongside other ANN consumers. Safe to call concurrently with repository reads and writes. Each operation uses a shared snapshot of the configured frontdoor. frontdoor Input parameter. Calls: std::move().
 
 #### `void setExactSimilarityFn(ExactSimilarityFn fn)`
 - Source: `include/tensor/adapter_repository.h`:311
@@ -4067,7 +4074,7 @@ source_weight: 60
 ### themis::tensor::CompressionFactory
 
 #### `std::unique_ptr< ICompressionStrategy > create(const std::string &strategy_name)`
-- Source: `include/tensor/compression_strategy.h`:308
+- Source: `include/tensor/compression_strategy.h`:326
 - Brief: Create a compression strategy by name.
 - Parameters:
   - `strategy_name` (const std::string &): Name of the strategy.
@@ -4075,7 +4082,7 @@ source_weight: 60
 - Details: Create. strategy_name Strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8"). Pointer to strategy, or nullptr if name not recognized. strategy_name Name of the strategy. Return value. Calls: find().
 
 #### `void registerStrategy(const std::string &name, std::unique_ptr< ICompressionStrategy > strategy)`
-- Source: `include/tensor/compression_strategy.h`:317
+- Source: `include/tensor/compression_strategy.h`:335
 - Brief: Register a custom compression strategy.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -4813,13 +4820,13 @@ source_weight: 60
 ### themis::tensor::HashingStrategy
 
 #### `HashingStrategy(uint8_t bits=64)`
-- Source: `include/tensor/compression_strategy.h`:270
+- Source: `include/tensor/compression_strategy.h`:288
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:274
+- Source: `include/tensor/compression_strategy.h`:292
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -4830,7 +4837,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:280
+- Source: `include/tensor/compression_strategy.h`:298
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -4839,7 +4846,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:284
+- Source: `include/tensor/compression_strategy.h`:302
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -4849,7 +4856,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:272
+- Source: `include/tensor/compression_strategy.h`:290
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -5861,13 +5868,13 @@ source_weight: 60
 ### themis::tensor::QuantizationStrategy
 
 #### `QuantizationStrategy(uint8_t bits=8)`
-- Source: `include/tensor/compression_strategy.h`:200
+- Source: `include/tensor/compression_strategy.h`:218
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:204
+- Source: `include/tensor/compression_strategy.h`:222
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -5878,7 +5885,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:210
+- Source: `include/tensor/compression_strategy.h`:228
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -5887,7 +5894,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:214
+- Source: `include/tensor/compression_strategy.h`:232
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -5897,7 +5904,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:202
+- Source: `include/tensor/compression_strategy.h`:220
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -6044,13 +6051,13 @@ source_weight: 60
 ### themis::tensor::SamplingStrategy
 
 #### `SamplingStrategy(float ratio=0.5f)`
-- Source: `include/tensor/compression_strategy.h`:235
+- Source: `include/tensor/compression_strategy.h`:253
 - Brief: n/a
 - Parameters:
   - `ratio` (float): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:239
+- Source: `include/tensor/compression_strategy.h`:257
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -6061,7 +6068,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:245
+- Source: `include/tensor/compression_strategy.h`:263
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -6070,7 +6077,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:249
+- Source: `include/tensor/compression_strategy.h`:267
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -6080,7 +6087,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:237
+- Source: `include/tensor/compression_strategy.h`:255
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -6337,27 +6344,27 @@ source_weight: 60
 - Parameters: none
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:172
-- Brief: Compress a candidate represented as a flat vector.
+- Source: `include/tensor/compression_strategy.h`:183
+- Brief: Decompose dense input with TT-SVD and report measured results.
 - Parameters:
-  - `data` (const float *): Flat vector data (dim elements of float).
-  - `dim` (std::size_t): Vector dimension.
-  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result with success flag and metrics.
-- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+  - `data` (const float *): Dense float input; must contain dim finite elements.
+  - `dim` (std::size_t): Number of input elements; must be non-zero.
+  - `mode_sizes` (const std::vector< size_t > &): At least two positive tensor dimensions whose product must equal dim.
+  - `config` (const CompressionConfig &): TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1.
+- Return: Compression metrics including the measured relative error. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon.
+- Details: data Dense float input; must contain dim finite elements. dim Number of input elements; must be non-zero. mode_sizes At least two positive tensor dimensions whose product must equal dim. config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1. Compression metrics including the measured relative error. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon. A tolerance violation retains measured metrics and sets error_message; it is never hidden by clamping the reported error.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:178
-- Brief: Compress a Tensor-Train representation.
+- Source: `include/tensor/compression_strategy.h`:196
+- Brief: Reject TT-on-TT recompression because this strategy has no TT-rounding path.
 - Parameters:
-  - `train` (const storage::TTTrain &): TT-format candidate.
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result.
-- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+  - `train` (const storage::TTTrain &): Existing TT representation; it is not modified.
+  - `config` (const CompressionConfig &): Requested tolerance and rank limit; neither is applied.
+- Return: An unsuccessful result with an explanatory error and no compression metrics.
+- Details: train Existing TT representation; it is not modified. config Requested tolerance and rank limit; neither is applied. An unsuccessful result with an explanatory error and no compression metrics. Use compress() for dense inputs. This method does not invent an achieved ratio.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:182
+- Source: `include/tensor/compression_strategy.h`:200
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -6877,17 +6884,17 @@ source_weight: 60
 ### themis::tensor::TensorFingerprintGraph
 
 #### `TensorFingerprintGraph()=default`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:97
+- Source: `include/tensor/tensor_fingerprint_graph.h`:98
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< std::string > adapterKeys() const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:251
+- Source: `include/tensor/tensor_fingerprint_graph.h`:252
 - Brief: List all registered adapter keys (sorted).
 - Parameters: none
 
 #### `bool addAdapter(const std::string &adapter_key, const TensorTrainCore &core, const std::string &domain, const std::string &base_model_id, const std::string &tenant_id="default")`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:133
+- Source: `include/tensor/tensor_fingerprint_graph.h`:134
 - Brief: n/a
 - Parameters:
   - `adapter_key` (const std::string &): n/a
@@ -6897,7 +6904,7 @@ source_weight: 60
   - `tenant_id` (const std::string &): n/a
 
 #### `bool addAdapter(const std::string &adapter_key, const storage::TTTrain &train, const std::string &domain, const std::string &base_model_id, const std::string &tenant_id="default")`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:126
+- Source: `include/tensor/tensor_fingerprint_graph.h`:127
 - Brief: Add or update an adapter's fingerprint in the graph.
 - Parameters:
   - `adapter_key` (const std::string &): Unique storage key of the adapter.
@@ -6909,13 +6916,13 @@ source_weight: 60
 - Details: Extracts the column-mean fingerprint from train.cores[0] and registers it under adapter_key. If an entry already exists for the same key it is replaced. adapter_key Unique storage key of the adapter. train Full TT-format adapter weights. domain Domain tag. base_model_id Base model identifier. tenant_id Owning tenant namespace. false without modifying the graph if the train is empty, has inconsistent mode sizes or adjacent ranks, overflowing core dimensions, or non-finite core values.
 
 #### `void clearExactSimilarityFn()`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:283
+- Source: `include/tensor/tensor_fingerprint_graph.h`:284
 - Brief: Remove the exact-similarity override (reverts to TT cosine path).
 - Parameters: none
 - Details: Clear Exact Similarity Fn. Calls: lock().
 
 #### `std::vector< float > columnMeans(const std::vector< float > &data, std::size_t n_rows, std::size_t n_cols)`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:300
+- Source: `include/tensor/tensor_fingerprint_graph.h`:305
 - Brief: n/a
 - Parameters:
   - `data` (const std::vector< float > &): n/a
@@ -6924,7 +6931,7 @@ source_weight: 60
 - Details: Compute column means of a TT-core data block. data layout: [n_rows × n_cols] row-major.
 
 #### `float cosineSimilarity(const std::vector< float > &a, const std::vector< float > &b) noexcept`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:306
+- Source: `include/tensor/tensor_fingerprint_graph.h`:311
 - Brief: n/a
 - Parameters:
   - `a` (const std::vector< float > &): n/a
@@ -6932,7 +6939,7 @@ source_weight: 60
 - Details: Cosine similarity between two equal-length vectors. Returns 0.0 if either vector is zero.
 
 #### `float cosineSimilarityZeroPadded(const std::vector< float > &a, float a_sq_norm, const std::vector< float > &b, float b_sq_norm) noexcept`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:311
+- Source: `include/tensor/tensor_fingerprint_graph.h`:316
 - Brief: n/a
 - Parameters:
   - `a` (const std::vector< float > &): n/a
@@ -6942,13 +6949,13 @@ source_weight: 60
 - Details: Cosine similarity with explicit zero-padding semantics and cached norms. Returns 0.0 if either vector has near-zero norm.
 
 #### `std::optional< FingerprintEntry > entry(const std::string &adapter_key) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:245
+- Source: `include/tensor/tensor_fingerprint_graph.h`:246
 - Brief: Retrieve the stored fingerprint entry for a given key.
 - Parameters:
   - `adapter_key` (const std::string &): n/a
 
 #### `std::vector< SimilarityResult > findSimilar(const std::string &query_key, std::size_t k) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:167
+- Source: `include/tensor/tensor_fingerprint_graph.h`:168
 - Brief: Find the top-k adapters most similar to the query adapter.
 - Parameters:
   - `query_key` (const std::string &): Storage key of the query adapter (must be registered).
@@ -6957,7 +6964,7 @@ source_weight: 60
 - Details: Similarity is computed as cosine similarity in the TT domain using TensorTrainDecomposer::innerProduct(). The query adapter itself is excluded from the result list. Only adapters with the same stored tenant as the query adapter are considered; this is not caller authorization. query_key Storage key of the query adapter (must be registered). k Maximum number of results to return. Sorted list (descending score) of similar adapters. Empty if query_key is not registered or k == 0. Complexity: O(N * C_ip) for N candidates and TT inner-product cost C_ip. With setExactSimilarityFn(), complexity becomes O(N * C_backend).
 
 #### `std::vector< SimilarityResult > findSimilar(const std::string &query_key, std::size_t k, const query::RequestContext &request, query::StopReason *stop_reason=nullptr) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:216
+- Source: `include/tensor/tensor_fingerprint_graph.h`:217
 - Brief: Find similar adapters while observing request cancellation and deadline.
 - Parameters:
   - `query_key` (const std::string &): Storage key of the query adapter; must be registered.
@@ -6968,7 +6975,7 @@ source_weight: 60
 - Details: query_key Storage key of the query adapter; must be registered. k Maximum number of results; zero returns an empty result. request Absolute deadline and cancellation state; not retained. stop_reason Receives the stop cause, or None on completion; may be null. Sorted top-k results from the query adapter's stored tenant, or empty when the query is invalid or stopped. Candidate collection and inter-score boundaries poll cooperatively. Each TT inner-product, injected exact-similarity callback, and result sort is synchronous and checkpoint-only; partial results are discarded if the request stops. The caller must authorize access to the query key.
 
 #### `std::vector< SimilarityResult > findSimilarByFingerprint(const std::vector< float > &fingerprint, std::size_t k, const std::string &tenant_id="") const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:235
+- Source: `include/tensor/tensor_fingerprint_graph.h`:236
 - Brief: Find the top-k adapters most similar to the given raw fingerprint.
 - Parameters:
   - `fingerprint` (const std::vector< float > &): Query fingerprint vector.
@@ -6977,7 +6984,7 @@ source_weight: 60
 - Details: Useful when the caller holds a fingerprint not yet stored in the graph. This path is intentionally approximate and does not use TT inner-product. fingerprint Query fingerprint vector. k Maximum number of results to return. tenant_id If non-empty, restrict results to this tenant. Complexity: O(N * D_overlap) where D_overlap is the shared prefix length of compared fingerprints. Missing dimensions are treated as zeros.
 
 #### `std::vector< SimilarityResult > findSimilarForTenant(const std::string &query_key, const std::string &tenant_id, std::size_t k) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:182
+- Source: `include/tensor/tensor_fingerprint_graph.h`:183
 - Brief: Find similar adapters only if the query belongs to the expected tenant.
 - Parameters:
   - `query_key` (const std::string &): Registered adapter key.
@@ -6989,7 +6996,7 @@ source_weight: 60
 - Details: query_key Registered adapter key. tenant_id Non-empty tenant established by the caller's authorization policy. k Maximum number of results; zero returns an empty result. Sorted results from the tenant, or empty for an absent query. std::invalid_argument if the tenant is empty or a registered query belongs to another tenant when k is nonzero. The tenant check and candidate snapshot use the same graph lock. This method does not authenticate the caller. An injected scoring callback is responsible for its own data access and synchronization.
 
 #### `std::vector< SimilarityResult > findSimilarImpl(const std::string &query_key, std::size_t k, const query::RequestContext &request, query::StopReason *stop_reason, const std::string *expected_tenant, std::optional< TenantSimilaritySnapshot > *snapshot=nullptr) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:292
+- Source: `include/tensor/tensor_fingerprint_graph.h`:297
 - Brief: n/a
 - Parameters:
   - `query_key` (const std::string &): n/a
@@ -7000,7 +7007,7 @@ source_weight: 60
   - `snapshot` (std::optional< TenantSimilaritySnapshot > *): n/a
 
 #### `bool isTrainValid(const storage::TTTrain &train) noexcept`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:108
+- Source: `include/tensor/tensor_fingerprint_graph.h`:109
 - Brief: Check whether a train is structurally safe for graph scoring.
 - Parameters:
   - `train` (const storage::TTTrain &): Train to validate; cores and modes must be nonempty and aligned.
@@ -7008,7 +7015,7 @@ source_weight: 60
 - Details: train Train to validate; cores and modes must be nonempty and aligned. True when core sizes, bond ranks, boundary ranks, and finite values are valid. This does not authenticate data or impose a fixed computation limit.
 
 #### `bool removeAdapter(const std::string &adapter_key)`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:146
+- Source: `include/tensor/tensor_fingerprint_graph.h`:147
 - Brief: Remove an adapter's fingerprint from the graph.
 - Parameters:
   - `adapter_key` (const std::string &): Input parameter.
@@ -7016,27 +7023,34 @@ source_weight: 60
 - Details: Remove Adapter. true if the key was found and removed, false otherwise. adapter_key Input parameter. True when the operation succeeds. Calls: lock(), erase(), slock(), size().
 
 #### `bool replaceTenantDomainEntries(const std::string &tenant_id, const std::string &domain, const TensorFingerprintGraph &validated)`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:288
+- Source: `include/tensor/tensor_fingerprint_graph.h`:290
 - Brief: n/a
 - Parameters:
   - `tenant_id` (const std::string &): n/a
   - `domain` (const std::string &): n/a
   - `validated` (const TensorFingerprintGraph &): n/a
 
+#### `bool replaceTenantEntries(const std::string &tenant_id, const TensorFingerprintGraph &validated)`
+- Source: `include/tensor/tensor_fingerprint_graph.h`:293
+- Brief: n/a
+- Parameters:
+  - `tenant_id` (const std::string &): n/a
+  - `validated` (const TensorFingerprintGraph &): n/a
+
 #### `void setExactSimilarityFn(ExactSimilarityFn fn)`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:278
+- Source: `include/tensor/tensor_fingerprint_graph.h`:279
 - Brief: Install an exact-similarity function for key-based similarity queries.
 - Parameters:
   - `fn` (ExactSimilarityFn): Input parameter.
 - Details: Set Exact Similarity Fn. When set, findSimilar() delegates per-pair scoring to this function instead of computing TT cosine similarity via inner products. findSimilarByFingerprint() remains a fingerprint-only approximate path. fn Callable receiving two adapter keys and returning a score in [0, 1]. fn Input parameter. Calls: lock(), std::move().
 
 #### `std::size_t size() const noexcept`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:248
+- Source: `include/tensor/tensor_fingerprint_graph.h`:249
 - Brief: Number of adapters currently registered.
 - Parameters: none
 
 #### `std::optional< TenantSimilaritySnapshot > snapshotSimilarForTenant(const std::string &query_key, const std::string &tenant_id, std::size_t k) const`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:198
+- Source: `include/tensor/tensor_fingerprint_graph.h`:199
 - Brief: Retrieve query metadata and similar candidates for a tenant.
 - Parameters:
   - `query_key` (const std::string &): Registered adapter key.
@@ -7048,20 +7062,20 @@ source_weight: 60
 - Details: query_key Registered adapter key. tenant_id Non-empty tenant authorized by the caller. k Positive maximum candidate count. Empty if the query is absent; otherwise metadata from the same locked query snapshot and its similarity results. std::invalid_argument for empty tenant, zero k, or a tenant mismatch. Candidate scoring may occur after the snapshot; injected scoring callbacks must enforce their own access and synchronization.
 
 #### `GraphStats stats() const noexcept`
-- Source: `include/tensor/tensor_fingerprint_graph.h`:261
+- Source: `include/tensor/tensor_fingerprint_graph.h`:262
 - Brief: n/a
 - Parameters: none
 
 ### themis::tensor::TensorIndexManager
 
 #### `TensorIndexManager(std::shared_ptr< RocksDBWrapper > db)`
-- Source: `include/tensor/tensor_index_manager.h`:277
+- Source: `include/tensor/tensor_index_manager.h`:280
 - Brief: n/a
 - Parameters:
   - `db` (std::shared_ptr< RocksDBWrapper >): n/a
 
 #### `TensorIndexStats aggregateStats() const`
-- Source: `include/tensor/tensor_index_manager.h`:184
+- Source: `include/tensor/tensor_index_manager.h`:187
 - Brief: Aggregate statistics across all TT indexes.
 - Parameters: none
 
@@ -7099,10 +7113,10 @@ source_weight: 60
 - Brief: Drop all indexes and persisted state belonging to a tenant.
 - Parameters:
   - `tenant_id` (const std::string &): Identifier of the tenant.
-- Details: Drop Tenant Indexes. tenant_id Tenant namespace. tenant_id Identifier of the tenant. Calls: lock(), begin(), end(), substr(), size(), erase(), scanPrefix(), emplace_back().
+- Details: Drop Tenant Indexes. tenant_id Tenant namespace. tenant_id Identifier of the tenant. Calls: lock(), begin(), end(), substr(), size(), erase(), scanPrefixChecked(), createWriteBatch(), emplace_back().
 
 #### `size_t flushAll()`
-- Source: `include/tensor/tensor_index_manager.h`:274
+- Source: `include/tensor/tensor_index_manager.h`:277
 - Brief: Save all currently loaded indexes to their respective files.
 - Parameters: none
 - Return: Return value.
@@ -7119,7 +7133,7 @@ source_weight: 60
 - Details: Pointer, or nullptr if not found.
 
 #### `std::vector< std::pair< const float *, size_t > > ggmlCorePtrs(const std::string &tenant_id, const std::string &collection, const std::string &field, int64_t id) const`
-- Source: `include/tensor/tensor_index_manager.h`:244
+- Source: `include/tensor/tensor_index_manager.h`:247
 - Brief: Raw-pointer variant (kept for backward compatibility).
 - Parameters:
   - `tenant_id` (const std::string &): Tenant namespace.
@@ -7130,30 +7144,30 @@ source_weight: 60
 - Details: Prefer mapCores() for new code. This legacy helper now builds on mapCores() internally and caches a pinned bridge per vector ID so returned pointers remain valid independently of index mutation. tenant_id Tenant namespace. collection Collection / table name. field Field / column name. id Vector ID. Borrowed TT-core pointers paired with their byte lengths, or an empty vector when the vector is missing or has no mapped slices. Pointers are backed by this manager's legacy bridge cache. Cache eviction or manager destruction invalidates them; prefer mapCores() when an explicit owning lifetime is required. DeprecatedUse mapCores() instead. Legacy compatibility path: returns raw pointers but keeps the underlying mmap bridge cached so pointer data remains stable across index mutations.
 
 #### `std::string indexFilePath(const IndexHandle &handle) const`
-- Source: `include/tensor/tensor_index_manager.h`:280
+- Source: `include/tensor/tensor_index_manager.h`:283
 - Brief: Derive the versioned, collision-free path for an index.
 - Parameters:
   - `handle` (const IndexHandle &): n/a
 
 #### `std::string legacyIndexFilePath(const IndexHandle &handle) const`
-- Source: `include/tensor/tensor_index_manager.h`:282
+- Source: `include/tensor/tensor_index_manager.h`:285
 - Brief: Locate an old flat-layout snapshot only to reject unsafe implicit restore.
 - Parameters:
   - `handle` (const IndexHandle &): n/a
 
 #### `std::vector< IndexHandle > listIndexes() const`
-- Source: `include/tensor/tensor_index_manager.h`:178
+- Source: `include/tensor/tensor_index_manager.h`:181
 - Brief: List all (tenant, collection, field) triples managed.
 - Parameters: none
 
 #### `std::vector< IndexHandle > listIndexes(const std::string &tenant_id) const`
-- Source: `include/tensor/tensor_index_manager.h`:181
+- Source: `include/tensor/tensor_index_manager.h`:184
 - Brief: List indexes for a specific tenant.
 - Parameters:
   - `tenant_id` (const std::string &): n/a
 
 #### `std::unique_ptr< TensorMmapBridge > mapCores(const std::string &tenant_id, const std::string &collection, const std::string &field, int64_t id) const`
-- Source: `include/tensor/tensor_index_manager.h`:215
+- Source: `include/tensor/tensor_index_manager.h`:218
 - Brief: Pin TT-core pages in RAM and return an RAII bridge object.
 - Parameters:
   - `tenant_id` (const std::string &): Tenant namespace.
@@ -7176,27 +7190,27 @@ source_weight: 60
 - Details: tenant_id Tenant namespace. collection Collection / table name. field Field / column name. dim Vector dimension. num_vectors Estimated number of vectors. Routing decision (includes κ compressibility estimate).
 
 #### `void setDataDir(const std::string &dir)`
-- Source: `include/tensor/tensor_index_manager.h`:267
+- Source: `include/tensor/tensor_index_manager.h`:270
 - Brief: Configure the directory used to persist index files.
 - Parameters:
   - `dir` (const std::string &): Input parameter.
 - Details: Set Data Dir. When set, createIndex() restores an index from the versioned <data_dir>/v2/<tenant>/<collection>/<field>.ttidx layout and dropIndex() removes that file. Components are encoded independently, so punctuation and tenant boundaries cannot alias. Snapshots from the previous flat layout are not migrated because their scope cannot be established safely; rebuild those indexes from source data. Call flushAll() to atomically replace all in-memory index snapshots. dir Absolute or relative base path; snapshot subdirectories are created by flushAll(). dir Input parameter. Implements setDataDir without additional internal calls.
 
 #### `std::string tenantDataDir(const std::string &tenant_id) const`
-- Source: `include/tensor/tensor_index_manager.h`:284
+- Source: `include/tensor/tensor_index_manager.h`:287
 - Brief: Return the versioned directory containing all snapshots for a tenant.
 - Parameters:
   - `tenant_id` (const std::string &): n/a
 
 #### `bool tryDropTenantIndexes(const std::string &tenant_id)`
-- Source: `include/tensor/tensor_index_manager.h`:171
+- Source: `include/tensor/tensor_index_manager.h`:174
 - Brief: Drop tenant indexes and report whether persistent cleanup succeeded.
 - Parameters:
   - `tenant_id` (const std::string &): Tenant namespace.
 - Return: true when file and database state was removed; false when filesystem or database deletion failed.
 - Throws:
   - std::runtime_error: if the backing database scan fails.
-- Details: tenant_id Tenant namespace. true when file and database state was removed; false when filesystem or database deletion failed. std::runtime_error if the backing database scan fails.
+- Details: tenant_id Tenant namespace. true when file and database state was removed; false when filesystem or database deletion failed. std::runtime_error if the backing database scan fails. Matching database keys are deleted in one atomic WriteBatch, but filesystem, database, and in-memory cleanup do not share a transaction. Retry deletion after a reported failure.
 
 #### `~TensorIndexManager()`
 - Source: `include/tensor/tensor_index_manager.h`:80
@@ -7638,31 +7652,31 @@ source_weight: 60
 ### themis::tensor::UTRConverter
 
 #### `void clearEmbedFn()`
-- Source: `include/tensor/utr_converter.h`:134
-- Brief: Revert fromDocument() to the built-in FNV-1a fallback.
+- Source: `include/tensor/utr_converter.h`:137
+- Brief: Clear the bridge; lexical encoding still requires allow_lexical_fallback.
 - Parameters: none
 - Details: Clear Embed Fn. Calls: lk().
 
 #### `void clearImageEmbedFn()`
-- Source: `include/tensor/utr_converter.h`:162
+- Source: `include/tensor/utr_converter.h`:165
 - Brief: Revert fromImage() to the built-in raw-pixel fallback.
 - Parameters: none
 - Details: Clear Image Embed Fn. Calls: lk().
 
 #### `void clearImageEncoder()`
-- Source: `include/tensor/utr_converter.h`:209
+- Source: `include/tensor/utr_converter.h`:212
 - Brief: Clear Image Encoder.
 - Parameters: none
 - Details: Clear the registered image encoder; fromImage() reverts to the ImageEmbedFn bridge tier or the built-in patch-statistics encoder. Calls: lk(), reset().
 
 #### `void clearTextEncoder()`
-- Source: `include/tensor/utr_converter.h`:187
+- Source: `include/tensor/utr_converter.h`:190
 - Brief: Clear Text Encoder.
 - Parameters: none
-- Details: Clear the registered text encoder; fromDocument() reverts to the EmbedFn bridge tier or the built-in lexical encoder. Calls: lk(), reset().
+- Details: Clear the registered text encoder; lexical encoding still requires UTRConfig::allow_lexical_fallback when no bridge is available. Calls: lk(), reset().
 
 #### `nlohmann::json documentMetadata(const HTTrain &encoded)`
-- Source: `include/tensor/utr_converter.h`:312
+- Source: `include/tensor/utr_converter.h`:320
 - Brief: Serialize document-embedding quality as result metadata.
 - Parameters:
   - `encoded` (const HTTrain &): HT representation returned by fromDocument().
@@ -7670,22 +7684,22 @@ source_weight: 60
 - Details: encoded HT representation returned by fromDocument(). JSON with embedding_quality, degraded, and degradation_reason. Lexical fallback is reported as degraded with reason "lexical_fallback"; other encoders are not described as semantic unless they report semantic quality.
 
 #### `tensor::HTTrain fromDocument(const std::string &text, DocumentStructureHint hint=DocumentStructureHint::PARAGRAPHS, const UTRConfig &cfg={})`
-- Source: `include/tensor/utr_converter.h`:300
+- Source: `include/tensor/utr_converter.h`:308
 - Brief: Encode a document as a hierarchical TT (HTTrain).
 - Parameters:
   - `text` (const std::string &): Input parameter.
   - `hint` (DocumentStructureHint): Input parameter.
   - `cfg` (const UTRConfig &): Input parameter.
-- Return: HTTrain encoding the hierarchical document structure.
+- Return: HTTrain encoding the document, including embedding quality and degraded-state metadata.
 - Throws:
   - std::invalid_argument: if text is empty or produces no segments.
-  - std::runtime_error: if the active EmbedFn or ITextEncoder returns a vector of the wrong size, or no provider is available when cfg.require_embedding_provider is true or production mode is enabled.
+  - std::runtime_error: if the active EmbedFn or ITextEncoder returns a vector of the wrong size, or no provider is available and lexical fallback is not explicitly enabled, or if cfg.require_embedding_provider is true or production mode is active.
   - std::invalid_argument: if an error occurs.
   - std::runtime_error: if an error occurs.
-- Details: ============================================================================ UTRConverter::fromDocument ============================================================================ The document is split into segments (paragraphs or sentences depending on hint). Each segment is encoded as a fixed-length embedding vector. The encoding tier is selected by priority: Registered ITextEncoder (if isAvailable()) Injected EmbedFn bridge (STUB #257) Built-in lexical encoder (unigram + bigram + char-trigram features, L2-normalised) — explicitly marked as degraded in result metadata. The resulting segment × embed_dim matrix is decomposed via HT-SVD into an HTTrain. text Raw document text (UTF-8). hint Segmentation strategy. cfg UTR configuration. HTTrain encoding the hierarchical document structure. std::invalid_argument if text is empty or produces no segments. std::runtime_error if the active EmbedFn or ITextEncoder returns a vector of the wrong size, or no provider is available when cfg.require_embedding_provider is true or production mode is enabled. text Input parameter. hint Input parameter. cfg Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: empty(), splitSentences(), splitParagraphs(), size(), resize(), lk(), isAvailable(), reserve().
+- Details: ============================================================================ UTRConverter::fromDocument ============================================================================ The document is split into segments (paragraphs or sentences depending on hint). Each segment is encoded as a fixed-length embedding vector. The encoding tier is selected by priority: Registered ITextEncoder (if isAvailable()) Injected EmbedFn bridge (STUB #257) Built-in lexical encoder only when cfg.allow_lexical_fallback is true outside production mode; it is marked degraded in result metadata. The resulting segment × embed_dim matrix is decomposed via HT-SVD into an HTTrain. text Raw document text (UTF-8). hint Segmentation strategy. cfg UTR configuration; lexical fallback is denied unless allow_lexical_fallback is true. HTTrain encoding the document, including embedding quality and degraded-state metadata. std::invalid_argument if text is empty or produces no segments. std::runtime_error if the active EmbedFn or ITextEncoder returns a vector of the wrong size, or no provider is available and lexical fallback is not explicitly enabled, or if cfg.require_embedding_provider is true or production mode is active. Production mode rejects lexical fallback even when explicitly enabled in cfg. text Input parameter. hint Input parameter. cfg Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: empty(), splitSentences(), splitParagraphs(), size(), resize(), lk(), isAvailable(), reserve().
 
 #### `storage::TTTrain fromGeospatial(const RasterGrid &grid, const UTRConfig &cfg={})`
-- Source: `include/tensor/utr_converter.h`:227
+- Source: `include/tensor/utr_converter.h`:230
 - Brief: Encode a geospatial raster grid as a TT-train.
 - Parameters:
   - `grid` (const RasterGrid &): Input parameter.
@@ -7697,7 +7711,7 @@ source_weight: 60
 - Details: ============================================================================ UTRConverter::fromGeospatial ============================================================================ The grid is treated as a 2-D tensor T ∈ ℝ^{rows × cols} and decomposed via TT-SVD after Hilbert-curve reordering on a power-of-two square grid. grid Input raster grid (rows × cols scalar values). cfg UTR configuration (eps, max_rank). TT-train encoding the geospatial field. std::invalid_argument if grid is empty or cell_size_deg ≤ 0. grid Input parameter. cfg Input parameter. Return value. std::invalid_argument if an error occurs. Calls: size(), std::to_string(), max(), lowest(), std::min(), std::max(), normalised(), clampf().
 
 #### `storage::TTTrain fromImage(const std::vector< float > &pixels, std::size_t h, std::size_t w, std::size_t c, const UTRConfig &cfg={})`
-- Source: `include/tensor/utr_converter.h`:270
+- Source: `include/tensor/utr_converter.h`:273
 - Brief: Encode pixel data as a TT-train.
 - Parameters:
   - `pixels` (const std::vector< float > &): Input parameter.
@@ -7714,7 +7728,7 @@ source_weight: 60
 - Details: ============================================================================ UTRConverter::fromImage ============================================================================ Input shape is (h × w × c) stored in row-major HWC order. Values are normalised to [0, 1] before patch-statistics extraction and TT decomposition. If a learned IImageEncoder is registered and isAvailable(), it is used in preference to the built-in patch-statistics encoder. pixels Flat HWC float values (length = h × w × c). h Image height in pixels. w Image width in pixels. c Number of channels (1 = grayscale, 3 = RGB, etc.) cfg UTR configuration. TT-train encoding the image tensor. std::invalid_argument if h, w, or c is 0 or pixels.size() != h*w*c. std::runtime_error if a registered IImageEncoder produces an empty TTTrain (fail-closed on encoder contract violation). pixels Input parameter. h Input parameter. w Input parameter. c Input parameter. cfg Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: size(), std::to_string(), lk(), isAvailable(), encode(), empty(), std::string(), description().
 
 #### `HyperIndexTensor fromTabular(const std::string &tenant_id, const std::vector< ColumnSchema > &schema, const std::vector< TableRow > &rows, const UTRConfig &cfg={})`
-- Source: `include/tensor/utr_converter.h`:243
+- Source: `include/tensor/utr_converter.h`:246
 - Brief: Encode tabular data as a HyperIndexTensor (TT-encoded co-occurrence).
 - Parameters:
   - `tenant_id` (const std::string &): Identifier of the tenant.
@@ -7727,56 +7741,56 @@ source_weight: 60
 - Details: ============================================================================ UTRConverter::fromTabular ============================================================================ Delegates to HyperIndexBuilder::fromSchema(). tenant_id Owning tenant. schema Column descriptors. rows Data rows. cfg UTR configuration. HyperIndexTensor encoding cross-column relationships. std::invalid_argument if schema has < 2 columns or rows is empty. tenant_id Identifier of the tenant. schema Input parameter. rows Input parameter. cfg Input parameter. Return value. Calls: HyperIndexBuilder::fromSchema().
 
 #### `EmbedFn getEmbedFn()`
-- Source: `include/tensor/utr_converter.h`:137
+- Source: `include/tensor/utr_converter.h`:140
 - Brief: Returns the currently installed EmbedFn, or an empty std::function if none.
 - Parameters: none
 - Return: Return value.
 - Details: Get Embed Fn. Return value. Calls: lk().
 
 #### `ImageEmbedFn getImageEmbedFn()`
-- Source: `include/tensor/utr_converter.h`:165
+- Source: `include/tensor/utr_converter.h`:168
 - Brief: Returns the currently installed ImageEmbedFn, or an empty std::function.
 - Parameters: none
 - Return: Return value.
 - Details: Get Image Embed Fn. Return value. Calls: lk().
 
 #### `std::shared_ptr< IImageEncoder > getImageEncoder()`
-- Source: `include/tensor/utr_converter.h`:212
+- Source: `include/tensor/utr_converter.h`:215
 - Brief: Returns the currently registered IImageEncoder, or nullptr if none.
 - Parameters: none
 - Return: Return value.
 - Details: Get Image Encoder. Return value. Calls: lk().
 
 #### `std::shared_ptr< ITextEncoder > getTextEncoder()`
-- Source: `include/tensor/utr_converter.h`:190
+- Source: `include/tensor/utr_converter.h`:193
 - Brief: Returns the currently registered ITextEncoder, or nullptr if none.
 - Parameters: none
 - Return: Return value.
 - Details: Get Text Encoder. Return value. Calls: lk().
 
 #### `void setEmbedFn(EmbedFn fn)`
-- Source: `include/tensor/utr_converter.h`:131
+- Source: `include/tensor/utr_converter.h`:134
 - Brief: Replace the FNV-1a hash-projection fallback with a real encoder.
 - Parameters:
   - `fn` (EmbedFn): Input parameter.
 - Details: Set Embed Fn. fn Input parameter. Calls: lk(), std::move().
 
 #### `void setImageEmbedFn(ImageEmbedFn fn)`
-- Source: `include/tensor/utr_converter.h`:159
+- Source: `include/tensor/utr_converter.h`:162
 - Brief: Replace the raw-pixel TT encoding with a real patch-embedding backend.
 - Parameters:
   - `fn` (ImageEmbedFn): Input parameter.
 - Details: Set Image Embed Fn. fn Input parameter. Calls: lk(), std::move().
 
 #### `void setImageEncoder(std::shared_ptr< IImageEncoder > encoder)`
-- Source: `include/tensor/utr_converter.h`:205
+- Source: `include/tensor/utr_converter.h`:208
 - Brief: Register a learned or high-quality image encoder.
 - Parameters:
   - `encoder` (std::shared_ptr< IImageEncoder >): Input parameter.
 - Details: Set Image Encoder. The encoder replaces the built-in patch-statistics fallback in fromImage(). If encoder->isAvailable() returns false at call time, the system falls back to the ImageEmbedFn bridge (if set) or the built-in patch-statistics encoder. Pass nullptr to clear any previously registered encoder. encoder Shared pointer to an IImageEncoder implementation, or nullptr to clear. encoder Input parameter. Calls: lk(), std::move().
 
 #### `void setTextEncoder(std::shared_ptr< ITextEncoder > encoder)`
-- Source: `include/tensor/utr_converter.h`:183
+- Source: `include/tensor/utr_converter.h`:186
 - Brief: Register a learned or high-quality text encoder.
 - Parameters:
   - `encoder` (std::shared_ptr< ITextEncoder >): Input parameter.
@@ -7785,31 +7799,31 @@ source_weight: 60
 ### themis::tensor::bench
 
 #### `BENCHMARK(BM_CompressionStrategy_Quantization) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:278
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:289
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CompressionStrategy_Quantization): n/a
 
 #### `BENCHMARK(BM_CompressionStrategy_TTSVDDecomposition) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:263
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:274
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CompressionStrategy_TTSVDDecomposition): n/a
 
 #### `BENCHMARK(BM_RedundancyDetection_SimilarityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:357
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:368
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RedundancyDetection_SimilarityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_QualityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:305
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:316
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_QualityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_ShardAware) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:328
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:339
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_ShardAware): n/a
@@ -7892,7 +7906,7 @@ source_weight: 60
   - `<unnamed>` (MidLayerSummarization_SingleScope): n/a
 
 #### `void BM_CompressionStrategy_Quantization(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:265
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:276
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -7904,19 +7918,19 @@ source_weight: 60
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RedundancyDetection_SimilarityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:334
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:345
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_QualityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:284
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:295
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_ShardAware(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:307
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:318
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -7950,67 +7964,102 @@ source_weight: 60
 ### themis::tensor::test
 
 #### `TEST(AdaptiveRoutingTest, RecordOutcome)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:269
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:361
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (RecordOutcome): n/a
 
 #### `TEST(CompressionFactoryTest, CreateInvalidStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:118
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:210
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateInvalidStrategy): n/a
 
 #### `TEST(CompressionFactoryTest, CreateValidStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:106
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:198
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateValidStrategies): n/a
 
 #### `TEST(CompressionStrategyTest, HashingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:91
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (HashingStrategy): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT16)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:66
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:158
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT16): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT8)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:53
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:145
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT8): n/a
 
 #### `TEST(CompressionStrategyTest, SamplingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:75
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:167
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (SamplingStrategy): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionBasic)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:27
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:29
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionBasic): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionEstimate)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:42
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionEstimate): n/a
+
+#### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidEpsilon)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:68
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (TTDecompositionRejectsInvalidEpsilon): n/a
+
+#### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:79
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput): n/a
+
+#### `TEST(CompressionStrategyTest, TTDecompositionRejectsModeProductOverflow)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (TTDecompositionRejectsModeProductOverflow): n/a
+
+#### `TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:44
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (TTDecompositionReportsAndRejectsToleranceViolation): n/a
+
+#### `TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:128
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (TTTrainRecompressionFailsWithoutSyntheticMetrics): n/a
 
 #### `TEST(PersistentTensorFingerprintGraphTest, RecoversPendingMutationBeforeNextWrite)`
 - Source: `tests/tensor/test_persistent_tensor_fingerprint_graph.cpp`:166
@@ -8083,91 +8132,91 @@ source_weight: 60
   - `<unnamed>` (SaveLoadRemoveAndTenantIsolation): n/a
 
 #### `TEST(PrioritizationTest, CostBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:221
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:313
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (CostBased): n/a
 
 #### `TEST(PrioritizationTest, RankBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:209
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:301
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBased): n/a
 
 #### `TEST(PrioritizationTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:188
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyDetectionTest, CompositeDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:396
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:488
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (CompositeDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, ContentHashDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:338
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (ContentHashDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, EmbeddingBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:361
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:453
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (EmbeddingBased): n/a
 
 #### `TEST(RedundancyDetectionTest, MetadataBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:381
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:473
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (MetadataBased): n/a
 
 #### `TEST(RedundancyDetectionTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:310
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:402
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyFactoryTest, CreateDetectors)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:409
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:501
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyFactoryTest): n/a
   - `<unnamed>` (CreateDetectors): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidPrioritizationStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:295
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:387
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidPrioritizationStrategies): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidRoutingStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:284
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:376
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidRoutingStrategies): n/a
 
 #### `TEST(RoutingStrategyTest, QualityBasedRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:234
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:326
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
   - `<unnamed>` (QualityBasedRouting): n/a
 
 #### `TEST(RoutingStrategyTest, ShardAwareRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:252
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:344
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
@@ -8300,28 +8349,28 @@ source_weight: 60
   - `<unnamed>` (EmitsPrometheusAndDetectsSloViolation): n/a
 
 #### `TEST(TensorSummaryTypesTest, AdapterSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:127
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:219
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (AdapterSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, BaseSummaryMetadata)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:171
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:263
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (BaseSummaryMetadata): n/a
 
 #### `TEST(TensorSummaryTypesTest, PackageSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:142
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:234
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (PackageSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, ShardSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:157
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:249
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a

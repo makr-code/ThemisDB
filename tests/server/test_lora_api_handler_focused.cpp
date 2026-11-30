@@ -177,6 +177,17 @@ TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutSnapshotReader_Returns503) {
     EXPECT_NE(j.value("error", std::string{}).find("snapshot reader"), std::string::npos);
 }
 
+TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion) {
+    auto resp = handler_->handleRequest(makeRequest(
+        http::verb::put, "/api/v1/llm/lora/adapters/a1",
+        R"({"additional_training_data":{"dataset_id":"qa_pairs"}})"));
+    EXPECT_EQ(resp.result(), http::status::service_unavailable);
+    EXPECT_FALSE(bodyOf(resp).contains("job_id"));
+    EXPECT_FALSE(bodyOf(resp).contains("version"));
+    EXPECT_TRUE(orch_->listJobs().empty());
+    EXPECT_FALSE(orch_->exists("a1"));
+}
+
 // LA9: invalid input is rejected before any job is created.
 TEST_F(LoraApiTrainingTest, LA9_InvalidInput_Returns400) {
     const char* bodies[] = {

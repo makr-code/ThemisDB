@@ -40,3 +40,19 @@ Measure individual cases and fixture setup, coordinator creation and teardown
 before choosing a narrowly scoped registration change. Preserve all cases and
 assertions and leave RPC/election deadlines unchanged. Verify the generated
 CTest properties and run every resulting registered suite at least three times.
+
+An instrumented test binary, compiled from a temporary in-memory copy of the
+test source and linked to the same coordinator objects, measured all 40 cases
+three times. Fixture setup was at most 2.30 ms and teardown at most 0.76 ms;
+the WAL history-gap case took 5.57, 1.20 and 1.62 s. A prior uninstrumented
+partial-abort case took 13.19 s, with the delay between transaction begin and
+the abort result; the same case took 0.12, 0.25 and 0.12 s in profiling. The
+underlying latency cause is not established.
+
+Splitting the existing registration would make its documented exact-name
+selector run only part of the suite. Instead, the suite-only CTest budget is
+180 s; RPC/election deadlines and assertions are unchanged. The intermediate
+90-s registration passed in 70.42, 44.08 and 74.34 s, leaving little margin.
+The final generated registration reports `TIMEOUT=180`; strict-evidence CTest
+repetitions passed 40/40 three times in 11.19, 9.46 and 11.09 s. This validates
+the timeout property and the tested environment, not a universal runtime bound.

@@ -17,9 +17,16 @@ Exact model backend not verifiable from final document text alone.
 `themis_excerpt` is a standalone knowledge-entity module, independent of the
 Developer Wiki, the legacy `llm_wiki` implementation and Agent Skills. Public
 interfaces are under `include/excerpt/`; source and focused tests are under
-`src/excerpt/` and `tests/excerpt/`. The implemented version-1 JSON codec
-validates one base with a matching domain or personal profile; it does not
-authorize access, create durable entities, ingest sources or execute skills.
+`src/excerpt/` and `tests/excerpt/`. The version-1 JSON codecs validate one
+base with a matching domain or personal profile, a separate source-located
+evidence draft and a synthesis draft referencing excerpt revisions. An evidence
+draft distinguishes quotations from paraphrases and keeps annotations separate;
+a synthesis keeps support, counterevidence and open questions distinct. These
+codecs do not verify source fidelity or rights, authorize access, create
+durable entities, publish, ingest sources or execute skills.
+The synthesis reference check validates exact revisions and entity scope
+against a bounded caller-supplied snapshot; it does not resolve trusted storage
+or establish authorization, freshness or publication readiness.
 See the [data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
 
 The root project adds this target separately before module tests. It can also

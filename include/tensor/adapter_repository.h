@@ -318,6 +318,9 @@ public:
      * When configured, findSimilarAdapters() exposes the adapter scope to the
      * ANN frontdoor so the retrieval plan can be tracked uniformly alongside
      * other ANN consumers.
+     *
+     * @note Safe to call concurrently with repository reads and writes. Each
+     *       operation uses a shared snapshot of the configured frontdoor.
      */
     void setAnnFrontdoor(std::shared_ptr<index::AnnFrontdoor> frontdoor);
 
@@ -332,9 +335,9 @@ private:
     /// Serializes backend mutations and graph rehydration for this repository.
     mutable std::mutex mutation_mutex_;
 
-    /// Optional fingerprint graph — set via setFingerprintGraph().
-    /// Protected by graph_mutex_ (separate from stats_mutex_ to prevent
-    /// lock-order inversions; graph reads must never hold stats_mutex_).
+    /// Optional graph and ANN frontdoor. Protected by graph_mutex_ (separate
+    /// from stats_mutex_ to prevent lock-order inversions; graph reads must
+    /// never hold stats_mutex_).
     mutable std::shared_mutex               graph_mutex_;
     std::shared_ptr<TensorFingerprintGraph> fingerprint_graph_;
     std::shared_ptr<index::AnnFrontdoor>    ann_frontdoor_;

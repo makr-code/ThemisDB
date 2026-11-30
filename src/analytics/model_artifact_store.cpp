@@ -344,9 +344,9 @@ ModelArtifactStore::PutStatus ModelArtifactStore::put(
             transaction->rollback();
             return PutStatus::Conflict;
         }
-        if (existing->metadata.payload_size != payload.size()) {
+        if (existing->metadata.payload_size > max_payload_bytes_) {
             transaction->rollback();
-            return PutStatus::Conflict;
+            return PutStatus::TooLarge;
         }
         if (!existing->payload ||
             existing->payload->size() != existing->metadata.payload_size ||

@@ -99,6 +99,8 @@ backend future.
 
 This section is a target contract, not a declaration of an existing public API.
 `ModelServingEngine` CRUD-like methods mutate an in-memory registry;
+its keys are exact `(name, version)` pairs, including when either contains
+colons. The `makeModelKey()` display string is not an identity key.
 `ForecastModel::serialize()` is a snapshot, not durable storage. The internal
 `src/analytics/model_artifact_store.*` supplies a bounded RocksDB
 create/read/list/tombstone slice. Each artifact's metadata and binary payload
@@ -111,6 +113,10 @@ DELETE is an idempotent tombstone. GET returns digest-verified bytes with an
 ETag; tombstoned reads return 410. Listing returns tenant-scoped summaries and
 an opaque cursor; clients may URL-encode it for the next request. Malformed
 escapes, duplicate decoded parameters and cross-tenant cursors are rejected.
+For an active existing identity, PUT verifies the stored payload before
+reporting a conflict; corruption returns 500. If the stored payload exceeds the
+current limit, PUT returns 413 without verifying its integrity, even when the
+new request itself fits. Tombstoned identities still return 409.
 
 The adapter authorizes with `analytics:artifacts:read` or
 `analytics:artifacts:write` and derives tenant identity from the authorized
@@ -121,7 +127,20 @@ These limits do not establish a model-size SLO or per-tenant storage quota.
 The adapter treats the bytes as opaque: it does not validate serializer
 format/schema and stored `ACTIVE` means readable, not approved for inference.
 `AutoMLModel::serialize()` currently saves metadata without model weights, so
-its output is not an inference-ready model snapshot.
+its output is not an inference-ready model snapshot. `ModelServingEngine`
+rejects model instances without a trained implementation and rejects these
+metadata-only snapshots on load, including when their SHA-256 matches. This
+changes the previous behavior that registered unusable snapshots; it does not
+implement model serialization, tenant authorization or serving activation.
+Direct AutoML prediction and explanation also throw `std::logic_error` for
+untrained or moved-from instances, including empty batch requests.
+Inference maps the original feature names by their training positions; a
+literal name ending in `^2` remains a literal input even with polynomial
+expansion enabled. Generated squared features use the corresponding original
+input, not a second lookup by the generated name.
+Generated feature labels can still duplicate literal names (for example,
+`x^2`); explanation labels are ambiguous and the feature-importance map
+merges entries with the same label.
 There is no durable lineage, alias/promotion, retention/purge, or recovery
 contract yet; MCP, AQL, and Skill integrations remain unimplemented. See the
 [roadmap acceptance plan](./ROADMAP.md#in-progress) and

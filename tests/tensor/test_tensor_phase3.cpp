@@ -135,10 +135,12 @@
 #include "index/ann_frontdoor.h"
 
 #include <gtest/gtest.h>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 using namespace themis::storage;
@@ -1136,9 +1138,69 @@ TEST(AdapterRepository, AR22_graphAttachmentFailsClosedForCorruptBackendRecord) 
         "__adapters__:tenant-corrupt:legal:broken", corrupt_bytes));
 
     auto graph = std::make_shared<TensorFingerprintGraph>();
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:tenant-corrupt:existing:preserved", makeAR07Train(),
+        "existing", "preserved", "tenant-corrupt"));
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:other-tenant:legal:unrelated", makeAR07Train(),
+        "legal", "unrelated", "other-tenant"));
     EXPECT_THROW(repo.setFingerprintGraph(graph), std::runtime_error);
-    EXPECT_EQ(graph->size(), 0u);
+    EXPECT_EQ(graph->size(), 2u);
+    EXPECT_TRUE(graph->entry(
+        "__adapters__:tenant-corrupt:existing:preserved").has_value());
+    EXPECT_TRUE(graph->entry(
+        "__adapters__:other-tenant:legal:unrelated").has_value());
     EXPECT_TRUE(repo.findSimilarAdapters("legal", "broken", 1u).empty());
+}
+
+TEST(AdapterRepository, AR24_graphHydrationAtomicallyReplacesOnlyRepositoryTenant) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository writer(backend, "tenant-refresh");
+    ASSERT_TRUE(writer.store("current", "adapter", makeAR07Train()));
+
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:tenant-refresh:stale:adapter", makeAR07Train(),
+        "stale", "adapter", "tenant-refresh"));
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:other-tenant:legal:unrelated", makeAR07Train(),
+        "legal", "unrelated", "other-tenant"));
+
+    AdapterRepository reader(backend, "tenant-refresh");
+    reader.setFingerprintGraph(graph);
+
+    EXPECT_FALSE(graph->entry(
+        "__adapters__:tenant-refresh:stale:adapter").has_value());
+    EXPECT_TRUE(graph->entry(
+        "__adapters__:tenant-refresh:current:adapter").has_value());
+    EXPECT_TRUE(graph->entry(
+        "__adapters__:other-tenant:legal:unrelated").has_value());
+    EXPECT_EQ(graph->size(), 2u);
+}
+
+TEST(AdapterRepository, AR25_graphHydrationRejectsForeignKeyCollisionWithoutMutation) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository writer(backend, "tenant-collision");
+    const auto train = makeAR07Train();
+    ASSERT_TRUE(writer.store("legal", "llama3", train));
+
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:tenant-collision:legal:llama3", train, "legal",
+        "llama3", "other-tenant"));
+    ASSERT_TRUE(graph->addAdapter(
+        "__adapters__:tenant-collision:stale:adapter", train, "stale",
+        "adapter", "tenant-collision"));
+
+    AdapterRepository reader(backend, "tenant-collision");
+    EXPECT_THROW(reader.setFingerprintGraph(graph), std::runtime_error);
+    EXPECT_EQ(graph->size(), 2u);
+    const auto collision =
+        graph->entry("__adapters__:tenant-collision:legal:llama3");
+    ASSERT_TRUE(collision.has_value());
+    EXPECT_EQ(collision->tenant_id, "other-tenant");
+    EXPECT_TRUE(graph->entry(
+        "__adapters__:tenant-collision:stale:adapter").has_value());
 }
 
 TEST(AdapterRepository, AR23_graphHydrationPreservesTypedShardDomains) {
@@ -2294,6 +2356,38 @@ TEST(AdapterRepositoryPhase3, AR18_ann_frontdoor_registers_package_scope_kind) {
 
     const std::string scope_key = "__adapters__:tenant-scope:pkg:legal:llama3";
     EXPECT_EQ(frontdoor->getScopeKind(scope_key), themis::index::AnnScopeKind::Package);
+}
+
+TEST(AdapterRepositoryPhase3, AR26_ann_frontdoorCanBeReplacedDuringRepositoryReads) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository repo(backend, "tenant-frontdoor-race");
+    auto graph = std::make_shared<TensorFingerprintGraph>();
+    repo.setFingerprintGraph(graph);
+    ASSERT_TRUE(repo.store("legal", "mA", make1DTrain({1.0f, 0.0f, 0.0f, 0.0f})));
+    ASSERT_TRUE(repo.store("legal", "mB", make1DTrain({0.9f, 0.1f, 0.0f, 0.0f})));
+
+    auto first = std::make_shared<themis::index::AnnFrontdoor>();
+    auto second = std::make_shared<themis::index::AnnFrontdoor>();
+    std::atomic<bool> setter_started{false};
+    std::atomic<bool> setter_done{false};
+    std::thread setter([&]() {
+        setter_started.store(true, std::memory_order_release);
+        for (std::size_t i = 0; i < 2000; ++i) {
+            repo.setAnnFrontdoor((i % 2 == 0) ? first : second);
+        }
+        setter_done.store(true, std::memory_order_release);
+    });
+
+    while (!setter_started.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    const auto similar = repo.findSimilarAdapters("legal", "mA", 1);
+    do {
+        EXPECT_TRUE(repo.loadAdapter("legal", "mA").valid);
+    } while (!setter_done.load(std::memory_order_acquire));
+    setter.join();
+
+    EXPECT_EQ(similar.size(), 1u);
 }
 
 TEST(AdapterRepositoryPhase3, AR19_tensor_mid_layer_summarizes_adapter_scope) {

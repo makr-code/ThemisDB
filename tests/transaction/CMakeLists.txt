@@ -5,15 +5,18 @@
 if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding AND NOT TARGET test_global_transaction_manager)
     add_executable(test_global_transaction_manager
         ${THEMIS_ROOT_DIR}/tests/test_global_transaction_manager.cpp
+        ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
     )
 
+    set(_global_txn_test_libs ${TEST_LIBS})
+    list(REMOVE_ITEM _global_txn_test_libs GTest::gtest_main)
     target_include_directories(test_global_transaction_manager PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
 
     target_link_libraries(test_global_transaction_manager PRIVATE
-        ${TEST_LIBS}
+        ${_global_txn_test_libs}
         themis_sharding
         spdlog::spdlog
         nlohmann_json::nlohmann_json
@@ -208,6 +211,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
 
     add_executable(test_transaction_distributed_2pc_focused
         test_transaction_distributed_2pc.cpp
+        ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
     )
@@ -217,10 +221,11 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
         ${THEMIS_ROOT_DIR}/src
     )
 
+    set(_distributed_txn_test_libs ${TEST_LIBS})
+    list(REMOVE_ITEM _distributed_txn_test_libs GTest::gtest_main)
     target_link_libraries(test_transaction_distributed_2pc_focused PRIVATE
-        ${TEST_LIBS}
+        ${_distributed_txn_test_libs}
         GTest::gtest
-        GTest::gtest_main
         themis_base
         RocksDB::rocksdb
         spdlog::spdlog

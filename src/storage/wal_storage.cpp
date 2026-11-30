@@ -886,6 +886,11 @@ Result<void> WALStorage::replaySegment(const std::string& path,
     };
 
     auto truncate_incomplete_tail = [&](uint64_t last_valid_offset) -> Result<void> {
+        if (config_.reject_incomplete_tail) {
+            return fail(RecoveryStatus::Failed,
+                        errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                        "incomplete WAL tail requires reconciliation: " + path);
+        }
         f.close();
         std::error_code resize_error;
         fs::resize_file(path, last_valid_offset, resize_error);

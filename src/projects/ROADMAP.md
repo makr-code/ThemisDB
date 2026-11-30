@@ -22,7 +22,7 @@ Human_Author: "ThemisDB Team"
 
 **Assessment: implemented feature base; hardening and evidence incomplete.** The module implements project lifecycle transitions, document-metadata snapshots with SHA-256 integrity checks, structural diff/merge, template instantiation, sharing/permissions, in-process object locks, change notifications, metrics, and an in-memory audit-log implementation. This is a source inventory, not production-readiness approval.
 
-The scoped implementation is in `src/projects/` and its public contracts in `include/projects/`. Tests in `tests/projects/` exercise the principal APIs and selected invalid-input, snapshot-corruption, lock-contention, and merge cases. The registered `bench_projects_release_gates` target in `benchmarks/projects/` measures only `ProjError` enum operations; it provides no evidence for project-runtime performance. No tests or benchmarks were executed for this roadmap update.
+The scoped implementation is in `src/projects/` and its public contracts in `include/projects/`. Tests in `tests/projects/` exercise the principal APIs and selected invalid-input, snapshot-corruption, lock-contention, and merge cases. `bench_projects_release_gates` measures only `ProjError` enum operations; the separate registered `bench_projects_workflows` includes selected runtime operations. Registration is not measured performance evidence. No tests or benchmarks were executed for this roadmap update.
 
 ### Source and evidence baseline
 
@@ -30,11 +30,11 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 |---|---|---|
 | Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; validation-gated transitions persisted through RocksDB | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; failed transition-audit writes are currently best-effort after the state write, so state and audit are not atomic |
 | Snapshot/versioning | `src/projects/project_versioning.cpp`, `include/projects/project_versioning.h`; scans project document keys, serializes metadata, stores snapshot data and SHA-256 checksum, verifies before restore | Focused tests cover snapshot creation and corruption rejection; no scale, crash-recovery, or runtime benchmark evidence |
-| Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and benchmarks do not measure it |
+| Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and the registered runtime cases do not establish an ordering guarantee |
 | Collaboration | `src/projects/collaboration_manager.cpp`, `include/projects/collaboration_manager.h`; RocksDB-backed share/change records, in-process locks, bounded in-memory feed, synchronous subscriber callbacks | Tests cover permissions, locks, callbacks, and contention; no cross-process lock semantics or sustained-load evidence |
 | Audit | `src/projects/in_memory_project_audit_log.cpp`, `include/projects/project_audit_log.h`; thread-safe in-memory log with bounded capacity and eviction | Query filters the in-memory collection and sorts results; this implementation is not durable audit retention or tamper evidence |
 | API/use cases | `include/projects/README.md`, `include/projects/ARCHITECTURE.md`, `include/projects/ROADMAP.md` | `IProjectBundleManager` is an interface only; the module has no general authentication/authorization middleware, as documented in `src/projects/SECURITY.md` |
-| Benchmarks | `benchmarks/projects/CMakeLists.txt`, `bench_projects_release_gates.cpp` | Only enum cast, dispatch, range, and batch-cast cases are registered; snapshot, diff/merge, template, collaboration, and audit runtime paths are unmeasured |
+| Benchmarks | `benchmarks/projects/CMakeLists.txt`, `bench_projects_release_gates.cpp`, `bench_projects_workflows.cpp` | Runtime snapshot create/get/restore, diff/merge, template, lock and notification cases are registered separately from enum cases; no execution or representative baseline is established here |
 
 ## In Progress
 
@@ -46,6 +46,77 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 - [ ] Define and surface sharing-write outcomes: [`collaboration_manager.cpp`](collaboration_manager.cpp) writes grants sequentially and ignores the `revokeAccess` delete result. Add storage-failure injection for a later grant and revoke, assert read-back of each permission and an explicit caller-visible outcome. (Proposed target: v2.5.0 / Wave 2)
 - [ ] Validate an authenticated caller boundary, bounded-resource behavior, and soak evidence (Target: v2.5.0 / Wave 3)
 - [ ] Specify and, if approved, deliver durable project events and cross-process collaboration semantics (Target: v3.0.0 / Waves 4–6)
+
+### Project contract hardening
+
+The following refinements of the existing Wave 2 failure/determinism and Wave 3
+caller-boundary work are proposed, not implemented. Owners are module roles,
+not assigned people; API or persisted-format changes need compatibility review.
+See the [source-traced paths](ARCHITECTURE.md#source-traced-project-contracts-2026-11-30).
+
+- [ ] **PRJ-CONTRACT-01 — Template creation and lifecycle composition**
+  (Target: v2.5.0 / Wave 2). Owner: projects template/lifecycle maintainers;
+  files: [`project_template.cpp`](project_template.cpp#L229),
+  [`project_template.h`](../../include/projects/project_template.h),
+  [`project_lifecycle.cpp`](project_lifecycle.cpp#L191), and
+  [`tests/projects/test_projects.cpp`](../../tests/projects/test_projects.cpp).
+  Invariant: failed creation must not leave unreported object/project records;
+  a successful project ID must not imply lifecycle state that was never created.
+  Correct rollback to retain each actual `(type,name)` key and propagate cleanup
+  failures or use an atomic write mechanism; explicitly decide who composes
+  template creation and lifecycle initialization rather than silently claiming
+  either. Input is validated definition/options; result must identify success
+  or a recoverable partial outcome. Test mixed-type objects with a later write
+  failure, failed cleanup, duplicate/retry, cancellation at the chosen commit
+  boundary and reopen/reconciliation. Verify no real collection/index creation
+  is implied by stored definitions.
+- [ ] **PRJ-CONTRACT-02 — Lifecycle state/audit consistency**
+  (Target: v2.5.0 / Wave 2). Owner: projects lifecycle and storage maintainers;
+  files: [`project_lifecycle.cpp`](project_lifecycle.cpp#L122),
+  [`project_lifecycle.h`](../../include/projects/project_lifecycle.h), focused
+  project tests. Invariant: accepted transition and its audit outcome must not
+  silently diverge, and competing instances must not both validate stale state.
+  Use storage-supported conditional/atomic mutation or explicitly expose a
+  recoverable conflict/outcome; correct header claims and clarify actor,
+  nonexistent project, archive write policy and logical deletion versus
+  foreign-record retention. Input `(project_id,actor,reason,target state)`;
+  output identifies committed state/log or failure. Exercise missing/invalid
+  actor, each legal/illegal transition including deleted with a nonempty actor,
+  two managers racing, log/state write faults, retry, cancellation around commit,
+  restart and reads of project/share/snapshot records after deletion.
+- [ ] **PRJ-CONTRACT-03 — Snapshot input, restore and diff completeness**
+  (Target: v2.5.0 / Wave 2). Owner: projects versioning/diff and document
+  integration maintainers; files:
+  [`project_versioning.cpp`](project_versioning.cpp#L123),
+  [`project_diff.cpp`](project_diff.cpp#L133), their public headers and focused
+  project tests. Invariant: an accepted snapshot/diff/restore must identify a
+  complete source generation and must not silently equate missing/corrupt
+  versions with empty data or acknowledge partial restore as complete.
+  First establish the actual document producer and scope; define typed version
+  and record ownership, consistent scan, checked multi-write/cleanup, and
+  restore replacement versus overlay semantics. Return a checked
+  snapshot/diff/restore outcome without claiming blob/index recovery. Test
+  nonempty documents from the real producer, concurrent edits, missing or
+  malformed entries, checksum failure, failed nth write/delete, retry,
+  cancellation and restart at each publication boundary, foreign-project
+  restore and retained extra target records. Review persisted format and API
+  compatibility before changing either.
+- [ ] **PRJ-CONTRACT-04 — Sharing and publication outcomes**
+  (Target: v2.5.0 / Wave 2; authenticated caller integration: v2.5.0 / Wave 3).
+  Owner: projects collaboration plus owning caller/auth maintainers; files:
+  [`collaboration_manager.cpp`](collaboration_manager.cpp#L92),
+  [`collaboration_manager.h`](../../include/projects/collaboration_manager.h),
+  focused project and actual caller integration tests. Invariant: grant/revoke
+  success and published notifications must truthfully identify the committed
+  effect and scoped principal; delivery must not imply durable replay.
+  Refine the existing sharing-write task above: provide checked batch or
+  explicit per-user partial results and checked revoke, unambiguous project/user
+  key encoding and caller authorization. Define the separate `Change` commit,
+  callback exception, retry/duplicate and restart outcomes; no generic bus is
+  required. Test later-grant/delete/notification-write failure, collision-shaped
+  IDs, denied actor, simultaneous managers, throwing/slow/reentrant subscriber,
+  cancellation, retry and reopen. A durable queue or multi-process lease remains
+  conditional on the separate Wave 4–5 decision.
 
 ## Research Findings and Gap Analysis
 
@@ -78,14 +149,14 @@ No public API or persisted-format break is planned for this release. Any newly d
 
 - **Goal:** establish reproducible performance evidence for real projects runtime operations.
 - **Tasks:**
-  - [ ] Register runtime benchmark cases for snapshot create/list/restore, diff/merge, template instantiation, collaboration change/lock/query, and audit query (Target: v2.5.0 / Wave 1).
+  - [ ] Extend the registered runtime cases to cover snapshot list, collaboration query and audit query, and validate existing snapshot create/get/restore, diff/merge, template and collaboration change/lock cases (Target: v2.5.0 / Wave 1).
   - [ ] Cover 100/1,000/10,000 document metadata records where applicable, 1/4/16 concurrent actors, and merge conflict mixes of 0%, 1%, and 50%, with fixed seeds and correctness checks (Target: v2.5.0 / Wave 1).
   - [ ] Record compiler, build type, RocksDB configuration, CPU, OS, dataset, warm-up, repetitions, throughput, memory, and operation-level p50/p95/p99 in machine-readable output (Target: v2.5.0 / Wave 1).
 - **Estimate:** 2–3 engineer-weeks.
 - **Dependencies:** benchmark registration and a declared release-profile runner; benchmark outputs must be retained as artifacts.
 - **Risk / trade-off:** large data sets and synchronization may make runs slow or noisy; start with bounded cases and reject unrepeatable measurements rather than publishing misleading thresholds.
 - **Success metric:** every runtime surface above has at least one valid benchmark case and a checked-in or CI-retained baseline artifact with all required workload/environment fields; p50/p95/p99 and throughput are reported for each supported case.
-- **Validation:** build `bench_projects_release_gates`; run the project benchmark suite in release mode on the declared runner; verify benchmark setup/teardown, result correctness, complete JSON output, and repeatability across at least five independent process runs. Calibrate regression budgets from measured variance before enabling a blocking threshold.
+- **Validation:** build `bench_projects_workflows` and `bench_projects_release_gates`; run the project benchmark suite in release mode on the declared runner; verify benchmark setup/teardown, result correctness, complete JSON output, and repeatability across at least five independent process runs. Calibrate regression budgets from measured variance before enabling a blocking threshold.
 
 #### Wave 2 — Determinism and storage-failure hardening
 
@@ -198,7 +269,7 @@ These are strategic design proposals. Persisted schema changes, new concurrency 
 - [ ] Specify deterministic delta ordering and failure/acknowledgement semantics (Target: Waves 2 and 4)
 
 ### Phase 2: Core Implementation
-- [ ] Register runtime benchmark cases for snapshot, diff/merge, template, collaboration, and audit paths (Target: Wave 1)
+- [ ] Extend and validate registered runtime benchmark cases, including missing list/query and audit paths (Target: Wave 1)
 - [ ] Implement only the durable event/concurrency design approved in Wave 4 (Target: Wave 5)
 
 ### Phase 3: Error Handling and Edge Cases
@@ -228,7 +299,7 @@ These are strategic design proposals. Persisted schema changes, new concurrency 
 
 ## Known Issues and Limitations
 
-- Project-runtime latency and throughput are not measured by the current `projects` benchmark.
+- Project-runtime benchmark cases are registered, but no current execution or representative latency/throughput baseline is established here.
 - Snapshot cost grows with project metadata volume; no project-size or retention envelope is established.
 - Diff result ordering is not currently a documented deterministic guarantee.
 - Locks and provided audit storage are manager-local/in-memory; the in-memory audit implementation evicts entries when its capacity is exceeded.

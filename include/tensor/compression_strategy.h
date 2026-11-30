@@ -169,12 +169,30 @@ public:
 
     std::string name() const noexcept override;
 
+    /**
+     * @brief Decompose dense input with TT-SVD and report measured results.
+     * @param data Dense float input; must contain dim finite elements.
+     * @param dim Number of input elements; must be non-zero.
+     * @param mode_sizes At least two positive tensor dimensions whose product must equal dim.
+     * @param config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1.
+     * @return Compression metrics including the measured relative error. success is false
+     *         for invalid input or when the error is non-finite or exceeds tt_epsilon.
+     * @note A tolerance violation retains measured metrics and sets error_message; it is
+     *       never hidden by clamping the reported error.
+     */
     CompressionResult compress(
         const float*              data,
         std::size_t               dim,
         const std::vector<size_t>& mode_sizes,
         const CompressionConfig&  config) const override;
 
+    /**
+     * @brief Reject TT-on-TT recompression because this strategy has no TT-rounding path.
+     * @param train Existing TT representation; it is not modified.
+     * @param config Requested tolerance and rank limit; neither is applied.
+     * @return An unsuccessful result with an explanatory error and no compression metrics.
+     * @note Use compress() for dense inputs. This method does not invent an achieved ratio.
+     */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,
         const CompressionConfig&  config) const override;
