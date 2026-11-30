@@ -224,6 +224,28 @@ TEST(NetworkCbPerErrorClass, NCB_PEC_05_StatsIncludePerClassCounters) {
         << "Per-class failure count must be 2";
 }
 
+TEST(NetworkCbPerErrorClass, StatsSnapshotCopiesAllClassCounters) {
+    auto cfg = makeConfigWithClass("connection", /*class_threshold=*/10);
+    cfg.error_class_configs["timeout"] = {10, 0.0};
+    AdaptiveCircuitBreaker cb(cfg);
+
+    EXPECT_TRUE(cb.getStats().error_class_failures.empty());
+    cb.recordFailure("connection");
+    cb.recordFailure("connection");
+    cb.recordFailure("timeout");
+    cb.recordFailure("unknown");
+
+    const auto snapshot = cb.getStats();
+    ASSERT_EQ(snapshot.error_class_failures.size(), 2u);
+    EXPECT_EQ(snapshot.error_class_failures.at("connection"), 2u);
+    EXPECT_EQ(snapshot.error_class_failures.at("timeout"), 1u);
+
+    cb.reset();
+    EXPECT_TRUE(cb.getStats().error_class_failures.empty());
+    EXPECT_EQ(snapshot.error_class_failures.at("connection"), 2u);
+    EXPECT_EQ(snapshot.error_class_failures.at("timeout"), 1u);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // NCB-PEC-06
 // ─────────────────────────────────────────────────────────────────────────────
