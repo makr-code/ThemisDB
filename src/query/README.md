@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-18"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -672,6 +672,14 @@ if (!result) {
 | `max_rows` | After execution – checks `results` array length | `ERR_QUERY_RESOURCE_EXHAUSTED` |
 | `max_memory_bytes` | After execution – uses serialized JSON byte size as proxy | `ERR_QUERY_RESOURCE_EXHAUSTED` |
 | `timeout_ms` | After execution returns – wall-clock from call entry | `ERR_QUERY_TIMEOUT` |
+
+Parallel task-group deadlines request cancellation of queued work; already
+running tasks must finish before the query returns. Continuous-query shutdown
+wakes and joins its evaluation loop before destroying engine state, so an
+in-flight evaluation can delay destruction. Query registry operations and result
+queue delivery do not hold their respective mutexes at the same time. Results
+staged per subscriber are bounded to the queue capacity and drop the oldest
+items on overflow, just like the result queue itself.
 
 **Low-level helper — `QueryResourceGuard`:**
 
