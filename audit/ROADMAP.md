@@ -506,8 +506,13 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `std::from_chars` mit Bereichsprüfung → Validierungsfehler (HTTP 400); Fuzz-Seed mit überlangen Zahlen.
 - [ ] **P1 · QRY-07 – Search-Timeouts erzwingen** (Target: M1) – Deadline/Cancellation durch alle Search-Pfade
   (`src/search/ROADMAP.md:266-284`); Test mit künstlich langsamer Teilsuche.
-- [ ] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `src/tensor/utr_converter.cpp:294-306`: Ergebnis trägt
-  `degraded=lexical_fallback`; Konfiguration `semantic.require_embedding_provider=true` lässt die Anfrage fehlschlagen.
+- [~] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `UTRConverter::fromDocument()` verlangt standardmäßig einen Provider;
+  lexikalischer Fallback erfordert `UTRConfig::allow_lexical_fallback=true`, liefert `degraded=true` und
+  `degradation_reason=lexical_fallback`, und bleibt im Produktionsmodus gesperrt. Regressionstests:
+  `tests/tensor/test_tensor_utr.cpp` (`MissingEmbeddingProviderRejectsByDefault`,
+  `LexicalFallbackMetadataSurvivesSerialization`, `ProductionModeRejectsMissingEmbeddingProvider`);
+  lokaler CTest-Nachweis wegen fehlendem RocksDB/`fmt` noch ausstehend. Das generierte
+  `src/tensor/DOXYGEN.md` konnte mangels Doxygen-Binary nicht aktualisiert werden.
 - [ ] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: Ausführungsmodus
   (`gpu|cpu_fallback`) im Ergebnis und in Metriken.
 - [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
