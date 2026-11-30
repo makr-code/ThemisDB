@@ -8,6 +8,35 @@ name: "Build: Sanitizer Nightly"
 on:
   schedule:
     - cron: '20 2 * * *'
+  pull_request:
+    branches:
+      - develop
+      - community
+    paths:
+      - 'src/storage/**'
+      - 'include/storage/**'
+      - 'tests/storage/**'
+      - 'src/transaction/**'
+      - 'include/transaction/**'
+      - 'tests/transaction/**'
+      - 'tests/test_transaction_auditor.cpp'
+      - 'src/network/**'
+      - 'include/network/**'
+      - 'tests/network/**'
+      - 'tests/themis/test_themis_wire_protocol_server.cpp'
+      - 'tests/test_themis_wire_protocol_server.cpp'
+      - 'src/query/**'
+      - 'include/query/**'
+      - 'tests/query/**'
+      - 'tests/test_query_engine.cpp'
+      - 'src/auth/**'
+      - 'include/auth/**'
+      - 'tests/auth/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build-sanitizer-nightly.yml'
+      - '.github/workflows/reusable-cmake-build.yml'
+      - 'tools/ci/sanitizer_targets.py'
+      - 'tools/tests/test_sanitizer_targets.py'
   workflow_dispatch:
     inputs:
       sanitizer_mode:
@@ -236,7 +265,7 @@ jobs:
         build-sanitizer/test-results/*-failures/
       artifact_retention_days_secondary: '10'
       summary_title: "Build: Sanitizer Nightly — Critical Path Validation"
-      timeout_minutes: '90'
+      timeout_minutes: ${{ github.event_name == 'pull_request' && '45' || '90' }}
 
   tsan-build:
     if: >-
