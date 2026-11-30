@@ -66,12 +66,10 @@ contract:
 - `ingestWikipediaDump()` currently ignores its arguments and returns fixed
   counts. It is not evidence that dump ingestion is operational in this
   implementation.
-- **Synchronization mismatch:** the public header promises thread-safe methods
-  and lock-free concurrent queries, but plugin `query()` takes an exclusive
-  `unique_lock`. `wikiLint()` and `stats()` do not lock plugin member access;
-  the workspace orchestrator's internal lock does not protect the plugin's
-  pointer/root fields. Serialize plugin calls externally until the source/API
-  contract is resolved; see [`API.md`](API.md).
+- **Synchronization:** plugin operations are thread-safe but serialized through
+  the plugin mutex. `query()`, `wikiLint()`, and `stats()` all acquire the lock
+  before accessing plugin or workspace state; configured concurrency evidence
+  remains pending.
 - `guardrail_patterns.h` and the plugin's local `containsUnsafePattern`
   helper are separate matching implementations. Do not assume the former's
   complete pattern set is applied by the latter without tracing the call path.

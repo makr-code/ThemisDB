@@ -35,7 +35,7 @@ This audit compares module documentation with the current source tree under `inc
 | Edition gate is compile-time controlled and does not independently validate runtime licenses | `src/llm_wiki/edition_gate.cpp` | Recorded as a boundary, not a production authorization guarantee |
 | Workspace-state checksum is 64-bit FNV-1a with a `sha256:` prefix | `src/llm_wiki/workspace_state_manager.cpp` | Recorded as non-cryptographic |
 | Knowledge-sphere schema, policy, and runtime example exist but are not integrated into plugin execution | Static files under `src/llm_wiki/{schema,process,runtime}/`; no corresponding loader/registry use or focused tests found | Identified as design/configuration artifacts, not runtime guarantees |
-| Public thread-safety/lock-free-query claim conflicts with plugin synchronization | Header says all methods are thread-safe and concurrent queries lock-free; plugin query takes an exclusive lock, while `wikiLint()`/`stats()` access plugin members without it | Documented as an unresolved API/source contract mismatch; callers are advised to serialize calls |
+| Public thread-safety/lock-free-query claim conflicts with plugin synchronization | Header previously said concurrent queries were lock-free; plugin operations serialize through an exclusive lock and `wikiLint()`/`stats()` previously lacked that lock | Header and implementation now document and enforce serialized access; configured concurrency evidence remains open |
 | Dedicated benchmark cases use in-process stubs; Wikipedia throughput benchmark uses synthetic articles | `benchmarks/llm_wiki/*.cpp` | Performance evidence is explicitly limited to synthetic workloads |
 
 ## Validation results
