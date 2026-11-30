@@ -212,6 +212,41 @@ TEST_F(WALStorageTest, PartialAppendFailureRollsBackBeforeNextAppend) {
     EXPECT_EQ(recovered.front().value, "record");
 }
 
+TEST_F(WALStorageTest, SegmentSizeQueryFailurePreservesExistingWal) {
+    const auto segment_path = fs::path(dir_) / WALStorage::segmentName(1);
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value()) << wal.error().message();
+        ASSERT_TRUE((*wal)->appendPut("preserved", "record").has_value());
+    }
+
+    std::ifstream input(segment_path, std::ios::binary);
+    ASSERT_TRUE(input.good());
+    const std::vector<char> original_bytes(
+        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    input.close();
+    ASSERT_FALSE(original_bytes.empty());
+
+#if defined(_WIN32)
+    ASSERT_EQ(_putenv_s("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE", "1"), 0);
+#else
+    ASSERT_EQ(::setenv("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE", "1", 1), 0);
+#endif
+    auto rejected = WALStorage::open(config());
+#if defined(_WIN32)
+    ASSERT_EQ(_putenv_s("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE", ""), 0);
+#else
+    ::unsetenv("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE");
+#endif
+    ASSERT_FALSE(rejected);
+
+    std::ifstream verify(segment_path, std::ios::binary);
+    ASSERT_TRUE(verify.good());
+    const std::vector<char> preserved_bytes(
+        std::istreambuf_iterator<char>(verify), std::istreambuf_iterator<char>());
+    EXPECT_EQ(preserved_bytes, original_bytes);
+}
+
 TEST_F(WALStorageTest, AppendDelete_ReturnsSequence) {
     auto wal = WALStorage::open(config());
     ASSERT_TRUE(wal.has_value());

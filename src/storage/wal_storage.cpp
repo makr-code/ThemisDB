@@ -1273,7 +1273,17 @@ Result<void> WALStorage::openNewSegment(uint64_t segment_id) {
     // POSIX `struct stat` is a plain system struct with no resources — the
     // missing-destructor scanner alert on this line is a false positive.
     struct stat st{};
-    if (::fstat(next_fd.get(), &st) != 0) {
+#if defined(THEMIS_TEST_BUILD)
+    const bool inject_stat_failure =
+        themis_test_flag_once("THEMIS_TEST_WAL_FSTAT_FAIL_ONCE");
+    if (inject_stat_failure) {
+        errno = EIO;
+    }
+    const int stat_result = inject_stat_failure ? -1 : ::fstat(next_fd.get(), &st);
+#else
+    const int stat_result = ::fstat(next_fd.get(), &st);
+#endif
+    if (stat_result != 0) {
         const int stat_error = errno;
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_DISK_FULL,
                        "cannot determine WAL segment size for '" + path +
