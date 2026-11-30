@@ -62,7 +62,7 @@ jobs:
         set -euo pipefail;
         THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
         ctest --test-dir build-mainline-ctest --output-on-failure -j 1
-        --timeout 60 --no-tests=error -LE 'tier:benchmark'
+        --timeout 60 --no-tests=error
         --output-junit "${GITHUB_WORKSPACE}/build-mainline-ctest/ctest-results.xml"
       artifact_name: ctest-evidence-linux-${{ github.sha }}-${{ github.run_id }}
       artifact_paths: |

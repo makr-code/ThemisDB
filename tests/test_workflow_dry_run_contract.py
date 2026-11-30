@@ -2,8 +2,11 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -63,6 +66,65 @@ def evaluate_sarif_upload_condition(
 
 
 class WorkflowDryRunContractTests(unittest.TestCase):
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
+        "requires bash, CMake, Ninja, a C compiler and CTest",
+    )
+    def test_linux_full_ctest_gate_builds_before_running_all_registered_labels(self) -> None:
+        gate = load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["linux-ctest"]["with"]
+        runner = (ROOT / "tests" / "cmake" / "RunRegisteredTest.cmake").as_posix()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "runner.c"
+            source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(evidence_fixture C)\n"
+                "enable_testing()\n"
+                "add_executable(runner runner.c)\n"
+                "foreach(name IN ITEMS normal benchmark)\n"
+                '  add_test(NAME "${name}" COMMAND "${CMAKE_COMMAND}"\n'
+                '    "-DTARGET_NAME=runner" "-DTARGET_FILE=$<TARGET_FILE:runner>"\n'
+                f'    "-DBUILD_DIR=${{CMAKE_BINARY_DIR}}" -P "{runner}")\n'
+                "endforeach()\n"
+                'set_tests_properties(benchmark PROPERTIES LABELS "tier:benchmark")\n',
+                encoding="utf-8",
+            )
+            build_dir = root / "build-mainline-ctest"
+            subprocess.run(
+                ["cmake", "-S", str(root), "-B", str(build_dir), "-G", "Ninja"],
+                check=True, capture_output=True, text=True,
+            )
+            env = os.environ.copy()
+            env["GITHUB_WORKSPACE"] = str(root)
+
+            def run(command: str) -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["bash", "-c", command], cwd=root, env=env, capture_output=True, text=True,
+                )
+
+            built = run(gate["build_command"])
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            tested = run(gate["validation_command"])
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            junit = build_dir / "ctest-results.xml"
+            self.assertEqual(
+                {case.attrib["name"] for case in ET.parse(junit).iter("testcase")},
+                {"normal", "benchmark"},
+            )
+
+            executable = build_dir / "runner"
+            executable.unlink()
+            missing = run(gate["validation_command"])
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertRegex(missing.stdout + missing.stderr, r"On-demand builds are\s+disabled")
+            self.assertFalse(executable.exists())
+
+            source.write_text("this is not valid C\n", encoding="utf-8")
+            failed_build = run(gate["build_command"])
+            self.assertNotEqual(failed_build.returncode, 0)
+            self.assertFalse(executable.exists())
+
     def test_run_summary_jobs_cover_all_workflow_jobs(self) -> None:
         expected = {
             "build-content-regression.yml": {"content-regression", "wave-d-soak"},
