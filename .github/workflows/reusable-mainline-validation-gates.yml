@@ -77,6 +77,79 @@ jobs:
       ctest_summary_path: build-mainline-ctest/ctest-summary.md
       summary_title: "Gate: Mainline Linux CTest"
 
+  windows-ctest:
+    name: "Gate: Mainline Windows CTest"
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/reusable-cmake-build.yml
+    with:
+      build_directory: build-msvc-windows-debug
+      enable_sccache_gha: true
+      runs_on: windows-latest
+      cache_arch: x64
+      cache_compiler: msvc
+      vcpkg_triplet: x64-windows
+      shell: bash
+      fetch_depth: '0'
+      submodules: false
+      working_directory: .
+      setup_command: |-
+        set -euo pipefail
+        git submodule update --init --depth 1 vcpkg whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF
+        test -f vcpkg/scripts/buildsystems/vcpkg.cmake || {
+          echo "::error::vcpkg submodule/toolchain missing before bootstrap"
+          exit 1
+        }
+        for attempt in 1 2 3; do
+          if ./vcpkg/bootstrap-vcpkg.bat -disableMetrics; then
+            break
+          else
+            bootstrap_status=$?
+          fi
+          if [ "$attempt" -eq 3 ]; then
+            echo "::error::vcpkg bootstrap failed after 3 attempts"
+            exit "$bootstrap_status"
+          fi
+          echo "::warning::vcpkg bootstrap attempt $attempt failed; retrying"
+          sleep "$((15 * attempt))"
+        done
+      configure_command: >-
+        set -euo pipefail;
+        export VCPKG_MAX_CONCURRENCY=1;
+        export CMAKE_BUILD_PARALLEL_LEVEL=1;
+        export CMAKE_C_COMPILER_LAUNCHER=sccache;
+        export CMAKE_CXX_COMPILER_LAUNCHER=sccache;
+        cmake --preset windows-debug
+        -DVCPKG_HOST_TRIPLET=x64-windows
+        -DTHEMIS_BUILD_TESTS=ON
+        -DTHEMIS_BUILD_BENCHMARKS=OFF
+        -DTHEMIS_MODELS_MODE=SKIP
+      build_command: >-
+        set -euo pipefail;
+        export VCPKG_MAX_CONCURRENCY=1;
+        export CMAKE_BUILD_PARALLEL_LEVEL=1;
+        export CMAKE_C_COMPILER_LAUNCHER=sccache;
+        export CMAKE_CXX_COMPILER_LAUNCHER=sccache;
+        cmake --build --preset windows-debug --parallel 1
+      validation_command: >-
+        set -euo pipefail;
+        THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
+        ctest --test-dir build-msvc-windows-debug --output-on-failure -j 1
+        --timeout 60 --no-tests=error
+        --output-junit "${GITHUB_WORKSPACE}/build-msvc-windows-debug/ctest-results.xml"
+      artifact_name: ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}
+      artifact_paths: |
+        build-msvc-windows-debug/Testing
+        build-msvc-windows-debug/ctest-results.xml
+        build-msvc-windows-debug/ctest-summary.md
+      artifact_retention_days: '90'
+      ctest_build_directory: build-msvc-windows-debug
+      ctest_junit_path: build-msvc-windows-debug/ctest-results.xml
+      ctest_summary_path: build-msvc-windows-debug/ctest-summary.md
+      summary_title: "Gate: Mainline Windows CTest"
+      timeout_minutes: '360'
+
   benchmarks:
     name: "Gate: Mainline Benchmarks"
     permissions:

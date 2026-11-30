@@ -35,31 +35,31 @@ jobs:
           }
           run_id="$(jq -er '.id' <<<"$run_json")"
           commit_sha="$(jq -er '.head_sha' <<<"$run_json")"
-          expected_name="ctest-evidence-linux-${commit_sha}-${run_id}"
           artifacts_json="$(
             gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100"
           )"
-          artifact="$(
-            jq -c --arg expected "$expected_name" \
-              '.artifacts[] | select(.name == $expected) | {name,expired,expires_at,id}' \
-              <<<"$artifacts_json"
-          )"
-          test -n "$artifact" || {
-            echo "::error::Missing required CTest evidence artifact ${expected_name} for run ${run_id}"
-            exit 1
-          }
-          expired="$(jq -er '.expired' <<<"$artifact")"
-          expires_at="$(jq -er '.expires_at' <<<"$artifact")"
-          if [[ "$expired" == "true" || "$expires_at" == "null" ]]; then
-            echo "::error::CTest evidence artifact ${expected_name} is expired or has no expiry metadata"
-            exit 1
-          fi
+          for platform in linux windows; do
+            expected_name="ctest-evidence-${platform}-${commit_sha}-${run_id}"
+            artifact="$(
+              jq -c --arg expected "$expected_name" \
+                '.artifacts[] | select(.name == $expected) | {name,expired,expires_at,id}' \
+                <<<"$artifacts_json"
+            )"
+            test -n "$artifact" || {
+              echo "::error::Missing required CTest evidence artifact ${expected_name} for run ${run_id}"
+              exit 1
+            }
+            expired="$(jq -er '.expired' <<<"$artifact")"
+            expires_at="$(jq -er '.expires_at' <<<"$artifact")"
+            if [[ "$expired" == "true" || "$expires_at" == "null" ]]; then
+              echo "::error::CTest evidence artifact ${expected_name} is expired or has no expiry metadata"
+              exit 1
+            fi
+            echo "- ${platform}: \`${expected_name}\` expires \`${expires_at}\`" >> "$GITHUB_STEP_SUMMARY"
+          done
           {
             echo "## CTest evidence retention monitor"
             echo ""
             echo "- Run: [${run_id}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id})"
             echo "- Commit: \`${commit_sha}\`"
-            echo "- Artifact: \`${expected_name}\`"
-            echo "- Expires: \`${expires_at}\`"
-            echo "- Windows full-run evidence: not monitored because EVD-01 remains open"
           } >> "$GITHUB_STEP_SUMMARY"

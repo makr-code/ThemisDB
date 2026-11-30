@@ -83,6 +83,20 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("Missing required CTest evidence artifact", script)
         self.assertIn("expired or has no expiry metadata", script)
 
+    def test_mainline_windows_ctest_produces_strict_full_suite_evidence(self) -> None:
+        workflow = load_workflow("reusable-mainline-validation-gates.yml")
+        lane = workflow["jobs"]["windows-ctest"]["with"]
+        self.assertEqual(lane["runs_on"], "windows-latest")
+        self.assertEqual(lane["ctest_preset"], "")
+        self.assertEqual(lane["artifact_retention_days"], "90")
+        self.assertEqual(
+            lane["artifact_name"],
+            "ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}",
+        )
+        self.assertIn("THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1", lane["validation_command"])
+        self.assertIn("--no-tests=error", lane["validation_command"])
+        self.assertIn("--output-junit", lane["validation_command"])
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",
@@ -281,7 +295,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("inputs.dry_run", preview["if"])
         self.assertIn("$GITHUB_STEP_SUMMARY", preview["run"])
         self.assertEqual(mainline_jobs["build"]["uses"], "./.github/workflows/reusable-cmake-build.yml")
-        self.assertTrue(mainline_jobs["macos-kqueue-validation"]["steps"])
+        self.assertTrue(mainline_jobs["macos-kqueue"]["steps"])
 
         llm = load_workflow("build-llm-inference.yml")
         llm_triggers = llm.get(True, llm.get("on"))
