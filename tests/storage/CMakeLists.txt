@@ -17,6 +17,21 @@ target_link_libraries(test_wal_process_crash_worker PRIVATE
 )
 target_compile_definitions(test_wal_process_crash_worker PRIVATE THEMIS_TEST_BUILD=1)
 
+set(_sto07_rocksdb_target "")
+if(TARGET themis_rocksdb_lib)
+    set(_sto07_rocksdb_target themis_rocksdb_lib)
+elseif(TARGET RocksDB::rocksdb)
+    set(_sto07_rocksdb_target RocksDB::rocksdb)
+endif()
+if(_sto07_rocksdb_target)
+    target_link_libraries(test_wal_process_crash_worker PRIVATE
+        ${_sto07_rocksdb_target}
+    )
+    target_compile_definitions(test_wal_process_crash_worker PRIVATE
+        THEMIS_STO07_HAS_ROCKSDB=1
+    )
+endif()
+
 find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     set(_wal_crash_environment
@@ -74,6 +89,14 @@ if(UNIX)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_sto07_rocksdb_target)
+        target_link_libraries(storage_wal_crash_worker PRIVATE
+            ${_sto07_rocksdb_target}
+        )
+        target_compile_definitions(storage_wal_crash_worker PRIVATE
+            THEMIS_STO07_HAS_ROCKSDB=1
+        )
+    endif()
 endif()
 
 foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
@@ -169,6 +192,12 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE
             THEMIS_STO07_WAL_CRASH_WORKER="$<TARGET_FILE:storage_wal_crash_worker>"
         )
+        if(_sto07_rocksdb_target)
+            target_link_libraries(${_target} PRIVATE ${_sto07_rocksdb_target})
+            target_compile_definitions(${_target} PRIVATE
+                THEMIS_STO07_HAS_ROCKSDB=1
+            )
+        endif()
         list(APPEND _labels storage crash_recovery process_kill)
     elseif(_stem STREQUAL "test_storage_contract_hardening_focused")
         list(APPEND _labels storage contract hardening wave_a release_critical wave_a_flow_server_query_storage_transaction)

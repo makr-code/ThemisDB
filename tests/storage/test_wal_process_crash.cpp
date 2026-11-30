@@ -7,9 +7,15 @@
 
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifdef THEMIS_STO07_HAS_ROCKSDB
+#include <rocksdb/db.h>
+#include <rocksdb/options.h>
+#endif
 
 #if defined(__unix__) || defined(__APPLE__)
 
@@ -44,7 +50,8 @@ public:
         closeDescriptors();
     }
 
-    bool start(const std::string& directory, std::string& error) {
+    bool start(const std::string& directory, std::string& error,
+               const std::string& backend = "wal") {
         int parent_to_child[2] = {-1, -1};
         int child_to_parent[2] = {-1, -1};
         if (::pipe(parent_to_child) != 0 || ::pipe(child_to_parent) != 0) {
@@ -84,8 +91,11 @@ public:
 
         const std::string rotation_threshold = "1";
         const std::string checkpoint_after = "3";
+        const std::string rotation_threshold = "1";
+        const std::string checkpoint_after = "3";
         char* const arguments[] = {
             const_cast<char*>(THEMIS_STO07_WAL_CRASH_WORKER),
+            const_cast<char*>(backend.c_str()),
             const_cast<char*>(directory.c_str()),
             const_cast<char*>(rotation_threshold.c_str()),
             const_cast<char*>(checkpoint_after.c_str()),
@@ -273,6 +283,43 @@ protected:
         }
     }
 
+#ifdef THEMIS_STO07_HAS_ROCKSDB
+    void expectRecoveredRocksDbPuts(const std::string& db_directory,
+                                    size_t acknowledged_count) {
+        rocksdb::Options options;
+        options.create_if_missing = false;
+        rocksdb::DB* raw_db = nullptr;
+        const auto open_status =
+            rocksdb::DB::Open(options, db_directory, &raw_db);
+        ASSERT_TRUE(open_status.ok()) << open_status.ToString();
+        ASSERT_NE(raw_db, nullptr);
+        std::unique_ptr<rocksdb::DB> db(raw_db);
+
+        for (size_t sequence = 1; sequence <= 8; ++sequence) {
+            const auto key = "key_" + std::to_string(sequence);
+            const auto expected = "value_" + std::to_string(sequence);
+            std::string value;
+            const auto get_status =
+                db->Get(rocksdb::ReadOptions{}, key, &value);
+            if (sequence <= acknowledged_count) {
+                ASSERT_TRUE(get_status.ok()) << get_status.ToString();
+                EXPECT_EQ(value, expected);
+            } else {
+                EXPECT_TRUE(get_status.IsNotFound()) << get_status.ToString();
+            }
+        }
+
+        std::unique_ptr<rocksdb::Iterator> iterator(
+            db->NewIterator(rocksdb::ReadOptions{}));
+        size_t entry_count = 0;
+        for (iterator->SeekToFirst(); iterator->Valid(); iterator->Next()) {
+            ++entry_count;
+        }
+        ASSERT_TRUE(iterator->status().ok()) << iterator->status().ToString();
+        EXPECT_EQ(entry_count, acknowledged_count);
+    }
+#endif
+
     std::string directory_;
 };
 
@@ -317,6 +364,34 @@ TEST_F(WalProcessCrashTest, AcknowledgedWritesSurviveKillAfterCheckpoint) {
     ASSERT_TRUE(worker.killAndWait());
     expectRecoveredPuts(3);
 }
+
+#ifdef THEMIS_STO07_HAS_ROCKSDB
+TEST_F(WalProcessCrashTest, SynchronousRocksDbWritesSurviveProcessKill) {
+    const auto db_directory = (fs::path(directory_) / "rocksdb").string();
+    WalCrashWorker worker;
+    std::string error;
+    ASSERT_TRUE(worker.start(db_directory, error, "rocksdb")) << error;
+
+    std::string message;
+    ASSERT_TRUE(worker.readLine(message));
+    ASSERT_EQ(message, "READY");
+    for (size_t sequence = 1; sequence <= 4; ++sequence) {
+        ASSERT_TRUE(worker.readLine(message));
+        ASSERT_EQ(message, "ACK " + std::to_string(sequence));
+        if (sequence < 4) {
+            ASSERT_TRUE(worker.continueWorker());
+        }
+    }
+
+    ASSERT_TRUE(worker.killAndWait());
+    expectRecoveredRocksDbPuts(db_directory, 4);
+    expectRecoveredRocksDbPuts(db_directory, 4);
+}
+#else
+TEST_F(WalProcessCrashTest, RocksDbPrimaryCrashCoverageRequiresRocksDb) {
+    GTEST_SKIP() << "RocksDB is unavailable in this build.";
+}
+#endif
 
 }  // namespace
 
