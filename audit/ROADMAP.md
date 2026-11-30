@@ -967,6 +967,10 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     maßgeblichen Implementierungs- und Evidenzquellen.
 - [ ] **P0 · OPS-07 – Fuzz-Smoke auf PRs** (Target: M1 · 2027-01-31) – 5 min je Parser-Fuzzer (AQL, HTTP, Wire-Protokoll, Importer)
   bei Änderungen in den jeweiligen Pfaden; Korpus-Pflege in `security-fuzzing.yml`.
+  - [#8219](https://github.com/makr-code/ThemisDB/issues/8219): PR-Lane ergänzt 60 Sekunden AFL++ je betroffenem Parser
+    und PR-isolierten Korpus-Cache zusätzlich zum bestehenden deterministischen Seed-Replay. Der ursprüngliche
+    Audit-Zielwert von fünf Minuten bleibt abweichend; Abschluss und Maintainer-Freigabe erst nach erfolgreicher
+    Linux-PR-Laufzeitevidenz und Klärung dieser Abweichung.
 - [ ] **P1 · TST-01 – Skip-/Assert-Budget** (Target: v2.5.0 M1 · 2027-03-31) – Baseline v1: 2.871 `GTEST_SKIP`, 976
   ohne same-statement Literal-Grund, 346
   konservative lexikalische Assertions-Kandidaten (manuelle Prüfung), 1.018 C++-Quellen unter `tests/legacy/` ohne Einzel-Disposition
