@@ -350,7 +350,7 @@ DistributedTransactionManager::DistributedTransactionManager(
     // When remote_phase1_dispatch is set, we MUST have a way to deliver Phase-2 messages.
     if (config_.remote_phase1_dispatch) {
         const bool has_phase2_transport =
-            static_cast<bool>(config_.phase2_rpc_fn) ||
+            (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) ||
             static_cast<bool>(config_.remote_phase2_dispatch) ||
             getExplicitRpcPhase2Fn().has_value();
         if (!has_phase2_transport) {
@@ -430,20 +430,24 @@ DistributedTransactionManager::beginDistributed(
 
     // Both protocol phases must be configured before a remote participant is
     // admitted; missing transport must not become an implicit vote or lost decision.
+    const bool has_config_phase1_rpc_fn =
+        config_.phase1_rpc_fn && static_cast<bool>(*config_.phase1_rpc_fn);
+    const bool has_config_phase2_rpc_fn =
+        config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn);
     std::optional<RpcPhase1Fn> static_phase1_fn;
-    if (!config_.phase1_rpc_fn && !config_.remote_phase1_dispatch) {
+    if (!has_config_phase1_rpc_fn && !config_.remote_phase1_dispatch) {
         static_phase1_fn = getExplicitRpcPhase1Fn();
     }
     std::optional<RpcPhase2Fn> static_phase2_fn;
-    if (!config_.phase2_rpc_fn && !config_.remote_phase2_dispatch) {
+    if (!has_config_phase2_rpc_fn && !config_.remote_phase2_dispatch) {
         static_phase2_fn = getExplicitRpcPhase2Fn();
     }
     const bool has_phase1_transport =
-        static_cast<bool>(config_.phase1_rpc_fn) ||
+        has_config_phase1_rpc_fn ||
         static_cast<bool>(config_.remote_phase1_dispatch) ||
         static_cast<bool>(static_phase1_fn);
     const bool has_phase2_transport =
-        static_cast<bool>(config_.phase2_rpc_fn) ||
+        has_config_phase2_rpc_fn ||
         static_cast<bool>(config_.remote_phase2_dispatch) ||
         static_cast<bool>(static_phase2_fn);
     for (const auto& participant : participants) {
@@ -1511,9 +1515,9 @@ bool DistributedTransactionManager::isParticipantAlive(const std::string& node_i
     // while letting the configured transport path used by the gRPC adapter and
     // bridge tests remain valid.
     const bool has_transport_bridge =
-        static_cast<bool>(config_.phase1_rpc_fn) ||
+        (config_.phase1_rpc_fn && static_cast<bool>(*config_.phase1_rpc_fn)) ||
         static_cast<bool>(config_.remote_phase1_dispatch) ||
-        static_cast<bool>(config_.phase2_rpc_fn) ||
+        (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) ||
         static_cast<bool>(config_.remote_phase2_dispatch) ||
         getExplicitRpcPhase1Fn().has_value() ||
         getExplicitRpcPhase2Fn().has_value();
@@ -1739,7 +1743,7 @@ bool DistributedTransactionManager::runPhase1Unlocked(const TransactionId& txn_i
 
             // Phase-1 RPC bridge — three layers of injection mirroring Phase-2.
             // Preference order: phase1_rpc_fn > remote_phase1_dispatch > static RpcPhase1Fn.
-            if (config_.phase1_rpc_fn) {
+            if (config_.phase1_rpc_fn && static_cast<bool>(*config_.phase1_rpc_fn)) {
                 auto rpc_fn = *config_.phase1_rpc_fn;
                 futures.push_back(submitTask([rpc_fn, ep, nid, tid, cid, keys]() -> VoteResult {
                     try {
@@ -1942,7 +1946,7 @@ bool DistributedTransactionManager::runPhase2Unlocked(
                 continue;
             }
 
-            if (config_.phase2_rpc_fn) {
+            if (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) {
                 auto rpc_fn = *config_.phase2_rpc_fn;
                 futures.push_back(submitTask([rpc_fn, ep, nid, tid, cid, dc]() {
                     return deliverPhase2WithRetry(

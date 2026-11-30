@@ -730,27 +730,24 @@ bool LockManager::acquirePredicateLock(TransactionId txn_id,
     if (!predicate_locking_enabled_.load(std::memory_order_relaxed)) {
         return false;
     }
-    /**
-     * @brief Lk.
-     * @param[in] mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::mutex> lk(mutex_);
-    size_t max_locks = max_predicate_locks_.load(std::memory_order_relaxed);
-    if (max_locks > 0 && predicate_locks_.size() >= max_locks) {
-        // Limit reached: drop the lock silently.  This may raise the
-        // false-positive abort rate but does not compromise correctness.
-        // Wave 4C T4: emit warning so operators can tune max_predicate_locks.
-        THEMIS_WARN(
-            "[TXLOCK] Predicate lock dropped: max_locks capacity reached (max={}, tx={}). "
-            "Predicate lock on [{}, {}] dropped — SSI false-abort rate may increase. "
-            "Tune max_predicate_locks if this occurs frequently.",
-            max_locks, txn_id, start_key, end_key);
+    size_t max_locks = 0;
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        max_locks = max_predicate_locks_.load(std::memory_order_relaxed);
+        if (max_locks == 0 || predicate_locks_.size() < max_locks) {
+            predicate_locks_.push_back({txn_id, start_key, end_key});
+            return true;
+        }
         predicate_lock_drops_.fetch_add(1, std::memory_order_relaxed);
-        return false;
     }
-    predicate_locks_.push_back({txn_id, start_key, end_key});
-    return true;
+
+    // Keep logger work outside the lock manager mutex so capacity warnings
+    // cannot block concurrent transaction lock operations on nested locks.
+    THEMIS_WARN(
+        "[TXLOCK] Predicate lock dropped: max_locks capacity reached (max={}, tx={}). "
+        "Predicate lock on [{}, {}] was rejected. Tune max_predicate_locks if this occurs frequently.",
+        max_locks, txn_id, start_key, end_key);
+    return false;
 }
 
 void LockManager::setMaxPredicateLocks([[maybe_unused]] size_t max_locks) {
