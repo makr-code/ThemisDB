@@ -591,7 +591,13 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - [x] Für geänderte Testquellen werden mehrere eigenständige CMake-Testtargets abgewiesen. Das notwendige
     Sammelziel `themis_tests` ist davon ausgenommen; ein Fokus-Testtarget zusätzlich zum Sammelziel ist erlaubt.
   - [x] PR-CI veröffentlicht ein JSON-Inventar aller `test_*.cpp`-Quellen für das konfigurierte Build-Profil,
-    einschließlich Status `compiled`/`not_in_profile` und der erkannten CMake-Targets.
+    einschließlich Status `compiled`/`not_in_profile`, der erkannten CMake-Targets und einer expliziten
+    Prüfdisposition. Quellen ohne Compilation-Database-Eintrag sind `requires_review`; dies ist keine
+    pauschale Ausschlussfreigabe. Kompilierte Quellen ohne auflösbares Target sind `target_unresolved`.
+  - [x] 2026-11-30: Regression prüft die tatsächlichen TST-03-Registrierungen erneut. `tests/test_auto_failover_recovery.cpp`
+    ist als Mock-only-/nicht release-kritisches Focused-Target registriert; der WAL-Fokustest referenziert die
+    existierende Quelle `tests/test_wal_storage.cpp`. Der im ursprünglichen Befund genannte Pfad
+    `tests/wal/test_wal_storage.cpp` existiert nicht und wird nicht verwendet.
   - [x] 2026-11-01: Redundante Geo-Autofocused-Registrierung entfernt. Das Windows-Debug-Profil enthält danach
     41 kompilierte Geo-Testquellen ohne doppelte fokussierte Geo-Targets; `module_geo_test_geo_3d_functions_focused`
     baut erfolgreich und `test_geo_3d_functions_GeoFocusedTests` besteht.
@@ -972,7 +978,8 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Profile bestehen aus 1.018 C++-Quellen unter `tests/legacy/` (einschließlich Helper-/Support-Dateien wie
     `tests/legacy/binary/mock_signing_service.cpp` und `tests/legacy/plugin/runtime_test_plugin.cpp`), 228 Root-Testdateien und 76 Quellen in sonstigen
     Testverzeichnissen. Keine dieser Gruppen gilt pauschal als freigegebener Ausschluss; Profil-Ausnahmen und
-    historische Guards (teils mit fehlenden Quellen) sind einzeln zu bewerten.
+    historische Guards (teils mit fehlenden Quellen) sind einzeln zu bewerten. Der explizite Prüfstatus des
+    Inventars kennzeichnet unbelegte Registrierungen, ersetzt diese Einzelprüfung aber nicht.
   - Dokumentationslücke: Die Developer-LLM-Wiki enthält keinen kuratierten TST-03-/Testregistrierungs-Kontext.
     Bis zur Aufnahme über den Wiki-Sync bleiben `tools/ci/check_test_registration.py` und dieser Audit die
     maßgeblichen Implementierungs- und Evidenzquellen.

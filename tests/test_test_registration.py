@@ -273,6 +273,7 @@ class TestRegistrationGuardTests(unittest.TestCase):
                 "not_in_profile_sources": 1,
                 "unknown_target_sources": 0,
                 "multiple_focused_target_sources": 1,
+                "sources_requiring_review": 1,
             },
         )
         self.assertEqual(
@@ -282,11 +283,18 @@ class TestRegistrationGuardTests(unittest.TestCase):
                     "path": "tests/sample/test_not_in_profile.cpp",
                     "status": "not_in_profile",
                     "targets": [],
+                    "review_status": "requires_review",
+                    "review_note": (
+                        "No compile entry exists for this source in this build profile; "
+                        "intentional exclusion is not proven."
+                    ),
                 },
                 {
                     "path": "tests/sample/test_sample.cpp",
                     "status": "compiled",
                     "targets": ["sample_focused", "sample_integration"],
+                    "review_status": "registered",
+                    "review_note": None,
                 },
             ],
         )
@@ -313,10 +321,38 @@ class TestRegistrationGuardTests(unittest.TestCase):
                 "not_in_profile_sources": 0,
                 "unknown_target_sources": 1,
                 "multiple_focused_target_sources": 0,
+                "sources_requiring_review": 1,
             },
         )
         self.assertEqual(inventory["sources"][0]["status"], "compiled")
         self.assertEqual(inventory["sources"][0]["targets"], [])
+        self.assertEqual(inventory["sources"][0]["review_status"], "target_unresolved")
+        self.assertIn("target metadata is unresolved", inventory["sources"][0]["review_note"])
+
+    def test_tst03_wal_and_failover_sources_have_focused_registrations(self) -> None:
+        cmake_lists = REPOSITORY_ROOT / "tests" / "CMakeLists.txt"
+        cmake_text = cmake_lists.read_text(encoding="utf-8")
+
+        wal_source = REPOSITORY_ROOT / "tests" / "test_wal_storage.cpp"
+        self.assertTrue(wal_source.is_file())
+        self.assertIn(
+            'add_executable(test_wal_storage_focused "${CMAKE_CURRENT_LIST_DIR}/test_wal_storage.cpp")',
+            cmake_text,
+        )
+        self.assertIn("TARGET test_wal_storage_focused", cmake_text)
+        self.assertIn("NAME WALStorageFocusedTests", cmake_text)
+
+        failover_source = REPOSITORY_ROOT / "tests" / "test_auto_failover_recovery.cpp"
+        self.assertTrue(failover_source.is_file())
+        self.assertIn(
+            'set(_auto_failover_recovery_source\n'
+            '    "${CMAKE_CURRENT_SOURCE_DIR}/test_auto_failover_recovery.cpp")',
+            cmake_text,
+        )
+        self.assertIn("Required failover recovery test source is missing", cmake_text)
+        self.assertIn("add_executable(test_auto_failover_recovery_focused", cmake_text)
+        self.assertIn("TARGET test_auto_failover_recovery_focused", cmake_text)
+        self.assertIn("NAME auto_failover_recovery_FocusedTests", cmake_text)
 
     def test_non_test_cpp_changes_are_ignored(self) -> None:
         self.changed_files.write_text("tests/sample/helper.cpp\n", encoding="utf-8")

@@ -147,6 +147,7 @@ def build_test_source_inventory(
     not_in_profile = 0
     unknown_target_sources = 0
     multiple_focused_targets = 0
+    sources_requiring_review = 0
 
     for source in test_sources:
         relative_source = source.relative_to(root).as_posix()
@@ -155,10 +156,24 @@ def build_test_source_inventory(
         if normalized_source not in compiled_sources:
             not_in_profile += 1
             status = "not_in_profile"
+            review_status = "requires_review"
+            review_note = (
+                "No compile entry exists for this source in this build profile; "
+                "intentional exclusion is not proven."
+            )
+            sources_requiring_review += 1
         else:
             status = "compiled"
             if not targets:
                 unknown_target_sources += 1
+                review_status = "target_unresolved"
+                review_note = (
+                    "Compilation is evidenced, but CMake target metadata is unresolved."
+                )
+                sources_requiring_review += 1
+            else:
+                review_status = "registered"
+                review_note = None
             focused_targets = [
                 target for target in targets if target not in _AGGREGATE_TEST_TARGETS
             ]
@@ -170,6 +185,8 @@ def build_test_source_inventory(
                 "path": relative_source,
                 "status": status,
                 "targets": targets,
+                "review_status": review_status,
+                "review_note": review_note,
             }
         )
 
@@ -183,6 +200,7 @@ def build_test_source_inventory(
             "not_in_profile_sources": not_in_profile,
             "unknown_target_sources": unknown_target_sources,
             "multiple_focused_target_sources": multiple_focused_targets,
+            "sources_requiring_review": sources_requiring_review,
         },
         "sources": sources,
     }
