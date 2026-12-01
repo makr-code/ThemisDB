@@ -16,7 +16,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -234,4 +236,79 @@ TEST_F(PerfContractTest, PFM16_ZeroCostIsValid) {
     EXPECT_EQ(c, 0.0);
     // Zero cost should not cause issues in arithmetic expressions
     EXPECT_EQ(c + 1.0, 1.0);
+}
+
+TEST_F(PerfContractTest, PFM17_CacheHitRateRejectsMissingSamples) {
+    const auto result = cacheHitRatePercent(0, 0);
+    EXPECT_FALSE(result.available);
+    EXPECT_DOUBLE_EQ(result.valuePercent, 0.0);
+}
+
+TEST_F(PerfContractTest, PFM18_CacheHitRateUsesObservedLookups) {
+    const auto misses = cacheHitRatePercent(0, 25);
+    ASSERT_TRUE(misses.available);
+    EXPECT_DOUBLE_EQ(misses.valuePercent, 0.0);
+
+    const auto mixed = cacheHitRatePercent(3, 1);
+    ASSERT_TRUE(mixed.available);
+    EXPECT_DOUBLE_EQ(mixed.valuePercent, 75.0);
+
+    const auto hits = cacheHitRatePercent(
+        std::numeric_limits<uint64_t>::max(), 0);
+    ASSERT_TRUE(hits.available);
+    EXPECT_DOUBLE_EQ(hits.valuePercent, 100.0);
+}
+
+TEST_F(PerfContractTest, PFM19_CostEstimateValidationFailsClosed) {
+    EXPECT_FALSE(validateCostEstimate(0.0));
+    EXPECT_FALSE(validateCostEstimate(1.0));
+    EXPECT_EQ(validateCostEstimate(-0.1), PerfError::kCostModelInvalid);
+    EXPECT_EQ(validateCostEstimate(
+        std::numeric_limits<double>::infinity()), PerfError::kCostModelInvalid);
+    EXPECT_EQ(validateCostEstimate(
+        std::numeric_limits<double>::quiet_NaN()), PerfError::kCostModelInvalid);
+}
+
+TEST_F(PerfContractTest, PFM20_BottleneckClassifierReportsDegradedWithoutData) {
+    const auto assessment = classifyBottleneck(
+        BottleneckSignals{},
+        BottleneckThresholds{20.0, 10.0, 3.0});
+    EXPECT_EQ(assessment.kind, BottleneckKind::kInsufficientData);
+    EXPECT_TRUE(assessment.degraded);
+}
+
+TEST_F(PerfContractTest, PFM21_BottleneckClassifierRejectsInvalidConfiguration) {
+    const auto assessment = classifyBottleneck(
+        BottleneckSignals{10.0, 0.0, 10.0, 20.0},
+        BottleneckThresholds{-1.0, 10.0, 2.0});
+    EXPECT_EQ(assessment.kind, BottleneckKind::kInvalidConfiguration);
+    EXPECT_TRUE(assessment.degraded);
+}
+
+TEST_F(PerfContractTest, PFM22_BottleneckClassifierReportsMeasuredSignals) {
+    const BottleneckThresholds thresholds{20.0, 10.0, 3.0};
+
+    const auto cache_bound = classifyBottleneck(
+        BottleneckSignals{21.0, 0.0, 10.0, 20.0}, thresholds);
+    EXPECT_EQ(cache_bound.kind, BottleneckKind::kCacheMissBound);
+    EXPECT_TRUE(cache_bound.degraded);
+    EXPECT_EQ(classifyBottleneck(
+        BottleneckSignals{10.0, 11.0, 10.0, 20.0}, thresholds).kind,
+        BottleneckKind::kPoolSaturation);
+    EXPECT_EQ(classifyBottleneck(
+        BottleneckSignals{10.0, 0.0, 10.0, 31.0}, thresholds).kind,
+        BottleneckKind::kTailLatency);
+
+    const auto boundary = classifyBottleneck(
+        BottleneckSignals{20.0, 10.0, 10.0, 30.0}, thresholds);
+    EXPECT_EQ(boundary.kind, BottleneckKind::kNone);
+    EXPECT_FALSE(boundary.degraded);
+}
+
+TEST_F(PerfContractTest, PFM23_BottleneckClassifierRejectsPartialTailData) {
+    const auto assessment = classifyBottleneck(
+        BottleneckSignals{std::nullopt, std::nullopt, 10.0, std::nullopt},
+        BottleneckThresholds{20.0, 10.0, 3.0});
+    EXPECT_EQ(assessment.kind, BottleneckKind::kInsufficientData);
+    EXPECT_TRUE(assessment.degraded);
 }
