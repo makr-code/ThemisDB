@@ -541,8 +541,12 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `LexicalFallbackMetadataSurvivesSerialization`, `ProductionModeRejectsMissingEmbeddingProvider`);
   lokaler CTest-Nachweis wegen fehlendem RocksDB/`fmt` noch ausstehend. Das generierte
   `src/tensor/DOXYGEN.md` konnte mangels Doxygen-Binary nicht aktualisiert werden.
-- [ ] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: Ausführungsmodus
-  (`gpu|cpu_fallback`) im Ergebnis und in Metriken.
+- [x] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: `SubmitResult` exposes
+  `{Ok, OkDegraded, Failed}` and `{gpu|cpu_fallback|none}`; `serialize()` and the enabled trace/metrics/audit surfaces carry
+  the status and execution mode. Focused regression coverage is in
+  `tests/gpu/test_gpu_module.cpp` (`SubmitWork_GrantedCaller_Succeeds`,
+  `SubmitWork_DegradedResult_IsSerializedAndObservable`, and
+  `SubmitWork_GpuAndCpuFailure_ReportsFailed`).
 - [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
 - [ ] **P2 · QRY-08 – Optimizer-Statistiken** (Target: M3) – fehlende Statistiken in `src/query/query_optimizer.cpp:490-552`
   im Explain-Plan kennzeichnen; Statistik-Sammlung beim Start/Analyze.

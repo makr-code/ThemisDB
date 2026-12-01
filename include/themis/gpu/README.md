@@ -240,12 +240,21 @@ Top-level entry point that ties together all GPU sub-systems. Callers never need
 class GPUModule {
 public:
     struct InitResult  { bool ok; std::string error; };
-    struct SubmitResult { bool submitted; bool via_gpu; std::string error; };
+    struct SubmitResult {
+        enum class ExecutionStatus { Ok, OkDegraded, Failed };
+        enum class ExecutionMode { None, Gpu, CpuFallback };
+        bool submitted;
+        bool via_gpu;
+        std::string error;
+        ExecutionStatus status;
+        ExecutionMode mode;
+    };
 
     static GPUModule& GetInstance();
 
     InitResult   initialize(const GPUConfig& config,
-                            GPULauncher::BackendFn backend = nullptr);
+                            GPULauncher::BackendFn backend = nullptr,
+                            GPULauncher::BackendFn cpu_fallback_backend = nullptr);
     bool         isInitialized() const noexcept;
 
     SubmitResult submitWork(const std::string& caller_id,
