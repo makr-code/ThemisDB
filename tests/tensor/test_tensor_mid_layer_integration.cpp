@@ -21,7 +21,6 @@
  */
 
 #include <gtest/gtest.h>
-#include <gmock/gmock.h>
 
 #include "tensor/tensor_mid_layer.h"
 #include "tensor/adapter_repository.h"
@@ -29,13 +28,86 @@
 #include "tensor/tensor_error_handling.h"
 #include "tensor/tensor_redundancy_detection.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace themis { namespace tensor { namespace test { 
 
 namespace {
+
+class PayloadCompressionStrategy final : public ICompressionStrategy {
+public:
+    explicit PayloadCompressionStrategy(bool provide_payload)
+        : provide_payload_(provide_payload) {}
+
+    [[nodiscard]] std::string name() const noexcept override {
+        return "TEST_PAYLOAD";
+    }
+
+    [[nodiscard]] CompressionResult compress(
+        const float*,
+        std::size_t,
+        const std::vector<size_t>&,
+        const CompressionConfig&) const override {
+        return makeResult();
+    }
+
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain&,
+        const CompressionConfig&) const override {
+        return makeResult();
+    }
+
+    [[nodiscard]] float estimateRatio(
+        const float*,
+        std::size_t,
+        const CompressionConfig&) const override {
+        return 1.0f;
+    }
+
+private:
+    [[nodiscard]] CompressionResult makeResult() const {
+        CompressionResult result;
+        result.success = true;
+        result.compression_metadata = "test";
+        if (provide_payload_) {
+            result.compressed_data = "payload";
+            result.compressed_size = result.compressed_data.size();
+        }
+        return result;
+    }
+
+    bool provide_payload_;
+};
+
+class CountingFailureStrategy final : public ICompressionStrategy {
+public:
+    explicit CountingFailureStrategy(std::shared_ptr<std::atomic<std::size_t>> attempts)
+        : attempts_(std::move(attempts)) {}
+
+    [[nodiscard]] std::string name() const noexcept override { return "COUNTING_FAILURE"; }
+    [[nodiscard]] CompressionResult compress(
+        const float*, std::size_t, const std::vector<size_t>&,
+        const CompressionConfig&) const override {
+        attempts_->fetch_add(1, std::memory_order_relaxed);
+        return {};
+    }
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain&, const CompressionConfig&) const override {
+        attempts_->fetch_add(1, std::memory_order_relaxed);
+        return {};
+    }
+    [[nodiscard]] float estimateRatio(
+        const float*, std::size_t, const CompressionConfig&) const override {
+        return 0.0f;
+    }
+
+private:
+    std::shared_ptr<std::atomic<std::size_t>> attempts_;
+};
 
 TensorTrainCore makeValidTensorTrain(std::size_t mode_size = 2, float seed = 1.0f) {
     TensorTrainCore core;
@@ -118,20 +190,18 @@ TEST_F(TensorMidLayerIntegrationTest, FullPipelineWithRepositoryAndGraph) {
 // ============================================================================
 
 TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery) {
-    // Setup: Create a compression strategy with error injection
-    auto compression = std::make_shared<CompressionStrategy>();
+    auto compression = std::make_shared<PayloadCompressionStrategy>(false);
     auto guard = std::make_shared<CompressionGuard>(compression, error_handler_);
-    
-    // Execute: Trigger error and verify recovery
-    CompressionConfig config;
-    config.algorithm = CompressionAlgorithm::TT_SVD;
-    config.target_rank = 2;
-    
-    CompressionResult result;
-    // Error should trigger recovery callback
-    EXPECT_TRUE(guard->isHealthy());
-    
-    // Verify: Monitor tracks recovery
+
+    EXPECT_FALSE(guard->isHealthy());
+    const auto unexecuted = guard->getResultOrFallback();
+    EXPECT_FALSE(unexecuted.success);
+    EXPECT_TRUE(unexecuted.compressed_data.empty());
+
+    guard->execute(nullptr, 0, {}, {});
+    EXPECT_FALSE(guard->isHealthy());
+    EXPECT_TRUE(guard->getResultOrFallback().compressed_data.empty());
+
     auto monitor = error_handler_->getResilienceMonitor();
     EXPECT_NE(monitor, nullptr);
 }
@@ -234,19 +304,86 @@ TEST_F(TensorMidLayerIntegrationTest, RedundancyDetection) {
 // ============================================================================
 
 TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackChain) {
-    // Setup: Create fallback compression strategy
-    auto fallback = std::make_shared<FallbackCompressionStrategy>();
-    
-    // Configure fallback chain: TT-SVD → Quantization → Sampling → NoOp
-    fallback->pushStrategy(std::make_shared<CompressionStrategy>());
-    
-    // Execute: Apply compression with fallback
+    FallbackCompressionStrategy fallback;
+    fallback.pushStrategy(std::make_shared<PayloadCompressionStrategy>(true));
+    const float data[] = {1.0f, 2.0f};
     CompressionConfig config;
-    config.algorithm = CompressionAlgorithm::TT_SVD;
-    config.target_rank = 2;
-    
-    // Verify: Fallback chain is attempted in order
-    EXPECT_NE(fallback, nullptr);
+
+    const auto result = fallback.compress(data, 2, {2}, config);
+    EXPECT_TRUE(result.success);
+    EXPECT_EQ(result.compressed_data, "payload");
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
+    EXPECT_NE(result.compression_metadata.find("(via TEST_PAYLOAD)"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload) {
+    FallbackCompressionStrategy fallback;
+    fallback.pushStrategy(std::make_shared<PayloadCompressionStrategy>(false));
+    const float data[] = {1.0f, 2.0f};
+    CompressionConfig config;
+
+    const auto result = fallback.compress(data, 2, {2}, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_NE(result.error_message.find("reported success without a serialized payload"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackAttemptCountIsBounded) {
+    FallbackCompressionStrategy fallback;
+    auto attempts = std::make_shared<std::atomic<std::size_t>>(0);
+    for (std::size_t i = 0; i < 12; ++i) {
+        fallback.pushStrategy(std::make_shared<CountingFailureStrategy>(attempts));
+    }
+
+    const float data[] = {1.0f, 2.0f};
+    const auto result = fallback.compress(data, 2, {2}, {});
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(attempts->load(), 8u);
+    EXPECT_NE(result.error_message.find("8-attempt limit"), std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult) {
+    FallbackCompressionStrategy fallback;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+
+    const auto result = fallback.compress(data, 4, {2, 2}, config);
+    EXPECT_TRUE(result.success);
+    EXPECT_FALSE(result.compressed_data.empty());
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
+    EXPECT_NE(result.compression_metadata.find("(via TT_DECOMPOSITION)"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsSyntheticBuiltInResults) {
+    FallbackCompressionStrategy fallback;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+    config.tt_epsilon = 1e-8f;
+    config.max_tt_rank = 1;
+
+    const auto result = fallback.compress(data, 4, {2, 2}, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_NE(result.error_message.find("exceeds configured tolerance"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackDoesNotClaimTTTrainSuccess) {
+    FallbackCompressionStrategy fallback;
+    storage::TTTrain train;
+    train.mode_sizes = {2, 2};
+    CompressionConfig config;
+
+    const auto result = fallback.compressTTTrain(train, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_EQ(result.original_size, 0u);
+    EXPECT_EQ(result.compressed_size, 0u);
+    EXPECT_NE(result.error_message.find("No compression strategy produced a TTTrain payload"),
+              std::string::npos);
 }
 
 // ============================================================================

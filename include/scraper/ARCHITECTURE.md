@@ -63,5 +63,7 @@ All public types reside in the `themis::scraper` namespace (or a sub-namespace).
 
 - Headers in `include/scraper/` declare the public C++ surface; compatibility and change policy are governed by the project versioning rules, not by this page's presence.
 - `ScraperPlugin` composes seed/catalog selection, fetch/render, optional HTML search or API retrieval, evaluation, and writer calls. Public helper headers for diagnostics, run summaries, renderer contracts, robots, and sitemaps are not automatically wired into that orchestration.
-- `scraper_diagnostics.h` provides event/sink types, but the plugin does not emit events. `scraper_render_contract.h` helpers likewise are not called by the plugin.
+- `scraper_diagnostics.h` provides event/sink types, and the plugin emits
+  runtime failures through an injected sink (no-op by default).
+  `scraper_render_contract.h` helpers remain standalone.
 - For breaking-change policy see [`../../VERSIONING.md`](../../VERSIONING.md).

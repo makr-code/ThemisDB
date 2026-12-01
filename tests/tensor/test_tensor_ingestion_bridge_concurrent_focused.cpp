@@ -321,6 +321,8 @@ TEST_F(TensorIngestionBridgeConcurrentTest, TNIC10_HighConcurrentDecompositions)
       t.join();
     }
     EXPECT_EQ(completes.load(), num_threads);
+    EXPECT_LE(bridge_->peakPendingDecompositions(), 16u);
+    EXPECT_EQ(bridge_->pendingDecompositions(), 0u);
 }
 
 TEST_F(TensorIngestionBridgeConcurrentTest, TNIC11_DecomposerWorkQueueFairness) {
@@ -506,4 +508,3 @@ TEST_F(TensorIngestionBridgeConcurrentTest, TNIC16_OverflowHandlingLongRunning) 
     long long total_count = bridge_->decomposeCount();
     EXPECT_GE(total_count, (long long)num_threads * increments_per_thread);
 }
-

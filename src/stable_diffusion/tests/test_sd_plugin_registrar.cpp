@@ -39,9 +39,7 @@ TEST(SDPluginRegistrarTests, A2_CreatePluginEmptyModelPath) {
 TEST(SDPluginRegistrarTests, A3_CreatePluginWithModelPath) {
     json cfg; cfg["model_path"] = "/stub/model.ckpt";
     auto plugin = SDPluginRegistrar::createPlugin(cfg);
-    ASSERT_NE(plugin, nullptr);
-    // SDStubGenerator always succeeds on initialize
-    EXPECT_TRUE(plugin->isInitialized());
+    EXPECT_EQ(plugin, nullptr);
 }
 
 // ── Group B – SDPluginRegistrar::createAdapter ────────────────────────────────
@@ -49,6 +47,15 @@ TEST(SDPluginRegistrarTests, A3_CreatePluginWithModelPath) {
 TEST(SDPluginRegistrarTests, B1_CreateAdapterNotNull) {
     auto adapter = SDPluginRegistrar::createAdapter({});
     ASSERT_NE(adapter, nullptr);
+}
+
+TEST(SDPluginRegistrarTests, B4_CreateAdapterRejectsUnavailableNativeBackend) {
+    const json cfg = {{"model_path", "/stub/model.ckpt"}};
+#ifdef THEMIS_ENABLE_STABLE_DIFFUSION
+    GTEST_SKIP() << "Native backend expectations require a valid model fixture";
+#else
+    EXPECT_EQ(SDPluginRegistrar::createAdapter(cfg), nullptr);
+#endif
 }
 
 TEST(SDPluginRegistrarTests, B2_AdapterTypeIsImageGeneration) {
@@ -88,14 +95,14 @@ TEST(SDPluginRegistrarTests, C3_AdapterInitializeAndShutdownCycle) {
     auto adapter = SDPluginRegistrar::createAdapter({});
     ASSERT_NE(adapter, nullptr);
 
-    // initialize with a stub model path
+    // A requested model path cannot be served by a stub-only build.
     json cfg; cfg["model_path"] = "/stub/sd.ckpt";
-    EXPECT_TRUE(adapter->initialize(cfg.dump().c_str()));
+    EXPECT_FALSE(adapter->initialize(cfg.dump().c_str()));
 
     // after initialization the underlying plugin should be initialized
     auto* plugin = static_cast<SDPlugin*>(adapter->getInstance());
     ASSERT_NE(plugin, nullptr);
-    EXPECT_TRUE(plugin->isInitialized());
+    EXPECT_FALSE(plugin->isInitialized());
 
     // shutdown resets state
     adapter->shutdown();
@@ -109,8 +116,7 @@ TEST(SDPluginRegistrarTests, C3_AdapterInitializeAndShutdownCycle) {
 TEST(SDPluginRegistrarTests, D1_DefaultReloadCallbackStubMode) {
     auto cb = SDPluginRegistrar::defaultReloadCallback();
     SDPlugin plugin;
-    // No model_path → stub success, no initialization
-    EXPECT_TRUE(cb(plugin, {}));
+    EXPECT_FALSE(cb(plugin, {}));
     EXPECT_FALSE(plugin.isInitialized());
 }
 
@@ -118,15 +124,14 @@ TEST(SDPluginRegistrarTests, D2_DefaultReloadCallbackWithPath) {
     auto cb = SDPluginRegistrar::defaultReloadCallback();
     SDPlugin plugin;
     json cfg; cfg["model_path"] = "/stub/reload.ckpt";
-    EXPECT_TRUE(cb(plugin, cfg));
-    EXPECT_TRUE(plugin.isInitialized());
+    EXPECT_FALSE(cb(plugin, cfg));
+    EXPECT_FALSE(plugin.isInitialized());
 }
 
 TEST(SDPluginRegistrarTests, D3_DefaultReloadCallbackEmptyPath) {
     auto cb = SDPluginRegistrar::defaultReloadCallback();
     SDPlugin plugin;
     json cfg; cfg["model_path"] = "";
-    // Empty path → stub mode, no initialization
-    EXPECT_TRUE(cb(plugin, cfg));
+    EXPECT_FALSE(cb(plugin, cfg));
     EXPECT_FALSE(plugin.isInitialized());
 }

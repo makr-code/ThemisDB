@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-01"
-Last Updated: "2026-11-09"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,6 +32,13 @@ Public runtime interfaces and implementation are under
 [`src/temporal/`](../../src/temporal/). The runtime namespace is
 `themisdb::temporal`; its `Timestamp` is milliseconds since the Unix epoch and
 `TimeRange` is half-open `[start, end)`.
+
+Runtime mutation, index, query, and JSON boundaries reject empty or reversed
+ranges. Table revisions use bounded monotonic system-time transitions, repeated
+deletion reports failure, exact migration backfill is batch-atomic, and indexed
+AS-OF reads fail safe to the authoritative table because external indexes lack
+source-generation invalidation state. Snapshot creation rejects invalid table
+identity before capture, but multi-table capture is not transactionally atomic.
 
 The module contains system-versioned and bitemporal tables, query and join
 helpers, interval indexes, aggregation, snapshots, retention, CDC, conflict

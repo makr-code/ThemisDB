@@ -42,8 +42,9 @@ advertises image/text embedding or plugin discovery/selection.
 
 The focused test directory has two source files. Its CMake file is discovered by
 `tests/CMakeLists.txt`, compiles plugin sources into standalone test executables,
-and does not enable the Tesseract or ONNX Runtime compile paths. The test sources
-therefore do not establish native-runtime inference or model accuracy.
+and enables OpenCV, ONNX Runtime, or Tesseract independently when discovered.
+The dependency-absent path still does not establish native-runtime inference
+or model accuracy, and the YOLO tests require a usable model for real inference.
 
 All three checked-in benchmark programs use mock/synthetic plugins. The two
 targets registered to benchmark module `image_analysis` when present are

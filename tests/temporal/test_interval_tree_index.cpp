@@ -9,8 +9,19 @@
 #include <atomic>
 #include <thread>
 #include "temporal/interval_tree_index.h"
+#include <stdexcept>
 
 using namespace themisdb::temporal;
+
+TEST(IntervalTreeValidationTest, InvalidEntriesAndRangesAreRejected) {
+    IntervalTreeIndex index{"validation"};
+    EXPECT_THROW(index.insert({"", {0, 10}}), std::invalid_argument);
+    EXPECT_THROW(index.insert({"empty", {10, 10}}), std::invalid_argument);
+    EXPECT_THROW(index.queryOverlap(10, 10), std::invalid_argument);
+    EXPECT_THROW(index.queryKey("key", TimeRange{20, 10}),
+                 std::invalid_argument);
+    EXPECT_TRUE(index.queryPoint(kMaxTimestamp).empty());
+}
 
 class IntervalTreeIndexTest : public ::testing::Test {
 protected:

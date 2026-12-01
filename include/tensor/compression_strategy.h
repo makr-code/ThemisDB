@@ -2,8 +2,9 @@
  * @file compression_strategy.h
  * @brief Compression strategy abstractions for the tensor mid-layer.
  * 
- * Defines the interface and concrete strategies for candidate compression,
- * including Tensor-Train decomposition, quantization, sampling, and hashing.
+ * Defines the compression interface and tensor strategy types. TT-SVD is
+ * implemented; unsupported quantization, sampling, and hashing operations fail
+ * explicitly until they can produce valid payloads.
  */
 
 #pragma once
@@ -210,14 +211,17 @@ public:
 };
 
 // ============================================================================
-// QuantizationStrategy — Bit-depth reduction compression
+// QuantizationStrategy — unsupported quantization interface
 // ============================================================================
 
 /**
- * @brief Quantization-based compression strategy.
+ * @brief Quantization compression strategy interface.
  * 
- * Reduces bit-depth of floating-point values to 8, 16, or 32 bits,
- * with optional per-channel or per-layer scaling for better accuracy.
+ * @note Dense and TTTrain compression are currently unsupported and return
+ *       unsuccessful results without metrics or payloads. estimateRatio()
+ *       remains an estimate only and does not imply an available encoder.
+ *       Compression calls fail regardless of input validity until an encoder
+ *       and serialized payload format are implemented.
  */
 class QuantizationStrategy : public ICompressionStrategy {
 public:
@@ -225,12 +229,28 @@ public:
 
     std::string name() const noexcept override;
 
+    /**
+     * @brief Reject dense quantization until a payload encoder is available.
+     * @param data Dense float input; not read by this unsupported implementation.
+     * @param dim Number of input elements.
+     * @param mode_sizes Tensor shape.
+     * @param config Quantization settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note Fails regardless of the supplied arguments.
+     */
     CompressionResult compress(
         const float*              data,
         std::size_t               dim,
         const std::vector<size_t>& mode_sizes,
         const CompressionConfig&  config) const override;
 
+    /**
+     * @brief Reject TTTrain quantization until a payload format is available.
+     * @param train Existing TT representation; not modified.
+     * @param config Quantization settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note Fails regardless of the supplied arguments.
+     */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,
         const CompressionConfig&  config) const override;
@@ -245,14 +265,17 @@ private:
 };
 
 // ============================================================================
-// SamplingStrategy — Candidate sampling compression
+// SamplingStrategy — unsupported sampling interface
 // ============================================================================
 
 /**
- * @brief Sampling-based compression strategy.
+ * @brief Sampling compression strategy interface.
  * 
- * Reduces candidate count by probabilistic or deterministic sampling,
- * useful for handling large result sets from ANN retrieval.
+ * @note Dense and TTTrain sampling are currently unsupported and return
+ *       unsuccessful results without metrics or payloads. estimateRatio()
+ *       remains an estimate only and does not imply an available sampler.
+ *       Compression calls fail regardless of input validity until a sampling
+ *       and serialization contract is implemented.
  */
 class SamplingStrategy : public ICompressionStrategy {
 public:
@@ -260,12 +283,28 @@ public:
 
     std::string name() const noexcept override;
 
+    /**
+     * @brief Reject dense sampling until sampled values can be serialized.
+     * @param data Dense float input; not read by this unsupported implementation.
+     * @param dim Number of input elements.
+     * @param mode_sizes Tensor shape.
+     * @param config Sampling settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note Fails regardless of the supplied arguments.
+     */
     CompressionResult compress(
         const float*              data,
         std::size_t               dim,
         const std::vector<size_t>& mode_sizes,
         const CompressionConfig&  config) const override;
 
+    /**
+     * @brief Reject TTTrain sampling until sampled cores can be serialized.
+     * @param train Existing TT representation; not modified.
+     * @param config Sampling settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note Fails regardless of the supplied arguments.
+     */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,
         const CompressionConfig&  config) const override;
@@ -280,14 +319,17 @@ private:
 };
 
 // ============================================================================
-// HashingStrategy — Fingerprint-based compression
+// HashingStrategy — unsupported fingerprint/compression interface
 // ============================================================================
 
 /**
- * @brief Hash-based compression strategy.
+ * @brief Hash-based fingerprint strategy interface.
  * 
- * Converts candidates into fixed-size fingerprints using LSH or cryptographic
- * hashing, enabling efficient similarity matching and deduplication.
+ * @note Dense and TTTrain hashing are currently unsupported and return
+ *       unsuccessful results without metrics or payloads. A lossy fingerprint
+ *       is not a reversible compression representation. Compression calls
+ *       fail regardless of input validity until a separate fingerprint
+ *       payload contract is defined.
  */
 class HashingStrategy : public ICompressionStrategy {
 public:
@@ -295,12 +337,29 @@ public:
 
     std::string name() const noexcept override;
 
+    /**
+     * @brief Reject hashing through the compression API until a payload contract exists.
+     * @param data Dense float input; not read by this unsupported implementation.
+     * @param dim Number of input elements.
+     * @param mode_sizes Tensor shape.
+     * @param config Compression settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note Fails regardless of the supplied arguments.
+     */
     CompressionResult compress(
         const float*              data,
         std::size_t               dim,
         const std::vector<size_t>& mode_sizes,
         const CompressionConfig&  config) const override;
 
+    /**
+     * @brief Reject TTTrain hashing through the compression API.
+     * @param train Existing TT representation; not modified.
+     * @param config Compression settings.
+     * @return An unsuccessful result with no payload or compression metrics.
+     * @note A fingerprint is not a replacement for the source TT representation.
+     *       This method fails regardless of the supplied arguments.
+     */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,
         const CompressionConfig&  config) const override;

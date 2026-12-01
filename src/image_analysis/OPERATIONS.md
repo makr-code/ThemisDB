@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -18,7 +18,8 @@ Exact model backend not verifiable from final document text alone.
 
 This document defines routine deployment and monitoring practices for the
 current plugin implementations. The module does not itself provide a request
-queue, admission control, timeout, cache, or hard image-size limit. The
+queue, admission control, timeout, or cache. Both plugins enforce a configurable
+`max_image_bytes` limit (64 MiB by default, 256 MiB maximum). The
 embedding/cache/throughput values in
 [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATIONS.md) are targets and
 must not be reported as measured service levels without fresh benchmark

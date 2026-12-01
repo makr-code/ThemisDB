@@ -267,6 +267,28 @@ TEST_F(TensorTrainDecomposerTest, TTD11_SizeMismatchThrows) {
         std::invalid_argument);
 }
 
+TEST_F(TensorTrainDecomposerTest, TTD11a_InvalidShapeAndValuesThrow) {
+    EXPECT_THROW(decomposer.decompose({}, {2, 0}, TensorTrainConfig{}),
+                 std::invalid_argument);
+    EXPECT_THROW(decomposer.decompose(
+                     {1.0f},
+                     {std::numeric_limits<std::size_t>::max(), 2},
+                     TensorTrainConfig{}),
+                 std::invalid_argument);
+    EXPECT_THROW(decomposer.decompose(
+                     {std::numeric_limits<float>::infinity()},
+                     {1, 1},
+                     TensorTrainConfig{}),
+                 std::invalid_argument);
+}
+
+TEST_F(TensorTrainDecomposerTest, TTD11b_NonFiniteEpsilonThrows) {
+    TensorTrainConfig cfg;
+    cfg.eps = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(decomposer.decompose({1.0f}, {1, 1}, cfg),
+                 std::invalid_argument);
+}
+
 // TTD-12: max_rank cap respected
 TEST_F(TensorTrainDecomposerTest, TTD12_MaxRankCap) {
     auto data = makeRandom(8*8*8*8);

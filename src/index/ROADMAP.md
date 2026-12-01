@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -58,17 +58,22 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   Thus sentinel locking does not by itself establish same-transaction or
   sparse/partial uniqueness. A single batch commit is atomic but does not
   itself provide isolation or per-operation rollback.
+  The ordinary `put(table, entity)` and `erase(table, pk)` overloads also
+  create a `WriteBatchWrapper` and delegate to these methods; this therefore
+  affects single entity writes such as HTTP `EntityApiHandler::handlePut`,
+  not only caller-created multi-item batches.
   Define one concurrency/uniqueness protocol across supported direct, batch,
   transaction and multi-manager writers, including failure and migration of
   existing inconsistent indexes. Account for staged deletes, duplicate keys,
   index lifecycle and scan errors; do not assume indexed batch reads alone
   serialize separate commits. Acceptance: deterministic same-key
   put/put and put/delete, two-key same-value regular, composite, sparse and
-  partial unique writes in one transaction or batch, concurrent transaction/
-  batch mixed writers, predicate transitions, null/empty sparse values,
+  partial unique writes in one transaction or batch, concurrent direct
+  single-put, transaction and batch mixed writers, predicate transitions,
+  null/empty sparse values,
   injected read/staging/commit errors and reopen preserve entity/index
-  agreement and uniqueness. Use real RocksDB,
-  inspect index entries and query results, and exercise the HTTP batch caller.
+  agreement and uniqueness. Use real RocksDB, inspect index entries and query
+  results, and exercise both HTTP single-entity and batch callers.
   Explicitly cover value reuse after an update or delete, a failed operation
   followed by a valid one, and commit after failure: either the rejected
   operation leaves no staged effects or the transaction is marked unusable

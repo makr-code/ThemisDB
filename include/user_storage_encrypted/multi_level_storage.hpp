@@ -128,7 +128,26 @@ public:
         return caps;
     }
     
+    /**
+     * @brief Validate and initialize all configured storage levels.
+     *
+     * @param config_json Null-terminated JSON configuration. A
+     *        `multi_level_storage.levels` array is required; no implicit
+     *        configuration is accepted.
+     * @return true only when every configured level initializes successfully.
+     * @note Failure rolls back mounted levels and leaves the plugin
+     *       uninitialized. Unsupported backends and ambiguous configuration
+     *       fail closed.
+     */
     bool initialize(const char* config_json) override;
+
+    /**
+     * @brief Unmount initialized encrypted levels and release runtime state.
+     *
+     * @note Individual unmount failures are reported through `unmountAll()`.
+     *       This no-throw plugin lifecycle method logs rollback failure but
+     *       cannot return it to the plugin host.
+     */
     void shutdown() override;
     void* getInstance() override { return this; }
     
@@ -137,6 +156,12 @@ public:
     Result<User> getUser(const std::string& user_id, SecurityLevel level);
     Result<void> updateUser(const User& user, SecurityLevel level);
     Result<void> deleteUser(const std::string& user_id, SecurityLevel level);
+    /**
+     * @brief Return a complete list of readable user records for a level.
+     * @param level Configured storage level to enumerate.
+     * @return All records on success, or an error if enumeration or any JSON
+     *         record read fails. Partial results are never reported as success.
+     */
     Result<std::vector<User>> listUsers(SecurityLevel level);
     
     // Group Management API
@@ -144,10 +169,24 @@ public:
     Result<Group> getGroup(const std::string& group_id, SecurityLevel level);
     Result<void> updateGroup(const Group& group, SecurityLevel level);
     Result<void> deleteGroup(const std::string& group_id, SecurityLevel level);
+    /**
+     * @brief Return a complete list of readable group records for a level.
+     * @param level Configured storage level to enumerate.
+     * @return All records on success, or an error if enumeration or any JSON
+     *         record read fails. Partial results are never reported as success.
+     */
     Result<std::vector<Group>> listGroups(SecurityLevel level);
     
     // Container Management
     Result<void> mountAll();
+
+    /**
+     * @brief Attempt to unmount every configured encrypted level once.
+     * @return Success only if every attempted unmount succeeds; otherwise an
+     *         aggregated error identifying all failed levels.
+     * @note Attempts are bounded to the configured levels and continue after
+     *       an individual failure so cleanup state remains observable.
+     */
     Result<void> unmountAll();
     Result<void> mountLevel(SecurityLevel level);
     Result<void> unmountLevel(SecurityLevel level);

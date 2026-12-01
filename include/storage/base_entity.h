@@ -200,8 +200,10 @@ public:
     Blob serialize() const;
     
     /// @brief Render an entity as a JSON object, retaining nested JSON values.
-    /// @return JSON object text.
+    /// @return JSON object text. Binary fields are represented as byte arrays.
     /// @throws std::runtime_error if the non-empty entity cannot be decoded.
+    /// @throws std::invalid_argument if a binary-backed floating-point field is
+    ///         non-finite and therefore cannot be represented by JSON.
     std::string toJson() const;
     
     /**

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -75,6 +75,8 @@ headers and `ARCHITECTURE.md`.
 - add focused concurrency regressions for real steal-path behavior and lock-order safety
 - add lifecycle tests for any elastic worker growth/shrink implementation
 - add cancellation/expiry tests before enabling automatic stale-query handling
+- test production `QueryScheduler` and `WorkStealingThreadPool` paths rather
+  than extending the current local-model benchmark as release evidence
 - keep dedicated benchmark gates and long-duration soak coverage aligned with the new behavior
 
 ## Performance Targets

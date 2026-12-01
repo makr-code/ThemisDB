@@ -3,6 +3,9 @@
 #include "tensor/tensor_compression_routing_accelerator.h"
 #include "tensor/tensor_workflow_observability.h"
 
+#include <limits>
+#include <stdexcept>
+
 namespace themis { namespace tensor { namespace test { 
 
 TEST(TensorAccelerationTest, CompressionAndRoutingMatchCpuReference) {
@@ -26,6 +29,46 @@ TEST(TensorAccelerationTest, CompressionAndRoutingMatchCpuReference) {
     for (std::size_t i = 0; i < dispatch_scores.size(); ++i) {
         EXPECT_NEAR(dispatch_scores[i], cpu_scores[i], 1e-5f);
     }
+}
+
+TEST(TensorAccelerationTest, InvalidInputsHaveExplicitFailureState) {
+    TensorCompressionRoutingAccelerator accelerator;
+
+    const auto nan_compression = accelerator.tryCompressToInt8(
+        {std::numeric_limits<float>::quiet_NaN()}, 0.1f, true);
+    EXPECT_EQ(nan_compression.status, TensorAccelerationStatus::InvalidArgument);
+    EXPECT_TRUE(nan_compression.data.empty());
+
+    const auto invalid_scale = accelerator.tryCompressToInt8(
+        {1.0f}, std::numeric_limits<float>::infinity(), true);
+    EXPECT_EQ(invalid_scale.status, TensorAccelerationStatus::InvalidArgument);
+
+    const auto ragged_scores = accelerator.tryComputeRoutingScores(
+        {1.0f, 2.0f}, {{1.0f}, {2.0f, 3.0f}}, true);
+    EXPECT_EQ(ragged_scores.status, TensorAccelerationStatus::InvalidArgument);
+    EXPECT_TRUE(ragged_scores.data.empty());
+
+    const auto overflowed_scores = accelerator.tryComputeRoutingScores(
+        {std::numeric_limits<float>::max()},
+        {{2.0f}}, true);
+    EXPECT_EQ(overflowed_scores.status,
+              TensorAccelerationStatus::BackendFailure);
+    EXPECT_TRUE(overflowed_scores.data.empty());
+
+    EXPECT_THROW(accelerator.compressToInt8({1.0f}, 0.0f, true),
+                 std::invalid_argument);
+}
+
+TEST(TensorAccelerationTest, EmptyInputsAreSuccessfulAndDistinguishable) {
+    TensorCompressionRoutingAccelerator accelerator;
+
+    const auto compressed = accelerator.tryCompressToInt8({}, 0.1f, true);
+    EXPECT_EQ(compressed.status, TensorAccelerationStatus::Success);
+    EXPECT_TRUE(compressed.data.empty());
+
+    const auto routed = accelerator.tryComputeRoutingScores({}, {}, true);
+    EXPECT_EQ(routed.status, TensorAccelerationStatus::Success);
+    EXPECT_TRUE(routed.data.empty());
 }
 
 TEST(TensorObservabilityTest, EmitsPrometheusAndDetectsSloViolation) {

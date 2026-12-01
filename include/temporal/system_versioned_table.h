@@ -33,6 +33,8 @@
 namespace themisdb {
 namespace temporal {
 
+class TemporalMigrator;
+
 /**
  * SystemVersionedTable
  *
@@ -146,7 +148,8 @@ public:
 
     /**
      * Logically delete the current row (closes its sys_time period).
-     * Returns false if no current row exists for the key.
+     * @return false if the key is unknown or is already deleted; true only
+     *         when an open version was closed.
      */
     bool deleteRow(const std::string& key);
 
@@ -309,8 +312,23 @@ private:
     // key → ordered list of versions (ascending sys_start)
     using VersionList = std::vector<VersionedDocument>;
     std::map<std::string, VersionList> rows_;
-
     mutable std::mutex mutex_;
+
+    friend class TemporalMigrator;
+
+    // Caller must hold mutex_. Return a strictly increasing timestamp so
+    // millisecond clock ties and regressions cannot create empty/reversed
+    // system-time periods.
+    [[nodiscard]] Timestamp nextSystemTimestamp(
+        Timestamp previous_timestamp = kMinTimestamp);
+
+    // Migration-only exact import paths. They are deliberately private so
+    // normal runtime callers cannot forge arbitrary live/history state.
+    [[nodiscard]] bool importInitialVersion(const std::string& key,
+                                            const Document& doc,
+                                            Timestamp sys_start);
+    [[nodiscard]] bool importHistoricalVersions(
+        const std::vector<VersionedDocument>& versions);
 
     // Close the current (open-ended) version for a key.  Caller must hold lock.
     void closeCurrentVersion(VersionList& versions, Timestamp close_time);

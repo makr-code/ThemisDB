@@ -7,6 +7,7 @@ set(RETRIEVAL_PUBLIC_HEADERS
 set(RETRIEVAL_SOURCES
     src/lora_package.cc
     src/lora_package_config.cc
+    dual_read_validator.cpp
     ${THEMIS_ROOT_DIR}/src/rag/deployment_gate_controller.cpp
 )
 
@@ -32,5 +33,6 @@ target_link_libraries(themis_retrieval
     PRIVATE themis_core
             yaml-cpp::yaml-cpp
             OpenSSL::Crypto
+            spdlog::spdlog
 )
 target_compile_features(themis_retrieval PUBLIC cxx_std_20)

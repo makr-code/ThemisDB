@@ -4920,17 +4920,15 @@
     {
       "module": "llama_cpp",
       "docs": {
-        "status": "PARTIAL",
-        "score_percent": 90,
-        "missing_doc_types": [
-          "PROD"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -4948,31 +4946,36 @@
         "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/llama_cpp/API.md",
             "src/llama_cpp/ARCHITECTURE.md",
             "src/llama_cpp/AUDIT.md",
             "src/llama_cpp/CHANGELOG.md",
             "src/llama_cpp/DOXYGEN.md",
+            "src/llama_cpp/EMBEDDING.md",
+            "src/llama_cpp/FEATURES.md",
             "src/llama_cpp/FUTURE_ENHANCEMENTS.md",
+            "src/llama_cpp/IMPLEMENTATION.md",
+            "src/llama_cpp/MODELING.md",
             "src/llama_cpp/MODULE_GAPS.md",
+            "src/llama_cpp/MODULE_GUIDE.md",
+            "src/llama_cpp/OPERATIONS.md",
             "src/llama_cpp/PERFORMANCE_EXPECTATIONS.md",
             "src/llama_cpp/PRODUCTION_REQUIREMENTS.md",
             "src/llama_cpp/README.md",
+            "src/llama_cpp/RESEARCH.md",
             "src/llama_cpp/ROADMAP.md",
-            "src/llama_cpp/SECURITY.md"
+            "src/llama_cpp/RUNBOOK.md",
+            "src/llama_cpp/SECURITY.md",
+            "src/llama_cpp/TRUST.md"
           ],
           "include": [
             "include/llama_cpp/ARCHITECTURE.md",
             "include/llama_cpp/FUTURE_ENHANCEMENTS.md",
             "include/llama_cpp/README.md",
             "include/llama_cpp/ROADMAP.md"
-          ],
-          "docs": [
-            "docs/llama_cpp/API.md",
-            "docs/llama_cpp/README.md",
-            "docs/llama_cpp/ROADMAP.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,
@@ -4986,7 +4989,7 @@
         "gap_open": false
       },
       "release_gates": {
-        "related_tests": 6,
+        "related_tests": 10,
         "related_benchmarks": 2,
         "failing_tests": 0,
         "failing_benchmarks": 0,
@@ -4998,7 +5001,11 @@
         "test_files": [
           "tests/integration/test_llama_cpp_soak.cpp",
           "tests/llama_cpp/llama_cpp_focused_test_main.cpp",
+          "tests/llama_cpp/test_inference_execution.cpp",
           "tests/llama_cpp/test_llama_cpp_highcardinality_stress.cpp",
+          "tests/llama_cpp/test_llama_errors.cpp",
+          "tests/llama_cpp/test_model_loading.cpp",
+          "tests/llama_cpp/test_runtime_contract.cpp",
           "tests/llm/test_llama_cpp_plugin_validation_gates.cpp",
           "tests/llm/test_llama_cpp_real_inference.cpp",
           "tests/llm/test_llama_cpp_tokenizer.cpp"

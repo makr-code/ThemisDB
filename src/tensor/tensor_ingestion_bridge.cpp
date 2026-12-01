@@ -169,24 +169,49 @@ ingestion::TensorCoreRecord TensorIngestionBridge::decompose(
 {
     decompose_count_.fetch_add(1, std::memory_order_relaxed);
 
-    // Bounded concurrency control for concurrent workload hardening
-    while (pending_decompositions_.load(std::memory_order_acquire) >= kMaxConcurrentDecompositions) {
-        std::this_thread::yield();
+    // Bound both active work and admission retries. Saturated callers fail
+    // explicitly instead of spinning indefinitely behind slow decompositions.
+    bool acquired = false;
+    for (std::size_t attempt = 0; attempt < 4 && !acquired; ++attempt) {
+        auto pending = pending_decompositions_.load(std::memory_order_acquire);
+        if (pending >= kMaxConcurrentDecompositions) {
+            break;
+        }
+        acquired = pending_decompositions_.compare_exchange_strong(
+            pending, pending + 1, std::memory_order_acq_rel);
     }
-    pending_decompositions_.fetch_add(1, std::memory_order_release);
-    
+
+    ingestion::TensorCoreRecord rec;
+    rec.chunk_id       = chunk_id;
+    rec.source_file_id = source_file_id;
+    if (!acquired) {
+        rec.metadata["tt_failure"] = "concurrency_limit_reached";
+        spdlog::warn(
+            "[TensorIngestionBridge] decompose rejected for chunk_id='{}': "
+            "concurrency limit {} reached",
+            chunk_id, kMaxConcurrentDecompositions);
+        return rec;
+    }
+    auto peak = peak_pending_decompositions_.load(std::memory_order_relaxed);
+    const auto active = pending_decompositions_.load(std::memory_order_relaxed);
+    for (std::size_t attempt = 0;
+         attempt < 4 && peak < active;
+         ++attempt) {
+        if (peak_pending_decompositions_.compare_exchange_weak(
+                peak, active, std::memory_order_relaxed)) {
+            break;
+        }
+    }
+
     struct DecomposeGuard {
         std::atomic<size_t>& op_count;
         ~DecomposeGuard() { op_count.fetch_sub(1, std::memory_order_release); }
     } decompose_guard{pending_decompositions_};
 
-    ingestion::TensorCoreRecord rec;
-    rec.chunk_id       = chunk_id;
-    rec.source_file_id = source_file_id;
-
     if (embedding.empty()) {
         spdlog::warn("[TensorIngestionBridge] decompose called with empty embedding "
                      "for chunk_id='{}'", chunk_id);
+        rec.metadata["tt_failure"] = "empty_embedding";
         return rec;
     }
 
@@ -231,6 +256,7 @@ ingestion::TensorCoreRecord TensorIngestionBridge::decompose(
         spdlog::error("[TensorIngestionBridge] decompose() failed for "
                       "chunk_id='{}': {}", chunk_id, e.what());
         rec.serialized_train.clear();
+        rec.metadata["tt_failure"] = e.what();
     }
 
     return rec;

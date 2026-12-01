@@ -300,6 +300,9 @@ public:
      * @param table            Target SystemVersionedTable (already migrated).
      * @param history_entries  Audit-log snapshots to backfill.
      * @return                 Number of historical versions successfully inserted.
+     * @note Invalid, overlapping, duplicate, or open-ended entries are not
+     *       installed; each rejection is recorded in MigrationStats::errors.
+     *       Accepted entries retain their exact data and time intervals.
      */
     size_t backfillHistory(
         SystemVersionedTable& table,

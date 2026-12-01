@@ -526,7 +526,19 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
     }
     if (generate_fn) {
         try {
-            auto bridged = generate_fn(request);
+            auto safe_request = request;
+            bool callback_invoked = false;
+            if (safe_request.stream_callback) {
+                auto caller_callback = safe_request.stream_callback;
+                safe_request.stream_callback =
+                    [caller_callback = std::move(caller_callback),
+                     &callback_invoked](const std::string& token) mutable {
+                        callback_invoked = true;
+                        caller_callback(token);
+                    };
+            }
+
+            auto bridged = generate_fn(safe_request);
             if (request.isCancellationRequested() || request.isDeadlineExceeded()) {
                 ++error_count_;
                 response.success = false;
@@ -556,10 +568,10 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
                 bridged.span_id = request.span_id;
             }
             if (bridged.success &&
-                bridged_request.stream_callback &&
+                safe_request.stream_callback &&
                 !callback_invoked &&
                 !bridged.text.empty()) {
-                invokeStreamCallback(bridged.text);
+                safe_request.stream_callback(bridged.text);
             }
             ++inference_count_;
             return bridged;

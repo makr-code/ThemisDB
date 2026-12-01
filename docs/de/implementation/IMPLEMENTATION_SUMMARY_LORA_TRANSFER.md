@@ -1,5 +1,9 @@
 # Cross-Shard LoRA Transfer - Implementation Summary
 
+> Historical description: the HTTP push receiver has been removed. The
+> remaining `AdapterSyncManager` sender cannot deliver to upgraded receivers.
+> Raft-bound adapter distribution is not implemented.
+
 ## Problem Statement
 Implement cross-shard LoRA transfer using the existing WAL shipper transport stack. Replace the stubbed `AdapterSyncManager::syncToPeer` with a real transfer path that reuses WAL shipper transport capabilities (mTLS, retry/backoff, compression).
 

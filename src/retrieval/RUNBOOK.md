@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Purpose
 
-This page is guidance for an application integrating the module, not an operator runbook for a production retrieval service. Artifact records are persistent in explicitly configured RocksDB, and deployment has a fail-closed quality/authorization entry point, but there is no current deployment-service wiring or live index query path. `DualReadValidator::ExecuteQuery()` returns an empty result vector, and `ValidateQuery()` does not return a comparison delta.
+This page is guidance for an application integrating the module, not an operator runbook for a production retrieval service. Artifact records are persistent in explicitly configured RocksDB, and deployment has a fail-closed quality/authorization entry point. Dual-read validation can evaluate a caller-owned adapter, but no deployment-service wiring or live index adapter is supplied.
 
 ## Common symptoms
 
@@ -47,9 +47,10 @@ Escalation:
 
 Symptoms:
 
-- a caller-supplied pair of `RetrievalMetrics` makes `HasRegression()` return true.
+- a complete `ValidationResult` has positive baseline-minus-current `metric_deltas`, or
+- a caller-supplied pair of valid `RetrievalMetrics` makes `HasRegression()` return true.
 
-`ValidateQuery()` does not calculate this comparison; its current/previous query result vectors are empty because the executor is a placeholder.
+Treat degraded or invalid validation results as no release evidence, not as zero quality.
 
 Action:
 
@@ -84,7 +85,9 @@ Use the following checklist before rollout or promotion:
 - [ ] artifact hashes and signatures pass verification with the configured pinned-key verifier,
 - [ ] the owning deployment service supplies and audits its authorization callback,
 - [ ] quality inputs are non-empty and the RAG quality controller returns `kAllow`,
-- [ ] all critical queries have ground truth loaded,
+- [ ] all critical queries have non-empty ground truth loaded,
+- [ ] every dual-read side is complete and no validation is degraded/invalid,
+- [ ] `top_k`, batch-size, and retained-result limits are not exceeded,
 - [ ] regression deltas are reviewed before promoting a new retrieval build,
 - [ ] package or product records are not silently reclassified without evidence.
 
@@ -99,7 +102,7 @@ Use the following checklist before rollout or promotion:
 
 ### Recovery from retrieval regression
 
-- fall back to the previous index path,
+- do not route production traffic to the previous path through this validator; it is only evidence,
 - reload the previous ground-truth dataset,
 - compare the current metric deltas against the previous baseline,
 - back out the rollout if regression exceeds the configured tolerance.

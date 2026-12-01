@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-10-31; production acceptance not run -->
+<!-- Status: source review: 2026-12-01; production acceptance not run -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 ## Purpose and Scope
@@ -63,4 +63,4 @@ This document defines acceptance requirements, not a claim that the module curre
 
 - Source reviewed: `src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}` and the canonical plugin headers under `include/plugins/`.
 - The focused test sources and benchmark sources were inspected, but no build, test, or benchmark was run for this production-readiness review.
-- The project-level `ROADMAP.md` records `image_analysis` as a production candidate; this does not replace the module's outstanding checks above or establish release acceptance.
+- The project-level `ROADMAP.md` records `image_analysis` as `HARDENING`; this does not replace the module's outstanding checks above or establish release acceptance.

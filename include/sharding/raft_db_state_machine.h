@@ -29,7 +29,7 @@ class RaftLog;
  * supply only committed entries, in log order, and must replay from the returned
  * watermark after restart. Genesis initialization is restricted to an empty DB;
  * existing state must be installed from a coordinated application snapshot.
- * Versioned entity commands mutate entity/index state; validated 2PC decision
+ * Versioned entity and owner commands mutate DB state; validated 2PC decision
  * commands are DB no-ops but advance the watermark. One shard group must own
  * the database. Calls on one instance are serialized; other database writers are not.
  */
@@ -77,6 +77,33 @@ public:
         [[nodiscard]] bool successful() const noexcept;
     };
 
+    /** @brief Mandatory scope for a local owner projection. */
+    struct OwnerKey {
+        std::string tenant_id; ///< Nonempty UTF-8 identity, at most 256 bytes.
+        std::string domain; ///< Nonempty UTF-8 identity, at most 256 bytes.
+        std::string base_model_digest; ///< Lowercase hexadecimal SHA-256.
+    };
+
+    /** @brief Deterministic outcome of the last owner command for this key. */
+    enum class OwnerOutcome { TRANSITIONED, DUPLICATE, STALE };
+
+    /** @brief Persisted owner state and its latest command outcome. */
+    struct OwnerState {
+        uint64_t epoch = 0;
+        std::string owner; ///< Empty only at epoch zero.
+        OwnerOutcome outcome = OwnerOutcome::STALE;
+        uint64_t command_index = 0;
+        uint64_t command_term = 0;
+    };
+
+    /** @brief Local projection read, with a consistent database watermark. */
+    struct OwnerReadResult {
+        Status status = Status::REJECTED; ///< READY or an explicit failure.
+        std::optional<OwnerState> owner; ///< Empty if no owner command was applied.
+        std::optional<AppliedWatermark> watermark; ///< Read from the same DB snapshot.
+        std::string error; ///< Diagnostic for failed reads.
+    };
+
     /**
      * @brief Construct an apply component for one shard's local DB.
      * @param storage Openable RocksDB wrapper retained for this object's lifetime.
@@ -115,8 +142,8 @@ public:
 
     /**
      * @brief Apply one recognized, already-committed command with its Raft position.
-     * @param entry Committed entity command or same-group 2PC decision; index
-     *        and term must be non-zero.
+     * @param entry Committed entity or owner command, or same-group 2PC
+     *        decision; index and term must be non-zero.
      * @return APPLIED on durable success, ALREADY_APPLIED for the exact latest
      *         replay, or a rejection/storage error. The mutation, index updates,
      *         and watermark are committed in one synchronous-WAL transaction.
@@ -136,12 +163,16 @@ public:
      *         advancing the watermark past that entry. A non-genesis watermark
      *         must match the retained entry's term and command digest. A missing
      *         or inaccessible boundary, including a compacted one, fails closed.
+     *         A volatile or unhealthy Raft journal is rejected before replay,
+     *         including when the database is at genesis or already caught up.
      * @note Each entry is committed atomically with its database mutation and
      *       watermark. If a later entry fails, earlier entries remain applied and
      *       the next call resumes from the persisted watermark. A commit-index
      *       advance after this call samples the index is handled by the next call.
      *       The caller must coordinate snapshot installation and log compaction
      *       with replay; a snapshot boundary alone does not prove DB consistency.
+     *       Journal health is sampled, not held locked across database I/O;
+     *       external journal mutation and loss remain the caller's responsibility.
      */
     [[nodiscard]] Result applyCommittedEntries(const RaftLog& raft_log);
 
@@ -152,6 +183,36 @@ public:
      *         unreadable persisted state.
      */
     [[nodiscard]] Result getAppliedWatermark() const;
+
+    /**
+     * @brief Read a local owner projection and DB watermark from one snapshot.
+     * @param key Mandatory tenant, domain and lowercase base-model SHA-256.
+     * @return READY with an optional owner and watermark, or an explicit error.
+     * @note Absence means no command has been applied for the key. This read is
+     *       not a quorum read, lease, authorization, or proof of global owner
+     *       uniqueness. Training and publication do not enforce it.
+     */
+    [[nodiscard]] OwnerReadResult getOwnerState(const OwnerKey& key) const;
+
+    /**
+     * @brief Encode a compare-and-swap owner transition for the target group.
+     * @param group_id Logical Raft group whose DB applies the command.
+     * @param key Mandatory tenant/domain/base-model identity.
+     * @param expected_epoch Current epoch; zero denotes unowned genesis.
+     * @param expected_owner Empty at genesis, otherwise the current owner.
+     * @param new_owner Non-empty new owner; may equal the previous owner.
+     * @return Versioned command bytes. A match advances epoch by one; a stale
+     *         command is recorded without changing the owner or epoch. An exact
+     *         byte retry of the latest successful transition is a duplicate.
+     * @throws std::invalid_argument for invalid identities or exhausted epoch.
+     * @note This codec does not propose a command, authenticate a principal,
+     *       establish an authority group, or fence training/publication. The
+     *       last outcome is not a request-ID history. Identities compare as
+     *       exact UTF-8 bytes and must not contain ASCII control characters.
+     */
+    [[nodiscard]] static std::string encodeOwnerTransitionCommand(
+        std::string_view group_id, const OwnerKey& key, uint64_t expected_epoch,
+        std::string_view expected_owner, std::string_view new_owner);
 
     /**
      * @brief Encode one entity PUT command for Raft replication.

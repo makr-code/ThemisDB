@@ -51,7 +51,11 @@ void registerSkillTools(ToolRegistry& tools,
         }
         json items = json::array();
         for (const auto& skill : *result) {
-            items.push_back({{"name", skill.name}, {"description", skill.description}});
+            items.push_back({
+                {"name", skill.name},
+                {"description", skill.description},
+                {"revision_sha256", skill.revision_sha256},
+            });
         }
         return json{{"skills", std::move(items)}};
     });

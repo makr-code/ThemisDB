@@ -11,9 +11,14 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace themis {
 namespace tensor {
+
+namespace {
+constexpr std::size_t kMaxFallbackAttempts = 8;
+}  // namespace
 
 /**
  * @brief ============================================================================ Helper: Get current ISO-8601 timestamp ============================================================================
@@ -65,20 +70,15 @@ std::pair<bool, std::string> TensorErrorHandler::handleCompressionFailure(
         return {false, "No fallback strategy available"};
     }
 
-    try {
-        // Try fallback strategy
-        auto fallback_result = fallback_strategy->estimateRatio(nullptr, 0, config);
-        if (fallback_result > 0.0f) {
-            ErrorContext recovery_context = original_error;
-            recovery_context.recovery_action = "FALLBACK_COMPRESSION: " + fallback_strategy->name();
-            logError(recovery_context);
-            return {true, fallback_strategy->name()};
-        }
-    } catch (const std::exception&) {
-        // Fallback also failed
-    }
-
-    return {false, "All compression strategies failed"};
+    ErrorContext recovery_context = original_error;
+    recovery_context.recovery_action =
+        "FALLBACK_NOT_EXECUTED: no compression input is available";
+    logError(recovery_context);
+    return {
+        false,
+        "Fallback compression was not attempted because the recovery API "
+        "does not provide input data"
+    };
 }
 
 /**
@@ -171,12 +171,12 @@ CompressionGuard::CompressionGuard(
     : strategy_(std::move(strategy)),
       error_handler_(std::move(error_handler)) {
 
-    result_.success = strategy_ != nullptr;
-    result_.error_message = strategy_ ? "Ready" : "No compression strategy available";
+    result_.error_message =
+        strategy_ ? "Not executed" : "No compression strategy available";
 }
 
 CompressionGuard::~CompressionGuard() {
-    if (error_handler_) {
+    if (error_handler_ && executed_) {
         error_handler_->recordOperation(
             strategy_ ? strategy_->name() : "UNKNOWN",
             result_.success,
@@ -199,8 +199,14 @@ CompressionResult CompressionGuard::execute(
         return result_;
     }
 
+    executed_ = true;
     try {
         result_ = strategy_->compress(data, dim, mode_sizes, config);
+        if (result_.success && result_.compressed_data.empty()) {
+            result_.success = false;
+            result_.error_message =
+                "Compression reported success without a serialized payload";
+        }
         return result_;
     } catch (const std::exception& e) {
         result_.success = false;
@@ -217,6 +223,10 @@ CompressionResult CompressionGuard::execute(
         }
         
         return result_;
+    } catch (...) {
+        result_.success = false;
+        result_.error_message = "Compression failed with a non-standard exception";
+        return result_;
     }
 }
 
@@ -228,9 +238,11 @@ CompressionResult CompressionGuard::getResultOrFallback(
     }
 
     CompressionResult fallback;
-    fallback.success = true;  // Synthetic success
-    fallback.compression_ratio = fallback_ratio;
-    fallback.error_message = "Using fallback ratio due to compression failure";
+    fallback.compression_ratio = 1.0f;
+    fallback.error_message = result_.error_message.empty()
+        ? "Compression did not execute or did not produce a payload"
+        : result_.error_message;
+    (void)fallback_ratio;
     return fallback;
 }
 
@@ -332,14 +344,65 @@ CompressionResult FallbackCompressionStrategy::compressTTTrain(
     const storage::TTTrain&   train,
     const CompressionConfig&  config) const {
 
-    (void)train;
-    (void)config;
+    std::string failures;
+    CompressionResult successful_result;
+    bool has_pushed_strategy = false;
+    for (const auto& strategy : strategies_) {
+        has_pushed_strategy = has_pushed_strategy || static_cast<bool>(strategy);
+    }
+    const auto attempt = [&](ICompressionStrategy& strategy) {
+        auto candidate = strategy.compressTTTrain(train, config);
+        if (candidate.success && !candidate.compressed_data.empty()) {
+            if (!candidate.compression_metadata.empty()) {
+                candidate.compression_metadata += " ";
+            }
+            candidate.compression_metadata += "(via " + strategy.name() + ")";
+            successful_result = std::move(candidate);
+            return true;
+        }
 
-    // Try TT first, then fall back to simpler strategies
+        if (!failures.empty()) {
+            failures += "; ";
+        }
+        failures += strategy.name();
+        failures += ": ";
+        failures += candidate.success
+            ? "reported success without a serialized payload"
+            : (candidate.error_message.empty()
+                   ? "reported failure without a reason"
+                   : candidate.error_message);
+        return false;
+    };
+
+    if (has_pushed_strategy) {
+        std::size_t attempts = 0;
+        for (const auto& strategy : strategies_) {
+            if (!strategy) {
+                continue;
+            }
+            if (attempts++ >= kMaxFallbackAttempts) {
+                break;
+            }
+            if (attempt(*strategy)) {
+                return successful_result;
+            }
+        }
+    } else {
+        auto strategy = CompressionFactory::create("TT_DECOMPOSITION");
+        if (strategy && attempt(*strategy)) {
+            return successful_result;
+        }
+    }
+
     CompressionResult result;
-    result.success = true;
-    result.compression_ratio = 1.5f;
-    result.compression_metadata = "FALLBACK_COMPOSITE";
+    result.error_message =
+        "No compression strategy produced a TTTrain payload within the " +
+        std::to_string(kMaxFallbackAttempts) + "-attempt limit";
+    if (!failures.empty()) {
+        result.error_message += ": " + failures;
+    } else if (!has_pushed_strategy) {
+        result.error_message += ": no configured strategy was available";
+    }
     return result;
 }
 
@@ -360,41 +423,65 @@ CompressionResult FallbackCompressionStrategy::trySequentially(
     const std::vector<size_t>& mode_sizes,
     const CompressionConfig&  config) const {
 
-    (void)data;
-    (void)dim;
-    (void)mode_sizes;
-    (void)config;
-
-    // Try strategies in order of preference
-    std::vector<std::string> strategies = {
-        "TT_DECOMPOSITION",
-        "QUANTIZE_INT8",
-        "SAMPLING",
-        "HASHING"
-    };
-
-    for (const auto& strategy_name : strategies) {
-        auto strategy = CompressionFactory::create(strategy_name);
-        if (!strategy) {
-          continue;
+    std::string failures;
+    CompressionResult successful_result;
+    bool has_pushed_strategy = false;
+    for (const auto& strategy : strategies_) {
+        has_pushed_strategy = has_pushed_strategy || static_cast<bool>(strategy);
+    }
+    const auto attempt = [&](ICompressionStrategy& strategy) {
+        auto candidate = strategy.compress(data, dim, mode_sizes, config);
+        if (candidate.success && !candidate.compressed_data.empty()) {
+            if (!candidate.compression_metadata.empty()) {
+                candidate.compression_metadata += " ";
+            }
+            candidate.compression_metadata += "(via " + strategy.name() + ")";
+            successful_result = std::move(candidate);
+            return true;
         }
 
-        try {
-            auto result = strategy->compress(data, dim, mode_sizes, config);
-            if (result.success) {
-                result.compression_metadata += " (via " + strategy_name + ")";
-                return result;
+        if (!failures.empty()) {
+            failures += "; ";
+        }
+        failures += strategy.name();
+        failures += ": ";
+        failures += candidate.success
+            ? "reported success without a serialized payload"
+            : (candidate.error_message.empty()
+                   ? "reported failure without a reason"
+                   : candidate.error_message);
+        return false;
+    };
+
+    if (has_pushed_strategy) {
+        std::size_t attempts = 0;
+        for (const auto& strategy : strategies_) {
+            if (!strategy) {
+                continue;
             }
-        } catch (...) {
-            // Try next strategy
+            if (attempts++ >= kMaxFallbackAttempts) {
+                break;
+            }
+            if (attempt(*strategy)) {
+                return successful_result;
+            }
+        }
+    } else {
+        auto strategy = CompressionFactory::create("TT_DECOMPOSITION");
+        if (strategy && attempt(*strategy)) {
+            return successful_result;
         }
     }
 
-    // All strategies failed, return synthetic success
     CompressionResult result;
-    result.success = true;
-    result.compression_ratio = 1.0f;
-    result.error_message = "No compression applied (all strategies failed)";
+    result.error_message =
+        "No compression strategy produced a serialized payload within the " +
+        std::to_string(kMaxFallbackAttempts) + "-attempt limit";
+    if (!failures.empty()) {
+        result.error_message += ": " + failures;
+    } else if (!has_pushed_strategy) {
+        result.error_message += ": no configured strategy was available";
+    }
     return result;
 }
 
@@ -658,4 +745,3 @@ void emitDedupDiagnostic(
 
 } // namespace tensor
 } // namespace themis
-

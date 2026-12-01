@@ -18,3 +18,23 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_retrieval_dedicated_gates.cpp")
         THEMIS_TEST_BUILD=1
     )
 endif()
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_dual_read_validator.cpp")
+    add_executable(bench_dual_read_validator
+        bench_dual_read_validator.cpp
+    )
+    target_include_directories(bench_dual_read_validator PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(bench_dual_read_validator PRIVATE
+        benchmark::benchmark
+        themis_retrieval
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(bench_dual_read_validator PRIVATE
+        THEMIS_TEST_BUILD=1
+        THEMIS_RETRIEVAL_BENCH_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/dual_read_fixture.json"
+    )
+endif()

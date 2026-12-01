@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -147,7 +148,7 @@ TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
 TEST(SkillRegistryTest, DiscoveryDoesNotApplyInstructionBodyLimit) {
     TemporaryDirectory temporary;
     writeSkill(temporary.path() / "skills", "large-body",
-               std::string(64 * 1024, 'x'));
+               std::string(64, 'x'));
 
     auto options = optionsFor(temporary.path() / "skills");
     options.max_instruction_bytes = 8;
@@ -161,6 +162,20 @@ TEST(SkillRegistryTest, DiscoveryDoesNotApplyInstructionBodyLimit) {
     const auto document = registry.load("large-body");
     ASSERT_FALSE(document);
     EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+}
+
+TEST(SkillRegistryTest, DiscoveryRejectsManifestExceedingCombinedLimit) {
+    TemporaryDirectory temporary;
+    writeSkill(temporary.path() / "skills", "large-body",
+               std::string(64 * 1024, 'x'));
+
+    auto options = optionsFor(temporary.path() / "skills");
+    options.max_instruction_bytes = 8;
+    SkillRegistry registry(std::move(options));
+    const auto refreshed = registry.refresh();
+
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
 }
 
 TEST(SkillRegistryTest, RejectsOversizedFrontmatterDuringDiscovery) {

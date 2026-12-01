@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -31,7 +31,7 @@ For an operator or on-call engineer diagnosing this module. These steps use only
 
 | Symptom | Diagnosis | Recovery and boundary |
 |---|---|---|
-| Generation reports “model not loaded” or returns backend error | Confirm `loadModel()`/registrar config, `THEMIS_LLM_ENABLED`, path readability, artifact and wrapper load logs. A configured-path wrapper failure returns false in a non-stub build; empty paths and stub builds can report loaded without a wrapper. The registrar ignores the load result. | Correct the configured model path/build or restore the last known-good model/config and reinitialize through the normal owner. Do not treat `isModelLoaded()` or registrar success alone as proof. |
+| Generation reports “model not loaded” or returns backend error | Confirm `loadModel()`/registrar config, `THEMIS_LLM_ENABLED`, path readability, artifact and wrapper load logs. Production builds reject an empty path or wrapper load failure, and registrar helpers do not register the failed plugin. Explicit stub builds are the exception and are not deployment evidence. | Correct the configured model path/build or restore the last known-good model/config and reinitialize through the normal owner. Do not treat `isModelLoaded()` or registration alone as proof of real inference. |
 | Output resembles `[stub:…]` or generation fails without model | Check `THEMIS_LLAMA_CPP_STUB_MODE`, wrapper availability, and whether `GenerateFn` was intentionally injected. | Disable test-only stub use in production build/deployment; use a verified LLM-enabled build/model. Do not use stub output for user-facing inference. |
 | Embedding throws or has incompatible dimension | Unloaded/missing backend and empty, all-zero or non-finite backend output throw. Wrapper or callback exceptions propagate; the callback is used only without a wrapper. | Inspect the actual exception and active backend; restore/verify an embedding-capable wrapper/model or controlled callback. Before indexing, validate dimension and provenance. Avoid mixing dimensions in an index. See [`EMBEDDING.md`](EMBEDDING.md). |
 | Requests denied | Inspect the installed `PolicyFn` owner and its denial reason. A missing policy callback means this plugin adds no authorization decision. | Correct upstream policy/config only after authorized review. Do not bypass the caller's policy to clear an incident. |

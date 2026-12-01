@@ -26,6 +26,24 @@
 namespace themisdb {
 namespace temporal {
 
+namespace {
+
+void validateRetentionPolicy(const std::string& table_name,
+                             const RetentionPolicy& policy) {
+    if (table_name.empty()) {
+        throw std::invalid_argument(
+            "RetentionManager: table name must not be empty");
+    }
+    if (policy.max_retries < 0 ||
+        policy.max_retries > RetentionPolicy::kMaxRetentionRetries) {
+        throw std::invalid_argument(
+            "RetentionManager: max_retries must be between 0 and " +
+            std::to_string(RetentionPolicy::kMaxRetentionRetries));
+    }
+}
+
+} // namespace
+
 // ============================================================================
 // RetentionRule — comparison operators
 // ============================================================================
@@ -52,6 +70,7 @@ bool RetentionRule::operator<(const RetentionRule& rhs) const noexcept {
  */
 void RetentionManager::setPolicy(const std::string& table_name,
                                   const RetentionPolicy& policy) {
+    validateRetentionPolicy(table_name, policy);
     std::lock_guard<std::mutex> lock(mutex_);
     policies_[table_name] = policy;
 }
@@ -91,7 +110,7 @@ RetentionStats RetentionManager::enforceRetention(SystemVersionedTable& table) {
     }
 
     int attempts = 0;
-    int max_attempts = 1 + std::max(0, policy.max_retries);
+    const int max_attempts = 1 + policy.max_retries;
     RetentionStats result;
 
     while (attempts < max_attempts) {
@@ -126,8 +145,9 @@ RetentionStats RetentionManager::enforceRetention(SystemVersionedTable& table) {
  */
 RetentionStats RetentionManager::enforceRetention(SystemVersionedTable& table,
                                                    const RetentionPolicy& policy) {
+    validateRetentionPolicy(table.tableName(), policy);
     int attempts = 0;
-    int max_attempts = 1 + std::max(0, policy.max_retries);
+    const int max_attempts = 1 + policy.max_retries;
     RetentionStats result;
 
     while (attempts < max_attempts) {
@@ -659,4 +679,3 @@ RetentionStats RetentionManager::applyPolicy(SystemVersionedTable& table,
 
 } // namespace temporal
 } // namespace themisdb
-

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,16 @@ build preset and feature options, hardware, fixture/backend, repetitions,
 captured metric and raw artifact. Separate mock/fixture results from real
 backend results. Do not compare unlike hardware or infer recognition accuracy
 from latency benchmarks.
+
+## Runtime safety gates
+
+Fixture latency is distinct from inference quality. A release profile must also
+record degraded-result rate, provider-unavailable rejection count, final STT
+completion/failure count, suppressed-TTS count, retry attempts, circuit state
+transitions, and provider/model provenance. Candidate latency targets in
+[`ROADMAP.md`](ROADMAP.md) are not release evidence unless measured with the
+same versioned backend, dataset, sample-rate/codec profile, and hardware
+manifest.
 
 ## Test-registration boundary
 

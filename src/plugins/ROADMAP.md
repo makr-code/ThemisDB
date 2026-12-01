@@ -106,11 +106,16 @@ least-authority execution model and a stable plugin compatibility contract.
   revocation ownership, plus separate operation/tenant authorization and
   explicit HTTP/MCP/RPC/wire exposure. Coordinate native-process isolation,
   teardown and durable audit decisions with the
-  [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+  [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries-proposed)
   and [themis loader](../themis/ROADMAP.md) and
   [core adapter](../core/ROADMAP.md) roadmaps. Require real positive
   and negative tests per supported activation path, including in-flight unload;
-  no capability declaration or signature alone grants remote access.
+  no capability declaration or signature alone grants remote access. One
+  source-verified server consumer to cover is the JSONL export route: it calls
+  `PluginManager::loadPlugin` but the inspected server bootstrap does not
+  discover the manifest first. Coordinate this concrete host case with
+  [SVR-EXT-02](../server/ROADMAP.md#in-progress); do not conflate it with the
+  separate `ModuleLoader` route.
 - [?] Approve the required publisher-identity/provenance policy for every load
   path and name its security owner (Target: v2.5.0 Wave 1).
 - [?] Decide the native-plugin isolation and durable audit-retention ownership

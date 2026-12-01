@@ -16,6 +16,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <cmath>
 
 namespace themis {
 namespace scraper {
@@ -34,9 +35,22 @@ struct EvaluationResult {
     std::vector<std::string> key_entities; ///< Named entities extracted by LLM
     std::string discard_reason;          ///< Non-empty when the document should be discarded
     bool        below_threshold  = false;///< true when quality_score < threshold
+    bool        evaluation_failed = false;///< true when evaluation itself was invalid/failed
+    bool        used_fallback = false;   ///< true when a degraded heuristic path was used
+    std::string fallback_reason;         ///< Observable reason for degraded evaluation
 
-    bool shouldDiscard() const {
-        return below_threshold || !discard_reason.empty();
+    [[nodiscard]] bool shouldDiscard() const {
+        return evaluation_failed || below_threshold || !discard_reason.empty();
+    }
+
+    /**
+     * @brief Validate score bounds used by the fail-closed quality gate.
+     * @return true only when both scores are finite values in [0, 1].
+     */
+    [[nodiscard]] bool hasValidScores() const noexcept {
+        return std::isfinite(quality_score) && quality_score >= 0.0 && quality_score <= 1.0 &&
+               std::isfinite(gap_relevance) && gap_relevance >= 0.0 &&
+               gap_relevance <= 1.0;
     }
 };
 
@@ -62,7 +76,8 @@ public:
      * @param gap         Gap context to evaluate against.
      * @param threshold   Minimum quality_score to pass; set below_threshold
      *                    when score falls short.
-     * @return EvaluationResult.
+     * @return A valid score result, an explicit fail-closed
+     *         evaluation_failed result, or an observable fallback result.
      */
     virtual EvaluationResult evaluate(
         const std::string& text,

@@ -1,26 +1,28 @@
-[docs](../../index.md) > [de](../index.md) > [llama_cpp](./index.md)
-**Datum:** 2026-04-16
-**Status:** review
-**Primary (Quelle der Wahrheit):**
-- `src/llama_cpp/README.md`
-- `src/llama_cpp/ARCHITECTURE.md`
-- `src/llama_cpp/ROADMAP.md`
-- `src/llama_cpp/FUTURE_ENHANCEMENTS.md`
-- `include/llama_cpp/README.md`
-
-**Bezug / Reference:**
-- Issue: `[MODULE] llama_cpp`
-- Kontext: Sekundärdokumentation für den modulweisen Doku-Abgleich (Primary → Secondary).
-
 ---
+Author: "ThemisDB Contributors"
+Created: "2026-04-16"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+> Exact model backend not verifiable from final document text alone.
 
 # llama_cpp — Modulübersicht
 
-Diese Sekundärdoku fasst den Reality-Check des Moduls `llama_cpp` gegen den aktuellen Code-Stand zusammen.
+Die kanonische technische Dokumentation des llama.cpp-Plugins wird direkt
+neben der Implementierung gepflegt:
 
-## Dokumente
+- [Modul-README](../../../src/llama_cpp/README.md)
+- [Architektur](../../../src/llama_cpp/ARCHITECTURE.md)
+- [Roadmap](../../../src/llama_cpp/ROADMAP.md)
+- [Produktionsanforderungen](../../../src/llama_cpp/PRODUCTION_REQUIREMENTS.md)
+- [Öffentliche Header](../../../include/llama_cpp/README.md)
 
-- [PRIMARY_SOURCES](./PRIMARY_SOURCES.md)
-- [Reality-Check](./reality-check.md)
-- [ROADMAP/FUTURE-Verifikation](./roadmap-future-verification.md)
-- [Missing Implementations](./MISSING_IMPLEMENTATIONS.md)
+Frühere Reality-Checks und Roadmap-Spiegel bleiben als historische Evidenz unter
+[`docs/ARCHIVED/module-docs/llama_cpp/`](../../ARCHIVED/module-docs/llama_cpp/README.md)
+erhalten und sind weder aktueller Implementierungs- noch Release-Status.

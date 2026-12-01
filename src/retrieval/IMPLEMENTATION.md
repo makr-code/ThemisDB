@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,7 +47,7 @@ This document describes the implementation behavior that is actually present in 
 
 ### Dual-read regression validation
 
-`src/retrieval/dual_read_validator.cpp` is a separate implementation, not listed in the `themis_retrieval` target. It defines metric helpers and `DualReadValidator`; its query execution does not connect to an index.
+`src/retrieval/dual_read_validator.cpp` is part of the `themis_retrieval` target. It defines metric helpers and `DualReadValidator`; query execution is supplied by the composing application's `QueryExecutor`.
 
 The validator computes:
 
@@ -56,7 +56,7 @@ The validator computes:
 - `ComputeMrrAtK`
 - per-query metrics, nonempty-batch average metrics, and separate `RetrievalMetrics` delta/regression helpers
 
-`ExecuteQuery()` returns an empty result vector. `ValidateQuery()` calculates metrics for current results, logs previous-result recall, but does not calculate or return current-versus-previous deltas.
+`ValidateQuery()` requires explicit complete outcomes from both adapter calls, validates result shape and evidence, and returns current/previous metrics plus baseline-minus-current deltas. Missing execution or evidence is degraded, invalid requests/results are invalid, and neither retries nor serving fallback occur.
 
 ## Key invariants
 
@@ -64,7 +64,7 @@ The current implementation strongly implies the following correctness invariants
 
 1. Manifest hash verification recomputes the canonical JSON hash and compares it with a non-empty stored hash.
 2. `from_json()` rejects some missing required fields, but does not require every metadata field.
-3. Missing ground-truth entries return an empty vector; empty metric inputs produce zero-valued metrics.
+3. Missing or judged-empty ground truth is insufficient evidence and produces a degraded comparison; a complete adapter may validly return an empty result list.
 4. Status metadata is not authorization. Ordinary CRUD/import cannot set DEPLOYED; only the gated deployment method does.
 5. Signature callbacks, quality controllers, and authorization callbacks are explicit composition dependencies; absent deployment authorization denies deployment.
 
@@ -76,13 +76,13 @@ The current implementation strongly implies the following correctness invariants
 
 ### Retrieval comparison
 
-The metric routines return zero for empty ground truth and empty result sets. Since `ExecuteQuery()` is a placeholder, this does not provide evidence about index quality.
+Missing or judged-empty ground truth produces degraded evidence, while complete empty result sets are measured-zero quality. Callback failures and malformed output are preserved as degraded or invalid states; they are never converted into a successful comparison.
 
 ## Source-level constraints
 
 The actual code indicates that the module is intentionally conservative:
 
-- `DualReadValidator::ExecuteQuery()` is a placeholder and returns empty result sets until a concrete index path is implemented.
+- `DualReadValidator` needs an owner-supplied adapter; it has no concrete index path implementation.
 - `GetGroundTruth()` warns and returns empty data when no judgment set is cached.
 - tests and benchmarks in their similarly named directories include local mocks, stubs, and synthetic loops, not production hybrid retrieval or GPU execution.
 

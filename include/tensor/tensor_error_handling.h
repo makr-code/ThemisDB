@@ -218,10 +218,11 @@ public:
         const CompressionConfig&    config) noexcept;
 
     /**
-     * @brief Get the result or a fallback value.
-     * 
-     * @param fallback_ratio Fallback compression ratio if failed.
-     * @return Result or fallback result.
+     * @brief Return the executed result, never a synthetic-success fallback.
+     * @param fallback_ratio Retained for source compatibility and ignored.
+     * @return The failed/not-executed result when no real payload was produced.
+     * @note Callers must inspect `success` and `compressed_data`; a ratio is not
+     *       evidence that compression or recovery executed.
      */
     [[nodiscard]] CompressionResult getResultOrFallback(
         float fallback_ratio = 1.0f) const noexcept;
@@ -244,6 +245,7 @@ private:
     std::shared_ptr<ICompressionStrategy> strategy_;
     std::shared_ptr<TensorErrorHandler> error_handler_;
     CompressionResult result_;
+    bool executed_ = false;
 };
 
 // ============================================================================
@@ -309,20 +311,51 @@ private:
 // ============================================================================
 
 /**
- * @brief Fallback compression strategy that never fails.
+ * @brief Tries compression strategies in order and reports exhaustion explicitly.
  * 
- * Uses increasingly lenient compression approaches to ensure success.
+ * A result counts as successful only when a strategy reports success and
+ * supplies a non-empty serialized payload. If no strategy does so, compression
+ * fails with per-strategy diagnostics; thrown exceptions propagate.
  */
 class FallbackCompressionStrategy : public ICompressionStrategy {
 public:
     std::string name() const noexcept override;
 
+    /**
+     * @brief Compress dense input using configured or built-in strategies.
+     * @param data Dense float input passed to each candidate strategy.
+     * @param dim Number of input elements.
+     * @param mode_sizes Tensor shape passed to each candidate strategy.
+     * @param config Compression settings passed to each candidate strategy.
+     * @return The first successful result containing a serialized payload, or
+     *         an unsuccessful result with diagnostics if all candidates fail
+     *         within the bounded eight-attempt budget.
+     * @throws std::bad_alloc if candidate creation or diagnostic construction
+     *         cannot allocate; exceptions from candidate strategies propagate.
+     * @note Pushed strategies, when any are configured, replace the built-in
+     *       fallback list and run in insertion order. Without pushed strategies,
+     *       only the built-in TT-SVD strategy is tried because the other built-in
+     *       compressors do not currently produce serialized payloads. At most
+     *       eight non-null configured strategies are attempted per call.
+     */
     CompressionResult compress(
         const float*              data,
         std::size_t               dim,
         const std::vector<size_t>& mode_sizes,
         const CompressionConfig&  config) const override;
 
+    /**
+     * @brief Compress a TTTrain using configured or built-in strategies.
+     * @param train Existing TT representation passed unchanged to each candidate.
+     * @param config Compression settings passed to each candidate.
+     * @return The first successful result containing a serialized payload, or
+     *         an unsuccessful result with diagnostics if none can produce one.
+     * @throws std::bad_alloc if candidate creation or diagnostic construction
+     *         cannot allocate; exceptions from candidate strategies propagate.
+     * @note No synthetic success or compression metrics are returned when every
+     *       available strategy rejects or omits a payload. At most eight non-null
+     *       configured strategies are attempted per call.
+     */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,
         const CompressionConfig&  config) const override;
@@ -333,14 +366,18 @@ public:
         const CompressionConfig&  config) const override;
 
     /**
-     * @brief Append a strategy to the fallback chain.
+     * @brief Append a strategy to the configured fallback chain.
+     * @param strategy Strategy to try after previously pushed strategies;
+     *        null values are ignored during compression.
+     * @note When at least one non-null strategy is pushed, the built-in list is
+     *       not used. Pushed strategies run in insertion order.
      */
     void pushStrategy(std::shared_ptr<ICompressionStrategy> strategy) {
         strategies_.push_back(std::move(strategy));
     }
 
 private:
-    /// Try compression strategies in order until one succeeds.
+    /// Try strategies in order until one returns success with a non-empty payload.
     [[nodiscard]] CompressionResult trySequentially(
         const float*              data,
         std::size_t               dim,

@@ -16,13 +16,23 @@ Human_Author: "ThemisDB Team"
 
 ## Runtime sequence
 
-`ScraperPlugin::initialize()` stores the config, clears result/stat state, conditionally creates a subprocess JS renderer, and attempts a custom source-catalog overlay. Catalog-load exceptions are swallowed and the built-in catalog remains in use. The current implementation then marks the plugin initialized; it does not perform comprehensive semantic validation of every config field.
+`ScraperPlugin::initialize()` clears run state and validates required
+dependencies, positive/finites limits, at least one source, explicit/catalog
+URL policy, configured renderer availability, and custom catalog resolution.
+An invalid state produces a diagnostic and leaves the plugin uninitialized.
 
 `scrape()` is synchronous and throws `std::runtime_error` if called before initialization. It collects allowed explicit/catalog seeds, optionally consumes one token per seed from an injected `BurstCrawlController`, selects the API or HTML/JS path, processes returned documents, flushes the writer, and returns run statistics. The call holds the plugin mutex across the run, including fetch/render work; do not invoke lifecycle methods concurrently or assume cancellation is available.
 
-For HTML, the path is fetch/render → optional first discovered search form and configured/effective queries → result parsing and URL filtering → per-document fetch → text extraction → evaluation → record construction/write. Setting `search_options.enabled` false selects direct processing of each seed page. The API path calls `IScraperApiClient::fetchAll()` and applies evaluation and record writing to returned results. `api_options` is parsed but not used to configure this path; catalog-backed endpoint settings come from `GovDataSource`, while other endpoint settings use `ApiEndpointConfig` defaults. `search_options.results_per_page`, `llm_options.model_path`, and `llm_options.temperature` are also parsed but unused by the current plugin path. The evaluator selects the default LLM plugin and fixes the request temperature at 0.1. The plugin does not apply `request_delay_ms` to API pagination.
+For HTML, the path is bounded fetch/render → optional first discovered search
+form and configured/effective queries → result parsing and URL filtering →
+per-document fetch → text extraction → evaluation → record construction/write.
+The API path applies parsed API options for non-catalog endpoints, intersects
+endpoint/crawl page limits, and rejects malformed/non-object items.
+`search_options.results_per_page`, `llm_options.model_path`, and
+`llm_options.temperature` remain parsed but unused.
 
-`reset()` clears results and counters but leaves the plugin initialized and retains its configuration and injected dependencies. `initialize()` stores a configuration and resets run state; use it when selecting a new config.
+`reset()` clears results/counters, de-initializes the plugin, and retains
+injected dependencies.
 
 ## Source ownership
 
@@ -39,16 +49,23 @@ For HTML, the path is fetch/render → optional first discovered search form and
 
 `scraper_robots.*` and `scraper_sitemap.*` provide helper declarations and implementations, but neither `.cpp` file is listed in `src/scraper/CMakeLists.txt` and neither is added by `tests/scraper/CMakeLists.txt`. Their symbols are therefore not supplied by the normal `scraper_plugin` target, and the scoped scraper tests do not cover them. TODO: add the sources to a build target and focused tests, or document and support a separate target before treating these helpers as generally linkable.
 
-The current `ScraperPlugin` orchestration does not call these helpers. Likewise, `max_depth`, crawl `max_pages`, `respect_robots`, and `same_domain_only` are parsed config fields but are not enforced by the main orchestration path. `request_delay_ms` is used only in the HTML search path. Do not treat these fields as active runtime protections; `UrlPolicy`, configured HTML result-page limits, and API-client endpoint pagination limits are separate controls.
+The current `ScraperPlugin` orchestration does not call these helpers.
+`crawl_options.max_pages` now bounds HTML work and caps API pagination;
+`max_depth`, `respect_robots`, and `same_domain_only` remain unenforced.
+`request_delay_ms` is used only in the HTML search path.
 
 ## Failure and data invariants
 
-- A failed static fetch yields an empty body; a failed JS render does not produce a document. The plugin proceeds to other seeds.
+- A failed static fetch or JS render produces no document and increments
+  failure/degraded counters; the plugin proceeds to other seeds.
 - Search discovery can return no forms or no result items; this is a valid empty outcome, not proof that the source contains no relevant data.
-- HTML text shorter than 50 characters is skipped before evaluation.
-- API pagination stops on fetch exception, empty body, empty parsed batch, absent cursor, or configured page cap. A parser mismatch can therefore look like an empty successful result.
+- HTML text shorter than 50 characters is rejected with a parse diagnostic.
+- API pagination stops on fetch exception, invalid/oversized/empty response,
+  absent/repeated cursor or URL, or configured page cap. Non-object items are
+  rejected rather than flattened into candidates.
 - Accepted documents are written with relational, graph, and vector record forms. Record builders set scraper provenance fields; the vector builder does not create embeddings.
-- A failed individual writer call increments `write_errors` and does not abort the run. `flush()` is called at the end, but its boolean result is not reflected in returned statistics.
+- A failed individual writer call increments `write_errors` and does not abort
+  the run. A false or throwing `flush()` increments `flush_errors`.
 
 ## Build and regression strategy
 

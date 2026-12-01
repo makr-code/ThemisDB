@@ -65,7 +65,9 @@ file(WRITE "${_tmp}/source/Ws2_32.DlL" "os")
 file(WRITE "${_tmp}/source/cfgmgr32.dll" "os")
 file(WRITE "${_tmp}/source/libcrypto-3-x64.dll" "third-party")
 file(WRITE "${_tmp}/source/vcruntime140.dll" "vc")
+file(WRITE "${_tmp}/source/empty.dll" "")
 file(CREATE_LINK "libcrypto-3-x64.dll" "${_tmp}/source/helper-linked.dll" SYMBOLIC RESULT _helper_link)
+file(CREATE_LINK "empty.dll" "${_tmp}/source/empty-linked.dll" SYMBOLIC RESULT _empty_link)
 execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DBIN_DIR=${_tmp}/source" "-DDST_DIR=${_tmp}/destination"
         -P "${_root}/cmake/CopyRuntimeDlls.cmake"
@@ -75,12 +77,20 @@ if(NOT _result EQUAL 0)
 endif()
 if(EXISTS "${_tmp}/destination/BcRyPt.DlL" OR EXISTS "${_tmp}/destination/UsEr32.DlL" OR
    EXISTS "${_tmp}/destination/Ws2_32.DlL" OR EXISTS "${_tmp}/destination/cfgmgr32.dll" OR
+   EXISTS "${_tmp}/destination/empty.dll" OR IS_SYMLINK "${_tmp}/destination/empty-linked.dll" OR
    NOT EXISTS "${_tmp}/destination/libcrypto-3-x64.dll" OR
    NOT EXISTS "${_tmp}/destination/vcruntime140.dll")
     message(FATAL_ERROR "Runtime sync did not preserve the intended DLLs")
 endif()
-if(_helper_link STREQUAL "0" AND NOT IS_SYMLINK "${_tmp}/destination/helper-linked.dll")
-    message(FATAL_ERROR "Runtime sync lost the source symlink")
+if(_helper_link STREQUAL "0")
+    if(NOT IS_SYMLINK "${_tmp}/destination/helper-linked.dll" OR
+       NOT EXISTS "${_tmp}/destination/helper-linked.dll")
+        message(FATAL_ERROR "Runtime sync lost the source symlink or its target")
+    endif()
+    file(READ_SYMLINK "${_tmp}/destination/helper-linked.dll" _helper_target)
+    if(NOT _helper_target STREQUAL "libcrypto-3-x64.dll")
+        message(FATAL_ERROR "Runtime sync changed the symlink target: ${_helper_target}")
+    endif()
 endif()
 
 # Exercise CPack's actual pre-build hook, first clean then contaminated.

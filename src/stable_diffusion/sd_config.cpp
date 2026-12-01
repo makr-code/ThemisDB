@@ -10,6 +10,11 @@
 
 
 #include "stable_diffusion/sd_config.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string_view>
 
 namespace themis {
 namespace imggen {
@@ -52,14 +57,23 @@ SDConfig SDConfig::fromJson(const json& j) {
     if (j.contains("model_sha256")) {
       cfg.model_sha256          = j["model_sha256"].get<std::string>();
     }
-    if (cfg.width  < 1) {
-      cfg.width  = 512;
+    if (cfg.width < 1 || cfg.width > 8192
+            || cfg.height < 1 || cfg.height > 8192) {
+      throw std::invalid_argument("SDConfig: invalid image dimensions");
     }
-    if (cfg.height < 1) {
-      cfg.height = 512;
+    if (cfg.steps < 1 || cfg.steps > 1000) {
+      throw std::invalid_argument("SDConfig: invalid generation steps");
     }
-    if (cfg.steps  < 1) {
-      cfg.steps  = 1;
+    if (!std::isfinite(cfg.cfg_scale) || cfg.cfg_scale <= 0.0f) {
+      throw std::invalid_argument("SDConfig: invalid cfg scale");
+    }
+    static constexpr std::array<std::string_view, 8> kSupportedSamplers{
+        "euler", "euler_a", "heun", "dpm2",
+        "dpm++2s_a", "dpm++2m", "dpm++2mv2", "lcm"
+    };
+    if (std::find(kSupportedSamplers.begin(), kSupportedSamplers.end(),
+                  std::string_view(cfg.sampler)) == kSupportedSamplers.end()) {
+      throw std::invalid_argument("SDConfig: unsupported sampler");
     }
     return cfg;
 }

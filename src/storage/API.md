@@ -104,6 +104,19 @@ Related milestone: DOC-WEEKLY-2026-W49
 - MVCC per-key reads, version scans, and GC match the complete encoded-key
   length as well as the prefix; a logical key containing a NUL and extending
   another key must not be interpreted as a version of that shorter key.
+- MVCC writes throw on failed RocksDB writes or failed transaction staging
+  instead of returning a success timestamp. The HLC may advance on failure;
+  callers must roll back any earlier writes staged in the same transaction.
+- `MVCCStore::getLatest()` selects from committed versions, including writes
+  by other stores and transactions, and returns no value for a tombstone.
+  It no longer uses the per-store timestamp cache; object-layout changes
+  require dependent binaries to be rebuilt. Its optional result still cannot
+  distinguish an absent value from a storage read error.
+- MVCC version scans and GC throw on incomplete storage scans or failed deletes.
+  An incomplete per-key scan causes no GC deletes, but earlier successful
+  deletions are not rolled back if a later deletion fails. Version-scan
+  callbacks can already have run before a scan error; base-key callbacks run
+  only after a complete scan. GC is not atomic across keys.
 - `MVCCSnapshotPinRegistry` construction fails if persisted pins cannot be
   scanned completely; an empty or partial registry must not be used for GC.
   Persistent lease acquisition and release use synchronous WAL transactions,
@@ -125,6 +138,15 @@ Related milestone: DOC-WEEKLY-2026-W49
 - `SnapshotReader::selectVisiblePrefix` returns the first bounded live records
   at a caller-supplied HLC timestamp from the reader's fixed RocksDB sequence.
   Tombstones and keys with no eligible version do not count toward the limit.
+  Separate key-enumeration and selected-record byte budgets default to 64 MiB
+  each and reject an over-budget selection without returning partial records.
+  Accounting includes key/record objects and payloads, not allocator or
+  RocksDB internal overhead; object sizes can differ by platform. The entire
+  prefix is counted for key enumeration,
+  even after enough live records would be selected. The selection also limits
+  discovery and version-scan work to 10 million physical entries by default;
+  that limit does not bound blocking I/O time. The signature changed; rebuild
+  dependent binaries.
   Later commits are excluded from that reader but may change a new reader's
   result at the same timestamp; the selection does not fence writers.
 - Snapshot export propagates cancellation, callback exceptions, invalid bounds, and RocksDB iterator errors; none means an empty successful export. The RocksDB sequence excludes transactions committed after snapshot capture even if their HLC was allocated before capture.

@@ -20,6 +20,10 @@
 namespace themisdb {
 namespace sharding {
 
+static_assert(static_cast<int>(MetadataWALEntryType::PUT) == 120);
+static_assert(static_cast<int>(MetadataWALEntryType::DELETE_OP) == 121);
+static_assert(static_cast<int>(MetadataWALEntryType::UPDATE) == 122);
+
 MetadataWAL::MetadataWAL(const MetadataWALConfig& config)
     : config_(config) {
 }
@@ -51,7 +55,8 @@ bool MetadataWAL::initialize() {
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
         
-        wal_manager_ = std::make_unique<themis::sharding::WALManager>(wal_config);
+        wal_manager_ = std::make_unique<themis::sharding::WALManager>(
+            wal_config, themis::sharding::WALTypeDomain::METADATA);
         
         spdlog::info("MetadataWAL initialized: wal_dir={}, snapshot_dir={}",
                     config_.wal_directory, config_.snapshot_directory);
@@ -164,11 +169,11 @@ std::vector<MetadataWALEntry> MetadataWAL::readEntries(const LSN& start_lsn) {
         
         // Convert to MetadataWALEntry
         for (const auto& wal_entry : wal_entries) {
-            // Only process metadata-specific entry types (120-122)
             const int wal_type = static_cast<int>(wal_entry.type);
-            if (wal_type >= 120 && wal_type <= 122) {
-                entries.push_back(MetadataWALEntry::fromWALEntry(wal_entry));
+            if (wal_type != 120 && wal_type != 121 && wal_type != 122) {
+                throw std::runtime_error("non-metadata entry in metadata WAL manager");
             }
+            entries.push_back(MetadataWALEntry::fromWALEntry(wal_entry));
         }
         
         spdlog::debug("Read {} metadata entries from WAL starting at LSN ({}, {})",

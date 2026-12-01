@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,13 @@ Canonical_References:
   - "FUTURE_ENHANCEMENTS.md"
   - "../../include/server/api_gateway.h"
   - "../../include/server/auth_middleware.h"
+  - "../../include/server/http_server.h"
+  - "../../include/server/mcp_server.h"
+  - "../../include/themis/base/hot_reload_manager.h"
+  - "../../src/main_server.cpp"
+  - "../../src/server/mcp_server.cpp"
+  - "../base/hot_reload_manager.cpp"
+  - "../../src/sharding/shard_repair_engine.cpp"
 Related_Milestone: "DOC-WEEKLY-2026-W46"
 ---
 
@@ -41,9 +48,149 @@ context; [`start` and `stop`](../../include/server/mcp_server.h) have explicit
 lifetime limits and `stop` does not join in-flight handlers. The HTTP route
 enum and default MCP tools are centrally maintained. OpenAPI registry metadata
 or `APIGateway::registerHandler` alone does not establish production dispatch.
-The planned MCP backup tools are not in the inspected built-in registrations;
-custom host registration remains possible. Their confirmation, trusted
-identity and storage-recovery gates are tracked in [ROADMAP.md](ROADMAP.md).
+The current default MCP registrations contain no `plugin_list`, `plugin_load`,
+`plugin_unload`, `llm_model_list` or `llm_model_status` tools. The optional
+`attachOrchestrator` path registers only `llm_orchestrate` and
+`llm_list_modes`; no call site for it was found in the inspected host
+composition. `HttpServer` creates `McpServer` and attaches the database when
+MCP is enabled, but does not attach an orchestrator. The claimed Group 3
+management surface is therefore not source-backed; see
+[SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
+
+The default MCP tool set also contains none of the Group 4 operations:
+`health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
+`connection_pool_status`. `MonitoringApiHandler`, `HealthErrorService` and
+`ShardRepairApiHandler` are separate server surfaces, not MCP providers.
+When HTTP auth is enabled, shard-repair health and mutation routes use
+`admin:sharding:read` and
+`admin:sharding:write`, respectively; the proposed generic MCP `read`/`admin`
+scopes do not establish an equivalent authorization contract. No concrete
+MCP provider is established for compaction or connection-pool status. See
+[SVR-MCP-OPS-01](ROADMAP.md#mid-term-6-12-months).
+
+The Group 5 update/backup operations are also absent from the default MCP
+tools; custom host registrations remain possible. `UpdateApiHandler` is an
+HTTP adapter to `utils::UpdateChecker` for status, manual checks and
+configuration; it does not expose pending
+migrations, applying them or rolling them back. `BackupManager` and
+`CloudBackupCoordinator` exist, but the storage and sharding roadmaps still
+record unsafe/incomplete restore outcomes, so their presence does not establish
+a safe MCP backup capability. Do not use the proposed confirmation token as
+authorization; bind approval to trusted identity and the exact operation.
+Track separate update and backup boundaries in
+[SVR-MCP-UPD-01 and SVR-MCP-BKP-01](ROADMAP.md#mid-term-6-12-months).
+
+The Group 6 audit/security tools are also absent from the default MCP set.
+[`AuditApiHandler`](audit_api_handler.cpp) is an HTTP-side log reader, not an
+MCP authorization provider: [`handleAuditQuery`](http_server.cpp) requires
+`audit:read` when auth is enabled, but the handler does not receive caller
+identity and accepts a request-supplied `user` filter. Its result includes
+old/new values and session/IP/error fields. The reader materializes and sorts
+the whole log before paging; a missing file appears as an empty result and
+malformed lines are skipped. Caller-scope filtering, field minimization,
+bounded paging and explicit incomplete/unavailable outcomes remain
+requirements, not implemented guarantees. [`AuthMiddleware`](../../include/server/auth_middleware.h)
+exposes token validation and scope authorization, but `ToolHandler` receives
+JSON only. Define a trusted principal path before publishing audit or
+permission tools; do not turn `token_validate` into an unrestricted token
+oracle. No provider was found for `security_scan_status`. Track this boundary in
+[SVR-MCP-SEC-01](ROADMAP.md#mid-term-6-12-months).
+
+The Group 7 schema tools are registered but not behavior-complete.
+`schema_diff` always returns `diff_available=false` with empty deltas and
+ignores its version inputs, despite separate schema-version/diff APIs.
+`schema_validate` checks only required non-null fields, not the declared
+property type. `explain_query` returns an empty plan with cost `0` without
+calling a planner; the separate AQL explain API is not connected. Existing
+shape-only tests do not close these contracts; direct MCP validation coverage
+is limited to unavailable schema and required/null fields. Track provider
+wiring, truthful output and real-ingress tests in
+[SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months).
+
+The Group 1 graph tools are also incomplete: the default set registers
+`kg_neighbours`, `kg_shortest_path` and `kg_node_properties`, but not the
+planned `kg_subgraph`. The graph handlers build AQL and call the MCP
+`toolQuery` handler; `kg_neighbours` caps mapped output only after the full
+query result is returned, while `kg_shortest_path` does not apply its
+`max_hops` value to traversal. This couples one tool handler to another
+handler's response envelope and does not bound backend work. The separate
+[`kg_node_properties` raw-read issue](ROADMAP.md#in-progress) also remains:
+its optional collection does not scope the initial raw-key read. See
+[SVR-MCP-GRAPH-01](ROADMAP.md#short-term-3-6-months).
+
+The Group 2 vector/search tools are registered but have no successful
+end-to-end path in the inspected default handlers: semantic search passes
+nonempty `bind_vars` that `toolQuery` rejects, while builds without LLM support
+fail before query execution. Hybrid and RAG depend on that same failing path;
+the hybrid lexical leg is `CONTAINS` with a constant score, and the RAG
+`rerank` option only re-sorts existing scores. `attachDatabase` does not
+construct a vector index manager, and `vector_index_list` reports generic
+index metadata as `"ready"` without checking runtime state. The search unit
+file's JSON/math fixtures do not invoke these handlers. See
+[SVR-MCP-VECTOR-01](ROADMAP.md#short-term-3-6-months).
+
+The base MCP `query` tool has no explicit execution or result budget:
+`toolQuery` calls `executeAql()` without `RequestContext` or
+`QueryResourceLimits` and returns the complete result. `handleToolsCall` then
+serializes the handler JSON into text before the enclosing JSON-RPC response
+is serialized, with no MCP output-byte ceiling. The query module's
+`executeAqlWithLimits()` checks rows and serialized size only after execution
+returns; that API alone does not bound backend work or peak result memory. See
+[SVR-MCP-QUERY-01](ROADMAP.md#short-term-3-6-months).
+
+MCP `inputSchema` is currently an advertisement, not a dispatch contract:
+`registerTool` stores it and `tools/list` returns it, but `handleToolsCall`
+does not validate arguments against it. The call path only requires an object
+and then invokes the handler; omitted arguments become an empty object.
+Consequently, required/type/range constraints depend on each handler's local
+checks. Existing dispatch coverage rejects non-object arguments, while the
+network test checks only the advertised schema type. Track shared validation,
+invalid-params behavior and real handler-not-invoked tests in
+[SVR-MCP-TOOL-01](ROADMAP.md#short-term-3-6-months).
+
+Prompt contracts have a similar but transport-specific gap. The stdio, SSE
+and standalone WebSocket callbacks installed by `McpServer::start` call
+`handleRequest`, which returns prompt argument schemas as registered. HTTP and
+HTTP-hosted WebSocket ingress call `handleProtocolRequest`, which converts
+those JSON-Schema objects to MCP prompt argument descriptors. Prompt handlers
+do not validate their registered contracts; `simple_query` expects an integer
+`limit`, while `complex_query` and `entity_operation` ignore their declared
+arguments. See
+[SVR-MCP-PROMPT-01](ROADMAP.md#short-term-3-6-months).
+
+The handshake/capability contract also varies by adapter. The
+`McpServer::start` dispatcher uses `handleRequest`: its legacy `initialize`
+response hardcodes protocol version `2024-11-05` and disables all three
+`listChanged` flags, while its `server/discover` response has empty capability
+objects. Stateless `handleProtocolRequest` rejects `initialize`; HTTP ingress
+then mutates `server/discover` to advertise tools/resources/prompts
+`listChanged=true`. Tests cover the HTTP discover flags and only the presence
+of capabilities in direct initialize, not their equivalence or whether each
+transport can deliver the advertised notifications. The public MCP API
+specification still describes initialize on stdio and WebSocket without this
+distinction. See
+[SVR-MCP-CAP-01](ROADMAP.md#short-term-3-6-months).
+
+The three MCP registry-list handlers also return complete in-memory maps:
+`tools/list`, `resources/list` and `prompts/list` ignore request params and
+build every response entry while holding `registry_mutex_`. Their public
+registration APIs have no configured item ceiling, and responses contain no
+`nextCursor`. This is currently small for the default resources/prompts, but
+optional providers and runtime registration make response size and lock time
+scale with registry growth. MCP defines opaque-cursor pagination for these
+operations; see
+[SVR-MCP-PAGE-01](ROADMAP.md#short-term-3-6-months).
+
+Default MCP resources also need a truthful provider contract.
+`resourceMetadata` hardcodes supported operations that include raw entity and
+index tools removed from network MCP. `resourceSchema` returns an error object
+with empty schema arrays when its manager is unavailable, but
+`handleResourcesRead` still wraps that object in a successful content result.
+The `schema://database` resource calls `SchemaManager::toJSON` without
+consulting the optional metadata-provider authorization check used by the
+HTTP schema path; the existing schema-authorization P0 must cover this
+resource as well. See
+[SVR-MCP-RES-01](ROADMAP.md#short-term-3-6-months).
 
 **Target:** Compose explicit module operations into HTTP/MCP adapters; publish
 only individually approved capabilities, preserve edge policies, and drain
@@ -55,6 +202,45 @@ RPC/gRPC and wire servers follow the same provider/consumer role model as HTTP
 and MCP; the first HTTP/MCP slice is a rollout choice, not a server hierarchy.
 Plugin admission and operation authorization are independent gates, as
 specified in that plan. No signing or registry entry alone publishes an API.
+
+The current module-admin binding is narrower than the host comments suggest:
+[`main_server.cpp`](../main_server.cpp) registers startup-loaded modules with a
+local `HotReloadManager`, but injects only `ModuleLoader` into `HttpServer`.
+In HTTP-enabled builds, that loader is injected even when `modules.directory`
+is absent: the setting gates startup directory scanning, not the manual
+load-route dispatch. The load route accepts a caller-supplied path and invokes
+the loader subject to its admin check and verifier policy, so the log claiming
+dynamic plugin loading is disabled does not describe the route's availability.
+The HTTP admin load/unload routes call `ModuleLoader` directly; there is no
+HTTP reload operation, and post-start HTTP loads are not registered with that
+manager. The source comment's “zero-downtime” wording is also inaccurate:
+[`HotReloadManager::reloadModule`](../base/hot_reload_manager.cpp) unloads the
+old and temporary modules before the final canonical load, creating an
+availability gap; restoration after final-load failure is best-effort. The
+host contract and acceptance tests are tracked in
+[SVR-EXT-01](ROADMAP.md#in-progress) and the [base architecture](../base/ARCHITECTURE.md).
+
+The JSONL export route is a separate extension path: `HttpServer` constructs
+and dispatches `ExportApiHandler` for `POST /api/v1/export/jsonl_llm`, whose
+handler calls `plugins::PluginManager::instance().loadPlugin("jsonl_llm_exporter")`.
+That manager's `loadPlugin` only looks up an already-discovered manifest entry;
+discovery requires `scanPluginDirectory`. The inspected `main_server.cpp` does
+not scan or auto-load this manager, and the checked-in exporter manifest sets
+`auto_load` to false. Thus the route's handler is composed, but successful
+plugin availability is not established by the inspected host bootstrap.
+Separately, the handler's optional export-policy pointer is not bound on this
+HTTP path: `HttpServer` owns `themis::PolicyEngine`, while the handler expects
+`themis::governance::PolicyEngine`, and the host only installs the audit
+logger. The request's `requesting_user` comes from the body, and the exporter
+guard is reached only after the handler has scanned storage into entities.
+The handler's admin-token check is a distinct control; it does not establish
+per-collection policy authorization before the scan. This path is distinct
+from `ModuleLoader` and the export-format factory registry. Track plugin
+bootstrap in
+[SVR-EXT-02](ROADMAP.md#in-progress), coordinated with
+[plugin admission](../plugins/ROADMAP.md#in-progress), and track trusted
+identity, pre-scan authorization and policy-provider binding in the
+[exporter follow-up](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed).
 
 The HTTP `/stats` and MCP `get_stats` candidates do not currently consume the
 same operation: HTTP composes server counters and RocksDB statistics, whereas
@@ -100,10 +286,19 @@ error after the primary write may already have committed. The separate RAID
 strategy has its own rules. See [`entity_api_handler.cpp`](entity_api_handler.cpp)
 and [sharding architecture](../sharding/ARCHITECTURE.md); do not infer a
 replica-durability guarantee from a successful primary write.
+The ordinary `SecondaryIndexManager::put()` call uses its `WriteBatchWrapper`
+path, not `TransactionWrapper`; local sync/durability therefore depends on the
+storage write options and is not guaranteed by the handler's success response.
+See the [storage architecture](../storage/ARCHITECTURE.md) and its local
+commit-durability task.
 
 Entity PUT/DELETE records CDC after the primary change and logs recording
 failures without failing the request. Batch CDC iterates validated operations
 after commit, not only the operations whose index staging succeeded.
+CDC-enabled PUT/DELETE/batch also capture before images through
+`RocksDBWrapper::get()`, which collapses a missing key and a backend read
+failure to `nullopt`; the batch read is outside the `WriteBatch`. An absent
+snapshot therefore does not prove that the entity was absent at mutation time.
 The batch handler can also commit partial writes from an operation it marked
 failed, and its index overloads read committed database state rather than
 earlier staged operations. The batch PUT path does not run the single PUT
@@ -148,6 +343,37 @@ inactive, while `closeAll` clears the map. The CDC poll scans this map, and
 writers. This makes connection-churn bounds and multi-worker synchronization
 open concerns rather than measured resource guarantees.
 
+### Process bootstrap and dependent-worker shutdown
+
+The `themis_server` executable is built from [`main_server.cpp`](../main_server.cpp).
+Its `main()` is the composition root for RocksDB, indexes, transactions,
+`HttpServer`, retention and optional shard-repair workers. This is direct
+composition, but process-owned workers are not all part of the HTTP server's
+request-lifetime accounting. The same entrypoint also parses configuration,
+constructs providers, starts services and owns signal/shutdown sequencing.
+Keeping the composition root centralized is appropriate; mixing all lifecycle
+and configuration logic in one large `main()` obscures dependency ordering and
+failure cleanup. Prefer named startup/shutdown phases and small owners with
+explicit dependencies, not a generic service registry or pass-through facade.
+
+On shutdown, `HttpServer::stop()` drains its tracked requests and RAG workers,
+then its resource-lifetime state shuts down the vector index and closes
+RocksDB when RAG leases are idle. `main_server.cpp` currently calls this before
+signaling and joining the retention worker; the retention callback captures
+the database and can enumerate or delete records. The repair engine is stopped
+only after the database and other host pointers are reset. Its worker functions
+capture `this`, while `stop()` uses a bounded join that can return with the
+worker still running. These source paths create a possible teardown race and
+owner-lifetime hazard; no runtime reproduction is claimed. HTTP request drain
+coverage does not prove process-wide worker quiescence.
+
+The retention loop checks its stop flag between one-minute sleeps. The current
+sleep count simplifies to `max(1, retention_interval_hours)`; with the default
+24-hour interval, shutdown can wait up to 24 minutes for that worker to observe
+the stop request. The [server roadmap](ROADMAP.md#process-worker-and-storage-shutdown)
+and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory)
+track the host ordering and repair-worker contracts separately.
+
 ## Komponenten
 
 1. Request lifecycle plane
@@ -171,7 +397,14 @@ open concerns rather than measured resource guarantees.
   are reauthorized against current token and policy state before sending.
   Idle streams also recheck authorization every five seconds on a bounded
   worker pool; callback runtime is not preemptible, so this is not a strict
-  revocation deadline. Resource-update subscriptions are not supported.
+  revocation deadline. Resource-update subscriptions are not supported:
+  `subscriptions/listen` validates `notifications.resourceSubscriptions` as
+  strings but omits the field from its accepted filter. The stream emits
+  `notifications/resources/list_changed` for registry revisions only; it has
+  no per-URI update path, and the MCP dispatcher does not handle
+  `resources/subscribe`. A request containing only `resourceSubscriptions`
+  is acknowledged with an empty filter and occupies a bounded stream slot
+  while the 250 ms revision poll continues without producing events.
   Graceful TLS closure attempts close-notify
   within the shutdown deadline. These paths are not a production-readiness or
   standard-WebSocket interoperability claim.

@@ -137,6 +137,7 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -870,6 +871,47 @@ TEST(TensorButterflyOperator, TBO06_radon_stub_throws) {
     EXPECT_THROW(
         TensorButterflyOperator::build(OperatorType::GREENS_FUNCTION, {4u}),
         std::logic_error);
+}
+
+TEST(TensorButterflyOperator, TBO07_rejects_malformed_train_before_execution) {
+    auto op = TensorButterflyOperator::build(OperatorType::FOURIER, {4u});
+
+    auto malformed = make1DTrain({1.0f, 2.0f, 3.0f, 4.0f});
+    malformed.mode_sizes.clear();
+    EXPECT_THROW(op.apply(malformed), std::invalid_argument);
+
+    malformed = make1DTrain({1.0f, 2.0f, 3.0f, 4.0f});
+    malformed.cores[0].data.pop_back();
+    EXPECT_THROW(op.apply(malformed), std::invalid_argument);
+
+    malformed = make1DTrain({1.0f, 2.0f, 3.0f, 4.0f});
+    malformed.cores[0].r_left = 0;
+    malformed.cores[0].data.clear();
+    EXPECT_THROW(op.apply(malformed), std::invalid_argument);
+
+    malformed = make1DTrain({1.0f, 2.0f, 3.0f, 4.0f});
+    malformed.cores[0].data[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_THROW(op.apply(malformed), std::invalid_argument);
+}
+
+TEST(TensorButterflyOperator, TBO08_rejects_zero_grid_mode) {
+    EXPECT_THROW(
+        TensorButterflyOperator::build(OperatorType::FOURIER, {0u}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        TensorButterflyOperator::build(
+            OperatorType::FOURIER, {4u},
+            std::numeric_limits<float>::quiet_NaN()),
+        std::invalid_argument);
+}
+
+TEST(TensorButterflyOperator, TBO09_rejects_callback_that_changes_fiber_shape) {
+    TensorButterflyOperator::setFourierTransformFn(
+        [](std::vector<float>& fiber) { fiber.clear(); });
+    auto op = TensorButterflyOperator::build(OperatorType::FOURIER, {4u});
+    const auto train = make1DTrain({1.0f, 2.0f, 3.0f, 4.0f});
+    EXPECT_THROW(op.apply(train), std::logic_error);
+    TensorButterflyOperator::clearFourierTransformFn();
 }
 
 // ============================================================================

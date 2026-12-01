@@ -30,6 +30,12 @@ using ::themis::errors::ErrorCode;
 
 constexpr std::string_view kSkillFileName = "SKILL.md";
 
+template <typename T>
+[[nodiscard]] ::themis::Result<T> skillError(ErrorCode code,
+                                              std::string context) {
+    return ::themis::Err<T>(code, "SkillRegistry: " + std::move(context));
+}
+
 [[nodiscard]] ::themis::Result<std::string> sha256Hex(std::string_view contents) {
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
     unsigned int digest_size = 0;
@@ -55,12 +61,6 @@ constexpr std::string_view kSkillFileName = "SKILL.md";
         hex << std::setw(2) << static_cast<unsigned int>(digest[index]);
     }
     return hex.str();
-}
-
-template <typename T>
-[[nodiscard]] ::themis::Result<T> skillError(ErrorCode code,
-                                              std::string context) {
-    return ::themis::Err<T>(code, "SkillRegistry: " + std::move(context));
 }
 
 [[nodiscard]] bool isWithinRoot(const fs::path& candidate,

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,7 +38,7 @@ as outstanding.
 | Area | Source-backed state | Evidence gap / maturity |
 |---|---|---|
 | Performance and scale | Voice has nine registered benchmark programs for assistant, preprocessing, session lifecycle, streaming, STT/TTS fixtures, wake-word and dedicated gates (`../../benchmarks/voice/`). The stream manager has a configured concurrency limit. | No representative-hardware p95/p99 result is established by benchmark registration. No source-backed accuracy, concurrency SLO, or end-to-end production backend result is published. |
-| Application usability | Assistant, session, stream, telephony and accessibility APIs exist (`../../include/voice/`). Callers can inject transcription/synthesis callbacks into browser streaming. | Browser streaming emits placeholder transcript/TTS output without those callbacks. Intent and wake-word decisions are heuristic; there is no in-module labeled corpus or published recognition-quality study. |
+| Application usability | Assistant, session, stream, telephony and accessibility APIs exist (`../../include/voice/`). Callers can inject transcription/synthesis callbacks into browser streaming. | Browser streaming marks absent-STT output as degraded and suppresses TTS without an explicit synthesis callback/backend. Intent and wake-word decisions are heuristic; there is no in-module labeled corpus or published recognition-quality study. |
 | Security and resilience | Stream validation, fail-closed input checks, session cleanup, audit/security helpers, and adversarial/chaos test sources are present (`../../tests/voice/`). | Voice authentication and wake-word handling are disabled in the assistant defaults. Speaker features and liveness are heuristic and uncalibrated. In-process storage/audit state is not durable, cryptographic protection, or an application authorization boundary. |
 | Governance and maintainability | Public contracts, architecture, research, operations, security, and benchmark-inventory documentation are maintained near the module. | CMake/test/benchmark source registration is not execution evidence. Historical closure records are not current CI evidence; keep datasets, model/backend versions, run artifacts and reviewers traceable. |
 | Architecture and operations | The module is opt-in/configuration-dependent; voice sources, server handler, and RNNoise use distinct build options. Session, stream and validator limits are separate. | The in-tree telephony/browser types do not prove deployed SIP/WebRTC connectivity. The application/service owns authorization, consent, transport decoding, durable persistence, retention, key management and operational telemetry. |
@@ -152,7 +152,7 @@ publish new endpoints. No direct RocksDB operation was observed in these flows.
 
 #### VOICE-FUNC-03 — Browser final provider handoff
 
-- [ ] **VOICE-FUNC-03 (P0; refines Wave 2 backend conformance and Wave 4
+- [~] **VOICE-FUNC-03 (P0; refines Wave 2 backend conformance and Wave 4
   explicit streaming contracts):** make partial/final/audio provenance consistent.
 - **Scope / evidence:** [browser configuration and callback contract](../../include/voice/voice_browser_streaming.h#L107-L294),
   [partial dispatch](voice_browser_streaming.cpp#L410-L436),
@@ -167,7 +167,13 @@ publish new endpoints. No direct RocksDB operation was observed in these flows.
   stream/utterance identity, timing/confidence and real decodable synthesis
   only when configured. A transport/codec or public-contract extension needs
   separate approval, not a simulation fallback.
-- **Acceptance / validation:** extend the actual browser-session fixture to
+- **Implementation update (2026-12-01):** finalization now calls the injected
+  transcription provider with `is_final=true`; fallback, failed and empty
+  results carry explicit degraded provenance; and TTS requires an injected
+  synthesis backend plus an authoritative final transcript. Intent fallback
+  remains `UNKNOWN/0.0`, and circuit recovery admits one HALF_OPEN probe at a
+  time. Manager callback lock contention remains open under VOICE-FUNC-04.
+- **Acceptance / validation remaining:** extend the actual browser-session fixture to
   record exact bytes, sequence and final flag over two utterances; assert one
   final provider call per nonempty utterance, correct reset/correlation and
   exact final text/word times/confidence from that call. Test partials disabled,
@@ -336,7 +342,10 @@ for this documentation-only review.
 
 ## Known Issues & Limitations
 
-- Browser streaming emits placeholder transcript text and echoes transcript bytes as default TTS when callbacks are absent (`src/voice/voice_browser_streaming.cpp`); neither is a real speech backend.
+- Browser streaming retains placeholder transcript text when STT is absent and
+  marks it degraded. TTS is suppressed unless an explicit synthesis backend and
+  authoritative final transcript are available; neither fallback is a real
+  speech backend.
 - Wake-word/intent paths are heuristic. Speaker matching uses handcrafted features and heuristic liveness; no module corpus, calibrated rates or published accuracy is established.
 - `VoiceAssistant::Config` disables voice authentication and wake-word handling by default. Per-header session, stream and validator limits are not interchangeable global limits.
 - Session, audio-storage, biometric, security and audit helpers use in-process state unless an application integration provides persistence. Audio encryption metadata is not cryptographic encryption.

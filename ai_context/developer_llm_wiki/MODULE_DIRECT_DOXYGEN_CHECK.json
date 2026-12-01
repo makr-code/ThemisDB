@@ -1,23 +1,23 @@
 {
-  "module": "vector_search",
+  "module": "tensor",
   "source_mode": "direct_doxygen_markers",
   "source_graph_used": false,
-  "source_graph_path": "/home/runner/work/ThemisDB/ThemisDB/ai_working/sourcecode_graph.json",
-  "source_files_scanned": 2,
-  "source_symbols_total": 2,
-  "source_symbols_after_filter": 2,
-  "doxygen_members_total": 11,
-  "doxygen_members_after_filter": 7,
-  "source_symbol_names": 2,
-  "doxygen_symbol_names": 6,
-  "source_not_in_doxygen_count": 1,
-  "doxygen_not_in_source_count": 5,
+  "source_graph_path": "C:\\Projects\\ThemisDB\\ai_working\\sourcecode_graph.json",
+  "source_files_scanned": 88,
+  "source_symbols_total": 498,
+  "source_symbols_after_filter": 476,
+  "doxygen_members_total": 1349,
+  "doxygen_members_after_filter": 804,
+  "source_symbol_names": 347,
+  "doxygen_symbol_names": 560,
+  "source_not_in_doxygen_count": 63,
+  "doxygen_not_in_source_count": 276,
   "coverage": {
-    "symbol_presence_ratio": 0.5,
-    "missing_symbol_count": 1,
-    "missing_brief_count": 6,
-    "missing_param_docs_count": 5,
-    "missing_return_docs_count": 5
+    "symbol_presence_ratio": 0.8184,
+    "missing_symbol_count": 63,
+    "missing_brief_count": 242,
+    "missing_param_docs_count": 188,
+    "missing_return_docs_count": 181
   },
   "ownership": {
     "path_policy": {
@@ -49,209 +49,569 @@
       "classification_rule": "everything outside internal roots is treated as external / third-party boundary"
     },
     "source_symbols": {
-      "internal": 2,
+      "internal": 476,
       "external": 0
     },
     "doxygen_members": {
-      "internal": 6,
-      "external": 1
+      "internal": 641,
+      "external": 163
     },
     "externally_scoped_symbols": []
   },
   "by_rule": {
-    "missing_symbol": 1,
-    "missing_brief": 6,
-    "missing_param_docs": 5,
-    "missing_return_docs": 5
+    "missing_symbol": 63,
+    "missing_brief": 242,
+    "missing_param_docs": 188,
+    "missing_return_docs": 181
   },
   "by_rule_scope": {
     "missing_symbol": {
-      "benchmarks": 1
+      "include": 11,
+      "tests": 9,
+      "src": 42,
+      "mixed": 1
     },
     "missing_brief": {
-      "tests": 6
+      "benchmarks": 39,
+      "tests": 32,
+      "include": 109,
+      "other": 53,
+      "src": 9
     },
     "missing_param_docs": {
-      "tests": 5
+      "benchmarks": 41,
+      "tests": 29,
+      "include": 112,
+      "src": 6
     },
     "missing_return_docs": {
-      "tests": 5
+      "benchmarks": 13,
+      "tests": 27,
+      "include": 136,
+      "src": 5
     }
   },
   "by_scope": {
-    "src": 0,
-    "tests": 16,
-    "benchmarks": 1,
-    "include": 0,
-    "other": 0
+    "src": 62,
+    "tests": 97,
+    "benchmarks": 93,
+    "include": 368,
+    "other": 53,
+    "mixed": 1
   },
   "samples": {
     "source_not_in_doxygen": [
-      "GateFlatIndex"
+      "CompressionAlgorithm",
+      "ConstImageEncoder",
+      "ConstTextEncoder",
+      "DreamGateStatus",
+      "DreamRunAuditReasonClass",
+      "DreamRunState",
+      "EncoderQuality",
+      "H",
+      "MockDevice",
+      "OperatorType",
+      "SummaryFreshnessState",
+      "TensorDtype",
+      "TensorErrorCode",
+      "TensorIncidentClass",
+      "TensorLayerKind",
+      "TrackingTextEncoder",
+      "WrongSizeTextEncoder",
+      "appendU64",
+      "appendU8",
+      "autoRegisterRocksDBBackend",
+      "backendFactoryMutex",
+      "backendFactoryStorage",
+      "bytes",
+      "coreEntropy",
+      "deleteIfPresent"
     ],
     "doxygen_not_in_source": [
-      "insert",
-      "knn",
-      "l2sq",
-      "makeVec",
-      "size"
+      "Arg",
+      "Args",
+      "BDU01_DeltaLogAppendThroughput",
+      "BDU02_ExtractWindowSmall",
+      "BDU03_ExtractWindowLarge",
+      "BDU04_EstimateChangeFraction",
+      "BDU05_SerializeDeserializeRoundTrip",
+      "BDU06_DecideStrategyPatch",
+      "BDU07_DecideStrategyPartialRefit",
+      "BDU08_DecideStrategyRebuild",
+      "BDU09_GarbageCollectCost",
+      "BDU10_GetStatsHighEntryCount",
+      "BDU_Smoke_AppendAndExtract",
+      "BDU_Smoke_DecideStrategy",
+      "BridgeRouter",
+      "ColumnSchema",
+      "CompressionConfig",
+      "DedupEngine",
+      "DedupGraph",
+      "DetectorEntry",
+      "Entry",
+      "Error",
+      "FederatedTensorSummariesTest",
+      "FindSimilarFixture",
+      "FingerprintInsertFixture"
     ],
     "findings": [
       {
         "rule": "missing_symbol",
-        "symbol": "GateFlatIndex",
+        "symbol": "CompressionAlgorithm",
         "count": 1,
-        "scope": "benchmarks",
+        "scope": "include",
         "scope_breakdown": {
-          "benchmarks": 1
+          "include": 1
         },
         "source_examples": [
           {
-            "file": "/home/runner/work/ThemisDB/ThemisDB/benchmarks/vector_search/bench_vector_search_dedicated_gates.cpp",
-            "line": 63,
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\compression_strategy.h",
+            "line": 31,
             "kind": "class",
-            "name": "GateFlatIndex",
-            "scope": "benchmarks"
+            "name": "CompressionAlgorithm",
+            "scope": "include"
           }
         ]
       },
       {
-        "rule": "missing_brief",
-        "symbol": "FlatVectorIndex",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 60,
-        "scope": "tests"
-      },
-      {
-        "rule": "missing_param_docs",
-        "symbol": "FlatVectorIndex",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 60,
+        "rule": "missing_symbol",
+        "symbol": "ConstImageEncoder",
+        "count": 1,
         "scope": "tests",
-        "param_total": 1,
-        "param_docs_count": 0
+        "scope_breakdown": {
+          "tests": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+            "line": 880,
+            "kind": "class",
+            "name": "ConstImageEncoder",
+            "scope": "tests"
+          }
+        ]
       },
       {
-        "rule": "missing_brief",
-        "symbol": "insert",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 62,
-        "scope": "tests"
-      },
-      {
-        "rule": "missing_param_docs",
-        "symbol": "insert",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 62,
+        "rule": "missing_symbol",
+        "symbol": "ConstTextEncoder",
+        "count": 1,
         "scope": "tests",
-        "param_total": 2,
-        "param_docs_count": 0
+        "scope_breakdown": {
+          "tests": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+            "line": 835,
+            "kind": "class",
+            "name": "ConstTextEncoder",
+            "scope": "tests"
+          }
+        ]
       },
       {
-        "rule": "missing_return_docs",
-        "symbol": "insert",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 62,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "DreamGateStatus",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+            "line": 45,
+            "kind": "class",
+            "name": "DreamGateStatus",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_brief",
-        "symbol": "knn",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 73,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "DreamRunAuditReasonClass",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+            "line": 30,
+            "kind": "class",
+            "name": "DreamRunAuditReasonClass",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_param_docs",
-        "symbol": "knn",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 73,
+        "rule": "missing_symbol",
+        "symbol": "DreamRunState",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+            "line": 20,
+            "kind": "class",
+            "name": "DreamRunState",
+            "scope": "include"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "EncoderQuality",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\encoder_interface.h",
+            "line": 36,
+            "kind": "class",
+            "name": "EncoderQuality",
+            "scope": "include"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "H",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+            "line": 43,
+            "kind": "function",
+            "name": "H",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "MockDevice",
+        "count": 1,
         "scope": "tests",
-        "param_total": 2,
-        "param_docs_count": 0
+        "scope_breakdown": {
+          "tests": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_contract_hardening_focused.cpp",
+            "line": 113,
+            "kind": "class",
+            "name": "MockDevice",
+            "scope": "tests"
+          }
+        ]
       },
       {
-        "rule": "missing_return_docs",
-        "symbol": "knn",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 73,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "OperatorType",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_butterfly_operator.h",
+            "line": 30,
+            "kind": "class",
+            "name": "OperatorType",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_brief",
-        "symbol": "size",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 93,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "SummaryFreshnessState",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_summary_types.h",
+            "line": 146,
+            "kind": "class",
+            "name": "SummaryFreshnessState",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_return_docs",
-        "symbol": "size",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 93,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "TensorDtype",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_api_contract.h",
+            "line": 199,
+            "kind": "class",
+            "name": "TensorDtype",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_brief",
-        "symbol": "makeVec",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 40,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "TensorErrorCode",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_api_contract.h",
+            "line": 146,
+            "kind": "class",
+            "name": "TensorErrorCode",
+            "scope": "include"
+          }
+        ]
       },
       {
-        "rule": "missing_param_docs",
-        "symbol": "makeVec",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 40,
+        "rule": "missing_symbol",
+        "symbol": "TensorIncidentClass",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_error_handling.h",
+            "line": 512,
+            "kind": "class",
+            "name": "TensorIncidentClass",
+            "scope": "include"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "TensorLayerKind",
+        "count": 1,
+        "scope": "include",
+        "scope_breakdown": {
+          "include": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_mid_layer.h",
+            "line": 26,
+            "kind": "class",
+            "name": "TensorLayerKind",
+            "scope": "include"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "TrackingTextEncoder",
+        "count": 1,
         "scope": "tests",
-        "param_total": 2,
-        "param_docs_count": 0
+        "scope_breakdown": {
+          "tests": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+            "line": 915,
+            "kind": "class",
+            "name": "TrackingTextEncoder",
+            "scope": "tests"
+          }
+        ]
       },
       {
-        "rule": "missing_return_docs",
-        "symbol": "makeVec",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 40,
-        "scope": "tests"
-      },
-      {
-        "rule": "missing_brief",
-        "symbol": "l2sq",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 48,
-        "scope": "tests"
-      },
-      {
-        "rule": "missing_param_docs",
-        "symbol": "l2sq",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 48,
+        "rule": "missing_symbol",
+        "symbol": "WrongSizeTextEncoder",
+        "count": 1,
         "scope": "tests",
-        "param_total": 2,
-        "param_docs_count": 0
+        "scope_breakdown": {
+          "tests": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+            "line": 861,
+            "kind": "class",
+            "name": "WrongSizeTextEncoder",
+            "scope": "tests"
+          }
+        ]
       },
       {
-        "rule": "missing_return_docs",
-        "symbol": "l2sq",
-        "kind": "function",
-        "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-        "line": 48,
-        "scope": "tests"
+        "rule": "missing_symbol",
+        "symbol": "appendU64",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+            "line": 132,
+            "kind": "function",
+            "name": "appendU64",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "appendU8",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+            "line": 142,
+            "kind": "function",
+            "name": "appendU8",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "autoRegisterRocksDBBackend",
+        "count": 2,
+        "scope": "mixed",
+        "scope_breakdown": {
+          "include": 1,
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_core_bridge.h",
+            "line": 128,
+            "kind": "function",
+            "name": "autoRegisterRocksDBBackend",
+            "scope": "include"
+          },
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+            "line": 258,
+            "kind": "function",
+            "name": "autoRegisterRocksDBBackend",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "backendFactoryMutex",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+            "line": 55,
+            "kind": "function",
+            "name": "backendFactoryMutex",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "backendFactoryStorage",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+            "line": 61,
+            "kind": "function",
+            "name": "backendFactoryStorage",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "bytes",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+            "line": 176,
+            "kind": "function",
+            "name": "bytes",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "coreEntropy",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+            "line": 71,
+            "kind": "function",
+            "name": "coreEntropy",
+            "scope": "src"
+          }
+        ]
+      },
+      {
+        "rule": "missing_symbol",
+        "symbol": "deleteIfPresent",
+        "count": 1,
+        "scope": "src",
+        "scope_breakdown": {
+          "src": 1
+        },
+        "source_examples": [
+          {
+            "file": "C:\\Projects\\ThemisDB\\src\\tensor\\persistent_tensor_fingerprint_graph.cpp",
+            "line": 35,
+            "kind": "function",
+            "name": "deleteIfPresent",
+            "scope": "src"
+          }
+        ]
       }
     ]
   }

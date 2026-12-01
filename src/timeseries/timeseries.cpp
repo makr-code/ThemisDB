@@ -108,6 +108,12 @@ bool TimeSeriesStore::put(std::string_view metric,
         THEMIS_ERROR("TimeSeriesStore::put - Column family not available");
         return false;
     }
+    if (metric.empty() || entity.empty() ||
+        metric.find(':') != std::string_view::npos ||
+        entity.find(':') != std::string_view::npos) {
+        THEMIS_ERROR("TimeSeriesStore::put - metric/entity must be non-empty and cannot contain ':'");
+        return false;
+    }
     
     std::string key = makeKey(metric, entity, point.timestamp_ms);
     nlohmann::json value_json = point.toJson();
@@ -142,52 +148,34 @@ std::vector<TimeSeriesStore::DataPoint> TimeSeriesStore::query(
     }
     
     std::string prefix = makePrefix(metric, entity);
-    std::string from_key = makeKey(metric, entity, query.from_ms);
-    std::string to_key = makeKey(metric, entity, query.to_ms);
-    
     rocksdb::ReadOptions read_opts;
     std::unique_ptr<rocksdb::Iterator> it(db_->NewIterator(read_opts, column_family));
     
-    if (query.descending) {
-        // Start from to_key and iterate backwards
-        it->Seek(to_key);
-        if (!it->Valid() || !it->key().starts_with(prefix)) {
-            // Seek to last key with this prefix
-            it->SeekForPrev(to_key);
-        }
-        
-        while (it->Valid() && it->key().starts_with(prefix) && results.size() < query.limit) {
-            if (it->key().ToString() < from_key) {
-              break;
-            }
-            
+    if (query.from_ms <= query.to_ms && query.limit > 0) {
+        for (it->Seek(prefix);
+             it->Valid() && it->key().starts_with(prefix);
+             it->Next()) {
             try {
                 nlohmann::json j = nlohmann::json::parse(it->value().ToString());
-                results.push_back(DataPoint::fromJson(j));
+                auto point = DataPoint::fromJson(j);
+                if (point.timestamp_ms >= query.from_ms &&
+                    point.timestamp_ms <= query.to_ms) {
+                    results.push_back(std::move(point));
+                }
             } catch (const std::exception& e) {
                 THEMIS_WARN("TimeSeriesStore::query - Failed to parse data point: {}", e.what());
             }
-            
-            it->Prev();
         }
-    } else {
-        // Forward iteration
-        it->Seek(from_key);
-        
-        while (it->Valid() && it->key().starts_with(prefix) && results.size() < query.limit) {
-            if (it->key().ToString() > to_key) {
-              break;
-            }
-            
-            try {
-                nlohmann::json j = nlohmann::json::parse(it->value().ToString());
-                results.push_back(DataPoint::fromJson(j));
-            } catch (const std::exception& e) {
-                THEMIS_WARN("TimeSeriesStore::query - Failed to parse data point: {}", e.what());
-            }
-            
-            it->Next();
-        }
+    }
+
+    std::sort(results.begin(), results.end(),
+              [descending = query.descending](const DataPoint& lhs,
+                                               const DataPoint& rhs) {
+                  return descending ? lhs.timestamp_ms > rhs.timestamp_ms
+                                    : lhs.timestamp_ms < rhs.timestamp_ms;
+              });
+    if (results.size() > query.limit) {
+        results.resize(query.limit);
     }
     
     return results;
@@ -255,8 +243,6 @@ size_t TimeSeriesStore::deleteOldPoints(std::string_view metric,
     }
     
     std::string prefix = makePrefix(metric, entity);
-    std::string end_key = makeKey(metric, entity, before_ms);
-    
     size_t deleted = 0;
     rocksdb::WriteOptions write_opts;
     rocksdb::ReadOptions read_opts;
@@ -265,13 +251,18 @@ size_t TimeSeriesStore::deleteOldPoints(std::string_view metric,
     it->Seek(prefix);
     
     while (it->Valid() && it->key().starts_with(prefix)) {
-        if (it->key().ToString() >= end_key) {
-          break;
-        }
-        
-        rocksdb::Status s = db_->Delete(write_opts, column_family, it->key());
-        if (s.ok()) {
-            deleted++;
+        try {
+            nlohmann::json j = nlohmann::json::parse(it->value().ToString());
+            const auto point = DataPoint::fromJson(j);
+            if (point.timestamp_ms < before_ms) {
+                rocksdb::Status s = db_->Delete(write_opts, column_family, it->key());
+                if (s.ok()) {
+                    deleted++;
+                }
+            }
+        } catch (const std::exception&) {
+            // Preserve malformed records rather than deleting them without an
+            // authoritative timestamp.
         }
         
         it->Next();
@@ -295,23 +286,23 @@ std::optional<TimeSeriesStore::DataPoint> TimeSeriesStore::getLatest(
     }
     
     std::string prefix = makePrefix(metric, entity);
-    std::string end_key = prefix + "\xFF"; // Seek to end of prefix range
-    
     rocksdb::ReadOptions read_opts;
     std::unique_ptr<rocksdb::Iterator> it(db_->NewIterator(read_opts, column_family));
-    
-    it->SeekForPrev(end_key);
-    
-    if (it->Valid() && it->key().starts_with(prefix)) {
+
+    std::optional<DataPoint> latest;
+    for (it->Seek(prefix); it->Valid() && it->key().starts_with(prefix);
+         it->Next()) {
         try {
             nlohmann::json j = nlohmann::json::parse(it->value().ToString());
-            return DataPoint::fromJson(j);
+            auto point = DataPoint::fromJson(j);
+            if (!latest || point.timestamp_ms > latest->timestamp_ms) {
+                latest = std::move(point);
+            }
         } catch (const std::exception& e) {
             THEMIS_WARN("TimeSeriesStore::getLatest - Failed to parse data point: {}", e.what());
         }
     }
-    
-    return std::nullopt;
+    return latest;
 }
 
 } // namespace themis

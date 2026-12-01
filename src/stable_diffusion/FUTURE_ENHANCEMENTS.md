@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,7 +38,9 @@ in the canonical [module roadmap](ROADMAP.md). Core implementation in
 - Provenance stamps (`plugin_version`, `generation_timestamp`, `prompt_hash`) must always
   be applied by `SDPlugin`, never delegated to the generator.
 - Stub mode (no model file) must continue to produce a valid `GeneratedImage` with
-  `success=true` after any enhancement.
+  `success=true` only for explicitly requested degraded operation, reported by the plugin
+  getters/statistics as `degraded=true` and `backend_mode="stub"`. It must not satisfy
+  native model requests.
 - FNV-1a hash for `prompt_hash` must remain the same algorithm across versions to keep
   hash values stable in audit logs.
 
@@ -60,9 +62,13 @@ in the canonical [module roadmap](ROADMAP.md). Core implementation in
   and enforced in `SDPlugin`.
 - LoRA hot-loading request path (`applyLoRA`) is implemented and validated.
 - Optional `GeneratedImage::perceptual_hash` metadata is implemented with non-fatal fallback.
-- Optional model integrity check (`model_sha256`) is implemented during `initialize()` when the
-  SHA-256 build gate is enabled and OpenSSL is available.
+- Model integrity check (`model_sha256`) is implemented during `initialize()` when the
+  SHA-256 build gate is enabled and OpenSSL is available; a configured digest now fails closed
+  when verification is unavailable.
 - Dimension guards are implemented for request and output validation.
+- Backend mode and degraded state are published through plugin getters/statistics without
+  changing `GeneratedImage` ABI; unsupported sampler, capability, mask, strength, CFG,
+  and step states fail before inference.
 
 ---
 
@@ -108,3 +114,6 @@ execution remains opt-in.
   contract before treating failure-result provenance as guaranteed.
 - Any future batch override in `SDCppGenerator` must preserve per-prompt
   `SDPromptSanitizer::isAllowed()` checks.
+- Release fallback claims must identify the active backend and degraded state. Native
+  qualification requires the pinned real-model/runtime evidence; stub/test passes alone
+  cannot close v2.5.0 compatibility gates.

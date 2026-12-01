@@ -3,174 +3,172 @@
 
 /**
  * @file test_scheduler_coordination_failures.cpp
- * @brief Phase 4 distributed coordination failure-mode tests.
- *
- * Test IDs: SCF-01 through SCF-08
- * Validates scheduler behavior during coordination unavailability and failures.
- * No file I/O, no network, deterministic only (mocked coordinator).
- *
- * @see src/scheduler/ROADMAP.md — Phase 4 items
- * @see include/scheduler/scheduler_api_contract.h
+ * @brief Production-path coordination failure and recovery tests.
  */
 
-#include "gtest/gtest.h"
-#include "scheduler/scheduler_api_contract.h"
+#include <gtest/gtest.h>
 
-#include <memory>
+#include "index/secondary_index.h"
+#include "query/query_engine.h"
+#include "scheduler/distributed_task_coordinator.h"
+#include "scheduler/scheduler_api_contract.h"
+#include "sharding/distributed_coordinator.h"
+#include "sharding/gossip_config_manager.h"
+#include "sharding/shard_topology.h"
+#include "storage/rocksdb_wrapper.h"
+
 #include <atomic>
 #include <chrono>
-#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
 
-namespace themis {
-namespace scheduler {
-namespace test {
+using namespace themis;
+using namespace themis::sharding;
+using namespace std::chrono_literals;
 
-// Canonical deterministic seed
-static constexpr uint32_t kTestSeed = 42;
-
-// Test fixture for coordination failure tests
 class SchedulerCoordinationFailureTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        GTEST_SKIP() << "SCF tests are placeholders pending mocked coordinator + TaskScheduler "
-                        "harness; skipped to avoid false-green CI";
+#ifdef _WIN32
+        GTEST_SKIP() << "Distributed coordinator fixture is not supported on Windows CI.";
+#endif
+        TaskScheduler::RequestContext context;
+        context.user_id = "scheduler-coordination-failure-test";
+        context.granted_permissions = {
+            "task:register", "task:unregister", "task:update", "task:execute",
+            "task:register_function"};
+        context.authorization_justification =
+            "deterministic coordination failure test";
+        TaskScheduler::setRequestContext(context);
+
+        const auto suffix = std::chrono::steady_clock::now()
+                                .time_since_epoch()
+                                .count();
+        db_path_ = (std::filesystem::temp_directory_path() /
+                    ("themis_scheduler_coordination_" + std::to_string(suffix)))
+                       .string();
+
+        RocksDBWrapper::Config db_config;
+        db_config.db_path = db_path_ + "/db";
+        db_config.enable_blobdb = false;
+        storage_ = std::make_unique<RocksDBWrapper>(db_config);
+        ASSERT_TRUE(storage_->open());
+        index_ = std::make_unique<SecondaryIndexManager>(*storage_);
+        engine_ = std::make_unique<QueryEngine>(*storage_, *index_);
+
+        TaskScheduler::Config scheduler_config;
+        scheduler_config.max_concurrent_tasks = 2;
+        scheduler_config.check_interval = 5ms;
+        scheduler_config.enable_audit_logging = false;
+        scheduler_config.enable_anomaly_detection = false;
+        scheduler_ = std::make_unique<TaskScheduler>(engine_.get(), scheduler_config);
+
+        topology_ = std::make_shared<ShardTopology>();
+        ShardInfo shard;
+        shard.shard_id = "node-1";
+        shard.primary_endpoint = "localhost:50001";
+        shard.is_healthy = true;
+        topology_->addShard(shard);
+
+        GossipConfigManagerConfig gossip_config;
+        gossip_config.local_shard_id = shard.shard_id;
+        gossip_config.local_endpoint = shard.primary_endpoint;
+        gossip_config.enabled = false;
+        gossip_ = std::make_shared<GossipConfigManager>(gossip_config, topology_);
+
+        DistributedCoordinator::Config coordinator_config;
+        coordinator_config.enable_automatic_failover = false;
+        coordinator_config.election_timeout_ms = 60000;
+        coordinator_ = std::make_unique<DistributedCoordinator>(
+            shard.shard_id, topology_, gossip_, coordinator_config);
+        coordinator_->start();
+
+        DistributedTaskCoordinator::Config task_coordinator_config;
+        task_coordinator_config.heartbeat_check_interval = 5ms;
+        task_coordinator_config.auto_manage_scheduler = true;
+        task_coordinator_ = std::make_unique<DistributedTaskCoordinator>(
+            scheduler_.get(), coordinator_.get(), task_coordinator_config);
     }
-    static constexpr int kMaxRetries = 3;
-    static constexpr int kTimeoutMs = 1000;
+
+    void TearDown() override {
+        if (task_coordinator_) {
+            task_coordinator_->stop();
+        }
+        coordinator_.reset();
+        scheduler_.reset();
+        engine_.reset();
+        index_.reset();
+        if (storage_) {
+            storage_->close();
+        }
+        storage_.reset();
+        std::filesystem::remove_all(db_path_);
+        TaskScheduler::clearRequestContext();
+    }
+
+    std::string registerCountingTask() {
+        scheduler_->registerFunction("coordination_task_fn", [&](const nlohmann::json&) {
+            ++calls_;
+            return nlohmann::json{{"ok", true}};
+        });
+        ScheduledTask task;
+        task.name = "coordination_task";
+        task.type = ScheduledTask::TaskType::FUNCTION;
+        task.function_name = "coordination_task_fn";
+        task.trigger_type = ScheduledTask::TriggerType::MANUAL;
+        return scheduler_->registerTask(task);
+    }
+
+    std::string db_path_;
+    std::atomic<int> calls_{0};
+    std::unique_ptr<RocksDBWrapper> storage_;
+    std::unique_ptr<SecondaryIndexManager> index_;
+    std::unique_ptr<QueryEngine> engine_;
+    std::unique_ptr<TaskScheduler> scheduler_;
+    std::shared_ptr<ShardTopology> topology_;
+    std::shared_ptr<GossipConfigManager> gossip_;
+    std::unique_ptr<DistributedCoordinator> coordinator_;
+    std::unique_ptr<DistributedTaskCoordinator> task_coordinator_;
 };
 
-// ============================================================================
-// SCF-01 — Fail-closed: execute without coordinator
-// ============================================================================
+TEST_F(SchedulerCoordinationFailureTest, DispatchFailsClosedBeforeLeadership) {
+    const auto task_id = registerCountingTask();
+    task_coordinator_->start();
 
-TEST_F(SchedulerCoordinationFailureTest, SCF01_ExecuteFailsClosedWithoutCoordinator) {
-    // Validates API contract: "Execution dispatch is fail-closed: if the 
-    // coordination layer is unavailable, tasks are not dispatched and 
-    // kCoordinationError is raised."
-    
-    // Expected behavior:
-    // - executeNow() returns kCoordinationError
-    // - Task is NOT executed
-    // - Diagnostic is logged
-    
-    // PLACEHOLDER: Full implementation requires TaskScheduler with 
-    // mocked/unavailable coordinator
-    
-    // Pseudo-code:
-    // auto error = scheduler.executeNow(task_id);
-    // EXPECT_EQ(error, SchedulerError::kCoordinationError);
-    // EXPECT_FALSE(task_executed);  // Verify task wasn't dispatched
+    const auto result = scheduler_->executeTaskNow(task_id);
+    EXPECT_TRUE(result.contains("error"));
+    EXPECT_EQ(result.value("code", 0),
+              static_cast<int>(SchedulerError::kCoordinationError));
+    EXPECT_EQ(calls_.load(), 0);
 }
 
-// ============================================================================
-// SCF-02 — Retry behavior on transient coordinator failure
-// ============================================================================
+TEST_F(SchedulerCoordinationFailureTest, LeadershipLossClosesGateAndStopsDispatch) {
+    const auto task_id = registerCountingTask();
+    task_coordinator_->start();
+    coordinator_->becomeLeader();
+    ASSERT_TRUE(task_coordinator_->isSchedulerActive());
 
-TEST_F(SchedulerCoordinationFailureTest, SCF02_RetryOnTransientFailure) {
-    // Validates scheduler behavior when coordinator temporarily unavailable
-    // but returns to available state.
-    
-    // Expected behavior:
-    // - Initial dispatch fails with kCoordinationError
-    // - Retry succeeds after coordinator recovers
-    // - Maximum retries respected
-    
-    // PLACEHOLDER: Requires mock coordinator with state transitions
+    task_coordinator_->onLeaderElected("node-2");
+    EXPECT_FALSE(task_coordinator_->isSchedulerActive());
+    const auto result = scheduler_->executeTaskNow(task_id);
+    EXPECT_EQ(result.value("code", 0),
+              static_cast<int>(SchedulerError::kCoordinationError));
+    EXPECT_EQ(calls_.load(), 0);
 }
 
-// ============================================================================
-// SCF-03 — Leader election during active execution
-// ============================================================================
+TEST_F(SchedulerCoordinationFailureTest, LeadershipRecoveryReopensGateForNewDispatches) {
+    const auto task_id = registerCountingTask();
+    task_coordinator_->start();
+    coordinator_->becomeLeader();
+    ASSERT_TRUE(task_coordinator_->isSchedulerActive());
+    task_coordinator_->onLeaderElected("node-2");
+    ASSERT_FALSE(task_coordinator_->isSchedulerActive());
 
-TEST_F(SchedulerCoordinationFailureTest, SCF03_LeaderElectionDuringExecution) {
-    // Validates scheduler behavior during leader election transitions.
-    
-    // Expected behavior:
-    // - In-flight tasks continue to completion
-    // - New tasks queued until new leader elected
-    // - Consistency maintained across leadership change
-    
-    // PLACEHOLDER: Requires mock DistributedCoordinator with 
-    // leader election callback
+    task_coordinator_->onLeaderElected("node-1");
+    ASSERT_TRUE(task_coordinator_->isSchedulerActive());
+    const auto result = scheduler_->executeTaskNow(task_id);
+    EXPECT_FALSE(result.contains("error")) << result.dump();
+    EXPECT_EQ(calls_.load(), 1);
 }
-
-// ============================================================================
-// SCF-04 — Scheduler deactivation on leadership loss
-// ============================================================================
-
-TEST_F(SchedulerCoordinationFailureTest, SCF04_DeactivateOnLeadershipLoss) {
-    // Validates that scheduler stops accepting new tasks when 
-    // leadership is lost.
-    
-    // Expected behavior:
-    // - New registrations rejected with diagnostic
-    // - Scheduler gracefully transitions to non-leader state
-    // - No in-flight corruption
-    
-    // PLACEHOLDER: Requires mock DistributedCoordinator
-}
-
-// ============================================================================
-// SCF-05 — Task registry consistency across failover
-// ============================================================================
-
-TEST_F(SchedulerCoordinationFailureTest, SCF05_TaskRegistryConsistency) {
-    // Validates task registry consistency when coordination fails.
-    
-    // Expected behavior:
-    // - Registry snapshot taken before write
-    // - On coordinator failure, registry reverts to snapshot
-    // - No partial registrations
-    
-    // PLACEHOLDER: Requires persistent task registry mock
-}
-
-// ============================================================================
-// SCF-06 — Cascade failure prevention
-// ============================================================================
-
-TEST_F(SchedulerCoordinationFailureTest, SCF06_CascadeFailurePrevention) {
-    // Validates circuit breaker behavior prevents cascade failures.
-    
-    // Expected behavior:
-    // - After N consecutive failures, circuit opens
-    // - Subsequent calls fail fast (no retry)
-    // - Circuit closes after cooldown expires
-    
-    // PLACEHOLDER: Requires mock EventTrigger with circuit breaker state
-}
-
-// ============================================================================
-// SCF-07 — Diagnostics during coordination outage
-// ============================================================================
-
-TEST_F(SchedulerCoordinationFailureTest, SCF07_DiagnosticsDuringOutage) {
-    // Validates diagnostic information is available during coordination outage.
-    
-    // Expected behavior:
-    // - Error logs include task ID, coordinator state, node ID
-    // - Incident classification present (transient vs permanent)
-    // - Contextual information sufficient for troubleshooting
-    
-    // PLACEHOLDER: Requires structured logging validation
-}
-
-// ============================================================================
-// SCF-08 — Recovery from prolonged coordinator unavailability
-// ============================================================================
-
-TEST_F(SchedulerCoordinationFailureTest, SCF08_RecoveryFromProlongedOutage) {
-    // Validates scheduler recovery when coordinator returns after 
-    // prolonged unavailability.
-    
-    // Expected behavior:
-    // - Pending tasks re-evaluated
-    // - State consistency verified
-    // - Normal operation resumes
-    
-    // PLACEHOLDER: Requires state reconciliation logic
-}
-
-}  // namespace test
-}  // namespace scheduler
-}  // namespace themis

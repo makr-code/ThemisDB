@@ -11,6 +11,7 @@
 #include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include <chrono>
 #include <vector>
@@ -230,6 +231,160 @@ TEST_F(MVCCStoreTest, MultipleVersions_LatestReturnsNewest) {
     auto result = store_->getLatest("k");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, v3);
+}
+
+TEST_F(MVCCStoreTest, LatestObservesCommittedTransactionalWritesAndTombstones) {
+    store_->put("key", bytes("original"));
+    auto other = std::make_unique<MVCCStore>(rocksdb_, clock_);
+    auto txn = rocksdb_->beginTransaction();
+    ASSERT_TRUE(txn);
+    other->putInTxn(*txn, "key", bytes("committed"));
+    EXPECT_EQ(store_->getLatest("key"), bytes("original"));
+    ASSERT_TRUE(txn->commit());
+    EXPECT_EQ(store_->getLatest("key"), bytes("committed"));
+
+    txn = rocksdb_->beginTransaction();
+    ASSERT_TRUE(txn);
+    other->delInTxn(*txn, "key");
+    ASSERT_TRUE(txn->commit());
+    EXPECT_FALSE(store_->getLatest("key").has_value());
+
+    txn = rocksdb_->beginTransaction();
+    ASSERT_TRUE(txn);
+    other->putInTxn(*txn, "key", bytes("rolled back"));
+    txn->rollback();
+    EXPECT_FALSE(store_->getLatest("key").has_value());
+
+    other->put("key", bytes("restored"));
+    EXPECT_EQ(store_->getLatest("key"), bytes("restored"));
+}
+
+TEST_F(MVCCStoreTest, GcAndScansRejectUnavailableStorage) {
+    store_->put("key", bytes("value"));
+    rocksdb_->close();
+
+    size_t callbacks = 0;
+    EXPECT_THROW(store_->scanVersions("key", [&](const MVCCStore::VersionEntry&) {
+        ++callbacks;
+        return true;
+    }), std::runtime_error);
+    EXPECT_EQ(callbacks, 0u);
+    EXPECT_THROW(store_->scanBaseKeys([&](std::string_view) {
+        ++callbacks;
+        return true;
+    }), std::runtime_error);
+    EXPECT_EQ(callbacks, 0u);
+    EXPECT_THROW(store_->gcVersionsBefore("key", HLCTimestamp(UINT64_MAX)), std::runtime_error);
+    EXPECT_THROW(store_->gcAllBefore(HLCTimestamp(UINT64_MAX)), std::runtime_error);
+    EXPECT_THROW(store_->deleteVersions("key", {HLCTimestamp(1)}), std::runtime_error);
+}
+
+TEST_F(MVCCStoreTest, CorruptVersionScanDoesNotDeletePartialChain) {
+    uint32_t rng = 0x12345678;
+    for (uint64_t i = 1; i <= 256; ++i) {
+        std::string payload(1024, ' ');
+        for (auto& ch : payload) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            ch = static_cast<char>('!' + rng % 90);
+        }
+        store_->putWithTimestamp("key", bytes(payload), HLCTimestamp(i));
+    }
+    rocksdb_->flush();
+    rocksdb_->close();
+
+    std::filesystem::path largest;
+    std::uintmax_t largest_size = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(db_path_)) {
+        if (entry.path().extension() == ".sst" && entry.file_size() > largest_size) {
+            largest = entry.path();
+            largest_size = entry.file_size();
+        }
+    }
+    ASSERT_GT(largest_size, 100000u);
+    {
+        std::fstream file(largest, std::ios::in | std::ios::out | std::ios::binary);
+        ASSERT_TRUE(file.is_open());
+        const auto offset = static_cast<std::streamoff>(largest_size / 2);
+        file.seekg(offset);
+        char byte = 0;
+        file.read(&byte, 1);
+        ASSERT_TRUE(file.good());
+        byte ^= 0x7f;
+        file.seekp(offset);
+        file.write(&byte, 1);
+        ASSERT_TRUE(file.good());
+    }
+    ASSERT_TRUE(rocksdb_->open());
+    const auto first_key = MVCCStore::encodeVersionedKey("key", HLCTimestamp(1));
+    const auto first = rocksdb_->get(first_key);
+    ASSERT_TRUE(first);
+    size_t visited = 0;
+    EXPECT_THROW(store_->scanVersions("key", [&](const MVCCStore::VersionEntry&) {
+        ++visited;
+        return true;
+    }), std::runtime_error);
+    ASSERT_GT(visited, 0u);
+    EXPECT_THROW(store_->gcVersionsBefore("key", HLCTimestamp(UINT64_MAX)), std::runtime_error);
+    EXPECT_EQ(rocksdb_->get(first_key), first);
+    EXPECT_THROW(store_->deleteVersions("key", {HLCTimestamp(1)}), std::runtime_error);
+    EXPECT_EQ(rocksdb_->get(first_key), first);
+    size_t delivered = 0;
+    EXPECT_THROW(store_->scanBaseKeys([&](std::string_view) {
+        ++delivered;
+        return true;
+    }), std::runtime_error);
+    EXPECT_EQ(delivered, 0u);
+}
+
+TEST_F(MVCCStoreTest, SnapshotSelectionEnforcesKeyAndRecordByteLimits) {
+    store_->putWithTimestamp("docs:a", bytes("oversized-old-value"), HLCTimestamp(1));
+    store_->putWithTimestamp("docs:a", bytes("new"), HLCTimestamp(2));
+    store_->putWithTimestamp("docs:b", bytes("second"), HLCTimestamp(1));
+    auto snapshot = store_->beginSnapshot();
+    ASSERT_TRUE(snapshot);
+
+    const auto key_budget = 2 * (sizeof(std::string) + std::string("docs:a").size());
+    const auto record_budget = sizeof(MVCCStore::SnapshotRecord) +
+                               std::string("docs:a").size() + 3;
+    auto exact = snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 1,
+                                                key_budget, record_budget);
+    ASSERT_TRUE(exact);
+    ASSERT_EQ(exact->size(), 1u);
+    EXPECT_EQ((*exact)[0].value, bytes("new"));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 1,
+                                                key_budget - 1, record_budget));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 1,
+                                                key_budget, record_budget - 1));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(1), 1,
+                                                key_budget, record_budget));
+    EXPECT_TRUE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 1,
+                                               key_budget, record_budget, 5));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 1,
+                                                key_budget, record_budget, 4));
+    const auto both_records = record_budget + sizeof(MVCCStore::SnapshotRecord) +
+                              std::string("docs:b").size() + 6;
+    auto both = snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 2,
+                                               key_budget, both_records);
+    ASSERT_TRUE(both);
+    ASSERT_EQ(both->size(), 2u);
+    EXPECT_EQ((*both)[1].value, bytes("second"));
+    EXPECT_FALSE(snapshot->selectVisiblePrefix("docs:", HLCTimestamp(2), 2,
+                                                key_budget, both_records - 1));
+    store_->putWithTimestamp("docs:a", {}, HLCTimestamp(3));
+    auto after_delete = store_->beginSnapshot();
+    ASSERT_TRUE(after_delete);
+    auto live = after_delete->selectVisiblePrefix("docs:", HLCTimestamp(3), 1,
+                                                  key_budget, both_records);
+    ASSERT_TRUE(live);
+    ASSERT_EQ(live->size(), 1u);
+    EXPECT_EQ((*live)[0].key, "docs:b");
+    auto retained = snapshot->selectVisiblePrefix("docs:", HLCTimestamp(3), 1,
+                                                   key_budget, record_budget);
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 1u);
+    EXPECT_EQ((*retained)[0].value, bytes("new"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

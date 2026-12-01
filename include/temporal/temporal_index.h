@@ -82,7 +82,11 @@ public:
 
     // ── Mutation ─────────────────────────────────────────────────────────────
 
-    /** Insert a new entry. */
+    /**
+     * @brief Insert a new entry.
+     * @param entry Entry whose key and half-open range must be valid.
+     * @throws std::invalid_argument when the key or range is invalid.
+     */
     void insert(const TemporalIndexEntry& entry);
 
     /**
@@ -108,6 +112,7 @@ public:
      * @param from Inclusive start of the query interval.
      * @param to Exclusive end of the query interval.
      * @return Matching entries, or an empty vector when none match.
+     * @throws std::invalid_argument when `from >= to`.
      */
     std::vector<TemporalIndexEntry> queryRange(Timestamp from, Timestamp to) const;
 
@@ -117,6 +122,7 @@ public:
      * @param range Optional half-open interval; when supplied only overlapping
      *        entries are returned.
      * @return Matching entries, or an empty vector when none match.
+     * @throws std::invalid_argument when a supplied range is empty or reversed.
      */
     std::vector<TemporalIndexEntry> queryKey(
         const std::string& key,

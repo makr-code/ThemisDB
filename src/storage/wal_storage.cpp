@@ -1636,7 +1636,8 @@ size_t WALStorage::segmentCount() const {
 Result<void> WALStorage::flush() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (fd_ < 0) {
-        return OkVoid();
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "WAL storage has no active writable segment");
     }
 
     // W1-S02: flush timeout protection (CWE-833).

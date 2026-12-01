@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -49,10 +49,11 @@ according to the deployment's observability policy and the controls in
 
 ## Release performance gates
 
-The module benchmark CMake file registers the six contract microbenchmarks and
-the random-access/prefetch benchmark. Neither executable encodes a regression
-percentage, p99 threshold, or cross-run baseline comparison; the paired
-prefetch cases only provide measurements. See
+The module benchmark CMake file registers shared-contract microbenchmarks and
+the random-access/prefetch benchmark. GATE-PFM-07/08 enforce zero-error
+fail-closed counters for missing statistics and bottleneck classification. The
+remaining cases and paired prefetch measurements do not encode a cross-run
+runtime regression threshold. See
 [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATIONS.md) for the exact cases
 and limits of the current evidence. If a release process imposes additional
 thresholds, establish them from repeated runs on declared representative
@@ -60,6 +61,21 @@ hardware, and record the owning policy, baseline, and run manifest. Do not infer
 thresholds from source comments or imply that a gate is enforced before that
 evidence exists. The roadmap calls for representative p95/p99 baseline work and
 broader coverage in Q1 2027.
+
+Before promotion, run:
+
+```bash
+python3 benchmarks/performance/check_performance_gate.py \
+  --baseline benchmarks/baselines/performance/baseline.json \
+  --results <google-benchmark.json> \
+  --expected-revision <sha>
+```
+
+The committed baseline is `unmeasured`, so this command intentionally fails
+closed. A measured baseline must contain host, build, command, revision,
+workload, raw-result provenance, and reviewed regression tolerances. Link the
+completed run and SHA artifacts through issue #7828 instead of duplicating its
+global module matrix.
 
 ## Recovery and change control
 

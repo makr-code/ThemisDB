@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,10 +55,11 @@ backend provisioning, durable persistence, retention and operational telemetry.
 
 The paths are separate interfaces, not a single guaranteed pipeline. The
 assistant's configured callbacks and integrations determine which backend work
-is actually performed. `VoiceStreamingSession` uses placeholder transcript text
-when no transcription callback is provided; the default TTS callback echoes
-transcript bytes. Do not treat those defaults as recognition or synthesized
-audio. Source: [`voice_browser_streaming.cpp`](voice_browser_streaming.cpp).
+is actually performed. `VoiceStreamingSession` retains a compatibility
+placeholder when no transcription callback is provided, but marks it degraded.
+Finalization calls an injected transcription provider; TTS is never fabricated
+from transcript bytes and requires an explicit synthesis provider plus a
+non-degraded final result. Source: [`voice_browser_streaming.cpp`](voice_browser_streaming.cpp).
 
 ## Provider / consumer boundary
 
@@ -76,9 +77,9 @@ audio. Source: [`voice_browser_streaming.cpp`](voice_browser_streaming.cpp).
 - **Contract:** The handler requires a non-null shared assistant; streaming
   sessions have owned state and end/flush on teardown. Invalid chunks are
   rejected; see [focused tests](../../tests/voice/test_voice_browser_streaming.cpp).
-  The manager locks its session map, but the inspected session operations
-  mutate state without a corresponding session lock despite the header's
-  thread-safety claim; concurrent use needs validation. Handler token checks
+  The manager serializes session-map access and backend/callback execution
+  under its pool lock; reentrant/slow manager callbacks remain a release gap.
+  Individual session operations require owner serialization. Handler token checks
   do not establish every operation's tenant authorization. Model/backend
   trust, native artifact admission and isolation are distinct from caller
   authentication and consent.
@@ -171,12 +172,12 @@ Each partial callback receives the **whole accumulated byte buffer**, no explici
 format/language argument, `is_final=false` and a local sequence. Injected output
 keeps its text/confidence/words; the session overwrites stream ID and fills a
 zero timestamp. Callbacks run inline, not on the worker threads claimed by the
-header. [`endOfUtterance`](voice_browser_streaming.cpp#L443-L468) never invokes
-the injected backend with `is_final=true`: it fabricates final text/confidence,
-uses elapsed wall time since stream start as duration, clears audio and optionally
-emits the fabricated text bytes as TTS. `run_nlu` does not run intent detection.
-Thus real partial text does not establish real final text, audio or metadata
-consistency. See [`VOICE-FUNC-03`](ROADMAP.md#voice-func-03--browser-final-provider-handoff).
+header. [`endOfUtterance`](voice_browser_streaming.cpp) invokes the injected
+backend once with `is_final=true`, preserves text/confidence/word timings and
+clears accepted audio. Missing, empty, or throwing providers produce a final
+result marked degraded and emit an observable error. `run_nlu` remains
+unsupported. TTS requires a separate synthesis callback and is suppressed for
+degraded final results. See [`VOICE-FUNC-03`](ROADMAP.md#voice-func-03--browser-final-provider-handoff).
 
 Bounds are 64 KiB maximum configured frame, 50 MiB current utterance audio,
 10,000 pending sequence entries and default 200 manager sessions; none is a
@@ -187,12 +188,13 @@ Duration expiry is checked only on a subsequent send, not by an idle timer.
 Cumulative partial submission costs `c + 2c + … + nc` backend input bytes for
 `n` equal chunks until flush, despite linear resident audio size.
 
-[`routeAudio` and `closeSession`](voice_browser_streaming.cpp#L618-L648)
-hold the manager mutex across synchronous processing/callbacks; reentering that
-manager can deadlock and a slow backend blocks unrelated streams. Session state
-has no equivalent lock. `end()` flushes before marking inactive; a throwing
-final callback can leave closure incomplete, while the destructor swallows the
-exception. There is no propagated cancellation/deadline. See
+[`routeAudio` and `closeSession`](voice_browser_streaming.cpp) hold the manager
+lock across synchronous processing/callbacks; reentrant manager calls can
+deadlock and slow providers block unrelated streams. Session state has no
+internal lock and requires owner serialization. `end()` flushes before marking
+inactive; a throwing final callback cannot prevent cleanup, while the
+destructor swallows teardown exceptions. There is still no propagated
+cancellation/deadline. See
 [`VOICE-FUNC-04`](ROADMAP.md#voice-func-04--bounded-stream-lifetime-and-progress).
 
 ### Host and storage evidence boundary

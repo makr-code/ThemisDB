@@ -372,11 +372,13 @@ AdaLoRATrainingResult trainPreparedSamples(
             throw std::runtime_error("AdaLoRA output-shard partition does not cover the model vocabulary");
         }
         if (std::filesystem::exists(config.checkpoint_path)) {
+            const auto expected_layout = adapter.getLayerStats();
             if (!AdaLoRAAdapter::isCacheValid(config.checkpoint_path, result.model_fingerprint)) {
                 throw std::runtime_error("Existing AdaLoRA checkpoint belongs to a different base model");
             }
             const auto checkpoint_fingerprint = adapter.loadFromFile(config.checkpoint_path);
-            if (checkpoint_fingerprint != result.model_fingerprint || adapter.layerCount() != shard_count) {
+            if (checkpoint_fingerprint != result.model_fingerprint ||
+                !adapter.matchesLayerLayout(expected_layout)) {
                 throw std::runtime_error("AdaLoRA checkpoint metadata does not match model or output shards");
             }
         }

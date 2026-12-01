@@ -215,6 +215,17 @@ pending because CMake Tools returned process error `-1` without output and the
 Problems panel reported no diagnostics. Host authorization and distributed
 publisher/transport remain outside the tensor module boundary.
 
+Tensor execution progress (2026-12-01): TT decomposition now rejects
+zero/overflowing shapes, malformed dimensions, non-finite values and invalid
+epsilon state; butterfly execution validates complete TT structure before
+touching core storage and rejects fiber-resizing callbacks. Accelerator
+`try*` APIs distinguish invalid, successful-empty and degraded CPU outcomes,
+while compression guards no longer manufacture success from estimates or
+missing payloads. Ingestion admission is capped without an unbounded spin, and
+fallback compression has an eight-attempt ceiling. Remaining release evidence:
+focused CTest execution, ASan/UBSan/TSan results, fault injection of the GPU
+failure path, and release-profile benchmark manifests.
+
 #### W3 — v2.5.0: measured performance and operations (P1; 4–6 engineer-weeks)
 
 - [ ] **Goal/tasks:** profile the W1 graph/ingest/adapter hot paths, use Roofline
@@ -389,11 +400,24 @@ not prove a successful build. Reconcile this aggregate with release owners.
   measured error; `compressTTTrain()` explicitly rejects unsupported TT rounding
   rather than reporting a fixed 2× ratio. Focused source tests are present, with
   runtime validation pending (W2; Target: v2.5.0).
+- [~] `tensor_error_handling.cpp` — fallback compression now accepts only
+  successful results with a serialized payload, honors pushed strategy order,
+  limits its built-in path to the working TT-SVD serializer, propagates thrown
+  exceptions, and reports exhaustion instead of fabricating success or metrics.
+  Focused source tests cover custom payload acceptance and payload-free/TTTrain
+  failure; runtime validation remains pending (W2; Target: v2.5.0).
 - [~] `compression_strategy.cpp` — registered implementations now have
   synchronized lookup/replacement and uniquely owned forwarding handles;
   existing handles retain the replaced implementation. Focused lifetime and
   concurrent-access tests are present, with runtime validation pending (W2;
   Target: v2.5.0).
+- [~] `compression_strategy.cpp` — quantization, sampling, and hashing no longer
+  report synthetic compression success or metrics without a serialized payload.
+  Their dense and TTTrain operations fail explicitly until production encoders
+  and payload contracts are implemented; all result metrics are zero and ratio
+  estimates remain advisory.
+  Focused source regressions cover all six unsupported operations; runtime
+  validation remains pending (W2; Target: v2.5.0).
 - [~] `tensor_routing_strategy.cpp` — `RankBasedPrioritization` now parses
   strict UTC timestamps and rejects malformed, unsupported-offset, or future
   values as stale. `AdaptiveRouting` synchronizes metric recording/snapshots,
@@ -408,8 +432,11 @@ not prove a successful build. Reconcile this aggregate with release owners.
 allocation and synchronization failures to propagate instead of terminating.
 Direct calls remain source-compatible; callers storing a pointer to its former
 `noexcept` member-function type must update that type. See the Unreleased
-changelog entry for the migration note. No other breaking tensor contract is
-planned.
+changelog entry for the migration note. The signatures of
+`QuantizationStrategy`, `SamplingStrategy`, and `HashingStrategy` remain
+unchanged, but their compression methods now reject calls instead of reporting
+success without payloads; callers must use a payload-producing strategy or
+provide a real implementation. See the Unreleased changelog entry.
 
 ## Paper Evidence Baseline (for TN-ROPE Track)
 

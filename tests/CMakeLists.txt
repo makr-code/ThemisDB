@@ -1739,10 +1739,15 @@ endif()
 message(STATUS "Adding Storage: WALStorage focused tests")
 add_executable(test_wal_storage_focused "${CMAKE_CURRENT_LIST_DIR}/test_wal_storage.cpp")
 target_include_directories(test_wal_storage_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_storage)
+    set(_wal_storage_test_module themis_storage)
+else()
+    set(_wal_storage_test_module themis_core)
+endif()
 target_link_libraries(test_wal_storage_focused PRIVATE
     GTest::gtest
     ${_focused_test_gmock_link}
-    themis_core
+    ${_wal_storage_test_module}
     spdlog::spdlog
     Threads::Threads
 )
@@ -1754,7 +1759,8 @@ themis_register_test_target(
     NAME WALStorageFocusedTests
     TARGET test_wal_storage_focused
     LABELS storage wal focused unit
-    TIMEOUT 60
+    # Full suite includes 10,000 filesystem-backed corruption cases.
+    TIMEOUT 180
 )
 message(STATUS "  WALStorage: replay, rotation, fsync/write failure semantics")
 

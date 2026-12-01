@@ -71,7 +71,10 @@ Result<void> CompactionManager::compactRange(std::string_view start_key,
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        "CompactionManager: database is not open");
     }
-    db_->compactRange(start_key, end_key);
+    auto result = db_->compactRange(start_key, end_key);
+    if (!result) {
+        return result;
+    }
     manual_compactions_.fetch_add(1, std::memory_order_relaxed);
     return OkVoid();
 }
@@ -86,8 +89,10 @@ Result<void> CompactionManager::compactAll() {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        "CompactionManager: database is not open");
     }
-    // Compact the entire keyspace by passing empty start/end.
-    db_->compactRange("", "");
+    auto result = db_->compactRange("", "");
+    if (!result) {
+        return result;
+    }
     manual_compactions_.fetch_add(1, std::memory_order_relaxed);
     return OkVoid();
 }

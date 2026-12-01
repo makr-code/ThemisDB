@@ -7,6 +7,8 @@
 
 #include <gtest/gtest.h>
 #include "temporal/system_versioned_table.h"
+#include "temporal/temporal_migrator.h"
+#include <stdexcept>
 #include <thread>
 
 using namespace themisdb::temporal;
@@ -78,6 +80,10 @@ TEST_F(SystemVersionedTableTest, Update_ClosesOldVersion) {
     EXPECT_NE(history_after[0].sys_time.end, kMaxTimestamp);
     // Second (current) version should be open
     EXPECT_EQ(history_after[1].sys_time.end, kMaxTimestamp);
+    EXPECT_LT(history_after[0].sys_time.start,
+              history_after[0].sys_time.end);
+    EXPECT_EQ(history_after[0].sys_time.end,
+              history_after[1].sys_time.start);
 }
 
 // ── Delete ───────────────────────────────────────────────────────────────────
@@ -97,6 +103,12 @@ TEST_F(SystemVersionedTableTest, Delete_ExistingKey_ClosesVersion) {
 
 TEST_F(SystemVersionedTableTest, Delete_MissingKey_ReturnsFalse) {
     EXPECT_FALSE(table.deleteRow("nonexistent"));
+}
+
+TEST_F(SystemVersionedTableTest, Delete_AlreadyDeletedKey_ReturnsFalse) {
+    ASSERT_TRUE(table.insert("emp1", {{"name", "Alice"}}));
+    ASSERT_TRUE(table.deleteRow("emp1"));
+    EXPECT_FALSE(table.deleteRow("emp1"));
 }
 
 // ── GetAsOf ──────────────────────────────────────────────────────────────────
@@ -128,6 +140,15 @@ TEST_F(SystemVersionedTableTest, GetHistoryInRange_OverlapsInsertTime) {
     EXPECT_EQ(history.size(), 2u);
 }
 
+TEST(TimeRangeValidationTest, JsonRejectsEmptyAndReversedRanges) {
+    EXPECT_THROW(
+        TimeRange::fromJson({{"start", 10}, {"end", 10}}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        TimeRange::fromJson({{"start", 20}, {"end", 10}}),
+        std::invalid_argument);
+}
+
 // ── Scan ─────────────────────────────────────────────────────────────────────
 
 TEST_F(SystemVersionedTableTest, Scan_Default_ReturnCurrentRows) {
@@ -153,6 +174,46 @@ TEST_F(SystemVersionedTableTest, Scan_AsOf_ReturnsHistoricalRows) {
     auto rows_at_before = table.scan(before_update);
     ASSERT_EQ(rows_at_before.size(), 1u);
     EXPECT_EQ(rows_at_before[0].data["name"], "Alice");
+}
+
+TEST_F(SystemVersionedTableTest, RapidUpdates_PreserveStrictVersionOrder) {
+    ASSERT_TRUE(table.insert("emp1", {{"revision", 1}}));
+    ASSERT_TRUE(table.update("emp1", {{"revision", 2}}));
+    ASSERT_TRUE(table.update("emp1", {{"revision", 3}}));
+
+    const auto history = table.getHistory("emp1");
+    ASSERT_EQ(history.size(), 3u);
+    for (size_t i = 0; i < history.size(); ++i) {
+        EXPECT_LT(history[i].sys_time.start, history[i].sys_time.end);
+        if (i + 1 < history.size()) {
+            EXPECT_EQ(history[i].sys_time.end,
+                      history[i + 1].sys_time.start);
+        }
+    }
+}
+
+TEST_F(SystemVersionedTableTest, ExcessiveClockRegressionFailsWithoutMutation) {
+    auto config = table.getConfig();
+    TemporalMigrator migrator;
+    std::unordered_map<std::string, Document> source = {
+        {"emp1", {{"_created_at",
+                  now() + kMaxLogicalClockSkewMs + 2},
+                 {"revision", 1}}}
+    };
+    auto plan = migrator.analyzeMigration("employees", source);
+    plan.versioned_config = config;
+    auto [future_table, migrated] = migrator.migrateToTemporal(plan, source);
+    ASSERT_TRUE(migrated);
+    const auto before = future_table.getHistory("emp1");
+    ASSERT_EQ(before.size(), 1u);
+
+    EXPECT_THROW(
+        future_table.update("emp1", {{"revision", 2}}),
+        std::runtime_error);
+    const auto after = future_table.getHistory("emp1");
+    ASSERT_EQ(after.size(), before.size());
+    EXPECT_EQ(after[0].data, before[0].data);
+    EXPECT_EQ(after[0].sys_time, before[0].sys_time);
 }
 
 // ── Statistics ───────────────────────────────────────────────────────────────

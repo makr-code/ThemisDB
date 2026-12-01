@@ -10,6 +10,7 @@
 
 
 #include "scraper/scraper_config.h"
+#include "scraper/scraper_api_contract.h"
 #include <stdexcept>
 #include <algorithm>
 #include <cctype>
@@ -334,9 +335,30 @@ UrlPolicy::UrlPolicy(const std::vector<std::string>& whitelist,
 }
 
 bool UrlPolicy::isAllowed(const std::string& url) const {
+    if (url.size() > kMaxUrlBytes) {
+        return false;
+    }
+
     // SSRF guard: only http/https
-    if (url.compare(0, 7, "http://") != 0 &&
-        url.compare(0, 8, "https://") != 0) {
+    std::size_t authority_begin = 0;
+    if (url.compare(0, 7, "http://") == 0) {
+        authority_begin = 7;
+    } else if (url.compare(0, 8, "https://") == 0) {
+        authority_begin = 8;
+    } else {
+        return false;
+    }
+    const std::size_t authority_end = url.find_first_of("/?#", authority_begin);
+    std::string authority = url.substr(
+        authority_begin, authority_end == std::string::npos
+            ? std::string::npos
+            : authority_end - authority_begin);
+    const std::size_t user_info = authority.rfind('@');
+    if (user_info != std::string::npos) {
+        authority.erase(0, user_info + 1);
+    }
+    if (authority.empty() ||
+        authority.find_first_of(" \t\r\n") != std::string::npos) {
         return false;
     }
 
@@ -361,4 +383,3 @@ bool UrlPolicy::isAllowed(const std::string& url) const {
 
 } // namespace scraper
 } // namespace themis
-

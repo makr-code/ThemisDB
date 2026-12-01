@@ -31,6 +31,20 @@ This module exposes a small set of public tensor-facing contracts that are used 
 - `TTDecompositionStrategy::compressTTTrain()` currently returns an explicit
   unsuccessful result: TT rounding is not implemented by this strategy, so it
   does not claim synthetic compressed sizes, ranks, or error metrics.
+- `QuantizationStrategy`, `SamplingStrategy`, and `HashingStrategy` can still be
+  created by the factory, but their dense and TTTrain `compress()` methods are
+  unsupported and return `success=false`, an explanatory error, no payload,
+  and zero size/ratio/error/rank metrics. Their `estimateRatio()` values are
+  estimates only and do not indicate that an encoder exists. Hash fingerprints
+  are not reversible compression payloads.
+- `FallbackCompressionStrategy` accepts a candidate only when it reports
+  success and supplies a non-empty serialized payload. Pushed strategies run in
+  insertion order and replace the built-in chain; without pushed strategies,
+  only the built-in TT-SVD strategy is tried because the other built-in
+  compressors do not currently produce payloads. Exhaustion returns
+  `success=false` with per-strategy diagnostics after at most eight non-null
+  configured attempts. This bounds attempt count, not execution time; custom
+  strategies must enforce their own resource deadlines. Exceptions propagate.
 - `CompressionFactory` synchronizes registered strategy lookup and replacement.
   Each `create()` result is uniquely owned but forwards to the shared registered
   implementation; replacing a registration does not invalidate existing
@@ -46,6 +60,29 @@ This module exposes a small set of public tensor-facing contracts that are used 
   failures propagate instead of terminating. Direct calls remain compatible;
   callers storing a pointer to its former `noexcept` member-function type must
   update that type.
+
+### `TensorCompressionRoutingAccelerator`
+
+- `tryCompressToInt8()` and `tryComputeRoutingScores()` are the evidence-facing
+  APIs: they distinguish successful empty output, invalid arguments and
+  backend failure, and report `degraded=true` for a CPU fallback.
+- The legacy vector-returning wrappers preserve successful callers but now
+  throw `std::invalid_argument` for invalid scale, non-finite values, ragged
+  route shapes, or CUDA dimension overflow.
+- CUDA-to-CPU recovery is bounded to one failed dispatch followed by one CPU
+  execution. It never retries indefinitely; aggregate fallback/error counts
+  remain available through `stats()`.
+
+### `TensorButterflyOperator` and TT decomposition
+
+- `TensorButterflyOperator::apply()` validates mode metadata, rank continuity,
+  terminal ranks, overflow-safe core sizes, data lengths and finite values
+  before invoking native or injected transforms. An injected transform that
+  changes fiber length is rejected rather than partially scattered.
+- `TensorTrainDecomposer::decompose()` rejects zero modes, overflowing shape
+  products, size mismatches, non-finite input and invalid epsilon values.
+  `eps == 0` is the supported exact-decomposition setting; positive epsilon
+  values request tolerance-based truncation.
 
 ### `TensorIndexManager`
 
@@ -303,6 +340,8 @@ The module strongly prefers explicit failure to silent recovery. In API terms th
   from their source vectors.
 - invalid exact-similarity math is rejected/skipped with diagnostics on the relevant `findSimilar()` paths; empty fingerprint input and `k == 0` return empty results directly.
 - missing index or adapter is represented by `nullptr`, `false`, or an empty result according to the called API.
+- ingestion decomposition saturation returns an empty train with
+  `metadata["tt_failure"]="concurrency_limit_reached"`; it does not busy-wait.
 - data persistence and cleanup must remain paired
 
 This is the public behavior contract for the tensor module, and it is the contract that callers should rely on when integrating with higher-level retrieval flows.

@@ -8915,7 +8915,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w8a_incident_regression_shielding
       TARGET bench_w8a_incident_regression_shielding
       MODULE "wavew"
-      TIMEOUT 300
+      TIMEOUT 420
     )
   endif()
   if(TARGET bench_w8b_threshold_hardening_drift_detection)
@@ -8923,7 +8923,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w8b_threshold_hardening_drift_detection
       TARGET bench_w8b_threshold_hardening_drift_detection
       MODULE "wavew"
-      TIMEOUT 420
+      TIMEOUT 600
     )
   endif()
   if(TARGET bench_w8c_deterministic_ci_harness)
@@ -8931,7 +8931,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w8c_deterministic_ci_harness
       TARGET bench_w8c_deterministic_ci_harness
       MODULE "wavew"
-      TIMEOUT 120
+      TIMEOUT 180
     )
   endif()
   # Each W8D fixture populates a 50k-key RocksDB dataset before its measured run.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,8 +59,9 @@ weaken the C++ contract.
   replay, checkpoint, and flush API. `Config::fsync_on_write` defaults to
   `true` but is configurable. Its existence does not establish that every
   `StorageEngine` write passes through this WAL.
-  In the implementation, `flush()` succeeds when there is no active file
-  descriptor or `fsync` succeeds. If `fsync` fails, it returns
+  In the implementation, `flush()` fails with
+  `ERR_STORAGE_TRANSACTION_FAILED` if there is no active writable segment.
+  If `fsync` fails, it returns
   `ERR_STORAGE_DISK_FULL`; when that failed call has elapsed more than the
   existing 30-second threshold, the error message specifically says durability
   was not confirmed. The elapsed threshold is checked after `fsync` returns; it

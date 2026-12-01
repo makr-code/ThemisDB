@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,6 +11,15 @@ Human_Author: "ThemisDB Contributors"
 ---
 
 Exact model backend not verifiable from final document text alone.
+
+---
+Last Updated: "2026-12-01"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
 
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 
@@ -36,6 +45,30 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   have a complete static inventory, not runtime transport qualification.
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
+### Process worker and storage shutdown
+
+- [ ] **P1: Quiesce process-owned database workers before storage teardown (SVR-LIFE-01)**
+  (Target: v2.5.0). `themis_server` starts retention and optional
+  `ShardRepairEngine` workers outside `HttpServer`'s active-request/RAG-lease
+  accounting. `main_server.cpp` calls `g_server->stop()` before signaling and
+  joining retention, and resets the database before stopping the repair engine.
+  The retention worker captures the database; its one-minute polling loop can
+  delay observing shutdown by up to `max(1, retention_interval_hours)` minutes.
+  HTTP request-drain completion therefore does not establish process-wide
+  storage quiescence. Define one host-owned shutdown order that stops new work,
+  drains HTTP requests and all database consumers, and only then closes
+  RocksDB and releases providers. Make periodic-worker waits interruptible;
+  timeout or failed drain must remain observable and must not destroy storage
+  or owners still used by a worker. Keep `main_server.cpp` as the composition
+  root, but split lifecycle/configuration phases into named functions or small
+  owners where that makes dependencies and failure cleanup explicit; do not
+  introduce a generic registry or wrapper layer. Coordinate repair-worker semantics with
+  [SH-REPAIR-01](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).
+  Add deterministic shutdown tests with an active retention callback, an
+  in-flight repair scan, and concurrent HTTP requests; assert no storage access
+  after close, no worker accesses a destroyed owner, bounded shutdown, and
+  truthful timeout/error reporting. P5-S02 remains evidence for HTTP-level
+  draining only; it does not close this process-level gate.
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
   `PITRApiHandler`. Restore reads options from `body.options`, but preview
@@ -108,8 +141,10 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [ ] **P0: Preserve metadata authorization across schema transports**
   (Target: v2.5.0). HTTP full-schema authorization consults an optional
   metadata provider for `READ_SCHEMA` on `*`; without a provider that local
-  check permits the request. MCP `get_schema` calls the schema manager without
-  that provider check, even though network MCP has its own admin gate.
+  check permits the request. MCP `get_schema` and the `schema://database`
+  resource call the schema manager without that provider check, even though
+  network MCP has its own admin gate. Resource reads must preserve the same
+  tenant/schema authorization contract as the HTTP API.
   Specify a trusted identity and tenant/resource policy for each enabled
   ingress, including absent/NoOp provider, disabled authentication and
   standalone MCP. Do not equate protocol admin access with metadata grants or
@@ -134,6 +169,66 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   admission from caller/resource authorization, require explicit protocol
   publication and verify real ingress, edition, revocation, lifecycle and
   isolation gates before enabling each path.
+- [ ] **P1: Reconcile HTTP module administration with hot-reload wiring (SVR-EXT-01)**
+  (Target: v2.5.0). `main_server.cpp` registers startup-loaded modules with a
+  local `HotReloadManager` but injects only `ModuleLoader` into `HttpServer`.
+  In HTTP-enabled builds the loader is injected regardless of
+  `modules.directory`; that setting controls startup scanning, not the
+  caller-path HTTP load route, despite the host log saying dynamic loading is
+  disabled. Decide whether manual HTTP loading requires an explicit enablement
+  setting or remains supported without directory scanning, and make the
+  effective configuration/logging truthful. Test both configurations through
+  configured HTTP ingress, asserting route availability, admin authorization
+  and verifier-policy outcomes without treating route dispatch as successful
+  artifact admission.
+  The HTTP load/unload routes call the loader directly, so there is no server
+  reload operation and modules loaded after startup are not registered with
+  that manager. The host comment claims zero-downtime swapping, while the
+  current reload implementation has an availability gap and best-effort
+  restoration after final-load failure. Choose and implement one explicit
+  host contract: either expose a manager-backed, admin-authorized reload path
+  with consistent registration and truthful result/rollback semantics, or
+  remove the unused host registration and correct the zero-downtime claim.
+  Preserve the existing artifact-admission policy and drain in-flight users
+  before unload. Test startup- and HTTP-loaded modules through configured HTTP
+  ingress, including candidate-load, final-load, rollback and concurrent-use
+  failures; assert module availability/lifetime and actual loaded state, not
+  only HTTP status. Coordinate lifecycle semantics with
+  [base](../base/ROADMAP.md).
+- [ ] **P1: Establish host bootstrap for the HTTP JSONL exporter plugin (SVR-EXT-02)**
+  (Target: v2.5.0). `HttpServer` constructs and dispatches
+  `ExportApiHandler` for `POST /api/v1/export/jsonl_llm`; the handler requests
+  `jsonl_llm_exporter` through `plugins::PluginManager::loadPlugin`. That
+  method requires an entry already discovered by `scanPluginDirectory`;
+  `main_server.cpp` does not scan or auto-load this manager, and the checked-in
+  manifest has `auto_load: false`. The route may therefore return
+  `Plugin not found` unless another component populated the singleton first.
+  Keep this path distinct from `ModuleLoader` and `ExportFormatRegistry`.
+  Establish one explicit supported contract: configure and run approved
+  manifest discovery before serving, use a deliberately selected built-in
+  exporter path, or disable the route when no provider is available. The
+  current handler also lacks a bound export policy provider: `HttpServer` owns
+  `themis::PolicyEngine`, but `ExportApiHandler` expects
+  `themis::governance::PolicyEngine`; its optional guard therefore is not
+  established on this host path. The handler accepts `requesting_user` from
+  the body and scans storage before invoking the exporter guard. Keep the
+  admin-token check distinct from trusted principal/collection authorization;
+  bind a compatible policy provider or fail closed before scanning. Test the
+  actual configured HTTP route with undiscovered/missing, invalid and valid
+  plugins, missing/unbound policy, forged body identity and denied collection;
+  assert discovery/activation state, zero unauthorized scans or output,
+  output bytes and truthful failure responses. Handler-only validation tests
+  do not establish plugin discovery or successful HTTP publication.
+  Coordinate with the
+  [plugins](../plugins/ROADMAP.md) and
+  [exporters](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed)
+  roadmaps.
+- [ ] **P0: Verify Kerberos scope enforcement at real ingress**
+  (Target: v2.5.0). After successful ticket authentication, nonempty scopes
+  must require an exact role or configured role-to-scope grant, including when
+  no mappings exist. Preserve principal and mapped roles. Verify the decision
+  with focused tests and separately exercise real tickets and HTTP ingress
+  with a configured KDC; scope checks do not establish tenant isolation.
 - [ ] **P0: Bind RPC metadata reads to resource authorization**
   (Target: v2.5.0). `ThemisRPCService::dispatch` applies `rpc:read` to
   `get_collection_metadata` when authentication is configured and enabled;
@@ -188,16 +283,21 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [ ] **P0: Bind CDC events to actual entity mutation outcomes**
   (Target: v2.5.0). PUT/DELETE record CDC after the primary write and continue
   after recording failure. Batch records events for all validated operations
-  after commit, even if an operation's index staging returned an error.
-  Correct batch outcome selection and make capture failure visible with a
-  documented locally-committed/indeterminate response and retry contract.
+  after commit, even if an operation's index staging returned an error. The
+  same paths capture before images through `RocksDBWrapper::get()`, which
+  collapses a missing key and a read failure to `nullopt`; batch captures
+  before images outside the `WriteBatch`. Distinguish confirmed absence from
+  unavailable snapshots and define how each image relates to the mutation's
+  committed state. Correct batch outcome selection and make capture failure
+  visible with a documented locally-committed/indeterminate response and retry contract.
   Coordinate the v3.0.0 atomic committed-intent design with
   [CDC](../cdc/ROADMAP.md) and [transaction](../transaction/ROADMAP.md);
   define actual per-operation success and CDC-disabled behavior. Test direct and HTTP-dispatched PUT, DELETE
-  and mixed-success batches with real RocksDB, event-write failure, failed
-  index staging, rollback and process restart. No event may assert a failed
-  mutation; post-commit capture failures must be observable until atomic
-  capture is implemented.
+  and mixed-success batches with real RocksDB, missing versus injected read
+  errors for before-image capture, event-write failure, failed index staging,
+  rollback and process restart. No event may assert a failed mutation or
+  classify a failed before-image read as confirmed absence; post-commit capture
+  failures must be observable until atomic capture is implemented.
 - [ ] **P0: Make batch failure outcomes match committed mutations**
   (Target: v2.5.0). `handleBatch` continues after a
   `SecondaryIndexManager::put` or `erase` error and commits the common batch.
@@ -317,7 +417,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
     operation-guard CTests. This used diagnostic and missing-RocksDB allowances
     and does not establish a production-profile build or release readiness.
   - Opt-in `features.mcp` startup wiring now creates the dispatcher and enables `POST /mcp` plus the ThemisDB-specific `/mcp/ws` JSON-RPC transport; network startup fails closed without authentication or safe TLS/loopback binding.
-  - HTTP `subscriptions/listen` streams filtered registry list changes over TCP and TLS with bounded capacity and disconnect cancellation; resource-update subscriptions remain open. Optional CTests pin Python MCP SDK 2.3.0, exercise calls and subscriptions against the network fixture, and check startup and SDK calls against the server process with the minimal profile and development HSM override. A separate pinned WebSocket client tests custom WS/WSS discovery, tool calls, notification response suppression, unauthorized and Origin rejection, and WSS certificate and hostname verification against the server process. Broader SDK coverage and production-preset interoperability remain open; this is a custom transport, not standard MCP WebSocket interoperability.
+  - HTTP `subscriptions/listen` streams filtered registry list changes over TCP and TLS with bounded capacity and disconnect cancellation. The listener validates `resourceSubscriptions` as a string array but omits it from the accepted filter; per-resource update subscriptions remain unsupported. Optional CTests pin Python MCP SDK 2.3.0, exercise calls and subscriptions against the network fixture, and check startup and SDK calls against the server process with the minimal profile and development HSM override. A separate pinned WebSocket client tests custom WS/WSS discovery, tool calls, notification response suppression, unauthorized and Origin rejection, and WSS certificate and hostname verification against the server process. Broader SDK coverage and production-preset interoperability remain open; this is a custom transport, not standard MCP WebSocket interoperability.
   - On 2026-11-27, the current Windows Release worktree passed all four pinned SDK/process CTests: HTTP interop (7.69 s), TLS interop (8.84 s), HTTP startup (65.68 s), and TLS startup (66.32 s). These use the minimal profile and development HSM override; they do not establish production-profile interoperability.
   - A separate 2026-11-27 process smoke started the Release binary with the `standard` server profile and no development overrides; `/health` returned 200 and an authenticated HTTP `server/discover` request succeeded. The build was test-enabled and was not the `windows-release-production` preset; standard-profile TLS/SDK matrix, sustained load, and release sign-off remain open.
   - On 2026-11-28, the Windows Debug modular build passed the four pinned SDK interoperability and server-startup CTests over HTTP and TLS using the configured `mcp==2.3.0` and `websockets==15.0.1` environment. These use the minimal profile and development HSM override; they are not production-profile or release-sign-off evidence.
@@ -501,52 +601,301 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [ ] Cluster-wide distributed rate-limit state hardening for mixed-node latency profiles (Target: Q4 2026)
 - [ ] GraphQL federation and schema governance hardening for multi-service deployments (Target: Q4 2026)
 - [ ] HTTP/3 congestion-control and connection migration tuning under production-like packet loss (Target: Q4 2026)
-- [~] MCP Knowledge Graph tools (Target: Q1 2027)
-  - Implement safe parameter binding, real graph-result mapping and node-existence checks, including zero-hop paths, and connect authorized canonical data access.
-  - Verify found/missing nodes, cycles, shortest paths, limits and backend errors against real data. Target p99 ≤ 200ms at depth 3, fan-out ≤ 50, subject to benchmark evidence.
-- [~] MCP Vector/Hybrid/RAG tools (Target: Q1 2027)
-  - Validate embeddings, collection and filters through real backends and authenticated policy; verify returned results rather than synthetic JSON. Target p99 ≤ 500ms at top_k=10 and 100k documents, subject to benchmark evidence.
-- [~] MCP schema tools (Target: Q1 2027)
-  - Extend `schema_validate` beyond required non-null fields and verify schema diff and explain-query behavior against actual schema/query backends.
+- [~] **SVR-MCP-GRAPH-01: Complete graph tools with bounded provider execution**
+  (Target: Q1 2027). `registerDefaultTools()` registers
+  `kg_neighbours`, `kg_shortest_path` and `kg_node_properties`; the planned
+  `kg_subgraph` tool has no registration or handler. The current graph
+  handlers construct AQL and call the `toolQuery` MCP handler rather than a
+  typed graph operation. Define a direct typed operation with verified
+  principal and collection context, and authorize before any storage access.
+  `kg_neighbours` applies `max_nodes` only while
+  mapping the already-returned query result, so the complete `results` payload
+  has been produced before the response cap is applied. `kg_shortest_path`
+  executes an unbounded `ANY SHORTEST_PATH`; `max_hops` only rejects negative
+  values and affects the later `found` flag, while the path and edges are
+  still returned when that flag is false. Replace tool-to-tool response
+  coupling with a typed operation boundary where needed, enforce traversal,
+  result-size and cancellation budgets at execution, and return consistent
+  found/missing/limit/backend outcomes. The separate P0 for
+  [`kg_node_properties` raw entity access](#in-progress) remains controlling:
+  graph identifier validation and network admin access are not
+  per-resource authorization.
+  `test_mcp_kg_tools.cpp` contains three no-database/missing-argument cases.
+  `AttachedQueryEngineRetainsGraphBackend` in `test_mcp_graph_query.cpp`
+  verifies direct AQL traversal plus graph-tool error inputs, but not a
+  successful mapped graph-tool result or positive execution bounds. Add real
+  backend tests for `kg_subgraph`, mapped results, missing/zero-hop nodes,
+  cycles, maximum depth/fan-out, cancellation and backend failures through
+  standalone and configured network dispatch; denied resource access must
+  perform no storage reads. Establish p99 ≤ 200 ms at depth 3 and fan-out ≤ 50
+  only after backend work is bounded and against a configuration-matched
+  benchmark.
+- [~] **SVR-MCP-VECTOR-01: Connect MCP retrieval tools to bounded, authorized providers**
+  (Target: Q1 2027). The default set registers all four Group 2 tools, but
+  their current handlers do not establish end-to-end retrieval. In
+  `toolSemanticSearch`, embedding, threshold and `top_k` are sent as nonempty
+  `bind_vars` to `toolQuery`, which rejects nonempty bindings. Builds without
+  `THEMIS_ENABLE_LLM` fail earlier with “Embedding backend is not available”;
+  in an enabled build the query still fails at binding validation. `hybrid_search`
+  and `rag_retrieve` call this semantic path first, so they cannot reach a
+  successful result path either. `attachDatabase` creates a `QueryEngine`
+  backed by storage, secondary indexes and graph indexes, not a
+  `VectorIndexManager`; semantic search constructs a collection scan with
+  per-document `COSINE_SIMILARITY`, sort and limit, not an observed ANN
+  provider. The accepted `filter` is unused, the collection is interpolated
+  into AQL without identifier validation, `total_candidates_scanned` reports
+  returned rows after `LIMIT`, and the embedding model label is hardcoded
+  `"default"`. The registered contract accepts text only; the direct embedding
+  input promised by the MCP extension plan is absent.
+  The hybrid lexical leg uses `CONTAINS` and a constant `bm25_score` of `0.5`,
+  not BM25; its `top_k` has no upper clamp. RAG’s `rerank` only sorts again
+  using the same score, source data contains only ID/collection, and
+  `max_chunk_tokens` is neither validated nor measured with a tokenizer
+  (content length is estimated as characters divided by four). `vector_index_list`
+  delegates to generic index metadata and labels returned entries `"ready"`
+  without checking backend readiness.
+  The 19 Group 2 cases in `test_mcp_search_tools.cpp` construct argument
+  calculations or JSON fixtures instead of invoking handlers.
+  `SearchAndBoundQueriesDoNotReportUnavailableBackendsAsEmptyResults` in
+  `test_mcp_graph_query.cpp` verifies unavailable-database errors only. Bind
+  to a real embedding/vector/lexical owner; support validated collection and
+  filter semantics, resolve text-versus-vector input consistently with the API
+  contract, bounded work and results, truthful model/source/index state,
+  cancellation and explicit provider failures. Propagate trusted
+  principal and collection context before reads; network admin access alone
+  is not resource authorization. Add real configured-ingress tests for
+  successful and empty results, filters, unsupported/unavailable providers,
+  limits, cancellation and denied reads. Establish p99 ≤ 500 ms at
+  `top_k=10` and 100k documents only after correctness and bounded-work
+  behavior, against a configuration-matched baseline.
+- [~] **SVR-MCP-SCHEMA-01: Complete schema tools against canonical providers**
+  (Target: Q1 2027). The tools are registered, but their current handlers are
+  partial: `schema_diff` always reports `diff_available=false`, returns empty
+  deltas and does not use `version_a`/`version_b`; wire it to
+  `SchemaVersionManager::diffVersions`/`SchemaDiffEngine` and align the
+  version input type with the provider contract. `schema_validate` checks
+  only required non-null properties, not the declared property types; validate
+  the active schema contract and report unsupported constraints explicitly.
+  `explain_query` returns empty nodes and cost `0` without invoking a planner;
+  connect the real AQL explain path and explicitly reject unsupported
+  languages rather than emitting a plan-shaped placeholder. Existing
+  `test_mcp_search_tools.cpp` schema/explain cases construct expected JSON
+  fixtures; direct handler coverage in `test_mcp_graph_query.cpp` covers
+  missing schema and required/null fields only. Add real MCP invocation tests
+  for versioned diffs, type failures, valid plans, invalid/unsupported query
+  types and unavailable providers. The schema history, diff and AQL explain
+  APIs exist separately but are not wired into these MCP handlers.
+
+- [~] **SVR-MCP-TOOL-01: Enforce registered MCP tool schemas before dispatch**
+  (Target: Q1 2027). `registerTool` stores each `input_schema` and
+  `tools/list` advertises it, but `handleToolsCall` retrieves only the
+  handler. Missing `arguments` becomes `{}`; supplied arguments are checked
+  only for object shape before invocation. Required fields, types, enums,
+  ranges and other declared constraints are therefore not enforced uniformly
+  at the dispatch boundary; individual handlers may apply inconsistent
+  checks or fail later. `McpRequestDispatchTest.ValidatesToolArgumentsBeforeInvokingHandler`
+  rejects an array using an empty schema, while the network list test only
+  checks that advertised schemas have object type.
+  Validate the supported JSON-Schema dialect at registration and validate
+  arguments against the registered schema before calling the handler. Snapshot
+  schema and handler together under the registry lock; reject unsupported
+  schema features explicitly, return a documented invalid-params error, and
+  guarantee invalid input never invokes the handler. Keep domain invariants in
+  the handler; use one dispatch-level validator rather than per-tool wrapper
+  layers. Add tests for required/type/enum/range/object constraints, missing
+  arguments, invalid schemas, valid dispatch and concurrent registration
+  replacement.
+
+- [ ] **SVR-MCP-QUERY-01: Bound MCP query work and serialized tool results**
+  (Target: Q1 2027). `toolQuery` invokes `executeAql()` without request
+  cancellation or `QueryResourceLimits`, returns the complete result, and
+  `handleToolsCall` serializes the whole tool JSON into text before the outer
+  JSON-RPC response is serialized. No MCP tool-result byte budget was found.
+  The query module's `executeAqlWithLimits()` checks row count and serialized
+  size only after execution returns, so using it alone would not bound query
+  work or peak result memory. Apply configured row/byte/deadline budgets to the
+  MCP query path, provide cooperative execution cancellation where supported,
+  and enforce a shared response-size ceiling before duplicate serialization.
+  Over-budget calls must return a documented tool error, never a partial
+  success that looks complete. Test wide and numerous rows, result-size
+  exhaustion, deadline/cancellation and backend errors through actual MCP
+  dispatch; measure p95 latency and peak memory at the configured bounds.
+
+- [~] **SVR-MCP-PROMPT-01: Make prompt schemas and handlers transport-consistent**
+  (Target: Q1 2027). `registerDefaultPrompts` stores JSON-Schema objects.
+  `handlePromptsList` returns those objects unchanged, and the stdio, SSE and
+  standalone WebSocket callback installed by `McpServer::start` calls
+  `handleRequest` directly. HTTP and HTTP-hosted WebSocket ingress instead
+  calls `handleProtocolRequest`, which converts object properties into prompt
+  argument descriptors (`name`, optional `description`, `required`). Thus
+  `prompts/list` has different argument shapes by transport. `prompts/get`
+  checks only that arguments are an object and passes them through without
+  checking the registered schema. The advertised `simple_query.limit` is an
+  integer, while the protocol descriptor does not communicate that type and
+  prompt arguments arrive as strings; `promptSimpleQuery` reads `limit` as an
+  integer. `complex_query` and `entity_operation` also return fixed prompt
+  text without using their declared arguments.
+  Store a canonical prompt-argument contract and serialize it identically
+  across transports. Define string-to-domain parsing and validation for
+  arguments such as `limit`, then either use each declared argument or remove
+  it from the advertised contract. Add cross-transport list parity tests,
+  required/invalid argument tests and positive handler tests proving each
+  advertised argument affects its prompt; retain generic errors without
+  exposing supplied argument values.
+
+- [~] **SVR-MCP-RES-01: Keep MCP resource metadata and read outcomes truthful**
+  (Target: Q1 2027). `resourceMetadata` hardcodes `supported_operations`,
+  including raw entity/index operations removed from network MCP; it does not
+  derive the list from registered and authorized capabilities.
+  `resourceSchema` returns an error object with empty `nodes`/`edges` when its
+  manager is unavailable, but `handleResourcesRead` wraps any handler JSON as
+  a successful `resources/read` content result. `MCPIntegrationTest.ResourceRead`
+  asserts only the outer result exists. The published MCP API specification
+  also shows `themisdb://.../schema` and `themisdb://.../stats`, while default
+  registration uses `schema://database` and `stats://database`.
+  HTTP `subscriptions/listen` validates `notifications.resourceSubscriptions`
+  as an array of strings but omits it from the accepted filter; its stream
+  emits registry-level `notifications/resources/list_changed` only. There is
+  no per-URI update path or `resources/subscribe` dispatch. A request using
+  only this field is acknowledged with an empty filter and keeps a bounded
+  stream slot active in the 250 ms revision-poll loop without producing events.
+  Reconcile the URI contract and documentation, reject unsupported or empty
+  effective subscription filters before reserving a stream slot, and derive
+  capability metadata from the active authorized registry or remove it.
+  Distinguish provider failure from valid empty content. Reject nonempty
+  resource subscriptions until per-resource updates are supported, or
+  implement and advertise that capability consistently. Verify schema access
+  through the existing metadata-authorization P0, and test actual contents,
+  unavailable providers, denied reads, URI parity and subscription
+  acknowledgments/events.
+
+- [ ] **SVR-MCP-CAP-01: Align MCP handshake and capabilities across transports**
+  (Target: Q1 2027). `handleInitialize` returns hardcoded protocol version
+  `2024-11-05` and reports tools/resources/prompts `listChanged` as false;
+  `handleRequest("server/discover")` returns empty capability objects.
+  The stateless `handleProtocolRequest` contract rejects `initialize`, while
+  HTTP `server/discover` post-processes the same base response to advertise all
+  three `listChanged` capabilities. The published MCP API specification
+  documents `initialize` for stdio and WebSocket without distinguishing these
+  ingress contracts. Existing integration coverage checks only that direct
+  initialize returns capabilities; the network test checks the HTTP discover
+  shape, but no test pins legacy-vs-stateless behavior or cross-transport
+  parity. Define and document the supported handshake and effective
+  capabilities per ingress, derive protocol versions from one source, and
+  make advertised list-change support match notifications each transport can
+  actually deliver. Update the API specification with current behavior and
+  provenance metadata; test initialize/discover, capability values and
+  notifications over stdio, standalone transports, HTTP/SSE and hosted
+  WebSocket without claiming unsupported interoperability.
+
+- [ ] **SVR-MCP-PAGE-01: Bound and paginate MCP registry listings**
+  (Target: Q2 2027). `tools/list`, `resources/list` and `prompts/list` ignore
+  their params, return each entire `unordered_map` and provide no `nextCursor`;
+  there is no configured registration ceiling on the public register methods.
+  Each handler constructs all JSON entries while holding `registry_mutex_`, so
+  serialization work and registration blocking grow with registry size. MCP
+  defines optional opaque-cursor pagination for these list operations and
+  recommends stable cursors and `-32602` for invalid cursors.
+  ([specification](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)).
+  Add a documented bounded page size and opaque continuation cursor, define
+  snapshot behavior when registrations change between pages, and reject
+  malformed/expired cursors as invalid params. Test complete traversal without
+  duplicates or omissions, cursor boundaries, concurrent registration churn,
+  and parity across supported transports; measure list latency and registry
+  lock hold time at representative registry sizes.
 
 ### Mid-term (6-12 months)
 - [~] Passwordless WebAuthn/FIDO2 auth integration for admin and API scopes (Target: Q1 2027)
 - [~] CPU- and memory-governed WASM execution hardening with stricter runtime policy envelopes (Target: Q1 2027)
 - [~] Service-mesh policy sync hardening and failover behavior validation under partition scenarios (Target: Q1 2027)
-- [~] MCP Tool Extension — Group 3: Plugin & LLM management (plugin_list/load/unload, llm_model_list, llm_model_status) (Target: Q1 2027)
-  - plugin_load/unload require admin scope and synchronous signature validation
-  - Backend: LLMPluginManager (already available via attachAIOrchestrator)
-  - Tests: 12 GTest cases in tests/server/test_mcp_plugin_tools.cpp
-- [~] MCP Tool Extension — Group 4: Operations & Monitoring (health_check, metrics_snapshot, shard_status, compaction_trigger, connection_pool_status) (Target: Q1 2027)
-  - compaction_trigger requires admin scope; all others require read scope
-  - Backend: health_error_service, monitoring_api_handler, shard_repair_api_handler
-  - Tests: 12 GTest cases in tests/server/test_mcp_ops_tools.cpp
-- [~] MCP Tool Extension — Group 5: Updates & Backup (update_list_pending/apply/rollback, backup_create/list/restore) (Target: Q1 2027)
-  - **Backup tools are planned, not built-in:** no `backup_create`,
-    `backup_list` or `backup_restore` registration was found in the inspected
-    MCP defaults or production source; host-provided registrations remain
-    possible. The extension plan proposes Q2 2027 for `backup_restore`.
-    `tests/server/test_mcp_update_tools.cpp` is not present.
-  - Proposed `backup_restore` confirmation is not an implemented guard:
-    bind a single-use, expiring approval to the trusted principal, target
-    backup and exact destructive operation; authorize independently at the
-    real ingress. Define replay, concurrent consumption, cancellation and
-    outcome semantics. `ToolHandler` accepts JSON only, so trusted context
-    propagation is a prerequisite, not a client-supplied argument.
-  - Consume a domain-owned backup capability directly rather than forwarding
-    through `update_api_handler`. Do not publish restore before the
-    [storage backup](../storage/ROADMAP.md) and
-    [sharding backup](../sharding/ROADMAP.md) contracts establish safe,
-    truthful outcomes. Updates remain a separate domain; planned update
-    error codes follow [7400-7499].
-  - Add isolated MCP integration tests covering registration, trusted
-    authorization, approval binding/reuse/expiry, preview, backend failure,
-    cancellation and persisted primary/index state. Existing source or
-    proposed test counts are not execution evidence.
-- [~] MCP Tool Extension — Group 6: Security & Audit (audit_log_query, permission_check, token_validate, security_scan_status) (Target: Q1-Q2 2027)
-  - audit_log_query RBAC-filtered to caller scope; token_validate never returns token value
-  - Backend: audit_api_handler, auth_middleware
-  - Tests: 12 GTest cases in tests/server/test_mcp_audit_tools.cpp
+- [ ] **SVR-MCP-EXT-01: Publish plugin and model management through MCP**
+  (Target: Q1 2027). Source review found no default registrations for
+  `plugin_list`, `plugin_load`, `plugin_unload`, `llm_model_list` or
+  `llm_model_status`. The optional `McpServer::attachOrchestrator` registers
+  only `llm_orchestrate` and `llm_list_modes`, and has no in-tree host call
+  site; `HttpServer` creates `McpServer` and attaches the database but not an
+  orchestrator. The roadmap's cited
+  `tests/server/test_mcp_plugin_tools.cpp` is absent. Define which manager
+  each operation controls (`plugins::PluginManager`,
+  `themis::modules::ModuleLoader` or `llm::LLMPluginManager`) before
+  registration; enforce admin authorization and artifact-admission policy
+  independently. Add tests through configured MCP ingress for tool
+  advertisement, denied/allowed scopes, missing managers, unknown resources,
+  load/unload failures and successful state changes; assert no operation is
+  performed on denial. Coordinate plugin behavior with
+  [plugins](../plugins/ROADMAP.md) and model behavior with
+  [llm](../llm/ROADMAP.md).
+- [ ] **SVR-MCP-OPS-01: Publish operations and monitoring through MCP**
+  (Target: Q1 2027). `McpServer::registerDefaultTools()` does not register
+  `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
+  `connection_pool_status`. `MonitoringApiHandler`, `HealthErrorService` and
+  `ShardRepairApiHandler` exist as separate server/HTTP surfaces; no MCP
+  binding was found. When HTTP auth is enabled, the shard-repair API uses
+  `admin:sharding:read` for health and `admin:sharding:write` for mutations,
+  not the proposed generic MCP `read`/`admin` scopes. Identify the owner and
+  data contract for each operation; no direct provider is established for
+  compaction or connection-pool status. Propagate trusted caller identity and
+  authorize at MCP ingress, then test tool advertisement, denied calls with no
+  side effects, provider-unavailable/error outcomes, response schemas and
+  compaction rate/timeout behavior. The cited
+  `tests/server/test_mcp_ops_tools.cpp` is absent; the proposed coverage is
+  not execution evidence. See the
+  [MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
+- [ ] **SVR-MCP-UPD-01: Define and publish update lifecycle operations through MCP**
+  (Target: Q1 2027). No `update_list_pending`, `update_apply` or
+  `update_rollback` tool is registered in the inspected MCP defaults.
+  `UpdateApiHandler` is an HTTP adapter to `utils::UpdateChecker`: it exposes
+  status, manual-check and configuration routes, not pending migrations or
+  applying/rolling them back. Bind each proposed operation to a stable
+  `themis::updates` owner and specify whether it means software deployment,
+  schema migration or update-checker configuration. Define trusted identity,
+  admin authorization, artifact verification, rollback and failure outcomes
+  at MCP ingress. Add configured-ingress tests for advertisement, denied
+  calls with no effects, missing providers, verification failure, apply and
+  rollback outcomes. The cited
+  `tests/server/test_mcp_update_tools.cpp` is absent.
+- [ ] **SVR-MCP-BKP-01: Expose backup lifecycle only after recovery guarantees**
+  (Target: Q1-Q2 2027). No `backup_create`, `backup_list` or `backup_restore`
+  tool is registered in the inspected MCP defaults; host-provided
+  registrations remain possible. `BackupManager` and
+  `CloudBackupCoordinator` exist, but the [storage roadmap](../storage/ROADMAP.md)
+  still records unsafe restore cutover and incomplete chain/integrity
+  guarantees, while the [sharding roadmap](../sharding/ROADMAP.md) records
+  that cloud restore can report success without applying restored state.
+  Do not publish restore until those domain contracts provide truthful,
+  recoverable outcomes. A confirmation token is not authorization: bind a
+  single-use, expiring approval to trusted principal, target backup and exact
+  operation; define replay, concurrent consumption, cancellation and outcome
+  semantics. Test configured MCP ingress, denied calls with no side effects,
+  approval binding/reuse/expiry, provider failure, cancellation and persisted
+  primary/index state. The proposed MCP test file is absent.
+- [ ] **SVR-MCP-SEC-01: Publish security and audit capabilities through MCP**
+  (Target: Q1-Q2 2027). `McpServer::registerDefaultTools()` registers none of
+  `audit_log_query`, `permission_check`, `token_validate` or
+  `security_scan_status`; the cited
+  `tests/server/test_mcp_audit_tools.cpp` is absent.
+  [`AuditApiHandler`](audit_api_handler.cpp) is an HTTP-side log reader. The
+  [`handleAuditQuery` route](http_server.cpp) requires `audit:read` when auth is enabled,
+  but the handler has no caller-context parameter and accepts a
+  request-supplied `user` filter; it returns old/new values, IP, session and
+  error fields. It reads and sorts the entire log before applying page
+  boundaries; a missing log returns an empty result and malformed records are
+  skipped, so callers cannot distinguish no events from unavailable or
+  incomplete audit data. This does not implement the proposed current-caller
+  RBAC filtering, data minimization or bounded paging.
+  [`AuthMiddleware`](../../include/server/auth_middleware.h) has validation
+  and scope APIs, but MCP [`ToolHandler`](mcp_server.cpp) receives JSON only.
+  Establish trusted principal propagation and operation-specific
+  authorization before exposing tools; constrain audit results to authorized
+  scope and an explicit field allowlist, and report missing/partial audit data
+  explicitly.
+  Define `token_validate` so it cannot become an unrestricted token oracle
+  and never returns or logs credential values. No source provider was found
+  for `security_scan_status`. Add configured-ingress tests for caller
+  isolation, denied calls, data redaction, invalid credentials, token
+  non-disclosure, missing/malformed audit logs, bounded pagination and
+  provider-unavailable outcomes. Establish a paging/performance baseline
+  before setting a numeric latency gate.
 - [ ] Complete implementation spec: docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md (Target: Q4 2026 — done)
 
 ## Implementation Phases
@@ -572,7 +921,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 
 ### Phase 5: Performance and Operational Hardening
 - [x] P5-S01: Wire-protocol retry with exponential backoff (2-3 retries + budget cap + jitter) — Completed Q3 2026
-- [x] P5-S02: HTTP timeout patterns + graceful shutdown drain semantics — Completed Q3 2026
+- [x] P5-S02: HTTP timeout patterns + graceful shutdown drain semantics — HTTP request drain completed Q3 2026; process-owned worker/storage ordering remains open under [SVR-LIFE-01](#process-worker-and-storage-shutdown)
 - [x] Re-baseline server latency/throughput gates with production-like payload mixes — 8 release-gate benchmarks SVR-01..SVR-08 delivered in `benchmarks/server/bench_server_hotpaths.cpp` (Target: Q1 2027)
 - [~] Add adaptive tuning recommendations for queue/backpressure settings by deployment profile (Target: Q1 2027)
 

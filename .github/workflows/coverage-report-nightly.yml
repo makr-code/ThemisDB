@@ -242,6 +242,36 @@ jobs:
                   "Vacuous prompt_engineering assertions remain: "
                   f"{json.dumps(prompt_assertions)}"
               )
+          scheduler_sources = sorted(Path("tests/scheduler").glob("test_scheduler_*.cpp"))
+          scheduler_expected = sorted(
+              f"{path.stem}_scheduler_FocusedTests" for path in scheduler_sources
+          )
+          scheduler_registered = [
+              test["name"] for test in tests
+              if test["name"].endswith("_scheduler_FocusedTests")
+          ]
+          scheduler_counts = collections.Counter(scheduler_registered)
+          scheduler_duplicates = sorted(
+              name for name, count in scheduler_counts.items() if count != 1
+          )
+          scheduler_missing = sorted(set(scheduler_expected) - set(scheduler_registered))
+          scheduler_unexpected = sorted(set(scheduler_registered) - set(scheduler_expected))
+          Path("build/scheduler-test-registration.json").write_text(
+              json.dumps({
+                  "expected": scheduler_expected,
+                  "registered": scheduler_registered,
+                  "duplicates": scheduler_duplicates,
+                  "missing": scheduler_missing,
+                  "unexpected": scheduler_unexpected,
+              }, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          if scheduler_duplicates or scheduler_missing or scheduler_unexpected:
+              raise SystemExit(
+                  "Scheduler test registration mismatch: "
+                  f"duplicates={scheduler_duplicates} missing={scheduler_missing} "
+                  f"unexpected={scheduler_unexpected}"
+              )
           print(f"Verified {len(expected)} analytics test files are registered exactly once.")
           print(
               f"Verified {len(prompt_expected)} prompt_engineering test files "
@@ -301,6 +331,16 @@ jobs:
             --label-regex "prompt_engineering" \
             -v --output-on-failure \
             --timeout 120 2>&1 | tee build/prompt-engineering-focused-tests.log
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Run scheduler focused CTest lane
+        id: scheduler_focus_tests
+        run: |
+          set -o pipefail
+          ctest --test-dir build \
+            --label-regex "^scheduler$" \
+            -v --output-on-failure \
+            --timeout 120 2>&1 | tee build/scheduler-focused-tests.log
           echo "status=success" >> "$GITHUB_OUTPUT"
 
       - name: Run focused tests (Tier A priority)
@@ -392,6 +432,107 @@ jobs:
             build/server-authorization-tests.xml
           if-no-files-found: error
           retention-days: 30
+      - name: Generate scheduler module coverage evidence
+        if: steps.collect_coverage.outcome == 'success'
+        run: |
+          lcov --extract coverage.lcov '*/src/scheduler/*' \
+            --branch-coverage \
+            --output-file scheduler-coverage.lcov
+          python3 scripts/generate_coverage_baseline.py scheduler-coverage.lcov \
+            --output scheduler-coverage-baseline.txt \
+            --json scheduler-coverage.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("scheduler-coverage.json").read_text(encoding="utf-8"))
+          module = report.get("modules", {}).get("scheduler")
+          if not module:
+              raise SystemExit("No src/scheduler coverage records were generated")
+
+          line_target = 70.0
+          branch_target = 60.0
+          records = {}
+          current = None
+          for raw in Path("scheduler-coverage.lcov").read_text(
+              encoding="utf-8"
+          ).splitlines():
+              if raw.startswith("SF:"):
+                  current = raw[3:].replace("\\", "/")
+                  records[current] = {"lines": [], "branches": []}
+              elif current and raw.startswith("DA:"):
+                  hits = int(raw[3:].split(",", 2)[1])
+                  records[current]["lines"].append(hits > 0)
+              elif current and raw.startswith("BRDA:"):
+                  taken = raw.split(":", 1)[1].split(",", 3)[3]
+                  if taken != "-":
+                      records[current]["branches"].append(int(taken) > 0)
+              elif raw == "end_of_record":
+                  current = None
+
+          path_measurements = []
+          for source, measurement in sorted(records.items()):
+              line_total = len(measurement["lines"])
+              branch_total = len(measurement["branches"])
+              line_percent = (
+                  100.0 * sum(measurement["lines"]) / line_total
+                  if line_total else 100.0
+              )
+              branch_percent = (
+                  100.0 * sum(measurement["branches"]) / branch_total
+                  if branch_total else 100.0
+              )
+              path = source.split("/src/", 1)[-1]
+              if line_percent < line_target or branch_percent < branch_target:
+                  path_measurements.append({
+                      "path": "src/" + path if not path.startswith("src/") else path,
+                      "line_percent": round(line_percent, 1),
+                      "branch_percent": round(branch_percent, 1),
+                  })
+
+          meets_target = (
+              module["coverage_percent"] >= line_target
+              and module["branch_coverage_percent"] >= branch_target
+          )
+          exception = None
+          if not meets_target:
+              exception = {
+                  "status": "documented",
+                  "owner": "ThemisDB scheduler module maintainers",
+                  "tracking_issue": "#7541",
+                  "scope": path_measurements,
+                  "follow_up": {
+                      "target": "v2.5.0 scheduler coverage remediation",
+                      "action": (
+                          "Add production-path tests for every listed source and "
+                          "remove this exception after the nightly report reaches "
+                          "70% line and 60% branch coverage."
+                      ),
+                  },
+              }
+          evidence = {
+              "thresholds": {
+                  "line_percent": line_target,
+                  "branch_percent": branch_target,
+              },
+              "measured": module,
+              "thresholds_met": meets_target,
+              "exception": exception,
+          }
+          Path("scheduler-coverage-evidence.json").write_text(
+              json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+          )
+          if not meets_target and not path_measurements:
+              raise SystemExit(
+                  "Scheduler aggregate coverage is below target but no exception paths exist"
+              )
+          PY
+          mkdir -p scheduler-coverage-report
+          genhtml scheduler-coverage.lcov --branch-coverage \
+            --output-directory scheduler-coverage-report \
+            --title "ThemisDB Scheduler Module Coverage" \
+            --show-details \
+            --legend
 
       - name: Generate and enforce prompt engineering coverage evidence
         if: steps.collect_coverage.outcome == 'success'
@@ -1027,6 +1168,12 @@ jobs:
             build/analytics-assertion-inventory.json
             build/prompt-engineering-test-registration.json
             build/prompt-engineering-assertion-inventory.json
+            build/scheduler-test-registration.json
+            scheduler-coverage.lcov
+            scheduler-coverage-baseline.txt
+            scheduler-coverage.json
+            scheduler-coverage-evidence.json
+            scheduler-coverage-report/
             prompt-engineering-coverage.lcov
             prompt-engineering-coverage-baseline.txt
             prompt-engineering-coverage.json
@@ -1064,12 +1211,13 @@ jobs:
             build/distributed-tensor-focused-tests.log
             build/analytics-focused-tests.log
             build/prompt-engineering-focused-tests.log
+            build/scheduler-focused-tests.log
             build/release-critical-tests.log
           retention-days: 30
           if-no-files-found: warn
 
       - name: Fail workflow when required tests fail
-        if: always() && (steps.server_auth_tests.outcome == 'failure' || steps.analytics_focus_tests.outcome == 'failure' || steps.prompt_engineering_focus_tests.outcome == 'failure' || steps.focused_tests.outcome == 'failure' || steps.distributed_tensor_tests.outcome == 'failure' || steps.critical_tests.outcome == 'failure')
+        if: always() && (steps.server_auth_tests.outcome == 'failure' || steps.analytics_focus_tests.outcome == 'failure' || steps.prompt_engineering_focus_tests.outcome == 'failure' || steps.scheduler_focus_tests.outcome == 'failure' || steps.focused_tests.outcome == 'failure' || steps.distributed_tensor_tests.outcome == 'failure' || steps.critical_tests.outcome == 'failure')
         run: |
           echo "::error::Focused or release-critical coverage tests failed; see their logs and the uploaded coverage artifacts."
           exit 1

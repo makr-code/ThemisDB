@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,10 @@ production scheduler or pool. Treat them as harness metadata, not release gates.
 
 - Establish and publish production-runtime scheduler latency and pool throughput
   baselines on named representative hardware and a release build.
+- Benchmark `QueryScheduler::enqueue()`/`dequeue()` and
+  `WorkStealingThreadPool::submit()` directly; report hardware, compiler,
+  thread count, queue capacity, timeout policy, repetition count, and percentile
+  calculation.
 - Report the measurement method and distribution (including percentile
   calculation) rather than inferring p95 from benchmark case names.
 - For future stealing or elastic scaling, compare results against that baseline

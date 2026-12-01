@@ -10,7 +10,8 @@
  * - Cold RocksDB scan latency (cache miss — initial discovery path)
  * - Warm cache hit latency (subsequent getAllTables() calls)
  * - Cache hit rate: hit throughput vs. full RocksDB rescan throughput
- * - Scan latency as a function of table count (1 / 10 / 50 / 100 tables)
+ * - Scan latency as a function of table count (1 / 10 / 50 / 100 / 1,000 /
+ *   10,000 tables)
  * - Single-table lookup: getTable() hit and miss
  * - getDatabaseMetadata() hot path
  * - refreshCache() forced-rebuild overhead
@@ -57,6 +58,16 @@ namespace fs = std::filesystem;
 // ============================================================================
 
 namespace {
+
+const bool kMetadataBenchmarkContextRegistered = [] {
+#ifdef NDEBUG
+    benchmark::AddCustomContext("themis_build_type", "release");
+#else
+    benchmark::AddCustomContext("themis_build_type", "debug");
+#endif
+    benchmark::AddCustomContext("metadata_seed", "42");
+    return true;
+}();
 
 /** Open a RocksDB instance at the given path. */
 static std::unique_ptr<RocksDBWrapper> openDb(const std::string& path) {
@@ -169,7 +180,7 @@ struct MetadataBenchFixture {
  * @brief Measures the time taken by the very first getAllTables() call on an
  *        empty cache (cold start = full RocksDB key scan + schema build).
  *
- * Parameterised by table count: 1, 10, 50, 100.
+ * Parameterised by table count: 1, 10, 50, 100, 1,000, 10,000.
  * Target: < 20 ms for 10 tables; < 200 ms for 100 tables.
  */
 static void BM_MetadataCache_ColdScan(benchmark::State& state) {
@@ -194,6 +205,8 @@ BENCHMARK(BM_MetadataCache_ColdScan)
     ->Arg(10)
     ->Arg(50)
     ->Arg(100)
+    ->Arg(1000)
+    ->Arg(10000)
     ->Unit(benchmark::kMillisecond);
 
 // ============================================================================
@@ -228,6 +241,8 @@ BENCHMARK(BM_MetadataCache_WarmHit)
     ->Arg(10)
     ->Arg(50)
     ->Arg(100)
+    ->Arg(1000)
+    ->Arg(10000)
     ->Unit(benchmark::kMicrosecond);
 
 // ============================================================================
@@ -386,6 +401,7 @@ BENCHMARK(BM_MetadataCache_RefreshCache)
     ->Arg(10)
     ->Arg(50)
     ->Arg(100)
+    ->Arg(1000)
     ->Unit(benchmark::kMillisecond);
 
 // ============================================================================

@@ -343,11 +343,18 @@ bool rewriteSafetensorsMetadata(const fs::path& path,
             const std::streamsize got = in.gcount();
             if (got > 0) out.write(buf.data(), got);
         }
+        const bool read_failed = in.bad() || (!in.eof() && in.fail());
         out.flush();
-        if (!out) {
+        bool write_failed = !out;
+        out.close();
+        write_failed = write_failed || out.fail();
+        in.clear();
+        in.close();
+        const bool close_failed = in.fail();
+        if (read_failed || write_failed || close_failed) {
             std::error_code ec;
             fs::remove(tmp, ec);
-            return fail("failed writing " + tmp.string());
+            return fail("failed copying safetensors data to " + tmp.string());
         }
     }
     const SafetensorsInspection check = SafetensorsPackageValidator::inspectFile(tmp);
@@ -359,8 +366,10 @@ bool rewriteSafetensorsMetadata(const fs::path& path,
     std::error_code ec;
     fs::rename(tmp, path, ec);
     if (ec) {
-        fs::remove(tmp, ec);
-        return fail("cannot replace " + path.string());
+        const auto message = ec.message();
+        std::error_code cleanup_error;
+        fs::remove(tmp, cleanup_error);
+        return fail("cannot replace " + path.string() + ": " + message);
     }
     return true;
 }

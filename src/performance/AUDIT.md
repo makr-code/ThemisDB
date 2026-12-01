@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -42,18 +42,20 @@ were executed for this documentation update.
 3. **Resolved: both performance benchmark executables are registered.**
    The module CMake file now registers `bench_performance_release_gates` and
    `bench_random_access_prefetch`.
-4. **No numeric release threshold was verified in the local benchmark source.**
-   The six `GATE-PFM-*` labels identify microbenchmark cases, not executable
-   pass/fail thresholds or a recorded baseline.
+4. **No numeric runtime threshold was verified in the local benchmark source.**
+   GATE-PFM-07/08 now expose zero-error safety counters, while the timing cases
+   remain measurements. The checked-in baseline is `unmeasured` and its
+   validator fails closed; no recorded runtime baseline exists.
 
 ## Remaining limitation
 
 No representative run results, numeric acceptance thresholds, or performance
-module cross-run baseline are available. The six contract microbenchmarks and
-the prefetch benchmark produce measurements but do not enforce performance
-limits. Establish those limits only after collecting repeated measurements on
-declared representative hardware. The duplicate root-level registrations also
-remain for review. See [`ROADMAP.md`](ROADMAP.md) and
+module cross-run runtime baseline are available. The contract microbenchmarks
+and the prefetch benchmark produce measurements; only the new zero-error
+safety counters are currently enforceable. Establish runtime limits only after
+collecting at least five repeated measurements on declared representative
+hardware. The duplicate root-level registrations also remain for review. See
+[`ROADMAP.md`](ROADMAP.md) and
 [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md).
 
 Exact model backend not verifiable from final document text alone.
