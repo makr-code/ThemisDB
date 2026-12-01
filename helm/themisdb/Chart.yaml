@@ -21,6 +21,8 @@ maintainers:
 annotations:
   artifacthub.io/changes: |
     - kind: added
+      description: "Production ServiceMonitor and configurable Prometheus alert rules"
+    - kind: added
       description: "Grafana dashboard ConfigMaps via Operator pattern (grafana.dashboards.*)"
     - kind: added
       description: "NetworkPolicy template (networkPolicy.*)"
