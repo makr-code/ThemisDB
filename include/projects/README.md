@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-13"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -73,9 +73,22 @@ Related dependency contract:
 
 - Allowed transitions: `CREATED -> ACTIVE`, `ACTIVE -> ARCHIVED`, `ACTIVE -> DELETED`, `ARCHIVED -> ACTIVE`, `ARCHIVED -> DELETED`
 - `DELETED` is terminal
-- Typical failures include prefixed status messages for an empty project ID,
-  an unknown lifecycle, and a disallowed state transition (for example
-  `applyTransition: invalid transition from ...`).
+- `project_id` and `actor` must be non-empty for initialization and transitions
+- a successful initialization or transition commits the state and its audit
+  record atomically; a storage failure returns an error without acknowledging
+  either half of the operation
+- a null storage dependency is rejected during construction; a closed or failed
+  storage handle is rejected at operation time
+- `getAuditTrailChecked()` distinguishes complete, degraded (malformed records
+  skipped), and unavailable (scan failure) reads. `getAuditTrail()` remains a
+  compatibility view of valid entries only and must not be used where complete
+  audit evidence is required.
+- per-instance locking does not serialize competing `ProjectLifecycle`
+  instances; callers must provide storage-level ownership or fencing when
+  multiple processes or managers can mutate the same project
+- typical failures include prefixed status messages for an empty project ID or
+  actor, an unknown lifecycle, malformed persisted state, and a disallowed
+  state transition (for example `applyTransition: invalid transition from ...`)
 
 ### Versioning (`ProjectVersioning`)
 

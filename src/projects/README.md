@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,13 +49,19 @@ Out of scope:
 
 ## Runtime Behavior and Limits
 
-- lifecycle transitions are validation-gated and explicit.
+- lifecycle transitions are validation-gated, require a non-empty actor, and
+  atomically persist the state and audit entry; write failure does not report
+  partial success
+- lifecycle audit reads expose complete, degraded, or unavailable state for
+  callers with correctness or compliance requirements
 - snapshot restore paths are integrity-checked before writes.
 - collaboration change feeds are bounded in-memory structures.
 - merge paths report conflicts explicitly and do not silently auto-resolve.
 - snapshots capture project document metadata, not document blobs.
 - collaboration callbacks run synchronously from `notifyChange()`; callbacks can delay later notifications.
 - collaboration change history is bounded to 10,000 entries per manager; `InMemoryProjectAuditLog` defaults to 100,000 entries and evicts the oldest 10% when full.
+- lifecycle locking is local to one `ProjectLifecycle` instance. Competing
+  processes or managers require an external ownership or fencing decision
 - the module exposes no general authentication, deployment configuration, or authorization middleware; sharing/locking APIs are not a substitute for application-level access control.
 
 ## Usage
