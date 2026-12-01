@@ -53,6 +53,7 @@ bool hasError(const themis::importers::ImportStats& stats,
 TEST_F(FlatFileValidationTest, RejectsUnsupportedConfiguredFormat) {
     FlatFileImporter importer;
     EXPECT_FALSE(importer.initialize(R"({"format":"xml"})"));
+    EXPECT_FALSE(importer.initialize(R"({"delimiter_typo":";"})"));
 }
 
 TEST_F(FlatFileValidationTest, RejectsAmbiguousDelimiterConfiguration) {
@@ -135,6 +136,8 @@ TEST_F(FlatFileValidationTest, AbortsCsvWidthMismatchWhenConfiguredToFailFast) {
     ASSERT_TRUE(importer.initialize("{}"));
     ImportOptions options;
     options.continue_on_error = false;
+    options.streaming_row_callback =
+        [](const std::string&, const json&) { return true; };
 
     const auto stats = importer.importData(path_.string(), options);
 
@@ -143,11 +146,41 @@ TEST_F(FlatFileValidationTest, AbortsCsvWidthMismatchWhenConfiguredToFailFast) {
     EXPECT_TRUE(hasError(stats, ImportErrorCode::COLUMN_COUNT_MISMATCH));
 }
 
+TEST_F(FlatFileValidationTest, RejectsMalformedCsvQuoting) {
+    writeFile("id,name\n1,\"Alice\n");
+    FlatFileImporter importer;
+    ASSERT_TRUE(importer.initialize("{}"));
+    ImportOptions options;
+    options.streaming_row_callback =
+        [](const std::string&, const json&) { return true; };
+
+    const auto stats = importer.importData(path_.string(), options);
+
+    EXPECT_EQ(stats.failed_records, 1u);
+    EXPECT_EQ(stats.imported_records, 0u);
+    EXPECT_TRUE(hasError(stats, ImportErrorCode::PARSE_INSERT));
+}
+
+TEST_F(FlatFileValidationTest, RejectsEmptyJsonlDuringValidation) {
+    extension_ = ".jsonl";
+    path_.replace_extension(extension_);
+    writeFile("");
+    FlatFileImporter importer;
+    ASSERT_TRUE(importer.initialize("{}"));
+    std::vector<std::string> errors;
+
+    EXPECT_FALSE(importer.validateSource(path_.string(), errors));
+    ASSERT_FALSE(errors.empty());
+    EXPECT_NE(errors.front().find("no records"), std::string::npos);
+}
+
 TEST_F(FlatFileValidationTest, RejectsCsvColumnMappingCollisions) {
     writeFile("first,second\none,two\n");
     FlatFileImporter importer;
     ASSERT_TRUE(importer.initialize("{}"));
     ImportOptions options;
+    options.streaming_row_callback =
+        [](const std::string&, const json&) { return true; };
     options.column_mappings = {{"first", "value"}, {"second", "value"}};
 
     const auto stats = importer.importData(path_.string(), options);
@@ -164,6 +197,8 @@ TEST_F(FlatFileValidationTest, RejectsJsonlColumnMappingCollisions) {
     FlatFileImporter importer;
     ASSERT_TRUE(importer.initialize("{}"));
     ImportOptions options;
+    options.streaming_row_callback =
+        [](const std::string&, const json&) { return true; };
     options.column_mappings = {{"first", "value"}, {"second", "value"}};
 
     const auto stats = importer.importData(path_.string(), options);

@@ -80,6 +80,21 @@ static bool streamReadLineFlat(std::istream& file,
     return got_any;
 }
 
+static bool isCsvRowWellFormed(const std::string& line, char quote) {
+    bool in_quotes = false;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] != quote) {
+            continue;
+        }
+        if (in_quotes && i + 1 < line.size() && line[i + 1] == quote) {
+            ++i;
+            continue;
+        }
+        in_quotes = !in_quotes;
+    }
+    return !in_quotes;
+}
+
 // ============================================================================
 // Constructor / Destructor
 // ============================================================================
@@ -118,6 +133,18 @@ bool FlatFileImporter::initialize(const std::string& config) {
             if (!cfg.is_object()) {
                 THEMIS_WARN("FlatFile Importer: config must be a JSON object");
                 return false;
+            }
+
+            static const std::unordered_set<std::string> kKnownConfigFields = {
+                "format", "delimiter", "quote_char", "has_header", "table_name"
+            };
+            for (const auto& [key, value] : cfg.items()) {
+                (void)value;
+                if (!kKnownConfigFields.contains(key)) {
+                    THEMIS_WARN("FlatFile Importer: unsupported config field: {}",
+                                key);
+                    return false;
+                }
             }
 
             if (cfg.contains("format")) {
@@ -220,6 +247,7 @@ bool FlatFileImporter::validateSource(const std::string& source_path,
     // For JSONL, verify that the first non-empty line parses as a JSON object.
     if (fmt == FlatFileFormat::JSONL) {
         std::string line = {};
+        bool found_record = false;
         while (std::getline(file, line)) {
             if (line.empty() || line[0] == '\r') {
               continue;
@@ -238,7 +266,34 @@ bool FlatFileImporter::validateSource(const std::string& source_path,
                 errors.push_back("First record is not valid JSON: " + line);
                 return false;
             }
+            found_record = true;
             break;
+        }
+        if (!found_record) {
+            errors.push_back("JSONL source contains no records: " + source_path);
+            return false;
+        }
+    }
+
+    if (fmt == FlatFileFormat::CSV || fmt == FlatFileFormat::TSV) {
+        if (has_header_) {
+            std::string header_line;
+            if (!std::getline(file, header_line)) {
+                errors.push_back("CSV/TSV source is empty: " + source_path);
+                return false;
+            }
+            if (!header_line.empty() && header_line.back() == '\r') {
+                header_line.pop_back();
+            }
+            if (header_line.empty()) {
+                errors.push_back("CSV/TSV header is empty: " + source_path);
+                return false;
+            }
+            if (!isCsvRowWellFormed(header_line, quote_char_)) {
+                errors.push_back(
+                    "CSV/TSV header has unclosed quotes: " + source_path);
+                return false;
+            }
         }
     }
 
@@ -938,6 +993,15 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
         if (!header_line.empty() && header_line.back() == '\r')
             header_line.pop_back();
 
+        if (header_line.empty() || !isCsvRowWellFormed(header_line, quote_char_)) {
+            addError(stats, ImportErrorCode::PARSE_INSERT,
+                     ImportErrorSeverity::CRITICAL,
+                     header_line.empty() ? "CSV/TSV header is empty"
+                                        : "CSV/TSV header has unclosed quotes",
+                     "line " + std::to_string(line_number));
+            return false;
+        }
+
         columns = parseCsvRow(header_line, delim, quote_char_);
 
         // Apply column_mappings
@@ -950,6 +1014,13 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
 
         std::unordered_set<std::string> mapped_columns;
         for (const auto& column : columns) {
+            if (column.empty()) {
+                addError(stats, ImportErrorCode::PARSE_INSERT,
+                         ImportErrorSeverity::CRITICAL,
+                         "CSV/TSV header contains an empty column name",
+                         "line " + std::to_string(line_number));
+                return false;
+            }
             if (!mapped_columns.insert(column).second) {
                 addError(
                     stats, ImportErrorCode::IMPORT_SCHEMA_MISMATCH,
@@ -1049,6 +1120,18 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
         }
 
         auto fields = parseCsvRow(line, delim, quote_char_);
+
+        if (!isCsvRowWellFormed(line, quote_char_)) {
+            addError(stats, ImportErrorCode::PARSE_INSERT,
+                     ImportErrorSeverity::FAILURE,
+                     "CSV/TSV row has unclosed quotes",
+                     "line " + std::to_string(line_number));
+            stats.failed_records++;
+            if (!options.continue_on_error) {
+              return false;
+            }
+            continue;
+        }
 
         if (fields.size() != columns.size()) {
             addError(
