@@ -163,7 +163,7 @@ struct StreamSessionConfig {
     uint32_t chunk_size = DEFAULT_CHUNK_SIZE;
     uint32_t window_size = DEFAULT_WINDOW_SIZE;
     uint32_t timeout_ms = DEFAULT_TIMEOUT_MS; ///< Overall transfer-task deadline; zero uses DEFAULT_TIMEOUT_MS.
-    uint32_t max_retries = 3;                 ///< Retries after the initial chunk-send attempt; capped internally.
+    uint32_t max_retries = 3;                 ///< Retries after the initial attempt; values above eight are capped.
     uint32_t retry_delay_ms = 50;             ///< Initial asynchronous retry delay; exponential and deadline-bounded.
     
     // Compression
@@ -514,7 +514,7 @@ private:
     
     mutable std::mutex mutex_;
     
-    void scheduleTransferStep(std::chrono::steady_clock::time_point when);
+    bool scheduleTransferStep(std::chrono::steady_clock::time_point when);
     void transferLoop(uint64_t generation);
     std::optional<StreamChunk> createChunk(uint32_t chunk_index);
     bool sendChunk(const StreamChunk& chunk);

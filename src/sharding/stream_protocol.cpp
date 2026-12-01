@@ -254,35 +254,6 @@ uint32_t calculateCRC32(const uint8_t* data, size_t length) {
     return crc ^ 0xFFFFFFFF;
 }
 
-template <typename Func>
-inline bool retryWithBackoff(
-    Func&& func,
-    int max_retries = 3,
-    uint64_t initial_delay_ms = 100,
-    uint64_t max_delay_ms = 5000
-) {
-    for (int attempt = 0; attempt < max_retries; ++attempt) {
-        try {
-            if (func()) {
-                return true;  // Success
-            }
-            // Transient failure: prepare to retry
-        } catch (const std::exception&) {
-            // Exception indicates transient failure; retry
-        }
-        
-        if (attempt < max_retries - 1) {
-            // Exponential backoff: 100ms, 200ms, 400ms, ...
-            uint64_t delay_ms = initial_delay_ms * (1ULL << attempt);
-            delay_ms = std::min(delay_ms, max_delay_ms);
-            
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
-        }
-    }
-    
-    return false;  // All retries exhausted
-}
-
 /**
  * @brief Generate Session Id.
  * @return Return value.
@@ -1509,29 +1480,47 @@ StreamTransferTask::StreamTransferTask(
     const StreamFileInfo& file,
     std::shared_ptr<StreamRateLimiter> rate_limiter,
     const StreamSessionConfig& config
-) : file_(file), rate_limiter_(rate_limiter), config_(config) {
+) : file_(file)
+  , config_(config)
+  , rate_limiter_(std::move(rate_limiter))
+  , scheduler_owner_id_(nextStreamTransferOwnerId()) {
     const auto total_size = file_.file_size;
-    chunks_acked_.resize((total_size + config.chunk_size - 1) / config.chunk_size, false);
+    chunks_acked_.resize((total_size + config_.chunk_size - 1) / config_.chunk_size, false);
+    progress_.file_id = file_.file_id;
+    progress_.total_bytes = total_size;
+    progress_.total_chunks = static_cast<uint32_t>(chunks_acked_.size());
 }
 
 StreamTransferTask::~StreamTransferTask() {
     abort();
-    if (transfer_thread_.joinable()) {
-        const bool joined = themis::utils::joinThreadWithin(transfer_thread_);
-        if (!joined) {
-            spdlog::warn("StreamTransferTask join timed out during destruction");
-        }
-    }
 }
 
 /**
- * @brief Start.
- * @return True when the operation succeeds.
- * @details Calls: store(), std::thread().
+ * @brief Schedule transfer work on the bounded shared worker pool.
+ * @return True if the task was accepted for scheduling.
  */
 bool StreamTransferTask::start() {
+    bool expected = false;
+    if (!started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        return false;
+    }
+
+    const auto now = StreamClock::now();
+    const auto deadline_ms = config_.timeout_ms > 0
+        ? config_.timeout_ms
+        : DEFAULT_TIMEOUT_MS;
+    deadline_ = now + std::chrono::milliseconds(deadline_ms);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        progress_.start_time = now;
+        progress_.last_activity = now;
+    }
     running_.store(true, std::memory_order_release);
-    transfer_thread_ = std::thread(&StreamTransferTask::transferLoop, this);
+    if (!scheduleTransferStep(now)) {
+        failed_.store(true, std::memory_order_release);
+        running_.store(false, std::memory_order_release);
+        return false;
+    }
     return true;
 }
 
@@ -1549,7 +1538,7 @@ void StreamTransferTask::pause() {
  */
 void StreamTransferTask::resume() {
     paused_.store(false, std::memory_order_release);
-    cv_.notify_all();
+    scheduleTransferStep(StreamClock::now());
 }
 
 /**
@@ -1558,8 +1547,12 @@ void StreamTransferTask::resume() {
  */
 void StreamTransferTask::abort() {
     running_.store(false, std::memory_order_release);
-    failed_.store(true, std::memory_order_release);
-    cv_.notify_all();
+    if (!complete_.load(std::memory_order_acquire)) {
+        failed_.store(true, std::memory_order_release);
+    }
+    if (started_.load(std::memory_order_acquire)) {
+        StreamTransferScheduler::instance().cancelAndWait(scheduler_owner_id_);
+    }
 }
 
 /**
@@ -1569,12 +1562,12 @@ void StreamTransferTask::abort() {
  */
 void StreamTransferTask::onChunkAck(uint32_t chunk_index) {
     {
-        std::lock_guard<std::mutex> lock(progress_mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         if (chunks_acked_.size() > chunk_index) {
             chunks_acked_[chunk_index] = true;
         }
     }
-    cv_.notify_all();
+    scheduleTransferStep(StreamClock::now());
 }
 
 /**
@@ -1585,93 +1578,187 @@ void StreamTransferTask::onChunkAck(uint32_t chunk_index) {
 void StreamTransferTask::onRetryRequest(uint32_t chunk_index) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (chunk_index >= chunks_acked_.size()) {
+            return;
+        }
         pending_retries_.push(chunk_index);
     }
-    cv_.notify_all();
+    scheduleTransferStep(StreamClock::now());
 }
 
 StreamFileProgress StreamTransferTask::getProgress() const {
-    /**
-     * @brief Lock.
-     * @param[in] progress_mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::mutex> lock(progress_mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     return progress_;
 }
 
 /**
- * @brief Transfer Loop.
- * @details Calls: load(), lock(), std::chrono::milliseconds(), wait_for(), empty(), front(), pop(), createChunk().
+ * @brief Queue one transfer step at its timer deadline.
+ * @param when Earliest time the next bounded worker may process this task.
+ * @return True if a current or new step is scheduled.
  */
-void StreamTransferTask::transferLoop() {
-    while (running_.load(std::memory_order_acquire)) {
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            // Use wait_for with the session timeout to prevent indefinite blocking
-            // if paused_ is set but never cleared (e.g. caller forgets to resume).
-            const auto wait_dur = std::chrono::milliseconds(
-                config_.timeout_ms > 0 ? config_.timeout_ms : DEFAULT_TIMEOUT_MS);
-            cv_.wait_for(lock, wait_dur, [this] { 
-                return !paused_.load(std::memory_order_acquire) || !running_.load(std::memory_order_acquire); 
-            });
-        }
-        
+bool StreamTransferTask::scheduleTransferStep(StreamClock::time_point when) {
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
         if (!running_.load(std::memory_order_acquire)) {
-          break;
+            return false;
         }
+        if (step_scheduled_ && scheduled_at_ <= when) {
+            return true;
+        }
+        if (step_scheduled_) {
+            StreamTransferScheduler::instance().cancelPending(scheduler_owner_id_);
+        }
+        step_scheduled_ = true;
+        scheduled_at_ = when;
+        generation = ++scheduled_generation_;
+    }
 
-        for (;;) {
-            uint32_t chunk_index = 0;
+    const bool accepted = StreamTransferScheduler::instance().schedule(
+        scheduler_owner_id_,
+        when,
+        [this, generation] { transferLoop(generation); });
+    if (!accepted) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (scheduled_generation_ == generation) {
+            step_scheduled_ = false;
+            running_.store(false, std::memory_order_release);
+            failed_.store(true, std::memory_order_release);
+        }
+    }
+    return accepted;
+}
+
+/**
+ * @brief Execute one nonblocking transfer step and schedule retries by deadline.
+ * @param generation Scheduler generation; stale timer callbacks are ignored.
+ */
+void StreamTransferTask::transferLoop(uint64_t generation) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != scheduled_generation_) {
+            return;
+        }
+        step_scheduled_ = false;
+        if (!running_.load(std::memory_order_acquire) || step_active_) {
+            return;
+        }
+        step_active_ = true;
+    }
+
+    auto next_step = StreamClock::now() + std::chrono::milliseconds(10);
+    bool mark_failed = false;
+    bool mark_complete = false;
+
+    try {
+        const auto now = StreamClock::now();
+        if (now >= deadline_) {
+            mark_failed = true;
+        } else if (paused_.load(std::memory_order_acquire)) {
+            next_step = deadline_;
+        } else {
+            std::optional<uint32_t> chunk_index;
+            bool chunk_acked = false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (pending_retries_.empty()) {
-                    break;
+                if (active_chunk_) {
+                    chunk_index = active_chunk_;
+                } else if (!pending_retries_.empty()) {
+                    chunk_index = pending_retries_.front();
+                    pending_retries_.pop();
+                    active_chunk_ = chunk_index;
+                    active_retry_count_ = 0;
+                } else {
+                    while (next_chunk_to_send_ < chunks_acked_.size() &&
+                           chunks_acked_[next_chunk_to_send_]) {
+                        ++next_chunk_to_send_;
+                    }
+                    if (next_chunk_to_send_ < chunks_acked_.size()) {
+                        chunk_index = next_chunk_to_send_;
+                        active_chunk_ = chunk_index;
+                        active_retry_count_ = 0;
+                    } else {
+                        mark_complete = true;
+                    }
                 }
-                chunk_index = pending_retries_.front();
-                pending_retries_.pop();
+                if (chunk_index && *chunk_index < chunks_acked_.size()) {
+                    chunk_acked = chunks_acked_[*chunk_index];
+                }
             }
 
-            if (auto chunk = createChunk(chunk_index)) {
-                sendChunk(*chunk);
-            }
-        }
-        
-        uint32_t chunk_index = 0;
-        bool has_chunk = false;
-        bool already_acked = false;
-        bool transfer_complete = false;
-        {
-            std::lock_guard<std::mutex> lock(progress_mutex_);
-            if (chunks_acked_.size() > next_chunk_to_send_) {
-                chunk_index = next_chunk_to_send_;
-                already_acked = chunks_acked_[chunk_index];
-                has_chunk = true;
-                if (already_acked) {
+            if (mark_complete) {
+                complete_.store(true, std::memory_order_release);
+                running_.store(false, std::memory_order_release);
+            } else if (chunk_acked) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (active_chunk_ == chunk_index) {
+                    active_chunk_.reset();
+                    active_retry_count_ = 0;
+                }
+                if (next_chunk_to_send_ == *chunk_index) {
                     ++next_chunk_to_send_;
                 }
-            } else {
-                transfer_complete = true;
-            }
-        }
-
-        if (transfer_complete) {
-            complete_.store(true, std::memory_order_release);
-            break;
-        }
-
-        if (has_chunk && !already_acked) {
-            if (auto chunk = createChunk(chunk_index)) {
-                if (sendChunk(*chunk)) {
-                    std::lock_guard<std::mutex> lock(progress_mutex_);
-                    if (next_chunk_to_send_ == chunk_index) {
+            } else if (chunk_index) {
+                const auto chunk = createChunk(*chunk_index);
+                if (!chunk || StreamClock::now() >= deadline_) {
+                    mark_failed = true;
+                } else if (sendChunk(*chunk)) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (next_chunk_to_send_ == *chunk_index) {
                         ++next_chunk_to_send_;
+                    }
+                    if (active_chunk_ == chunk_index) {
+                        active_chunk_.reset();
+                        active_retry_count_ = 0;
+                    }
+                    progress_.bytes_transferred += chunk->uncompressed_size;
+                    ++progress_.chunks_transferred;
+                    progress_.last_activity = StreamClock::now();
+                } else {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (active_retry_count_ < std::min(config_.max_retries, kMaxStreamRetryCount) &&
+                        StreamClock::now() < deadline_) {
+                        ++active_retry_count_;
+                        ++progress_.retry_count;
+                        uint64_t delay_ms = std::min<uint32_t>(
+                            config_.retry_delay_ms == 0 ? 1 : config_.retry_delay_ms,
+                            kMaxStreamRetryDelayMs);
+                        for (uint32_t retry = 1; retry < active_retry_count_; ++retry) {
+                            delay_ms = std::min<uint64_t>(delay_ms * 2, kMaxStreamRetryDelayMs);
+                        }
+                        next_step = std::min(
+                            StreamClock::now() + std::chrono::milliseconds(delay_ms),
+                            deadline_);
+                    } else {
+                        if (active_chunk_ == chunk_index) {
+                            active_chunk_.reset();
+                        }
+                        mark_failed = true;
                     }
                 }
             }
         }
-        
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } catch (const std::exception& e) {
+        spdlog::error("Stream transfer task {} failed: {}", file_.file_id, e.what());
+        mark_failed = true;
+    } catch (...) {
+        spdlog::error("Stream transfer task {} failed with a non-standard exception", file_.file_id);
+        mark_failed = true;
+    }
+
+    if (mark_failed) {
+        failed_.store(true, std::memory_order_release);
+        running_.store(false, std::memory_order_release);
+    }
+
+    bool continue_running = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        step_active_ = false;
+        continue_running = running_.load(std::memory_order_acquire);
+    }
+    if (continue_running) {
+        scheduleTransferStep(next_step);
     }
 }
 
@@ -1776,50 +1863,31 @@ bool StreamTransferTask::sendChunk(const StreamChunk& chunk) {
         return false;
     }
     
-    // BATCH 5: Add retry logic for transient I/O failures with exponential backoff
-    // Transient errors: file system temporarily unavailable, permission denied temporarily, etc.
     std::filesystem::path chunk_file = staging_dir / 
         (file_.file_id + "_chunk_" + std::to_string(chunk.chunk_index) + ".dat");
-    
-    // Lambda to perform chunk write operation with retry capability
-    auto writeChunkWithRetry = [&chunk, &chunk_file]() -> bool {
-        try {
-            std::ofstream out(chunk_file, std::ios::binary);
-            if (!out) {
-                spdlog::warn("Failed to open chunk file for writing: {}", chunk_file.string());
-                return false;  // Transient failure - retry
-            }
-
-            // Write chunk metadata and data
-            out.write(reinterpret_cast<const char*>(&chunk.chunk_index), sizeof(chunk.chunk_index));
-            out.write(reinterpret_cast<const char*>(&chunk.file_offset), sizeof(chunk.file_offset));
-            out.write(reinterpret_cast<const char*>(&chunk.uncompressed_size), sizeof(chunk.uncompressed_size));
-            out.write(reinterpret_cast<const char*>(&chunk.compressed_size), sizeof(chunk.compressed_size));
-            out.write(reinterpret_cast<const char*>(&chunk.checksum), sizeof(chunk.checksum));
-            out.write(reinterpret_cast<const char*>(chunk.data.data()),chunk.data.size());
-
-            if (!out.good()) {
-                spdlog::warn("Failed to write chunk data to file: {}", chunk_file.string());
-                return false;  // Transient failure - retry
-            }
-            
-            return true;  // Success
-        } catch (const std::filesystem::filesystem_error& e) {
-            spdlog::warn("Filesystem error writing chunk {}: {}", chunk_file.string(), e.what());
-            return false;  // Transient failure - retry
-        } catch (const std::exception& e) {
-            spdlog::error("Unexpected exception writing chunk {}: {}", chunk_file.string(), e.what());
-            return false;  // Transient failure - retry
+    try {
+        std::ofstream out(chunk_file, std::ios::binary);
+        if (!out) {
+            spdlog::warn("Failed to open chunk file for writing: {}", chunk_file.string());
+            return false;
         }
-    };
-    
-    // BATCH 5: Retry with exponential backoff (max 3 attempts, 50-1000ms delays)
-    return retryWithBackoff(
-        writeChunkWithRetry,
-        3,      // max_retries
-        50,     // initial_delay_ms (shorter for I/O operations)
-        1000    // max_delay_ms
-    );
+
+        out.write(reinterpret_cast<const char*>(&chunk.chunk_index), sizeof(chunk.chunk_index));
+        out.write(reinterpret_cast<const char*>(&chunk.file_offset), sizeof(chunk.file_offset));
+        out.write(reinterpret_cast<const char*>(&chunk.uncompressed_size), sizeof(chunk.uncompressed_size));
+        out.write(reinterpret_cast<const char*>(&chunk.compressed_size), sizeof(chunk.compressed_size));
+        out.write(reinterpret_cast<const char*>(&chunk.checksum), sizeof(chunk.checksum));
+        out.write(reinterpret_cast<const char*>(chunk.data.data()), chunk.data.size());
+
+        if (!out.good()) {
+            spdlog::warn("Failed to write chunk data to file: {}", chunk_file.string());
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        spdlog::warn("Filesystem error writing chunk {}: {}", chunk_file.string(), e.what());
+        return false;
+    }
 }
 
 // ============================================================================
