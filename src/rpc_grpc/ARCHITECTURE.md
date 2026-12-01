@@ -186,8 +186,9 @@ owners' coordination, not edits authorized by this documentation review.
 TLS mode loads the configured PEM files and creates server credentials.
 `auth_required` controls whether a client certificate is required; it does not
 provide application-level authorization. With TLS disabled, the implementation
-uses insecure credentials and emits a warning. A valid `admin_port` adds a
-second listener with insecure credentials even when the main listener uses TLS.
+uses insecure credentials and emits a warning. A valid `admin_port` reuses the
+main credential object; plaintext is restricted to development loopback binds
+and is rejected in production or on non-loopback hosts.
 
 `reloadTls()` validates replacement credentials before stopping the listener,
 then drains and restarts it. This causes downtime. If the replacement listener
