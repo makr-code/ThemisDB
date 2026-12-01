@@ -48,9 +48,9 @@ opening output when a policy engine is supplied; a null engine is a no-op.
 [`StreamingExporter::exportFromCursor`](streaming_exporter.cpp) does not call
 the policy guard itself, unlike its `exportEntities` entry point.
 Optional tenant context checks scopes, not proof that every input belongs to
-that tenant. The server checks an admin token but takes `requesting_user` from
-the request body and passes an optional policy pointer: neither is evidence of
-trusted per-tenant identity. The caller owns authorization, source snapshot and
+that tenant. The HTTP host's actual policy binding and scan order are traced
+below; an admin token and request-body identity alone do not establish trusted
+per-tenant authorization. The caller owns authorization, source snapshot and
 output access. Stats/exception paths can leave partial artifacts; do not assume
 rollback or a universal cancellation operation. Buffer thresholds and join
 budget are not total-memory bounds. Caller synchronization and borrowed
@@ -99,6 +99,18 @@ RocksDB iterator and operation guard for the callback, passes borrowed
 key/value views valid during iteration, returns `void`, and does not check
 iterator status; neither a reusable snapshot token nor scan-error/EOF
 distinction reaches the handler.
+
+The HTTP host also does not bind the handler's optional policy engine:
+`HttpServer` owns `themis::PolicyEngine`, while `ExportApiHandler` expects
+`themis::governance::PolicyEngine`; the inspected construction sets the audit
+logger but not the policy setter. The handler copies `requesting_user` from
+the request body into export options, and a null policy engine makes
+`enforceExportPolicy` a no-op. Even after a compatible provider is wired, the
+handler currently scans and materializes records before calling the exporter,
+so exporter-side policy alone cannot prevent an unauthorized scan. The admin
+token check is separate from trusted principal and collection authorization.
+The [provider/consumer follow-up](ROADMAP.md#provider-consumer-follow-up-proposed)
+owns this boundary and its pre-scan denial tests.
 
 The accepted entities are materialized in a vector. With default JSONL config,
 `question` and `answer` string accessors feed `instruction` and `output`

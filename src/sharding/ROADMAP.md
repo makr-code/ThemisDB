@@ -845,6 +845,22 @@ open/in-progress work here.
 
 ## In Progress
 
+- [ ] Align 2PC, Raft, metadata, Paxos and fencing journals with the
+  [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
+  (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
+  failure semantics; a shared storage backend alone is not a shared journal.
+- [~] Restore domain-specific WAL replay without weakening fail-closed
+  recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
+  `TransactionWAL` write type values outside the generic
+  `WALEntry::deserialize` range, which previously prevented reopening those
+  logs. `WALManager` now validates the selected journal's types on append
+  and replay while preserving the default canonical boundary. The focused
+  domain suite exercises file close/reopen and foreign-type rejection;
+  broader migration and deployment evidence remains open.
+  `MetadataShard` currently falls back to running without its WAL when
+  initialization fails; that separate readiness/durability issue also needs a
+  fail-closed fix and restart/failure tests before metadata migration.
+
 ### Repair worker lifetime and inventory
 
 - [ ] **SH-REPAIR-01 — Keep repair workers and dependencies alive until quiescent**

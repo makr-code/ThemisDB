@@ -41,7 +41,7 @@ Status: Active
 
 ## FUTURE_ENHANCEMENTS.md
 - Kategorie: governance_and_docs
-- Hash: `d9f033e9da09b940`
+- Hash: `a7ea3f7f0e72090a`
 - Titel: ThemisDB Future Enhancements (Root Index)
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3e94bb55fd77f9f5`
+- Hash: `7282b8a8ef9d3d14`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -356,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `7e85ac1381f528d8`
+- Hash: `11e7872a3cfd93ee`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -590,7 +590,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `de99eace2f68feb8`
+- Hash: `123a4d3b287209b5`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---

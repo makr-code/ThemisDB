@@ -164,6 +164,15 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [ ] **P1: Reconcile HTTP module administration with hot-reload wiring (SVR-EXT-01)**
   (Target: v2.5.0). `main_server.cpp` registers startup-loaded modules with a
   local `HotReloadManager` but injects only `ModuleLoader` into `HttpServer`.
+  In HTTP-enabled builds the loader is injected regardless of
+  `modules.directory`; that setting controls startup scanning, not the
+  caller-path HTTP load route, despite the host log saying dynamic loading is
+  disabled. Decide whether manual HTTP loading requires an explicit enablement
+  setting or remains supported without directory scanning, and make the
+  effective configuration/logging truthful. Test both configurations through
+  configured HTTP ingress, asserting route availability, admin authorization
+  and verifier-policy outcomes without treating route dispatch as successful
+  artifact admission.
   The HTTP load/unload routes call the loader directly, so there is no server
   reload operation and modules loaded after startup are not registered with
   that manager. The host comment claims zero-downtime swapping, while the
@@ -189,12 +198,20 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   Keep this path distinct from `ModuleLoader` and `ExportFormatRegistry`.
   Establish one explicit supported contract: configure and run approved
   manifest discovery before serving, use a deliberately selected built-in
-  exporter path, or disable the route when no provider is available. Preserve
-  existing admin, artifact-admission and export-policy gates. Test the actual
-  configured HTTP route with undiscovered/missing, invalid and valid plugins;
-  assert discovery/activation state, output bytes and truthful failure
-  responses. Handler-only validation tests do not establish plugin
-  discovery or successful HTTP publication. Coordinate with the
+  exporter path, or disable the route when no provider is available. The
+  current handler also lacks a bound export policy provider: `HttpServer` owns
+  `themis::PolicyEngine`, but `ExportApiHandler` expects
+  `themis::governance::PolicyEngine`; its optional guard therefore is not
+  established on this host path. The handler accepts `requesting_user` from
+  the body and scans storage before invoking the exporter guard. Keep the
+  admin-token check distinct from trusted principal/collection authorization;
+  bind a compatible policy provider or fail closed before scanning. Test the
+  actual configured HTTP route with undiscovered/missing, invalid and valid
+  plugins, missing/unbound policy, forged body identity and denied collection;
+  assert discovery/activation state, zero unauthorized scans or output,
+  output bytes and truthful failure responses. Handler-only validation tests
+  do not establish plugin discovery or successful HTTP publication.
+  Coordinate with the
   [plugins](../plugins/ROADMAP.md) and
   [exporters](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed)
   roadmaps.
@@ -258,16 +275,21 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [ ] **P0: Bind CDC events to actual entity mutation outcomes**
   (Target: v2.5.0). PUT/DELETE record CDC after the primary write and continue
   after recording failure. Batch records events for all validated operations
-  after commit, even if an operation's index staging returned an error.
-  Correct batch outcome selection and make capture failure visible with a
-  documented locally-committed/indeterminate response and retry contract.
+  after commit, even if an operation's index staging returned an error. The
+  same paths capture before images through `RocksDBWrapper::get()`, which
+  collapses a missing key and a read failure to `nullopt`; batch captures
+  before images outside the `WriteBatch`. Distinguish confirmed absence from
+  unavailable snapshots and define how each image relates to the mutation's
+  committed state. Correct batch outcome selection and make capture failure
+  visible with a documented locally-committed/indeterminate response and retry contract.
   Coordinate the v3.0.0 atomic committed-intent design with
   [CDC](../cdc/ROADMAP.md) and [transaction](../transaction/ROADMAP.md);
   define actual per-operation success and CDC-disabled behavior. Test direct and HTTP-dispatched PUT, DELETE
-  and mixed-success batches with real RocksDB, event-write failure, failed
-  index staging, rollback and process restart. No event may assert a failed
-  mutation; post-commit capture failures must be observable until atomic
-  capture is implemented.
+  and mixed-success batches with real RocksDB, missing versus injected read
+  errors for before-image capture, event-write failure, failed index staging,
+  rollback and process restart. No event may assert a failed mutation or
+  classify a failed before-image read as confirmed absence; post-commit capture
+  failures must be observable until atomic capture is implemented.
 - [ ] **P0: Make batch failure outcomes match committed mutations**
   (Target: v2.5.0). `handleBatch` continues after a
   `SecondaryIndexManager::put` or `erase` error and commits the common batch.
@@ -676,6 +698,21 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   arguments, invalid schemas, valid dispatch and concurrent registration
   replacement.
 
+- [ ] **SVR-MCP-QUERY-01: Bound MCP query work and serialized tool results**
+  (Target: Q1 2027). `toolQuery` invokes `executeAql()` without request
+  cancellation or `QueryResourceLimits`, returns the complete result, and
+  `handleToolsCall` serializes the whole tool JSON into text before the outer
+  JSON-RPC response is serialized. No MCP tool-result byte budget was found.
+  The query module's `executeAqlWithLimits()` checks row count and serialized
+  size only after execution returns, so using it alone would not bound query
+  work or peak result memory. Apply configured row/byte/deadline budgets to the
+  MCP query path, provide cooperative execution cancellation where supported,
+  and enforce a shared response-size ceiling before duplicate serialization.
+  Over-budget calls must return a documented tool error, never a partial
+  success that looks complete. Test wide and numerous rows, result-size
+  exhaustion, deadline/cancellation and backend errors through actual MCP
+  dispatch; measure p95 latency and peak memory at the configured bounds.
+
 - [~] **SVR-MCP-PROMPT-01: Make prompt schemas and handlers transport-consistent**
   (Target: Q1 2027). `registerDefaultPrompts` stores JSON-Schema objects.
   `handlePromptsList` returns those objects unchanged, and the stdio, SSE and
@@ -742,6 +779,22 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   provenance metadata; test initialize/discover, capability values and
   notifications over stdio, standalone transports, HTTP/SSE and hosted
   WebSocket without claiming unsupported interoperability.
+
+- [ ] **SVR-MCP-PAGE-01: Bound and paginate MCP registry listings**
+  (Target: Q2 2027). `tools/list`, `resources/list` and `prompts/list` ignore
+  their params, return each entire `unordered_map` and provide no `nextCursor`;
+  there is no configured registration ceiling on the public register methods.
+  Each handler constructs all JSON entries while holding `registry_mutex_`, so
+  serialization work and registration blocking grow with registry size. MCP
+  defines optional opaque-cursor pagination for these list operations and
+  recommends stable cursors and `-32602` for invalid cursors.
+  ([specification](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination)).
+  Add a documented bounded page size and opaque continuation cursor, define
+  snapshot behavior when registrations change between pages, and reject
+  malformed/expired cursors as invalid params. Test complete traversal without
+  duplicates or omissions, cursor boundaries, concurrent registration churn,
+  and parity across supported transports; measure list latency and registry
+  lock hold time at representative registry sizes.
 
 ### Mid-term (6-12 months)
 - [~] Passwordless WebAuthn/FIDO2 auth integration for admin and API scopes (Target: Q1 2027)

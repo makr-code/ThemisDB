@@ -24,6 +24,7 @@ Status: Active
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
+- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
 - [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits.
 - [Updates module context](UPDATES.md) — update lifecycle, rollout and patch contracts, diagnostic evidence, and operator boundaries.
 - [Distributed tensor module context](DISTRIBUTED_TENSOR.md) — tensor artifact contracts, planning boundaries, C++ requirements, and verified test/benchmark evidence.
@@ -184,6 +185,25 @@ Status: Active
   resource must share the HTTP metadata-authorization contract. See
   [SVR-MCP-RES-01](../../src/server/ROADMAP.md#short-term-3-6-months) and the
   server schema-authorization P0.
+- MCP handshake capabilities differ across adapters: legacy `initialize`
+  hardcodes protocol version `2024-11-05` and disables list-change flags;
+  stateless dispatch rejects `initialize`; HTTP discovery advertises three
+  list-change capabilities not present in the base discovery response. Tests
+  do not pin cross-transport behavior, and the API specification describes
+  initialize without this distinction. See
+  [SVR-MCP-CAP-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- MCP `tools/list`, `resources/list` and `prompts/list` ignore cursor params,
+  return whole registries without `nextCursor`, and construct responses under
+  the shared registry mutex. There is no configured registration ceiling, so
+  response allocation and registration blocking scale with registry growth.
+  See [SVR-MCP-PAGE-01](../../src/server/ROADMAP.md#short-term-3-6-months) and
+  the [MCP pagination contract](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination).
+- The base MCP `query` handler invokes `executeAql()` without request
+  cancellation or `QueryResourceLimits`, returns full results, and the common
+  tool dispatcher serializes them into text before outer JSON encoding. The
+  query-limit helper checks after execution returns, so it alone does not bound
+  backend work or peak result memory. See
+  [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
 - Group 3 plugin/model management tools are absent from default registration.
   `attachOrchestrator` adds only `llm_orchestrate` and `llm_list_modes`, has no
   inspected host call site, and the proposed MCP test file is absent. See

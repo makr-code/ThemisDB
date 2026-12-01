@@ -71,11 +71,11 @@ storage:
   enable_wal: true
   # Für höchsten Throughput (mit Datenverlust-Risiko):
   # sync: false
-  # wal_bytes_per_sync: 67108864  # 64 MB (batch fsync)
+  # wal_bytes_per_sync: 67108864  # Periodic WAL sync threshold, not per-write fsync
   
   # Für Production (volle Durability):
   sync: true
-  wal_bytes_per_sync: 0  # Jeder Write synced
+  wal_bytes_per_sync: 0  # Periodische WAL-Synchronisierung deaktiviert; kein Per-Write-Sync
   
   # ===== Compression Configuration =====
   # Zstd bietet beste Kompression bei akzeptabler CPU-Last

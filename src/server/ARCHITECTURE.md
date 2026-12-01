@@ -129,6 +129,15 @@ index metadata as `"ready"` without checking runtime state. The search unit
 file's JSON/math fixtures do not invoke these handlers. See
 [SVR-MCP-VECTOR-01](ROADMAP.md#short-term-3-6-months).
 
+The base MCP `query` tool has no explicit execution or result budget:
+`toolQuery` calls `executeAql()` without `RequestContext` or
+`QueryResourceLimits` and returns the complete result. `handleToolsCall` then
+serializes the handler JSON into text before the enclosing JSON-RPC response
+is serialized, with no MCP output-byte ceiling. The query module's
+`executeAqlWithLimits()` checks rows and serialized size only after execution
+returns; that API alone does not bound backend work or peak result memory. See
+[SVR-MCP-QUERY-01](ROADMAP.md#short-term-3-6-months).
+
 MCP `inputSchema` is currently an advertisement, not a dispatch contract:
 `registerTool` stores it and `tools/list` returns it, but `handleToolsCall`
 does not validate arguments against it. The call path only requires an object
@@ -148,6 +157,29 @@ do not validate their registered contracts; `simple_query` expects an integer
 `limit`, while `complex_query` and `entity_operation` ignore their declared
 arguments. See
 [SVR-MCP-PROMPT-01](ROADMAP.md#short-term-3-6-months).
+
+The handshake/capability contract also varies by adapter. The
+`McpServer::start` dispatcher uses `handleRequest`: its legacy `initialize`
+response hardcodes protocol version `2024-11-05` and disables all three
+`listChanged` flags, while its `server/discover` response has empty capability
+objects. Stateless `handleProtocolRequest` rejects `initialize`; HTTP ingress
+then mutates `server/discover` to advertise tools/resources/prompts
+`listChanged=true`. Tests cover the HTTP discover flags and only the presence
+of capabilities in direct initialize, not their equivalence or whether each
+transport can deliver the advertised notifications. The public MCP API
+specification still describes initialize on stdio and WebSocket without this
+distinction. See
+[SVR-MCP-CAP-01](ROADMAP.md#short-term-3-6-months).
+
+The three MCP registry-list handlers also return complete in-memory maps:
+`tools/list`, `resources/list` and `prompts/list` ignore request params and
+build every response entry while holding `registry_mutex_`. Their public
+registration APIs have no configured item ceiling, and responses contain no
+`nextCursor`. This is currently small for the default resources/prompts, but
+optional providers and runtime registration make response size and lock time
+scale with registry growth. MCP defines opaque-cursor pagination for these
+operations; see
+[SVR-MCP-PAGE-01](ROADMAP.md#short-term-3-6-months).
 
 Default MCP resources also need a truthful provider contract.
 `resourceMetadata` hardcodes supported operations that include raw entity and
@@ -171,9 +203,14 @@ and MCP; the first HTTP/MCP slice is a rollout choice, not a server hierarchy.
 Plugin admission and operation authorization are independent gates, as
 specified in that plan. No signing or registry entry alone publishes an API.
 
-The current module-admin binding is narrower than the host comment suggests:
+The current module-admin binding is narrower than the host comments suggest:
 [`main_server.cpp`](../main_server.cpp) registers startup-loaded modules with a
 local `HotReloadManager`, but injects only `ModuleLoader` into `HttpServer`.
+In HTTP-enabled builds, that loader is injected even when `modules.directory`
+is absent: the setting gates startup directory scanning, not the manual
+load-route dispatch. The load route accepts a caller-supplied path and invokes
+the loader subject to its admin check and verifier policy, so the log claiming
+dynamic plugin loading is disabled does not describe the route's availability.
 The HTTP admin load/unload routes call `ModuleLoader` directly; there is no
 HTTP reload operation, and post-start HTTP loads are not registered with that
 manager. The source comment's “zero-downtime” wording is also inaccurate:
@@ -190,12 +227,20 @@ That manager's `loadPlugin` only looks up an already-discovered manifest entry;
 discovery requires `scanPluginDirectory`. The inspected `main_server.cpp` does
 not scan or auto-load this manager, and the checked-in exporter manifest sets
 `auto_load` to false. Thus the route's handler is composed, but successful
-plugin availability is not established by the inspected host bootstrap. This
-path is distinct from `ModuleLoader` and from the export-format factory
-registry. Track the host decision and real-ingress acceptance in
+plugin availability is not established by the inspected host bootstrap.
+Separately, the handler's optional export-policy pointer is not bound on this
+HTTP path: `HttpServer` owns `themis::PolicyEngine`, while the handler expects
+`themis::governance::PolicyEngine`, and the host only installs the audit
+logger. The request's `requesting_user` comes from the body, and the exporter
+guard is reached only after the handler has scanned storage into entities.
+The handler's admin-token check is a distinct control; it does not establish
+per-collection policy authorization before the scan. This path is distinct
+from `ModuleLoader` and the export-format factory registry. Track plugin
+bootstrap in
 [SVR-EXT-02](ROADMAP.md#in-progress), coordinated with
-[plugin admission](../plugins/ROADMAP.md#in-progress) and
-[export publication](../exporters/ROADMAP.md).
+[plugin admission](../plugins/ROADMAP.md#in-progress), and track trusted
+identity, pre-scan authorization and policy-provider binding in the
+[exporter follow-up](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed).
 
 The HTTP `/stats` and MCP `get_stats` candidates do not currently consume the
 same operation: HTTP composes server counters and RocksDB statistics, whereas
@@ -241,10 +286,19 @@ error after the primary write may already have committed. The separate RAID
 strategy has its own rules. See [`entity_api_handler.cpp`](entity_api_handler.cpp)
 and [sharding architecture](../sharding/ARCHITECTURE.md); do not infer a
 replica-durability guarantee from a successful primary write.
+The ordinary `SecondaryIndexManager::put()` call uses its `WriteBatchWrapper`
+path, not `TransactionWrapper`; local sync/durability therefore depends on the
+storage write options and is not guaranteed by the handler's success response.
+See the [storage architecture](../storage/ARCHITECTURE.md) and its local
+commit-durability task.
 
 Entity PUT/DELETE records CDC after the primary change and logs recording
 failures without failing the request. Batch CDC iterates validated operations
 after commit, not only the operations whose index staging succeeded.
+CDC-enabled PUT/DELETE/batch also capture before images through
+`RocksDBWrapper::get()`, which collapses a missing key and a backend read
+failure to `nullopt`; the batch read is outside the `WriteBatch`. An absent
+snapshot therefore does not prove that the entity was absent at mutation time.
 The batch handler can also commit partial writes from an operation it marked
 failed, and its index overloads read committed database state rather than
 earlier staged operations. The batch PUT path does not run the single PUT

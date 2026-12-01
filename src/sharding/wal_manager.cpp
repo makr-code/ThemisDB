@@ -22,6 +22,56 @@
 
 namespace themis::sharding {
 
+namespace {
+
+[[nodiscard]] bool isAllowedWALType(WALEntryType type, WALTypeDomain domain) {
+    const auto value = static_cast<uint8_t>(type);
+    switch (domain) {
+    case WALTypeDomain::CANONICAL:
+        return value == static_cast<uint8_t>(WALEntryType::INSERT) ||
+               value == static_cast<uint8_t>(WALEntryType::UPDATE) ||
+               value == static_cast<uint8_t>(WALEntryType::DELETE) ||
+               value == static_cast<uint8_t>(WALEntryType::BEGIN_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::COMMIT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::ABORT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::CHECKPOINT) ||
+               value == static_cast<uint8_t>(WALEntryType::PREPARE_TX);
+    case WALTypeDomain::PAXOS:
+        return value == 110 || value == 111 || value == 112 || value == 113 ||
+               value == 114 || value == 115 || value == 116;
+    case WALTypeDomain::METADATA:
+        return value == 120 || value == 121 || value == 122;
+    case WALTypeDomain::TRANSACTION:
+        return value == 130 || value == 131 || value == 132 || value == 133 ||
+               value == 134 || value == 135 || value == 136 || value == 137;
+    }
+    throw std::invalid_argument("Unknown WAL type domain");
+}
+
+[[nodiscard]] std::string walDomainName(WALTypeDomain domain) {
+    switch (domain) {
+    case WALTypeDomain::CANONICAL:
+        return "canonical";
+    case WALTypeDomain::PAXOS:
+        return "paxos";
+    case WALTypeDomain::METADATA:
+        return "metadata";
+    case WALTypeDomain::TRANSACTION:
+        return "transaction";
+    }
+    throw std::invalid_argument("Unknown WAL type domain");
+}
+
+void validateWALType(WALEntryType type, WALTypeDomain domain) {
+    if (!isAllowedWALType(type, domain)) {
+        throw std::runtime_error(
+            "WAL entry type " + std::to_string(static_cast<unsigned>(type)) +
+            " is not allowed in the " + walDomainName(domain) + " type domain");
+    }
+}
+
+} // namespace
+
 // ============================================================================
 // LSN Implementation
 // ============================================================================
@@ -75,6 +125,11 @@ std::vector<uint8_t> WALEntry::serialize() const {
 }
 
 WALEntry WALEntry::deserialize(const std::vector<uint8_t>& bytes) {
+    return deserialize(bytes, WALTypeDomain::CANONICAL);
+}
+
+WALEntry WALEntry::deserialize(const std::vector<uint8_t>& bytes,
+                               WALTypeDomain domain) {
     if (bytes.size() < 29) {
         throw std::runtime_error("WAL entry too small");
     }
@@ -123,10 +178,7 @@ WALEntry WALEntry::deserialize(const std::vector<uint8_t>& bytes) {
     }
     std::string data_str(bytes.begin() + pos, bytes.begin() + pos + data_len);
     entry.data = nlohmann::json::parse(data_str);
-    if (entry.type < WALEntryType::INSERT ||
-        entry.type > WALEntryType::PREPARE_TX) {
-        throw std::runtime_error("WAL entry has unsupported type");
-    }
+    validateWALType(entry.type, domain);
 
     return entry;
 }
@@ -140,7 +192,14 @@ size_t WALEntry::size() const {
 // ============================================================================
 
 WALManager::WALManager(const WALManagerConfig& config)
-    : config_(config), current_lsn_(1, 0), oldest_lsn_(1, 0) {
+    : WALManager(config, WALTypeDomain::CANONICAL) {
+}
+
+WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
+    : config_(config), type_domain_(domain), current_lsn_(1, 0),
+      oldest_lsn_(1, 0) {
+    // Validate even for an empty/new directory before any storage side effect.
+    (void)walDomainName(type_domain_);
     if (config_.max_entry_bytes == 0 ||
         config_.max_entry_bytes > std::numeric_limits<uint32_t>::max()) {
         throw std::invalid_argument("WAL max_entry_bytes is outside the supported range");
@@ -196,7 +255,7 @@ WALManager::WALManager(const WALManagerConfig& config)
             std::vector<uint8_t> payload(recovered.value.begin(), recovered.value.end());
             WALEntry entry;
             try {
-                entry = WALEntry::deserialize(payload);
+                entry = WALEntry::deserialize(payload, type_domain_);
             } catch (...) {
                 recovery_replay_complete_ = false;
                 complete_history_ = false;
@@ -241,6 +300,7 @@ LSN WALManager::append(const WALEntry& entry) {
     if (!durability_wal_) {
         throw std::runtime_error("WALManager append called before durability WAL initialization");
     }
+    validateWALType(entry.type, type_domain_);
 
     WALEntry entry_copy = entry;
     entry_copy.lsn = sequenceToLsn(durability_wal_->lastSequence() + 1);
@@ -417,37 +477,16 @@ LSN WALManager::checkpoint() {
 }
 
 void WALManager::truncate(const LSN& lsn) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    // A checkpoint can delete whole segments irrespective of the requested LSN.
-    recovery_replay_complete_ = false;
-    complete_history_ = false;
-
-    auto first_to_keep = std::lower_bound(
-        entries_.begin(), entries_.end(), lsn,
-        [](const WALEntry& lhs, const LSN& rhs) { return lhs.lsn < rhs; });
-    for (auto it = entries_.begin(); it != first_to_keep; ++it) {
-        cached_bytes_ -= it->size();
-    }
-    entries_.erase(entries_.begin(), first_to_keep);
-
-    if (entries_.empty()) {
-        oldest_lsn_ = lsn;
-    } else {
-        oldest_lsn_ = entries_.front().lsn;
-    }
-    trimInMemoryEntries();
-
-    // Truncation/checkpoint maintenance is independent of the last append flush.
-    durability_confirmed_ = false;
-    if (durability_wal_) {
-        auto res = durability_wal_->checkpoint(true);
-        if (res) {
-            current_lsn_ = sequenceToLsn(*res + 1);
-        } else {
-            THEMIS_WARN("Sharding WALManager truncate checkpoint failed: {}",
-                        res.error().context());
-        }
-    }
+    // Destructive cleanup requires proof stronger than a logical tail:
+    // WALStorage::checkpoint(true) deletes complete segments and the manager
+    // has no durable snapshot manifest or transaction tying `lsn` to an
+    // installed recovery image. Keep this public boundary fail-closed until
+    // such a protocol exists. In particular, do not evict serving-cache state
+    // before physical cleanup has been made atomically recoverable.
+    (void)lsn;
+    throw std::runtime_error(
+        "WALManager truncate is disabled: no verified durable snapshot anchor "
+        "protocol is available for segment deletion");
 }
 
 WALManager::Statistics WALManager::getStatistics() const {

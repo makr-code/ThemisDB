@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-28"
-Last Updated: "2026-11-13"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,9 @@ Detailed implementation backlogs live close to code and are aggregated in module
 - Cross-module enhancement direction and release prioritization are tracked in `ROADMAP.md`.
 - Module-specific enhancement details are tracked in `src/FUTURE_ENHANCEMENTS.md` and `src/<module>/FUTURE_ENHANCEMENTS.md`.
 - Archived enhancement snapshots are stored in `docs/ARCHIVED/ai-working-history/`.
+- The planned per-replica Themis WAL consolidation, including the separate
+  RocksDB durability boundary and migration gates, is tracked in
+  [ROADMAP.md](ROADMAP.md#unified-themis-wal-program-planned-2026-12-01).
 
 ## Cross-Module LLM Application Interoperability (Proposal)
 

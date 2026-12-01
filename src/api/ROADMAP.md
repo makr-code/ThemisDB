@@ -37,10 +37,13 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   [server implementation plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
   inventory transport-specific exposure and errors, propagate trusted
   principal/tenant, deadline and cancellation context across the selected
-  operation, and verify policy parity and protocol-specific behavior on real
-  enabled transports, including built-in gRPC and its distinct plugin-hosted
-  RPC counterpart. Existing optional or unwired adapters must remain
-  explicitly unavailable until their own gates pass.
+  operation. For built-in gRPC, include document CRUD and `BatchWrite`
+  cancellation/deadline propagation; enabled-transport tests must assert both
+  the RPC response and resulting storage/transaction outcome. Verify policy
+  parity and protocol-specific behavior on real enabled transports, including
+  built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
+  optional or unwired adapters must remain explicitly unavailable until their
+  own gates pass.
 - [ ] **P1: Make GraphQL AQL provider availability and result semantics explicit (API-FUNC-01)**
   (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
   - **Scope / files:** `src/server/http_server.cpp`,
