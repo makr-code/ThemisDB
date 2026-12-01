@@ -724,7 +724,7 @@ VoiceStreamingManager::createSession(VoiceStreamingSession::Config config) {
     }
     auto session = VoiceStreamingSession::create(std::move(config));
     auto id = session->start();
-    sessions_.emplace(id, std::shared_ptr<VoiceStreamingSession>(std::move(session)));
+    sessions_.emplace(id, std::move(session));
     THEMIS_INFO("VoiceStreamingManager: created session {} (active={})",
                 id,sessions_.size());
     return id;
@@ -738,17 +738,13 @@ VoiceStreamingManager::routeAudio(const StreamID&             stream_id,
      * @param[in] sessions_mutex_ Input parameter.
      * @return Return value.
      */
-    std::shared_ptr<VoiceStreamingSession> session;
-    {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
-        auto it = sessions_.find(stream_id);
-        if (it == sessions_.end()) {
-            THEMIS_WARN("VoiceStreamingManager::routeAudio: unknown stream_id={}", stream_id);
-            return {};
-        }
-        session = it->second;
+    std::lock_guard<std::mutex> lock(sessions_mutex_);
+    auto it = sessions_.find(stream_id);
+    if (it == sessions_.end()) {
+        THEMIS_WARN("VoiceStreamingManager::routeAudio: unknown stream_id={}", stream_id);
+        return {};
     }
-    return session->sendAudioChunk(audio_chunk);
+    return it->second->sendAudioChunk(audio_chunk);
 }
 
 /**
@@ -757,19 +753,15 @@ VoiceStreamingManager::routeAudio(const StreamID&             stream_id,
  * @details Calls: lock(), find(), end(), erase(), THEMIS_INFO(), size().
  */
 void VoiceStreamingManager::closeSession(const StreamID& stream_id) {
-    std::shared_ptr<VoiceStreamingSession> session;
-    {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
-        auto it = sessions_.find(stream_id);
-        if (it == sessions_.end()) {
-          return;
-        }
-        session = std::move(it->second);
-        sessions_.erase(it);
+    std::lock_guard<std::mutex> lock(sessions_mutex_);
+    auto it = sessions_.find(stream_id);
+    if (it == sessions_.end()) {
+      return;
     }
-    session->end();
+    it->second->end();
+    sessions_.erase(it);
     THEMIS_INFO("VoiceStreamingManager: closed session {} (active={})",
-                stream_id, activeSessionCount());
+                stream_id, sessions_.size());
 }
 
 size_t VoiceStreamingManager::activeSessionCount() const noexcept {

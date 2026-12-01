@@ -394,7 +394,7 @@ public:
 private:
     size_t max_sessions_;
     mutable std::mutex sessions_mutex_;
-    std::unordered_map<std::string, std::shared_ptr<VoiceStreamingSession>> sessions_;
+    std::unordered_map<std::string, std::unique_ptr<VoiceStreamingSession>> sessions_;
 };
 
 } // namespace voice
