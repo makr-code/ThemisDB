@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-07-20"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,23 @@ Exact model backend not verifiable from final document text alone.
 This document catalogs focused regression cases for selected AQL components.
 The inventory below is not an exhaustive catalog of all AQL-related tests
 elsewhere in `tests/`, and listing a test does not mean it was run or passed.
+
+## Current Regression Evidence — QRY-02
+
+`tests/aql/test_aql_query_validator.cpp` directly covers traversal-depth
+validation: depth 100 is accepted, 101 is rejected, and overlong minimum and
+maximum values return a `FAILURE` issue with
+`[VALIDATION:TraversalDepthOutOfRange]`. These calls exercise the validator
+directly, so an escaping integer-conversion exception fails the regression.
+
+The registered target is
+`module_aql_test_aql_query_validator_focused`; its CTest name is
+`test_aql_query_validator_AqlFocusedTests`. The checked-in
+`fuzz/corpus/aql/seed_traversal_depth_overflow.aql` is required by
+`tools/ci/fuzz_smoke.py` and is replayed through `aql_parser_harness`; that
+harness exercises the core parser, not `AQLQueryValidator`. Treat it as
+supplementary parser coverage, not direct validator-fuzz evidence. Listing these
+tests and seed does not claim that either target was run.
 
 ---
 
