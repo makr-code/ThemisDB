@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-02"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Human_Author: "ThemisDB Team"
 
 **Version:** 2.0.0  
 **Status:** ✅ Produktionsreif  
-**Letzte Aktualisierung:** 2026-11-30<br>
+**Letzte Aktualisierung:** 2026-12-01<br>
 **Sprache:** Deutsch
 
 > **Zentrale Referenz** für alle Benchmark- und Performance-Tests in ThemisDB
@@ -272,6 +272,30 @@ nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
   confirmed its owner PID was gone, and only `current.lease` was removed before
   the successful rerun. This run validates CTest passability for W8/W9; it does
   not replace target-specific threshold and hardware evidence.
+- A confirmation rerun also passed 10/10 cases. Its setup was 0.56 s,
+  W8A-W8D took 223.97 s, 348.66 s, 103.22 s, and 298.72 s, W9A-W9D took
+  2.97 s, 2.40 s, 3.08 s, and 1.52 s, and postprocessing took 2.31 s.
+  Aggregate benchmark process time was 984.52 s and CTest wall time was
+  988.44 s. The W8/W9 differences between the two passing samples confirm
+  host/load sensitivity rather than a deterministic timing baseline.
+- The later W8A-W8C remediation rerun showed that two failures were CTest
+  outer-budget truncations, not benchmark gate failures. W8 CTest budgets are
+  now 420 s for W8A, 600 s for W8B, and 180 s for W8C. W8A passed in
+  153.25 s and W8B in 231.91 s.
+- W8C required source fixes: DCH-02 no longer emits an item-throughput counter
+  on a zero-measurable-time reservation loop, and DCH-08 batches 100 reads per
+  sample instead of measuring single-read timer granularity. The latest exact
+  W8C rerun passed benchmark plus JSON preparation/postprocessing (3/3, 48.48 s
+  total; W8C 46.95 s), and strict JSON validation found no `Infinity` or `NaN`.
+  DCH-08 now pre-generates and prewarms its deterministic shuffled key set, so
+  `flake_cv_pct` measures within-run CV over 500 batches of 100 steady-state
+  reads, not key generation or cold-cache behavior. Its seven repeated values
+  were 18.315-31.861%, all above the unchanged 3% warning threshold. This
+  remains an observed shared-host noise warning, not a CTest failure or a
+  certified performance baseline.
+- Two LLM build blockers were corrected while rebuilding W8C:
+  `LlamaCppPlugin` now tracks and forwards its streaming callback consistently,
+  and `inference_engine_enhanced.cpp` includes `llm/inference_admission.h`.
 
 ### Projektstruktur
 

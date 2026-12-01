@@ -72,6 +72,12 @@ TEST(ScraperPluginFocusedTests, UrlPolicyGlobPrefixWildcard) {
     EXPECT_FALSE(p.isAllowed("https://other.de/baugb/__1.html"));
 }
 
+TEST(ScraperPluginFocusedTests, UrlPolicyRejectsMissingAuthority) {
+    UrlPolicy p({}, {});
+    EXPECT_FALSE(p.isAllowed("https:///missing-host"));
+    EXPECT_FALSE(p.isAllowed("http:// user.example"));
+}
+
 // ============================================================================
 // Group B – ScraperConfig
 // ============================================================================
@@ -453,6 +459,7 @@ TEST(ScraperPluginFocusedTests, PluginInitializesSuccessfully) {
     ScraperConfig cfg;
     cfg.gap_context.gap_id = "GAP-001";
     cfg.gap_context.keywords = {"Baugenehmigung"};
+    cfg.seed_urls = {"https://openjur.de"};
     EXPECT_TRUE(plugin.initialize(cfg));
     EXPECT_TRUE(plugin.isInitialized());
 }
@@ -488,7 +495,7 @@ TEST(ScraperPluginFocusedTests, PluginScrapeWithMockSearchEngineAcceptsDoc) {
     cfg.seed_urls = {"https://openjur.de"};
     cfg.whitelist = {};  // allow all
 
-    plugin.initialize(cfg);
+    EXPECT_TRUE(plugin.initialize(cfg));
     // Inject HTTP fetch so no real network call is made
     plugin.setHttpFetch([](const std::string& url, const std::string&) -> std::string {
         if (url.find("openjur.de/u/") != std::string::npos)
@@ -524,7 +531,7 @@ TEST(ScraperPluginFocusedTests, PluginScrapeApiSourceWithMockClient) {
     cfg.seed_urls = {"https://search.dip.bundestag.de/api/v1/vorgang"};
     cfg.whitelist = {};
 
-    plugin.initialize(cfg);
+    EXPECT_TRUE(plugin.initialize(cfg));
     const auto stats = plugin.scrape();
     EXPECT_GE(stats.api_pages_fetched, 1);
     EXPECT_GE(stats.docs_accepted + stats.docs_discarded, 1);
@@ -543,7 +550,7 @@ TEST(ScraperPluginFocusedTests, PluginScrapeRespectsBlacklist) {
     cfg.seed_urls = {"https://blocked.example.de/docs"};
     cfg.whitelist = {};
 
-    plugin.initialize(cfg);
+    EXPECT_FALSE(plugin.initialize(cfg));
     // setHttpFetch to track if blocked URL is fetched
     bool blocked_fetched = false;
     plugin.setHttpFetch([&](const std::string& url, const std::string&) -> std::string {
@@ -552,7 +559,6 @@ TEST(ScraperPluginFocusedTests, PluginScrapeRespectsBlacklist) {
         }
         return "";
     });
-    plugin.scrape();
     EXPECT_FALSE(blocked_fetched);
 }
 
@@ -588,10 +594,13 @@ TEST(ScraperPluginFocusedTests, PluginResetClearsResults) {
     ScraperPlugin plugin(eval, writer, nullptr, nullptr, nullptr);
     ScraperConfig cfg;
     cfg.gap_context.gap_id = "GAP-001";
-    plugin.initialize(cfg);
+    cfg.seed_urls = {"https://example.test/reset"};
+    cfg.search_options.enabled = false;
+    EXPECT_TRUE(plugin.initialize(cfg));
 
     plugin.reset();
     EXPECT_TRUE(plugin.getResults().empty());
+    EXPECT_FALSE(plugin.isInitialized());
 }
 
 TEST(ScraperPluginFocusedTests, ScraperRecordBuilderCreatesDocId) {

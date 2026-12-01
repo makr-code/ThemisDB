@@ -66,7 +66,8 @@ bool TransactionWAL::initialize() {
         wal_config.segment_size = config_.segment_size;
         wal_config.sync_on_write = config_.sync_on_write;
 
-        wal_manager_ = std::make_unique<WALManager>(wal_config);
+        wal_manager_ = std::make_unique<WALManager>(
+            wal_config, themis::sharding::WALTypeDomain::TRANSACTION);
 
         spdlog::info("Transaction WAL initialized successfully");
         return true;
@@ -325,18 +326,22 @@ std::vector<TransactionWALEntry> TransactionWAL::readEntries(LSN start_lsn) {
         auto wal_entries = wal_manager_->readRange(start_lsn);
         
         for (const auto& wal_entry : wal_entries) {
-            // TWAL-2: Use the named enum boundaries instead of magic numbers.
-            // TransactionWALEntryType values range from BEGIN (130) to COMPENSATE (137).
             const auto wal_type = static_cast<uint8_t>(wal_entry.type);
-            constexpr uint8_t kTxnTypeMin =
-                static_cast<uint8_t>(TransactionWALEntryType::BEGIN);
-            constexpr uint8_t kTxnTypeMax =
-                static_cast<uint8_t>(TransactionWALEntryType::COMPENSATE);
-            if (wal_type >= kTxnTypeMin && wal_type <= kTxnTypeMax) {
-                auto txn_entry = fromWALEntry(wal_entry);
-                if (txn_entry.has_value()) {
-                    entries.push_back(txn_entry.value());
-                }
+            if (wal_type != static_cast<uint8_t>(TransactionWALEntryType::BEGIN) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::PREPARE) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::PREPARED) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::COMMIT) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::COMMITTED) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::ABORT) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::ABORTED) &&
+                wal_type != static_cast<uint8_t>(TransactionWALEntryType::COMPENSATE)) {
+                throw std::runtime_error("non-transaction entry in transaction WAL manager");
+            }
+            auto txn_entry = fromWALEntry(wal_entry);
+            if (txn_entry.has_value()) {
+                entries.push_back(txn_entry.value());
+            } else {
+                throw std::runtime_error("invalid transaction WAL payload");
             }
         }
 
@@ -414,6 +419,17 @@ WALEntry TransactionWAL::toWALEntry(const TransactionWALEntry& txn_entry) {
  */
 std::optional<TransactionWALEntry> TransactionWAL::fromWALEntry(const WALEntry& wal_entry) {
     try {
+        const auto raw_type = static_cast<uint8_t>(wal_entry.type);
+        if (raw_type != static_cast<uint8_t>(TransactionWALEntryType::BEGIN) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::PREPARE) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::PREPARED) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::COMMIT) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::COMMITTED) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::ABORT) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::ABORTED) &&
+            raw_type != static_cast<uint8_t>(TransactionWALEntryType::COMPENSATE)) {
+            return std::nullopt;
+        }
         TransactionWALEntry txn_entry;
         txn_entry.lsn = wal_entry.lsn;
         txn_entry.type = static_cast<TransactionWALEntryType>(static_cast<uint8_t>(wal_entry.type));

@@ -472,6 +472,10 @@ bool applySloAdaptation(const ScheduledTask& task,
  * @details This function is intentionally conservative: when in doubt it returns TRANSIENT so that the retry policy is not prematurely abandoned. Calls: find().
  */
 static ScheduledTask::ErrorCategory categorizeError(const std::string& error_message) {
+    if (error_message.find("cancelled") != std::string::npos ||
+        error_message.find("canceled") != std::string::npos) {
+        return ScheduledTask::ErrorCategory::CANCELLED;
+    }
     // Permanent errors: configuration / code problems that won't fix themselves
     if (error_message.find("not found") != std::string::npos ||
         error_message.find("unknown function") != std::string::npos ||
@@ -517,6 +521,24 @@ TaskScheduler::TaskScheduler(QueryEngine* query_engine, const Config& config,
     , dynamic_limit_(config.max_concurrent_tasks) {
     if (!query_engine_) {
         throw std::invalid_argument("TaskScheduler: query_engine cannot be null");
+    }
+    if (config_.max_concurrent_tasks == 0) {
+        throw std::invalid_argument("TaskScheduler: max_concurrent_tasks must be positive");
+    }
+    if (config_.enable_dynamic_scaling) {
+        if (config_.min_concurrent_tasks == 0) {
+            throw std::invalid_argument(
+                "TaskScheduler: min_concurrent_tasks must be positive when dynamic scaling is enabled");
+        }
+        if (config_.max_concurrent_tasks_ceil < config_.max_concurrent_tasks ||
+            config_.min_concurrent_tasks > config_.max_concurrent_tasks) {
+            throw std::invalid_argument(
+                "TaskScheduler: dynamic concurrency limits must contain max_concurrent_tasks");
+        }
+        if (config_.scale_up_queue_depth == 0 || config_.scale_down_idle_ticks == 0) {
+            throw std::invalid_argument(
+                "TaskScheduler: dynamic scaling thresholds must be positive");
+        }
     }
     
     // Initialize audit manager if audit logging is enabled
@@ -1095,10 +1117,21 @@ nlohmann::json TaskScheduler::executeTaskNow(const std::string& task_id) {
             } else {
                 result = executeFunction(task->function_name, task->parameters);
             }
+            const auto runtime = std::chrono::steady_clock::now() - start_time;
+            if (runtime > task->timeout) {
+                throw std::runtime_error(
+                    "Task execution timed out after " +
+                    std::to_string(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(runtime).count()) +
+                    " milliseconds");
+            }
             succeeded = true;
             break;
         } catch (const std::exception& e) {
             last_error = e.what();
+            if (categorizeError(last_error) == ScheduledTask::ErrorCategory::TIMEOUT) {
+                break;
+            }
             // Check conditional should_retry if provided
             if (policy.should_retry && !policy.should_retry(last_error)) {
                 THEMIS_INFO("executeTaskNow task {} retry skipped by should_retry: {}",
@@ -1908,6 +1941,15 @@ std::vector<scheduler::TaskAuditEvent> TaskScheduler::getExecutionHistory(
  * @details Calls: THEMIS_INFO(), load(), Tracer::startSpan(), std::chrono::system_clock::now(), lock(), shouldExecute(), THEMIS_DEBUG(), logTaskSchedulerEvent().
  */
 
+bool TaskScheduler::waitForRetryDelay(std::chrono::milliseconds delay) {
+    std::unique_lock<std::mutex> lock(tasks_mutex_);
+    if (!running_.load()) {
+        return false;
+    }
+    cv_.wait_for(lock, delay, [this] { return !running_.load(); });
+    return running_.load();
+}
+
 void TaskScheduler::schedulerLoop() {
     THEMIS_INFO("TaskScheduler loop started");
     
@@ -1915,8 +1957,9 @@ void TaskScheduler::schedulerLoop() {
         auto span = Tracer::startSpan("TaskScheduler.tick");
         auto now = std::chrono::system_clock::now();
         
+        std::vector<std::shared_ptr<ScheduledTask>> ready_tasks;
         std::vector<std::shared_ptr<ScheduledTask>> tasks_to_execute;
-        size_t pending_count = 0;  // tasks ready but over the concurrency limit
+        size_t pending_count = 0;
         
         {
             std::lock_guard<std::mutex> lock(tasks_mutex_);
@@ -1926,82 +1969,81 @@ void TaskScheduler::schedulerLoop() {
             const size_t effective_limit = config_.enable_dynamic_scaling
                 ? dynamic_limit_.load()
                 : config_.max_concurrent_tasks;
-            // Track slots consumed by already-running tasks and by tasks selected
-            // in this tick to avoid over-dispatching past effective_limit.
-            size_t scheduled_count = active_task_threads_.load();
-            
             for (auto& [id, task] : tasks_) {
                 if (!task->enabled || task->running) {
                     continue;
                 }
                 
                 if (shouldExecute(*task, now)) {
-                    // Check concurrent task limit
-                    if (scheduled_count >= effective_limit) {
-                        THEMIS_DEBUG("Max concurrent tasks reached ({}), delaying task {}",
-                                    effective_limit, id);
-                        ++pending_count;
-                        // Starvation prevention via aging: count consecutive skips
-                        // so the task can be boosted in the next sort pass.
-                        if (config_.aging_threshold > 0) {
-                            ++task->consecutive_skips;
-                            if (task->consecutive_skips >= config_.aging_threshold) {
-                                THEMIS_INFO("TaskScheduler: aging boost triggered for task '{}' "
-                                           "(skipped {} ticks, priority={})",
-                                           id, task->consecutive_skips,
-                                           static_cast<int>(task->priority));
-                            }
-                        }
-                        continue;
+                    ready_tasks.push_back(task);
+                }
+            }
+
+            // Apply ordering before the capacity gate. Otherwise the map's
+            // task-ID order can consume every slot before priority is visible.
+            const uint32_t aging_threshold = config_.aging_threshold;
+            auto effective_priority = [aging_threshold](
+                const std::shared_ptr<ScheduledTask>& task) -> int {
+                const int base = static_cast<int>(task->priority);
+                if (aging_threshold == 0) {
+                    return base;
+                }
+                const uint32_t boosts = task->consecutive_skips / aging_threshold;
+                return std::min(
+                    base + static_cast<int>(boosts),
+                    static_cast<int>(ScheduledTask::Priority::HIGH));
+            };
+            std::stable_sort(ready_tasks.begin(), ready_tasks.end(),
+                [&effective_priority](
+                    const std::shared_ptr<ScheduledTask>& lhs,
+                    const std::shared_ptr<ScheduledTask>& rhs) {
+                    const int lhs_priority = effective_priority(lhs);
+                    const int rhs_priority = effective_priority(rhs);
+                    if (lhs_priority != rhs_priority) {
+                        return lhs_priority > rhs_priority;
                     }
-                    
-                    // Audit log cron trigger activation (for cron-based tasks)
-                    if (config_.enable_audit_logging && audit_logger_ && 
-                        task->trigger_type == ScheduledTask::TriggerType::CRON) {
-                        nlohmann::json details = {
-                            {"task_name", task->name},
-                            {"trigger_type", "CRON"},
-                            {"cron_expression", task->cron_expression}
-                        };
-                        
-                        audit_logger_->logTaskSchedulerEvent(
-                            utils::SecurityEventType::TASK_CRON_TRIGGERED,
-                            id,
-                            TaskScheduler::currentUserId(), // propagated from thread-local RequestContext
-                            details
-                        );
+                    if (lhs->next_run != rhs->next_run) {
+                        return lhs->next_run < rhs->next_run;
                     }
-                    
-                    tasks_to_execute.push_back(task);
-                    ++scheduled_count;
+                    return lhs->id < rhs->id;
+                });
+
+            const size_t active_count = active_task_threads_.load();
+            const size_t available_slots = active_count < effective_limit
+                ? effective_limit - active_count
+                : 0;
+            const size_t dispatch_count =
+                std::min(available_slots, ready_tasks.size());
+            tasks_to_execute.assign(
+                ready_tasks.begin(), ready_tasks.begin() + dispatch_count);
+            pending_count = ready_tasks.size() - dispatch_count;
+
+            for (auto it = ready_tasks.begin() + dispatch_count;
+                 it != ready_tasks.end(); ++it) {
+                if (config_.aging_threshold > 0) {
+                    ++(*it)->consecutive_skips;
                 }
             }
         }
 
-        // Adjust concurrency limit based on pending queue depth (no-op when scaling disabled).
         adjustConcurrencyLimit(pending_count);
-
-        // Sort pending tasks by effective priority (HIGH first) before dispatch.
-        // Aging: a task that has been skipped >= aging_threshold consecutive ticks
-        // gets its base priority boosted by one level for the sort key, ensuring
-        // it cannot be indefinitely starved by higher-priority tasks.
-        const uint32_t aging_thr = config_.aging_threshold;
-        auto effectivePriority = [aging_thr](const std::shared_ptr<ScheduledTask>& t) -> int {
-            const int base = static_cast<int>(t->priority);
-            if (aging_thr > 0 && t->consecutive_skips >= aging_thr) {
-                // Boost by 1 level (clamped to HIGH == 2).
-                return std::min(base + 1, static_cast<int>(ScheduledTask::Priority::HIGH));
-            }
-            return base;
-        };
-        std::sort(tasks_to_execute.begin(), tasks_to_execute.end(),
-            [&effectivePriority](const std::shared_ptr<ScheduledTask>& a,
-                                 const std::shared_ptr<ScheduledTask>& b) {
-                return effectivePriority(a) > effectivePriority(b);
-            });
 
         // Execute tasks outside the lock
         for (auto& task : tasks_to_execute) {
+            if (config_.enable_audit_logging && audit_logger_ &&
+                task->trigger_type == ScheduledTask::TriggerType::CRON) {
+                nlohmann::json details = {
+                    {"task_name", task->name},
+                    {"trigger_type", "CRON"},
+                    {"cron_expression", task->cron_expression}
+                };
+                audit_logger_->logTaskSchedulerEvent(
+                    utils::SecurityEventType::TASK_CRON_TRIGGERED,
+                    task->id,
+                    TaskScheduler::currentUserId(),
+                    details);
+            }
+
             // Reset aging counter: this task is being dispatched.
             task->consecutive_skips = 0;
             task->running = true;
@@ -2124,12 +2166,11 @@ void TaskScheduler::executeTask(std::shared_ptr<ScheduledTask> task) {
                         static_cast<int64_t>(delay_ms),
                         static_cast<int>(policy.strategy));
 
-            if (delay_ms > 0.0) {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(static_cast<int64_t>(delay_ms)));
-            }
-            if (!running_.load()) {
-              break;
+            if (delay_ms > 0.0 &&
+                !waitForRetryDelay(
+                    std::chrono::milliseconds(static_cast<int64_t>(delay_ms)))) {
+                last_error = "Task execution cancelled during scheduler stopping";
+                break;
             }
         }
 
@@ -2142,10 +2183,21 @@ void TaskScheduler::executeTask(std::shared_ptr<ScheduledTask> task) {
                 span.setAttribute("task_type", "function");
                 result = executeFunction(task->function_name, task->parameters);
             }
+            const auto runtime = std::chrono::steady_clock::now() - start;
+            if (runtime > task->timeout) {
+                throw std::runtime_error(
+                    "Task execution timed out after " +
+                    std::to_string(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(runtime).count()) +
+                    " milliseconds");
+            }
             succeeded = true;
             break;  // Success – no more retries needed
         } catch (const std::exception& e) {
             last_error = e.what();
+            if (categorizeError(last_error) == ScheduledTask::ErrorCategory::TIMEOUT) {
+                break;
+            }
             // Honor conditional should_retry if provided
             if (policy.should_retry && !policy.should_retry(last_error)) {
                 THEMIS_INFO("Task {} retry skipped by should_retry policy: {}",
@@ -2384,10 +2436,15 @@ nlohmann::json TaskScheduler::executeAqlQuery(const std::string& aql) {
 nlohmann::json TaskScheduler::executeFunction(const std::string& name, const nlohmann::json& params) {
     auto span = Tracer::startSpan("TaskScheduler.executeFunction");
     span.setAttribute("function_name", name);
-    
-    auto it = functions_.find(name);
-    if (it == functions_.end()) {
-        throw std::runtime_error("Function not found: " + name);
+
+    TaskFunction function;
+    {
+        std::lock_guard<std::mutex> lock(tasks_mutex_);
+        auto it = functions_.find(name);
+        if (it == functions_.end()) {
+            throw std::runtime_error("Function not found: " + name);
+        }
+        function = it->second;
     }
 
     if (config_.sandbox_execution) {
@@ -2396,14 +2453,14 @@ nlohmann::json TaskScheduler::executeFunction(const std::string& name, const nlo
         if (!sandbox.launch(name)) {
             THEMIS_WARN("Sandbox launch failed for function '{}': {}; executing without sandbox",
                         name, sandbox.lastError());
-            return it->second(params);
+            return function(params);
         }
-        auto result = it->second(params);
+        auto result = function(params);
         sandbox.shutdown();
         return result;
     }
     
-    return it->second(params);
+    return function(params);
 }
 
 // ===== Scheduling Logic =====
@@ -3388,11 +3445,10 @@ size_t TaskScheduler::getDynamicConcurrencyLimit() const noexcept {
 }
 
 void TaskScheduler::adjustConcurrencyLimit(size_t pending_count) noexcept {
+    queue_depth_.store(pending_count);
     if (!config_.enable_dynamic_scaling) {
       return;
     }
-
-    queue_depth_.store(pending_count);
 
     const size_t floor_limit = std::max(config_.min_concurrent_tasks, size_t{1});
     const size_t ceil_limit  = std::max(config_.max_concurrent_tasks_ceil, floor_limit);

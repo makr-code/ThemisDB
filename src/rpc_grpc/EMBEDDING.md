@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -64,8 +64,10 @@ service pointer; the interface does not transfer ownership.
 
 The current implementation applies the listener address, port, TLS paths,
 `auth_required`, and two `extra_config` values for keepalive. It also supports
-an optional `extra_config["admin_port"]`, which creates an insecure listener
-on the same configured host. Do not expose that listener to untrusted networks.
+an optional `extra_config["admin_port"]`. The admin listener reuses the main
+TLS/mTLS credentials when TLS is enabled. Without TLS, it starts only on a
+development loopback host; production and non-loopback plaintext binds are
+rejected at startup.
 
 Other fields in `RPCServerConfig`—including connection limits, thread-pool
 size, request/connection timeouts, rate limiting, and compression—are declared

@@ -167,23 +167,15 @@ CompressionResult QuantizationStrategy::compress(
     const std::vector<size_t>& mode_sizes,
     const CompressionConfig&  config) const {
 
+    (void)data;
+    (void)dim;
     (void)config;
     (void)mode_sizes;
 
-    CompressionResult result = {};
-    if (!data || dim == 0 || bits_ == 0) {
-        result.success = false;
-        result.error_message = "Invalid quantization parameters";
-        return result;
-    }
-
-    result.success = true;
-    result.original_size = dim * sizeof(float);
-    result.compressed_size = (dim * bits_) / 8;
-    result.compression_ratio = (sizeof(float) * 8.0f) / bits_;
-    result.achieved_error = 0.01f;  // Quantization introduces ~1% error
-    result.achieved_rank = dim;
-    result.compression_metadata = "QUANTIZE(bits=" + std::to_string(bits_) + ")";
+    CompressionResult result;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "Quantization compression is not implemented; no payload was produced";
     return result;
 }
 
@@ -194,13 +186,10 @@ CompressionResult QuantizationStrategy::compressTTTrain(
     (void)config;
 
     CompressionResult result;
-    result.success = true;
-    result.original_size = train.totalParams() * sizeof(float);
-    result.compressed_size = (train.totalParams() * bits_) / 8;
-    result.compression_ratio = (sizeof(float) * 8.0f) / bits_;
-    result.achieved_error = 0.01f;
-    result.achieved_rank = train.maxRank();
-    result.compression_metadata = "QUANTIZE_TRAIN(bits=" + std::to_string(bits_) + ")";
+    (void)train;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "TTTrain quantization is not implemented; no payload was produced";
     return result;
 }
 
@@ -234,23 +223,15 @@ CompressionResult SamplingStrategy::compress(
     const std::vector<size_t>& mode_sizes,
     const CompressionConfig&  config) const {
 
+    (void)data;
+    (void)dim;
     (void)config;
     (void)mode_sizes;
 
-    CompressionResult result = {};
-    if (!data || dim == 0 || ratio_ <= 0.0f) {
-        result.success = false;
-        result.error_message = "Invalid sampling parameters";
-        return result;
-    }
-
-    result.success = true;
-    result.original_size = dim * sizeof(float);
-    result.compressed_size = static_cast<std::size_t>(dim * ratio_) * sizeof(float);
-    result.compression_ratio = 1.0f / ratio_;
-    result.achieved_error = 0.0f;  // Sampling preserves exact values
-    result.achieved_rank = static_cast<std::size_t>(dim * ratio_);
-    result.compression_metadata = "SAMPLING(ratio=" + std::to_string(ratio_) + ")";
+    CompressionResult result;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "Sampling compression is not implemented; no payload was produced";
     return result;
 }
 
@@ -261,14 +242,10 @@ CompressionResult SamplingStrategy::compressTTTrain(
     (void)config;
 
     CompressionResult result;
-    result.success = true;
-    std::size_t sampled_params = static_cast<std::size_t>(train.totalParams() * ratio_);
-    result.original_size = train.totalParams() * sizeof(float);
-    result.compressed_size = sampled_params * sizeof(float);
-    result.compression_ratio = 1.0f / ratio_;
-    result.achieved_error = 0.0f;
-    result.achieved_rank = static_cast<std::size_t>(train.maxRank() * ratio_);
-    result.compression_metadata = "SAMPLING_TRAIN(ratio=" + std::to_string(ratio_) + ")";
+    (void)train;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "TTTrain sampling compression is not implemented; no payload was produced";
     return result;
 }
 
@@ -302,23 +279,15 @@ CompressionResult HashingStrategy::compress(
     const std::vector<size_t>& mode_sizes,
     const CompressionConfig&  config) const {
 
+    (void)data;
+    (void)dim;
     (void)config;
     (void)mode_sizes;
 
-    CompressionResult result = {};
-    if (!data || dim == 0 || bits_ == 0) {
-        result.success = false;
-        result.error_message = "Invalid hashing parameters";
-        return result;
-    }
-
-    result.success = true;
-    result.original_size = dim * sizeof(float);
-    result.compressed_size = bits_ / 8;
-    result.compression_ratio = (dim * sizeof(float) * 8.0f) / bits_;
-    result.achieved_error = 0.1f;  // Hashing introduces approximation
-    result.achieved_rank = bits_;
-    result.compression_metadata = "HASHING(bits=" + std::to_string(bits_) + ")";
+    CompressionResult result;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "Hashing compression is not implemented; no payload was produced";
     return result;
 }
 
@@ -329,13 +298,10 @@ CompressionResult HashingStrategy::compressTTTrain(
     (void)config;
 
     CompressionResult result;
-    result.success = true;
-    result.original_size = train.totalParams() * sizeof(float);
-    result.compressed_size = bits_ / 8;
-    result.compression_ratio = (train.totalParams() * sizeof(float) * 8.0f) / bits_;
-    result.achieved_error = 0.1f;
-    result.achieved_rank = bits_;
-    result.compression_metadata = "HASHING_TRAIN(bits=" + std::to_string(bits_) + ")";
+    (void)train;
+    result.compression_ratio = 0.0f;
+    result.error_message =
+        "TTTrain hashing is not implemented; no payload was produced";
     return result;
 }
 

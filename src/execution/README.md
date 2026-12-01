@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-21
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -59,6 +59,17 @@ The broader pool integration suite is registered separately as
 ```bash
 ctest --test-dir build -R '^test_resource_pooling$' --output-on-failure
 ```
+
+The release-gate preset filters module-labelled tests. Once the
+`windows-release` build has been configured on Windows, the issue gate is:
+
+```bash
+ctest --preset windows-release -R 'execution' --output-on-failure
+```
+
+On 2026-12-01 this checkout had no configured `windows-release` test build, so
+the command could not provide pass/fail evidence. The absence of local test
+discovery is not a substitute for a successful CI or configured-build run.
 
 `tests/execution/test_execution_highcardinality_stress.cpp` is a local-model
 simulation and is not registered by `tests/execution/CMakeLists.txt` as a CTest target.

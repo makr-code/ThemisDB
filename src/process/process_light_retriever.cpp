@@ -145,6 +145,15 @@ LightRetrievalResult ProcessLightRetriever::retrieve(
             degradation_reasons.push_back(std::move(reason));
         }
     };
+    if (query.empty()) {
+        addDegradation("empty_query");
+    }
+    if (instance_id.empty()) {
+        addDegradation("empty_instance_id");
+    }
+    if (resource_limits_.max_retrieval_time_ms < 0) {
+        addDegradation("invalid_retrieval_timeout");
+    }
 
     if (effective == RetrievalMode::GLOBAL) {
         // ── GLOBAL path ──────────────────────────────────────────────────────
@@ -157,7 +166,14 @@ LightRetrievalResult ProcessLightRetriever::retrieve(
                     const auto inst_doc = nlohmann::json::parse(inst_val);
                     model_id = inst_doc.value("model_id",
                                inst_doc.value("process_definition_id", ""));
-                } catch (...) {}
+                } catch (...) {
+                    addDegradation("invalid_instance_record");
+                }
+            } else {
+                addDegradation("instance_not_found");
+            }
+            if (model_id.empty()) {
+                addDegradation("instance_model_missing");
             }
         }
 
@@ -199,6 +215,7 @@ LightRetrievalResult ProcessLightRetriever::retrieve(
             // Fallback to LOCAL when no communities are persisted
             THEMIS_WARN("ProcessLightRetriever: no persisted communities for model '{}'; "
                         "falling back to LOCAL retrieval", model_id);
+            addDegradation("global_fallback_to_local");
         }
     }
 

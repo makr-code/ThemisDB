@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-24"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,6 +60,11 @@ is enabled, and otherwise the CPU dispatcher source. The stub and production
 backend wrappers are also listed. The repository CMake configuration makes
 CUDA take precedence over HIP. A compiled GPU path does not establish that a
 device is available, nor that every geo API uses that path.
+
+When Boost.Geometry is available, Linux uses the same Boost R-tree as other
+platforms. Builds without Boost use an explicitly degraded linear-scan
+implementation with identical validation and result contracts; those builds
+must not be used as evidence for R-tree latency claims.
 
 The public `GeoBackendDispatcher::computeVincentyBatch()` currently computes
 on the CPU; its implementation documents the missing GPU dispatch integration.
@@ -131,6 +136,14 @@ own their respective request and result handling.
    capacity for the whole tree even for a selective query; candidate snapshots
    and repeated KNN windows can therefore incur substantial transient work
    and memory without a demonstrated bound on this path.
+
+   The in-memory `GeoRTree` publication boundary now validates keys and WGS84
+   geometry before mutation, rejects capacity overflow, returns canonical
+   statuses for mutation failures, and uses an explicit bounded query result.
+   Its in-memory replacement is atomic on failure. This does not close the
+   broader primary-write/per-PK-sidecar transaction gap documented above:
+   that publication boundary remains owned by the entity/index/storage
+   integration.
 
 3. **AQL spatial join without the persistent index.** The AQL runner reads
    each collection through `QueryEngine`, parses the selected field as

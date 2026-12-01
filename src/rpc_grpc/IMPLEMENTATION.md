@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -40,7 +40,8 @@ request an OS-selected port. The method does not validate all generic
 `RPCServerConfig` fields.
 
 `start` configures the main listener's credentials, adds supported keepalive
-arguments, optionally adds the insecure `admin_port` listener, registers
+arguments, optionally adds the `admin_port` listener with the same credentials,
+registers
 service pointers, and applies the shared 100 MiB send/receive message-size
 limits. With no
 registered services it creates an idle completion queue, allowing the server
@@ -88,8 +89,10 @@ duplicate-pointer registrations, and does not impose a service-count limit.
 - `extra_config["admin_port"]`
 
 The keepalive and admin values are parsed as integers. Invalid keepalive values
-are ignored; an admin port outside `1..65535` is ignored. The admin listener
-uses insecure credentials and must be isolated at the network boundary.
+are ignored; an admin port outside `1..65535` is ignored. A TLS-enabled admin
+listener reuses the main TLS/mTLS credentials. Plaintext admin credentials are
+accepted only on development loopback binds and are rejected in production or
+on non-loopback hosts.
 Generic config fields for rate limiting, request deadlines, connection limits,
 compression, and worker counts are not applied here.
 

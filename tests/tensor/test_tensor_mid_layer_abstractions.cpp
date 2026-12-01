@@ -50,6 +50,18 @@ static std::string utcTimestamp(
     return timestamp.str();
 }
 
+static void expectUnsupportedCompression(const CompressionResult& result) {
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.error_message.empty());
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_EQ(result.original_size, 0u);
+    EXPECT_EQ(result.compressed_size, 0u);
+    EXPECT_FLOAT_EQ(result.compression_ratio, 0.0f);
+    EXPECT_FLOAT_EQ(result.achieved_error, 0.0f);
+    EXPECT_EQ(result.achieved_rank, 0u);
+    EXPECT_TRUE(result.compression_metadata.empty());
+}
+
 class RegistryTestCompressionStrategy final : public ICompressionStrategy {
 public:
     RegistryTestCompressionStrategy(
@@ -229,17 +241,23 @@ TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics) 
     EXPECT_EQ(result.achieved_rank, 0u);
 }
 
-TEST(CompressionStrategyTest, QuantizationINT8) {
+TEST(CompressionStrategyTest, QuantizationDoesNotReportUnsupportedCompression) {
     QuantizationStrategy strategy(8);
     EXPECT_EQ(strategy.name(), "QUANTIZE_INT8");
 
     float data[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
     CompressionConfig config;
 
-    auto result = strategy.compress(data, 8, {}, config);
-    EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.compression_ratio, 4.0f);  // float32 to int8
-    EXPECT_LT(result.achieved_error, 0.02f);
+    const auto dense_result = strategy.compress(data, 8, {}, config);
+    expectUnsupportedCompression(dense_result);
+    EXPECT_NE(dense_result.error_message.find("not implemented"),
+              std::string::npos);
+
+    storage::TTTrain train;
+    const auto train_result = strategy.compressTTTrain(train, config);
+    expectUnsupportedCompression(train_result);
+    EXPECT_NE(train_result.error_message.find("not implemented"),
+              std::string::npos);
 }
 
 TEST(CompressionStrategyTest, QuantizationINT16) {
@@ -251,7 +269,7 @@ TEST(CompressionStrategyTest, QuantizationINT16) {
     EXPECT_EQ(ratio, 2.0f);  // float32 to int16
 }
 
-TEST(CompressionStrategyTest, SamplingStrategy) {
+TEST(CompressionStrategyTest, SamplingDoesNotReportUnsupportedCompression) {
     SamplingStrategy strategy(0.5f);
     EXPECT_EQ(strategy.name(), "SAMPLING");
 
@@ -261,13 +279,19 @@ TEST(CompressionStrategyTest, SamplingStrategy) {
     }
 
     CompressionConfig config;
-    auto result = strategy.compress(data, 100, {}, config);
-    EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.compression_ratio, 2.0f);  // 50% sampling
-    EXPECT_EQ(result.achieved_error, 0.0f);  // No approximation error
+    const auto dense_result = strategy.compress(data, 100, {}, config);
+    expectUnsupportedCompression(dense_result);
+    EXPECT_NE(dense_result.error_message.find("not implemented"),
+              std::string::npos);
+
+    storage::TTTrain train;
+    const auto train_result = strategy.compressTTTrain(train, config);
+    expectUnsupportedCompression(train_result);
+    EXPECT_NE(train_result.error_message.find("not implemented"),
+              std::string::npos);
 }
 
-TEST(CompressionStrategyTest, HashingStrategy) {
+TEST(CompressionStrategyTest, HashingDoesNotReportUnsupportedCompression) {
     HashingStrategy strategy(64);
     EXPECT_EQ(strategy.name(), "HASHING");
 
@@ -277,9 +301,16 @@ TEST(CompressionStrategyTest, HashingStrategy) {
     }
 
     CompressionConfig config;
-    auto result = strategy.compress(data, 256, {}, config);
-    EXPECT_TRUE(result.success);
-    EXPECT_GT(result.compression_ratio, 100.0f);  // Very high compression
+    const auto dense_result = strategy.compress(data, 256, {}, config);
+    expectUnsupportedCompression(dense_result);
+    EXPECT_NE(dense_result.error_message.find("not implemented"),
+              std::string::npos);
+
+    storage::TTTrain train;
+    const auto train_result = strategy.compressTTTrain(train, config);
+    expectUnsupportedCompression(train_result);
+    EXPECT_NE(train_result.error_message.find("not implemented"),
+              std::string::npos);
 }
 
 TEST(CompressionFactoryTest, CreateValidStrategies) {

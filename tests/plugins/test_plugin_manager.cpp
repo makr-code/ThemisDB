@@ -185,6 +185,96 @@ TEST_F(PluginManagerTest, DiscoveredPluginIsNotLoadedAfterScan) {
     EXPECT_FALSE(manager_->isPluginLoaded("pm_discovered_only_001"));
 }
 
+TEST_F(PluginManagerTest, ScanRejectsUnknownPluginType) {
+    createManifest("pm_invalid_type", "not_a_plugin_type");
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("pm_invalid_type").has_value());
+}
+
+TEST_F(PluginManagerTest, ScanRejectsInvalidVisibility) {
+    createManifest("pm_invalid_visibility", "custom", false, {}, {
+        {"visibility", "untrusted"}
+    });
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("pm_invalid_visibility").has_value());
+}
+
+TEST_F(PluginManagerTest, ScanRejectsIncompatibleCoreAbi) {
+    createManifest("pm_invalid_abi", "custom", false, {}, {
+        {"compatible_core_abi", "plugin-abi-v999"}
+    });
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("pm_invalid_abi").has_value());
+}
+
+TEST_F(PluginManagerTest, ScanRejectsVersionOutsideRuntimeRange) {
+    createManifest("pm_invalid_version_range", "custom", false, {}, {
+        {"max_themisdb_version", "0.0.0"}
+    });
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("pm_invalid_version_range").has_value());
+}
+
+TEST_F(PluginManagerTest, ScanRejectsNonBooleanCapability) {
+    createManifest("pm_invalid_capability", "custom", false, {}, {
+        {"capabilities", {
+            {"streaming", "yes"}
+        }}
+    });
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("pm_invalid_capability").has_value());
+}
+
+TEST_F(PluginManagerTest, ScanPreservesPolicyCapabilities) {
+    createManifest("pm_policy_caps", "custom", false, {}, {
+        {"capabilities", {
+            {"provides_vram_policy", true},
+            {"provides_shard_policy", true}
+        }}
+    });
+
+    auto scan_result = manager_->scanPluginDirectory(test_dir_);
+    ASSERT_TRUE(scan_result.has_value());
+    ASSERT_EQ(*scan_result, 1u);
+
+    auto manifest_result = manager_->getManifest("pm_policy_caps");
+    ASSERT_TRUE(manifest_result.has_value());
+    EXPECT_TRUE(manifest_result->capabilities.provides_vram_policy);
+    EXPECT_TRUE(manifest_result->capabilities.provides_shard_policy);
+}
+
+TEST_F(PluginManagerTest, ScanDoesNotRegisterArbitraryJsonAsFallbackPlugin) {
+    std::ofstream file(test_dir_ + "/not-a-plugin.json");
+    file << R"({"description":"unrelated JSON document"})";
+    file.close();
+
+    auto result = manager_->scanPluginDirectory(test_dir_);
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, 0u);
+    EXPECT_FALSE(manager_->getManifest("not-a-plugin").has_value());
+}
+
 // ============================================================================
 // getPlugin / loadPlugin error paths
 // ============================================================================
@@ -360,4 +450,3 @@ TEST_F(PluginManagerTest, NegotiateCapabilitiesForDiscoveredButUnloadedPluginRet
     // Plugin is known but not loaded — negotiation must report failure
     EXPECT_FALSE(result.success);
 }
-

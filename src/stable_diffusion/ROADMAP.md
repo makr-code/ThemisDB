@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,10 @@ an executed native build or inference. Root maturity remains EXPERIMENTAL.
 ControlNet request fields, LoRA request handling, perceptual hash metadata,
 request dimension guards, and the optional model SHA-256 gate are implemented
 in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the build gate.
+The 2026-12-01 hardening pass makes stub/test degradation explicit, rejects unsupported
+capability/configuration states before inference, fails closed for unreadable required policy
+and unverifiable configured digests, and makes missing native build dependencies fatal.
+Real-model compatibility, runtime performance, and image-quality evidence remain open.
 
 ## Completed ✅
 
@@ -38,11 +42,11 @@ in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the b
 - [x] `SDStubGenerator` (CI / no model) with img2img pass-through
 - [x] `InMemorySDGenerator` test double (with img2img inspection helpers)
 - [x] `SDPlugin` — provenance stamps, blocked_count, DL entry points
-- [x] `SDConfig::fromJson` / `toJson` with clamping
+- [x] `SDConfig::fromJson` / `toJson` with fail-closed validation
 - [x] Real PNG encoder with IDAT chunk (stored-deflate, CRC-32, Adler-32 — no external deps)
 - [x] `generateBatch(prompts, cfg)` on `IImageGenerationBackend` and `SDPlugin`
 - [x] `generateImg2Img(prompt, cfg)` + `Img2ImgConfig` struct
-- [x] `ISDGenerator::generateImg2Img()` default fallback
+- [x] `ISDGenerator::generateImg2Img()` explicit unsupported failure by default
 - [x] `SDStubGenerator::generateImg2Img()` — input-image pass-through
 - [x] `SDCppGenerator` — real stable-diffusion.cpp wrapper (`THEMIS_ENABLE_STABLE_DIFFUSION` guard)
 - [x] Thread-safety: `generate_mutex_` serialises all generate paths
@@ -52,6 +56,12 @@ in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the b
 - [x] Perceptual hash metadata (`GeneratedImage::perceptual_hash`) with non-fatal fallback
 - [x] Model SHA-256 verification gate in `initialize()` (`model_sha256`)
 - [x] Dimension guards (`<=8192`, overflow-safe, positive dimensions)
+- [x] Explicit `backend_mode` / `degraded` plugin and statistics metadata
+- [x] Fail-closed request validation for steps, CFG scale, sampler, img2img strength and masks
+- [x] Capability checks for model loading, ControlNet, LoRA and img2img
+- [x] Optional capability mixin preserves the existing `ISDGenerator` vtable and retains delegated behavior for pre-existing injected strategies
+- [x] Exact RGB output-shape validation and native non-RGB rejection
+- [x] Native build option rejects missing stable-diffusion.cpp library
 - [x] 62 unit tests (`SDPluginFocusedTests`, groups A–Q)
 - [x] Plugin manifest + CMake registration
 - [x] **`SDCppGenerator`** — wraps `stable-diffusion.cpp` C API under `THEMIS_ENABLE_STABLE_DIFFUSION` guard (Issue: #4590) (2026-04-12)
@@ -78,28 +88,29 @@ These refine existing configuration/blocklist, provenance, native E2E and reload
 work (Waves 1–4), not four new serving abstractions. Targets remain **proposed v2.5.0**,
 subject to owner confirmation; `DOC-WEEKLY-2026-49` tracks this documentation review only.
 Keep the existing v2.5.0/v3.0.0 and Q1 2027 milestone proposals below.
-All packets are OPEN; fixture acceptance proves only glue semantics. Run native acceptance
+Core fail-closed/capability checks are delivered below; packets remain OPEN for pinned native
+acceptance and lifecycle evidence. Fixture acceptance proves only glue semantics. Run native acceptance
 only with an approved/available pinned model, compatible library/header and licensed runner;
 otherwise record BLOCKED/unverified, never a fixture-as-inference pass.
 
 <a id="sd-func-01"></a>
 #### SD-FUNC-01 — effective configuration and options
 
-- [ ] **OPEN — SD-FUNC-01:** make supplied versus effective model/options and initialization
-  policy explicit using the existing config, sanitizer and generator (Target: proposed v2.5.0).
+- [~] **OPEN — SD-FUNC-01:** supplied unsupported options now fail explicitly; remain open for
+  effective initialization-default publication and pinned native option parity
+  (Target: proposed v2.5.0).
 - **Affected files / evidence:** [`sd_config.cpp`](sd_config.cpp),
   [`sd_plugin.cpp`](sd_plugin.cpp), [`sd_prompt_sanitizer.cpp`](sd_prompt_sanitizer.cpp),
   [`sd_config.h`](../../include/stable_diffusion/sd_config.h),
   [`sd_generator.h`](../../include/stable_diffusion/sd_generator.h),
   [`image_generation_interface.h`](../../include/plugins/image_generation_interface.h),
   [`test_sd_plugin.cpp`](tests/test_sd_plugin.cpp).
-- **Current → target:** JSON generation fields do not become request defaults; explicit model
-  argument wins, unknown sampler silently becomes Euler A but is echoed unchanged, steps/CFG
-  scale lack request validation, and native LoRA scale is not forwarded. Define precedence and
+- **Current → target:** JSON generation fields do not become request defaults, and the explicit
+  model argument wins. Unknown samplers, invalid steps/CFG and unreadable required policy now
+  fail explicitly. Native LoRA scale still needs ABI-level verification. Define precedence and
   supported settings, validate before mutation/inference and report effective settings truthfully.
   Do not invent device selection or LoRA support; implement against a pinned native API only
-  when supported, otherwise reject unsupported requests. Retain the existing unreadable-blocklist
-  task: required policy must not silently proceed with the baseline sanitizer.
+  when supported, otherwise reject unsupported requests.
 - **Error cases:** wrong JSON types, conflicting model paths, non-positive/excessive steps,
   non-finite CFG scale, unknown sampler, unavailable backend, missing/unreadable policy and
   failed reinitialization. Define whether optional policy fallback is allowed explicitly.
@@ -115,8 +126,9 @@ otherwise record BLOCKED/unverified, never a fixture-as-inference pass.
 <a id="sd-func-02"></a>
 #### SD-FUNC-02 — img2img capability and pixel/result shape
 
-- [ ] **OPEN — SD-FUNC-02:** preserve source-image semantics and channel-correct PNG results,
-  rejecting unsupported masking rather than silently ignoring it (Target: proposed v2.5.0).
+- [~] **OPEN — SD-FUNC-02:** exact RGB shape, native channel checks, strength validation and
+  unsupported-mask rejection are implemented; remain open for source-sized target semantics and
+  real-backend pixel evidence (Target: proposed v2.5.0).
 - **Affected files / evidence:** [`sd_plugin.cpp`](sd_plugin.cpp),
   [`sd_generator.h`](../../include/stable_diffusion/sd_generator.h),
   [`image_generation_interface.h`](../../include/plugins/image_generation_interface.h),
@@ -277,7 +289,7 @@ Effort estimates are engineering person-weeks, not calendar commitments.
 
 - **Goal:** make the security boundary and model-integrity behavior explicit for production deployments.
 - **Tasks:**
-  - [ ] Define and test a production configuration that cannot silently ignore a supplied model digest; fail closed if verification is required but unavailable or mismatched (Target: v2.5.0).
+  - [x] Fail closed when a supplied model digest is malformed, mismatched, unreadable, or cannot be verified (Target: v2.5.0).
   - [ ] Validate model and LoRA path authorization, file size/format limits, and deployment ownership at the loading boundary; document caller responsibilities where enforcement belongs outside the plugin (Target: v2.5.0).
   - [ ] Map every text2img, batch, img2img, ControlNet, and negative-prompt path to the configured content-policy check; document that literal keyword matching is not comprehensive moderation (Target: v2.5.0).
   - [ ] Establish a model/license inventory and approved-use decision for the pinned E2E fixture (Target: v2.5.0).
@@ -290,7 +302,8 @@ Effort estimates are engineering person-weeks, not calendar commitments.
 - **Goal:** confirm the consumer contract and make failure and deployment behavior supportable.
 - **Tasks:**
   - [ ] Verify whether the server exposes a direct Stable Diffusion request path; either link its integration tests or explicitly retain plugin-only status (Target: v2.5.0).
-  - [ ] Reconcile the public provenance contract with success and failure results; specify which fields are returned, which are safe to log, and ensure raw prompts are not persisted by default (Target: v2.5.0).
+  - [~] Reconcile the public provenance contract: backend/degraded readiness is exposed
+    without changing the result ABI, while request/context identity and logging policy remain open (Target: v2.5.0).
   - [ ] Add a concise operator procedure for model provisioning/verification, backend availability, resource exhaustion, and safe disablement (Target: v2.5.0).
   - [ ] Publish a v2.5.0 gate report linking Waves 1–3 evidence and unresolved limitations (Target: v2.5.0).
 - **Dependencies:** Waves 1–3 and a confirmed caller/deployment owner.
@@ -392,6 +405,8 @@ Scope: only proceed after v2.5.0 provides real-backend evidence and the intended
 - [x] `SDCppGenerator` — real stable-diffusion.cpp integration (compiled when `THEMIS_ENABLE_STABLE_DIFFUSION=ON`)
 - [~] End-to-end integration test with a real GGUF model file — opt-in target present
 - [~] `SDCppGenerator` thread-safety audit for parallel calls — opt-in target present
+- [x] Invalid/unavailable runtime capability fails explicitly; stub/test plugins report degraded state
+- [x] Configured policy and integrity state fail closed when unavailable or invalid
 
 ### Phase 7 — PluginManager Hot-Plug Integration ✅ (v2.3.0)
 - [x] `SDPluginAdapter : IThemisPlugin` — wraps `SDPlugin`, implements `initialize(config_json)`, `shutdown()`, `getType()`, `getCapabilities()`, `getInstance()`; `PluginType::IMAGE_GENERATION`
@@ -401,7 +416,8 @@ Scope: only proceed after v2.5.0 provides real-backend evidence and the intended
 ## Known Issues & Limitations
 
 - `SDCppGenerator` requires the `stable-diffusion.cpp` submodule and `THEMIS_ENABLE_STABLE_DIFFUSION=ON`;
-  without them `SDStubGenerator` is used automatically.
+  enabling it without the library fails configuration. `SDStubGenerator` is selected only
+  when native execution is disabled and plugin readiness reports degraded state.
 - `SDPlugin` thread-safety applies to individual method calls; external callers must not
   share an `SDPlugin` instance across threads without external synchronisation for
   `initialize()` calls.
@@ -411,6 +427,8 @@ Scope: only proceed after v2.5.0 provides real-backend evidence and the intended
 - Generated `DOXYGEN.md` (2026-09-20) and `MODULE_GAPS.md` (2026-06-04) are stale snapshots.
   **TODO:** regenerate them with their documented tools and revalidate their findings; Doxygen
   was unavailable during this documentation audit.
+- No real-model latency, compatibility, image-quality, or memory envelope is published;
+  source/test presence and stub/test benchmark results cannot qualify native release behavior.
 
 ## Breaking Changes
 

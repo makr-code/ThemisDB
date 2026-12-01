@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,9 +35,15 @@ distinguish this current behavior from proposed acceptance work.
   cleanup behavior in that owner.
 - Specify ordering semantics under concurrent callback invocations; the
   helper's atomic index does not serialize sink delivery.
+- Keep buffered `string_body` output bounded at the server boundary. The
+  implemented limit is 1 MiB; crossing it is HTTP 502 and buffered partial
+  output is not published.
 - Decide whether buffered `string_body` delivery is acceptable; if not, define
   incremental writes and their backpressure, disconnect, cancellation, and
   cleanup behavior before implementing them.
+- Treat retry as caller-owned. The current SSE routes do not emit `retry:`,
+  replay events, or reconnect automatically. Any future retry must have an
+  explicit finite attempt/deadline budget and observable metrics.
 - Add diagnostics and operator procedures that correspond to observable
   source behavior.
 
@@ -48,12 +54,14 @@ distinguish this current behavior from proposed acceptance work.
 - [x] direct helper unit tests exist for escaping, indexes, sink behavior, and
       empty-sink exception semantics
 - [x] a server API smoke test checks unauthenticated route/auth behavior
-- [ ] add authenticated route integration tests for generated events and
+- [~] add authenticated route integration tests for generated events and
       terminal/error response behavior
-- [ ] execute/maintain those tests and extend coverage for callback copies and
+- [~] execute/maintain those tests and extend coverage for callback copies and
       concurrency semantics
-- [ ] route integration tests exercise actual inference callbacks, response
+- [~] route integration tests exercise actual inference callbacks, response
       buffering, terminal/error events, and the selected transport behavior
+      (provider failure, successful OpenAI terminal framing, and 1 MiB bounds
+      are covered; real authenticated GET transport remains open)
 - [ ] cancellation, disconnect, and backpressure are implemented and tested if
       incremental network delivery is required
 - [ ] performance criteria are confirmed, measured, and reported on a stated

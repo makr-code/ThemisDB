@@ -7,8 +7,19 @@
 
 #include <gtest/gtest.h>
 #include "temporal/temporal_index.h"
+#include <stdexcept>
 
 using namespace themisdb::temporal;
+
+TEST(TemporalIndexValidationTest, InvalidEntriesAndRangesAreRejected) {
+    TemporalIndex index{"validation"};
+    EXPECT_THROW(index.insert({"", {0, 10}, {}}), std::invalid_argument);
+    EXPECT_THROW(index.insert({"empty", {10, 10}, {}}),
+                 std::invalid_argument);
+    EXPECT_THROW(index.queryRange(10, 5), std::invalid_argument);
+    EXPECT_THROW(index.queryKey("key", TimeRange{20, 10}),
+                 std::invalid_argument);
+}
 
 class TemporalIndexTest : public ::testing::Test {
 protected:

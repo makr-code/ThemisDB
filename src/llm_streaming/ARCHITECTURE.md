@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,9 +30,9 @@ Exact model backend not verifiable from final document text alone.
 - **Contract:** callback copies share an atomic index, not serialized sink
   execution; the captured sink must remain safe for its own lifetime and
   concurrency. A missing sink throws and sink exceptions propagate from the
-  helper. The bare GET path reaches the handler's JWT gate; a target with a
-  query does not match that route in `handleRequest()`. OpenAI routes bypass
-  that JWT gate and check API-key policy only when a `PolicyEngine` is set.
+  helper.   Query-bearing GET targets are matched by path and then reach the handler's
+  JWT gate. OpenAI routes bypass that JWT gate and check API-key policy only
+  when a `PolicyEngine` is set.
   Neither formatting nor model/plugin artifact admission supplies caller
   authorization or native execution isolation.
   Delivery, disconnect and resource bounds are not established by stub tests.
@@ -51,12 +51,11 @@ callback to a caller-provided sink. Separately, an HTTP/SSE inference route is
 implemented in `src/server/llm_api_handler.cpp`. It calls
 `EmbeddedLLM::generateStreamingSSE`, formats callback values through
 `LlamaWrapper::formatStreamTokenAsSSE`, accumulates the events in a string, and
-returns a `http::string_body` response after generation. However,
-`handleRequest()` compares the full request target to the bare route before
-dispatch; a query-bearing target does not match, while the stream handler
-requires a `prompt` query parameter. No upstream target rewriting has been
-established. The handler does not use `StreamingHandler` and does not send each
-event to the network as it is generated.
+returns a bounded `http::string_body` response after generation. The dispatcher
+compares the path without its query string, while the stream handler strictly
+validates recognized query parameters. The handler does not use
+`StreamingHandler` and does not send each event to the network as it is
+generated.
 
 The OpenAI-compatible `POST /v1/chat/completions` handler has a separate
 streaming mode (`stream: true`). It installs a callback on the parsed inference
@@ -89,8 +88,7 @@ caller token
     -> caller-provided sink
 ```
 
-The HTTP handler's intended flow (query-bearing requests do not reach it via
-the current direct `handleRequest()` dispatch) is:
+The HTTP handler's flow is:
 
 ```text
 GET /api/v1/llm/stream
@@ -140,43 +138,40 @@ and [STREAM-FUNC-04](ROADMAP.md#stream-func-04--sink-failure-callback-lifetime-a
 
 ### 2. Intended GET -> EmbeddedLLM -> token formatter -> complete body
 
-Dispatch/query mismatch above remains a prerequisite, not a second new issue.
-In the handler body,
-[`llm_api_handler.cpp:921–963`](../server/llm_api_handler.cpp#L921-L963)
-adds `retry: 3000`, collects token events, then adds `event: done` on a
-nonthrowing return; thrown standard exceptions instead append `event: error`
-and still return HTTP 200. Already accumulated events survive that catch.
-However,
-[`embedded_llm.cpp:301–324,360–438`](../llm/embedded_llm.cpp#L301-L438)
-reduces `InferenceResponse` to `.text`: safety/no-backend failures and caught
-provider exceptions can return `success=false` without throwing. The GET
-consumer then reports done, losing the failure status.
+Dispatch uses the path without its query string. In the handler body, strict
+query parsing precedes generation, and the buffer is capped at 1 MiB. The
+handler no longer emits `retry: 3000`: it does
+not implement replay or automatic reconnect. On a successful typed result it
+adds exactly one done outcome. Provider-declared failure, a provider exception,
+or output overflow returns HTTP 502 JSON; because the handler is buffered, no
+partial SSE has yet reached a consumer. `EmbeddedLLM::generateStreaming` now
+converts `success=false` into an exception instead of reducing the result to
+text and silently completing.
 
 Native regular callbacks contain individual detokenized pieces, not cumulative
 text ([`llama_wrapper.cpp:3339–3393`](../llm/llama_wrapper.cpp#L3339-L3393)).
-The EmbeddedLLM bridge passes the callback into `generate_full_fn_`, then
-callbacks with the whole nonempty response again; a bridge that already emitted
-`"A"`, `"B"` and returns `"AB"` yields `"ABAB"` to a concatenating consumer.
+The EmbeddedLLM bridge tracks whether its provider invoked the callback. It
+synthesizes a single complete-text callback only when the provider emitted no
+deltas and reported success; a bridge that emits `"A"`, `"B"` and returns
+`"AB"` therefore produces `"AB"`, not `"ABAB"`.
 [`formatStreamTokenAsSSE:2700–2712`](../llm/llama_wrapper.cpp#L2700-L2712)
 uses JSON `dump()` for `type:"token"`, `token` and optional `request_id`,
 without index, finish reason, usage or terminal status. In contrast,
-[`embedded_llm_stub.cpp:254–277`](../llm/embedded_llm_stub.cpp#L254-L277)
-generates once and emits only `event: done` with empty text and an unescaped
-request ID; the GET handler would append another done. This is a build-specific
-observation, not an approved fallback contract.
+The stub now uses the same typed failure and delta/callback rules, while its
+compile-time deterministic fallback remains explicitly test/dev-only.
 See [STREAM-FUNC-01](ROADMAP.md#stream-func-01--truthful-provider-outcome-and-terminal-contract)
 and [STREAM-FUNC-02](ROADMAP.md#stream-func-02--exactly-once-text-and-correlated-completion-fields).
 
 ### 3. OpenAI POST -> plugin manager -> callback chunks -> complete body
 
-[`llm_api_handler.cpp:2421–2489`](../server/llm_api_handler.cpp#L2421-L2489)
-captures body/IDs by reference and installs a callback. The
+The OpenAI handler captures body/IDs by reference and installs a callback. The
 [`plugin manager:392–418`](../llm/llm_plugin_manager.cpp#L392-L418)
 validates inputs/admission and calls the selected plugin directly. The handler
-discards its returned `InferenceResponse`, so a returned failure (including
-partial text) still becomes HTTP 200, a final `"stop"` chunk and `[DONE]`.
-Admission exceptions return 429; other exceptions return JSON 500 and discard
-the buffered partial SSE. Buffered callbacks are not delivered partial output.
+now inspects the returned `InferenceResponse`. A failure (including partial
+text) becomes HTTP 502 without final `"stop"` or `[DONE]`; admission exceptions
+remain HTTP 429 and other provider exceptions remain JSON 500. The same 1 MiB
+bound applies to accumulated chunks. Buffered callbacks are not delivered as
+partial output.
 
 [`openai_compat_adapter.cpp:285–355`](../llm/openai_compat_adapter.cpp#L285-L355)
 keeps completion ID, requested model and timestamp stable; `choices[0].index`
@@ -185,13 +180,18 @@ is a **choice** index, not a sequence number. Each input string becomes
 usage and effective provider model are not taken from the result.
 [`LlamaCppPlugin::generate:298–439`](../llama_cpp/llama_cpp_plugin.cpp#L298-L439)
 returns failures for unloaded/deadline/cancelled requests, overwrites native
-return status to success, and re-emits full bridge text after any bridge
-callbacks. Its bridge callback retry can repeat an event if a sink accepted
-data before throwing; native wrapper callbacks instead catch standard
-exceptions and continue. Native regular null-logit/decode breaks also reach
-`success=true` (wrapper range above); upstream outcome work belongs with
+return status to success, but now tracks bridge callback delivery and does not
+re-emit successful full text after deltas. Its bounded callback retry can still
+repeat an event if a sink accepted data before throwing; native wrapper
+callbacks instead catch standard exceptions and continue. Native regular
+null-logit/decode breaks also reach `success=true` (wrapper range above);
+upstream outcome work belongs with
 [`llm/INF-C2`](../llm/ROADMAP.md#inference-chain-contract-reconciliation),
 not a parallel transport-core audit.
+
+`POST /api/v1/llm/aql/explain/stream` follows the same server boundary: it
+buffers at most 1 MiB, emits no retry/replay directive, and returns HTTP 502
+without partial SSE on provider or buffer failure.
 
 Single-token detokenization uses a fixed 256-byte buffer and drops nonpositive
 or >=256 lengths

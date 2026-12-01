@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,10 +25,10 @@ that a configured CI lane has passed.
 
 | Area | Source-grounded status | Consequence |
 |---|---|---|
-| Ingestion and use cases | The public plugin contract exposes document and Wikipedia ingestion. The plugin currently stores placeholder content, and Wikipedia ingestion returns fixed counts (`MODULE_GAPS.md`, LW-GAP-01/03). | End-to-end source ingestion is not ready for user-facing claims. |
-| Retrieval and quality | Plugin `query()` does not use a production retrieval index or honor all `WikiQueryOptions` (LW-GAP-02). Evaluation counters and a deterministic token-hash embedding helper exist, but are not evidence of retrieval quality. | Define a labeled corpus and connect the request path before making quality or latency claims. |
+| Ingestion and use cases | Core file ingestion now reads real content and reports validation, per-file, and partial-batch outcomes. Wikipedia ingestion is explicitly unsupported rather than reporting fixed counts (`MODULE_GAPS.md`, LW-GAP-01/03). | Durable, bounded, large-corpus ingest evidence is still required. |
+| Retrieval and quality | Plugin `query()` now performs deterministic process-local lexical ranking and honors `top_k`/`min_score`; status and explicit degradation replace ambiguous empty success. It is not a production index path and has no labeled quality baseline (LW-GAP-02). | Define a labeled corpus and connect a durable production index before making quality or latency claims. |
 | Performance | The two module benchmarks exercise stubs or synthetic article strings (`PERFORMANCE_EXPECTATIONS.md`). The root RAG roadmap separately sets a Phase B target of at least 2x query throughput at 50K chunks and p95 below 100 ms. | The Phase B numbers are targets, not a measured baseline for this plugin. |
-| Security and resilience | Pattern screening is heuristic; `fail_open` can continue flagged input. Edition selection is compile-time, workspace authorization is an integration responsibility, and the workspace checksum is FNV-1a despite its `sha256:` prefix (`SECURITY.md`, LW-GAP-04/06/09). | Do not represent these as authorization, prompt-injection prevention, or cryptographic integrity controls. |
+| Security and resilience | Pattern screening is heuristic. The default rejects flagged input; explicit `fail_open=true` is observable through `degraded`. Edition selection is compile-time, workspace authorization is an integration responsibility, and the workspace checksum is FNV-1a despite its `sha256:` prefix (`SECURITY.md`, LW-GAP-04/06/09). | Do not represent these as authorization, prompt-injection prevention, or cryptographic integrity controls. |
 | Governance and operations | Policy and knowledge-sphere artifacts exist, but not all declared behaviors are runtime-integrated (LW-GAP-05/08). Workspace persistence and recovery have limited guarantees. | Complete and test the supported contract before promoting lifecycle or compliance claims. |
 | Tests and benchmarks | Focused tests are present in `tests/llm_wiki/`; CMake discovers them as focused targets. Their presence does not establish that they were configured or passed. Benchmark registration exists, but current workloads are not production-path measurements. | Release evidence must include the exact build, discovered tests, run results, and reproducible benchmark artifacts. |
 
@@ -145,8 +145,8 @@ baseline with nonzero test counts remains necessary.
 
 ### v2.5.0 — Complete and verifiable module behavior
 
-- [ ] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. (Target: v2.5.0)
-- [ ] Connect queries to the intended retrieval index and honor top-k, minimum-score, workspace, and save-page options. (Target: v2.5.0)
+- [~] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. Content parsing and explicit Wikipedia failure are implemented; request/resource bounds and durability evidence remain. (Target: v2.5.0)
+- [~] Connect queries to the intended retrieval index and honor top-k, minimum-score, workspace, and save-page options. Option-aware lexical baseline and save-page wiring are implemented; production/durable indexing remains. (Target: v2.5.0)
 - [ ] Add a fixed, versioned evaluation corpus with human relevance labels; report Recall@k/MRR separately from latency and automatic diagnostics. (Target: v2.5.0)
 - [ ] Close critical workspace integrity, policy failure, edition-gate, authorization-boundary, and resource-limit gaps, with explicit integration responsibilities. (Target: v2.5.0)
 - [ ] Demonstrate configured focused-test execution and reproducible production-path performance on representative hardware. (Target: v2.5.0)
@@ -167,12 +167,12 @@ mask a failed earlier acceptance criterion.
 
 ### Phase 1 — Design / API Contract
 
-- [ ] Define supported operations, ownership, failure semantics, and thread-safety; publish the versioned evaluation corpus and query set (Wave 1). (Target: v2.5.0)
+- [~] Define supported operations, ownership, failure semantics, and thread-safety; explicit lifecycle/result status and implementation deltas are documented, while the versioned evaluation corpus and query set remain. (Wave 1). (Target: v2.5.0)
 
 ### Phase 2 — Core Implementation
 
-- [ ] Replace placeholder ingestion, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion (Wave 2). (Target: v2.5.0)
-- [ ] Connect option-aware plugin queries to the supported retrieval index and preserve evidence attribution (Wave 3). (Target: v2.5.0)
+- [~] Replace placeholder ingestion, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion. Content chunking and explicit unsupported Wikipedia failure are implemented; idempotency and transaction recovery remain. (Wave 2). (Target: v2.5.0)
+- [~] Connect option-aware plugin queries to the supported retrieval index and preserve evidence attribution. The lexical baseline, options, status, and persisted provenance are covered; durable production-index wiring remains. (Wave 3). (Target: v2.5.0)
 
 ### Phase 3 — Error Handling & Edge Cases
 
@@ -209,11 +209,10 @@ closure claims. The suite below intentionally stops at four open packets.
 **Scope:** `include/llm_wiki/llm_wiki_plugin_interface.h` and
 `src/llm_wiki/wikipedia/{llm_wiki_plugin_impl.cpp,wiki_workspace_orchestrator.cpp}`.
 
-**Source evidence:** ingest creates a fixed chunk and match-glob keys
-[`LLMWikiPluginImpl::ingest()`, lines 271-318]. Raw copies use basename and
-pages/state use title slug [`wiki_workspace_orchestrator.cpp`, lines
-466-525]. Counts and memory updates do not share the copy/page/state/index/log
-commit [`wiki_workspace_orchestrator.cpp`, lines 472-590].
+**Source evidence:** ingest now reads and splits matched files
+[`LLMWikiPluginImpl::ingest()`]. Raw copies still use basename and pages/state
+use title slug [`wiki_workspace_orchestrator.cpp`]. Counts and memory updates
+still do not provide a single durable transaction over copy/page/state/index/log.
 
 **Validation:** Add core tests for duplicate revision, same slug/different
 basename, same basename/different source, copy/page/state failure,
@@ -367,8 +366,8 @@ accepted result.
 - **Goal:** Ingest real source content, preserve provenance, and report
   deterministic outcomes.
 - **Tasks:**
-  - [ ] Replace placeholder ingestion with bounded parsing/chunking and validate empty, oversized, malformed, missing, and unreadable inputs. (Target: v2.5.0)
-  - [ ] Define idempotency and partial-write behavior; implement gated Wikipedia processing or explicitly disable the unsupported operation. (Target: v2.5.0)
+  - [~] Replace placeholder ingestion with parsing/chunking and validate invalid, missing, and unreadable inputs. Explicit request/file-size/resource bounds and oversized fixtures remain. (Target: v2.5.0)
+  - [~] Define idempotency and partial-write behavior; Wikipedia is now explicitly unsupported. Restart idempotency and commit acknowledgement remain. (Target: v2.5.0)
     - For core plugin → workspace ingestion, make counts and memory/index
       visibility reflect the documented commit boundary, not attempted
       writes. Cover copy/page/state/index/log failures, repeated input,
@@ -524,10 +523,10 @@ accepted result.
 
 ## Production Readiness Checklist
 
-- [ ] Public API behavior, ownership, failure semantics, and thread-safety agree with implementation.
-- [ ] Ingestion processes real content, preserves provenance, bounds resources, and reports partial failures.
-- [ ] Query uses production retrieval and honors all supported options.
-- [ ] Wikipedia ingestion processes input behind the intended feature gate or is explicitly unsupported.
+- [~] Public API behavior, ownership, failure semantics, and thread-safety agree with implementation; configured concurrency evidence remains.
+- [~] Ingestion processes real content, preserves provenance, and reports partial failures; resource bounds and restart durability remain.
+- [~] Query honors supported lexical options and exposes failure/degradation; production retrieval is not yet wired.
+- [x] Wikipedia ingestion processes input behind the intended feature gate or is explicitly unsupported.
 - [ ] Workspace persistence has tested integrity, migration, recovery, and concurrency guarantees.
 - [ ] Authorization and tenant/workspace isolation are enforced at a documented and tested boundary.
 - [ ] Focused tests are configured, discovered, and pass in supported build lanes.
@@ -538,8 +537,8 @@ accepted result.
 
 See [`MODULE_GAPS.md`](MODULE_GAPS.md), [`SECURITY.md`](SECURITY.md), and
 [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md) for source-verified
-detail. At planning time, placeholder ingestion, non-indexed plugin queries,
-fixed Wikipedia results, compile-time-only edition selection, heuristic
+detail. At planning time, process-local non-indexed plugin queries,
+unsupported Wikipedia processing, compile-time-only edition selection, heuristic
 screening, non-cryptographic workspace checksum, incomplete policy/sphere
 runtime integration, and synthetic-only module benchmarks remain material
 gaps. No module-specific production benchmark result or release test result is
@@ -549,7 +548,9 @@ claimed here.
 
 - Public request/result structures, plugin lifecycle, thread-safety guarantees,
   and workspace/persisted schema changes require API/ABI and data migration
-  review before v2.5.0.
+  review before v2.5.0. Status/degradation fields change the public result
+  layout and the beta plugin contract therefore advances from 0.1.0 to 0.2.0;
+  mixed 0.1.0/0.2.0 host-plugin binaries are not supported.
 - v3.0.0 is the proposed point to adopt versioned knowledge-sphere and
   migration contracts. No compatibility alias or silent legacy path is planned;
   any required transition must have an approved scope, owner, and sunset.

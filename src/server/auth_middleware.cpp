@@ -10,6 +10,7 @@
 
 
 #include "server/auth_middleware.h"
+#include "server/kerberos_scope_decision.h"
 #include "auth/jwt_validator.h"
 #include "auth/gssapi_authenticator.h"
 #include "auth/mtls_authenticator.h"
@@ -613,66 +614,23 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
         THEMIS_INFO("Kerberos authentication successful for principal '{}' (role_count={})",
                     result.principal_name, result.roles.size());
 
-        // Check if any of the principal's roles grants the required_scope via role-to-scope mapping
-        if (!required_scope.empty() && !role_scope_map_.empty()) {
-            bool scope_granted = false;
-            for (const auto& role : result.roles) {
-                auto it = role_scope_map_.find(role);
-                if (it != role_scope_map_.end() &&
-                    std::find(it->second.begin(), it->second.end(), required_scope) != it->second.end()) {
-                    scope_granted = true;
-                    break;
-                }
-            }
-            if (!scope_granted) {
-                metrics_.authz_denied_total++;
-                THEMIS_WARN("Kerberos authorization denied for principal '{}': "
-                            "no role grants the required scope",
-                            result.principal_name);
-                return AuthResult::Denied("Kerberos principal missing required scope");
-            }
-        }
-
-        
-        // Check required scope: treat each Kerberos role as a direct scope grant,
-        // and also consult role_scope_map_ for role → scope expansion.
-        //
         // IMPORTANT: Kerberos tickets do not include tenant information.
         // Clients using Kerberos authentication MUST provide tenant_id via:
         // - X-Tenant-ID header
         // - Path parameter (/tenants/{tenant_id}/...)
         // The tenant_id will be extracted from the request in the API handler.
-
-        metrics_.authz_success_total++;
-        return AuthResult::OK(result.principal_name, "", {});  // Empty tenant_id - must be provided via header
-
-        if (!required_scope.empty()) {
-            /**
-             * @brief Req.
-             * @param[in] required_scope Input parameter.
-             * @return Return value.
-             */
-            const std::string req(required_scope);
-            // Direct role match: role name == required_scope
-            bool scope_ok = false;
-            for (const auto& role : result.roles) {
-                if (role == req) { scope_ok = true; break; }
-            }
-            // Fallback: check role_scope_map_ for any role that grants the scope
-            if (!scope_ok) {
-                scope_ok = roleGrantsScope(result.roles, required_scope);
-            }
-            if (!scope_ok) {
-                THEMIS_WARN("Kerberos authorization denied for principal '{}': "
-                            "no role provides the required scope",
-                            result.principal_name);
-                metrics_.authz_denied_total++;
-                return AuthResult::Denied("Kerberos principal missing required scope");
-            }
+        auto decision = detail::authorizeKerberosPrincipal(
+            result.principal_name, result.roles, required_scope, role_scope_map_);
+        if (!decision.authorized) {
+            THEMIS_WARN("Kerberos authorization denied for principal '{}': "
+                        "no role provides the required scope",
+                        result.principal_name);
+            metrics_.authz_denied_total++;
+            return decision;
         }
-        
+
         metrics_.authz_success_total++;
-        return AuthResult::OK(result.principal_name, "", result.roles);
+        return decision;
         
     } catch (const std::exception&) {
         THEMIS_ERROR("Kerberos authentication error (details redacted)");

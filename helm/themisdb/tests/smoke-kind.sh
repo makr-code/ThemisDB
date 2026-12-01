@@ -45,13 +45,17 @@ kubectl create namespace "$prod_namespace"
 helm template development "$chart_dir" --namespace "$dev_namespace" |
   kubectl --namespace "$dev_namespace" apply --dry-run=server -f -
 helm template production "$chart_dir" --namespace "$prod_namespace" \
-  --values "$chart_dir/values-production.yaml" |
+  --values "$chart_dir/values-production.yaml" \
+  --set metrics.serviceMonitor.enabled=false \
+  --set metrics.prometheusRule.enabled=false |
   kubectl --namespace "$prod_namespace" apply --dry-run=server -f -
 
 helm install development "$chart_dir" --namespace "$dev_namespace" \
   --set persistence.enabled=false
 helm install production "$chart_dir" --namespace "$prod_namespace" \
   --values "$chart_dir/values-production.yaml" \
+  --set metrics.serviceMonitor.enabled=false \
+  --set metrics.prometheusRule.enabled=false \
   --set persistence.enabled=false
 
 dev_deployment="development-themisdb"

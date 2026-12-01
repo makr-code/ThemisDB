@@ -11,6 +11,7 @@
 
 #include "multi_level_storage.hpp"
 #include "gocryptfs_backend.hpp"
+#include "command_timeout_manager.hpp"
 #include <security/vault_key_provider.h>
 #include <security/mock_key_provider.h>
 #include <security/hsm_provider.h>
@@ -66,8 +67,20 @@ MultiLevelEncryptedStorage::~MultiLevelEncryptedStorage() {
  * @details Calls: loadConfiguration(), isError(), validateConfiguration(), reconcileStaleMounts(), empty(), rfind(), substr(), insert().
  */
 bool MultiLevelEncryptedStorage::initialize(const char* config_json) {
+    if (impl_->initialized) {
+        return false;
+    }
+
+    impl_->level_configs.clear();
+    impl_->backends.clear();
+    impl_->key_providers.clear();
+
     try {
-        auto result = loadConfiguration(config_json ? config_json : "{}");
+        if (config_json == nullptr) {
+            return false;
+        }
+
+        auto result = loadConfiguration(config_json);
         if (result.isError()) {
             return false;
         }
@@ -103,13 +116,36 @@ bool MultiLevelEncryptedStorage::initialize(const char* config_json) {
         for (const auto& pair : impl_->level_configs) {
             auto init_result = initializeLevel(pair.second);
             if (init_result.isError()) {
+                auto cleanup = unmountAll();
+                spdlog::error(
+                    "User storage initialization failed for level '{}': {}{}",
+                    pair.second.name,
+                    init_result.error(),
+                    cleanup.isError() ? "; rollback failed: " + cleanup.error() : "");
+                impl_->backends.clear();
+                impl_->key_providers.clear();
                 return false;
             }
         }
         
         impl_->initialized = true;
         return true;
+    } catch (const std::exception& e) {
+        auto cleanup = unmountAll();
+        spdlog::error(
+            "User storage initialization raised an exception: {}{}",
+            e.what(),
+            cleanup.isError() ? "; rollback failed: " + cleanup.error() : "");
+        impl_->backends.clear();
+        impl_->key_providers.clear();
+        return false;
     } catch (...) {
+        auto cleanup = unmountAll();
+        spdlog::error(
+            "User storage initialization raised an unknown exception{}",
+            cleanup.isError() ? "; rollback failed: " + cleanup.error() : "");
+        impl_->backends.clear();
+        impl_->key_providers.clear();
         return false;
     }
 }
@@ -120,7 +156,11 @@ bool MultiLevelEncryptedStorage::initialize(const char* config_json) {
  */
 void MultiLevelEncryptedStorage::shutdown() {
     if (impl_->initialized) {
-        unmountAll();
+        auto result = unmountAll();
+        if (result.isError()) {
+            spdlog::error("User storage shutdown left degraded mount state: {}",
+                          result.error());
+        }
         impl_->backends.clear();
         impl_->key_providers.clear();
         impl_->initialized = false;
@@ -189,8 +229,10 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts(const std::string& base_pa
                 _exit(127);
             } else if (pid > 0) {
                 int status = 0;
-                waitpid(pid, &status, 0);
-                unmounted = (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+                unmounted =
+                    CommandTimeoutManager::waitForProcess(
+                        pid, std::chrono::seconds(5), status) &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0;
             }
         }
 
@@ -201,8 +243,10 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts(const std::string& base_pa
                 _exit(127);
             } else if (pid > 0) {
                 int status = 0;
-                waitpid(pid, &status, 0);
-                unmounted = (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+                unmounted =
+                    CommandTimeoutManager::waitForProcess(
+                        pid, std::chrono::seconds(5), status) &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0;
             }
         }
 #endif
@@ -224,24 +268,18 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts(const std::string& base_pa
 Result<void> MultiLevelEncryptedStorage::loadConfiguration(const std::string& config_json) {
     try {
         json config = json::parse(config_json);
-        
-        // Check for multi_level_storage section
+
         if (!config.contains("multi_level_storage")) {
-            // Default configuration with all 4 levels
-            impl_->level_configs[SecurityLevel::OFFEN] = LevelConfig();
-            impl_->level_configs[SecurityLevel::OFFEN].level = SecurityLevel::OFFEN;
-            impl_->level_configs[SecurityLevel::OFFEN].name = "offen";
-            impl_->level_configs[SecurityLevel::OFFEN].encrypted = false;
-            impl_->level_configs[SecurityLevel::OFFEN].base_path = "/var/lib/themisdb/offen";
-            
-            return Result<void>();
+            return Result<void>::error("Configuration missing 'multi_level_storage' object");
         }
         
         auto storage_config = config["multi_level_storage"];
         
-        if (!storage_config.contains("levels")) {
+        if (!storage_config.contains("levels") || !storage_config["levels"].is_array()) {
             return Result<void>::error("Configuration missing 'levels' array");
         }
+
+        std::set<SecurityLevel> configured_levels;
         
         // Parse each level configuration
         for (const auto& level_json : storage_config["levels"]) {
@@ -249,6 +287,9 @@ Result<void> MultiLevelEncryptedStorage::loadConfiguration(const std::string& co
             
             cfg.name = level_json.value("name", "");
             cfg.level = stringToSecurityLevel(cfg.name);
+            if (!configured_levels.insert(cfg.level).second) {
+                return Result<void>::error("Duplicate security level: " + cfg.name);
+            }
             cfg.encrypted = level_json.value("encrypted", false);
             
             if (!cfg.encrypted) {
@@ -306,6 +347,10 @@ Result<void> MultiLevelEncryptedStorage::validateConfiguration() {
         const auto& cfg = pair.second;
         
         if (cfg.encrypted) {
+            if (cfg.backend != "gocryptfs") {
+                return Result<void>::error(
+                    "Unsupported encryption backend for level: " + cfg.name);
+            }
             if (cfg.encrypted_dir.empty()) {
                 return Result<void>::error("Missing encrypted_dir for level: " + cfg.name);
             }
@@ -314,6 +359,14 @@ Result<void> MultiLevelEncryptedStorage::validateConfiguration() {
             }
             if (cfg.key_id.empty()) {
                 return Result<void>::error("Missing key_id for level: " + cfg.name);
+            }
+            if (cfg.rotation_enabled && cfg.rotation_interval_days <= 0) {
+                return Result<void>::error(
+                    "Rotation interval must be positive for level: " + cfg.name);
+            }
+            if (cfg.auto_rotate && !cfg.rotation_enabled) {
+                return Result<void>::error(
+                    "Automatic rotation requires rotation to be enabled for level: " + cfg.name);
             }
         } else {
             if (cfg.base_path.empty()) {
@@ -555,8 +608,22 @@ Result<void> MultiLevelEncryptedStorage::mountAll() {
  * @details Calls: unmountLevel().
  */
 Result<void> MultiLevelEncryptedStorage::unmountAll() {
+    std::vector<std::string> failures;
     for (const auto& pair : impl_->level_configs) {
-        unmountLevel(pair.second);
+        auto result = unmountLevel(pair.second);
+        if (result.isError()) {
+            failures.push_back(pair.second.name + ": " + result.error());
+        }
+    }
+    if (!failures.empty()) {
+        std::string message = "Failed to unmount one or more levels: ";
+        for (std::size_t i = 0; i < failures.size(); ++i) {
+            if (i != 0) {
+                message += "; ";
+            }
+            message += failures[i];
+        }
+        return Result<void>::error(message);
     }
     return Result<void>();
 }
@@ -1028,24 +1095,51 @@ Result<std::vector<User>> MultiLevelEncryptedStorage::listUsers(SecurityLevel le
 
     const auto users_dir = std::filesystem::path(base) / "users";
     std::error_code ec = {};
-    if (!std::filesystem::exists(users_dir, ec) || !std::filesystem::is_directory(users_dir, ec)) {
+    const bool users_dir_exists = std::filesystem::exists(users_dir, ec);
+    if (ec) {
+        return Result<std::vector<User>>::error(
+            "Failed to inspect users directory: " + ec.message());
+    }
+    if (!users_dir_exists) {
         return Result<std::vector<User>>(std::vector<User>{});
+    }
+    if (!std::filesystem::is_directory(users_dir, ec) || ec) {
+        return Result<std::vector<User>>::error(
+            ec ? "Failed to inspect users directory: " + ec.message()
+               : "Users path is not a directory: " + users_dir.string());
     }
 
     std::vector<User> users = {};
 
-    for (const auto& entry : std::filesystem::directory_iterator(users_dir, ec)) {
+    std::filesystem::directory_iterator it(users_dir, ec);
+    if (ec) {
+        return Result<std::vector<User>>::error(
+            "Failed to enumerate users directory: " + ec.message());
+    }
+    const std::filesystem::directory_iterator end;
+    for (; it != end; it.increment(ec)) {
         if (ec) {
-            break;
+            return Result<std::vector<User>>::error(
+                "Failed to enumerate users directory: " + ec.message());
         }
-        if (!entry.is_regular_file()) {
+        const auto& entry = *it;
+        const bool is_regular = entry.is_regular_file(ec);
+        if (ec) {
+            return Result<std::vector<User>>::error(
+                "Failed to inspect user record '" + entry.path().string() +
+                "': " + ec.message());
+        }
+        if (!is_regular) {
             continue;
         }
         if (entry.path().extension() == ".json") {
             auto result = readUserFile(entry.path().string());
-            if (!result.isError()) {
-                users.push_back(result.value());
+            if (result.isError()) {
+                return Result<std::vector<User>>::error(
+                    "Failed to read user record '" + entry.path().string() +
+                    "': " + result.error());
             }
+            users.push_back(result.value());
         }
     }
 
@@ -1129,24 +1223,51 @@ Result<std::vector<Group>> MultiLevelEncryptedStorage::listGroups(SecurityLevel 
 
     const auto groups_dir = std::filesystem::path(base) / "groups";
     std::error_code ec = {};
-    if (!std::filesystem::exists(groups_dir, ec) || !std::filesystem::is_directory(groups_dir, ec)) {
+    const bool groups_dir_exists = std::filesystem::exists(groups_dir, ec);
+    if (ec) {
+        return Result<std::vector<Group>>::error(
+            "Failed to inspect groups directory: " + ec.message());
+    }
+    if (!groups_dir_exists) {
         return Result<std::vector<Group>>(std::vector<Group>{});
+    }
+    if (!std::filesystem::is_directory(groups_dir, ec) || ec) {
+        return Result<std::vector<Group>>::error(
+            ec ? "Failed to inspect groups directory: " + ec.message()
+               : "Groups path is not a directory: " + groups_dir.string());
     }
 
     std::vector<Group> groups = {};
 
-    for (const auto& entry : std::filesystem::directory_iterator(groups_dir, ec)) {
+    std::filesystem::directory_iterator it(groups_dir, ec);
+    if (ec) {
+        return Result<std::vector<Group>>::error(
+            "Failed to enumerate groups directory: " + ec.message());
+    }
+    const std::filesystem::directory_iterator end;
+    for (; it != end; it.increment(ec)) {
         if (ec) {
-            break;
+            return Result<std::vector<Group>>::error(
+                "Failed to enumerate groups directory: " + ec.message());
         }
-        if (!entry.is_regular_file()) {
+        const auto& entry = *it;
+        const bool is_regular = entry.is_regular_file(ec);
+        if (ec) {
+            return Result<std::vector<Group>>::error(
+                "Failed to inspect group record '" + entry.path().string() +
+                "': " + ec.message());
+        }
+        if (!is_regular) {
             continue;
         }
         if (entry.path().extension() == ".json") {
             auto result = readGroupFile(entry.path().string());
-            if (!result.isError()) {
-                groups.push_back(result.value());
+            if (result.isError()) {
+                return Result<std::vector<Group>>::error(
+                    "Failed to read group record '" + entry.path().string() +
+                    "': " + result.error());
             }
+            groups.push_back(result.value());
         }
     }
 
@@ -1292,8 +1413,9 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts() {
                 _exit(127);
             } else if (pid > 0) {
                 int status = 0;
-                waitpid(pid, &status, 0);
-                if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+                if (CommandTimeoutManager::waitForProcess(
+                        pid, std::chrono::seconds(5), status) &&
+                    WIFEXITED(status) && WEXITSTATUS(status) == 0) {
                     continue; // Successfully unmounted
                 }
             }
@@ -1313,7 +1435,8 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts() {
                 _exit(127);
             } else if (pid > 0) {
                 int status = 0;
-                waitpid(pid, &status, 0);
+                CommandTimeoutManager::waitForProcess(
+                    pid, std::chrono::seconds(5), status);
                 // Non-fatal regardless of outcome
             }
         }
@@ -1329,4 +1452,3 @@ void MultiLevelEncryptedStorage::reconcileStaleMounts() {
 #if defined(THEMIS_PLUGIN_EXPORTS)
 THEMIS_PLUGIN_IMPL(themis::plugins::user_storage::MultiLevelEncryptedStorage)
 #endif
-

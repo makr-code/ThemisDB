@@ -290,7 +290,7 @@ TEST_F(ProjectsTest, PL01_InitProjectSetsCreatedState) {
 
 TEST_F(ProjectsTest, PL02_ActivateTransitionsCreatedToActive) {
     ProjectLifecycle pl(storage_);
-    pl.initProject("lc-proj-2");
+    ASSERT_TRUE(pl.initProject("lc-proj-2", "test-user").ok);
     auto s = pl.activate("lc-proj-2", "admin");
     EXPECT_TRUE(s.ok) << s.message;
     EXPECT_EQ(pl.getState("lc-proj-2").value(), ProjectState::ACTIVE);
@@ -298,8 +298,8 @@ TEST_F(ProjectsTest, PL02_ActivateTransitionsCreatedToActive) {
 
 TEST_F(ProjectsTest, PL03_ArchiveTransitionsActiveToArchived) {
     ProjectLifecycle pl(storage_);
-    pl.initProject("lc-proj-3");
-    pl.activate("lc-proj-3", "admin");
+    ASSERT_TRUE(pl.initProject("lc-proj-3", "test-user").ok);
+    ASSERT_TRUE(pl.activate("lc-proj-3", "admin").ok);
     auto s = pl.archive("lc-proj-3", "admin", "quarterly cleanup");
     EXPECT_TRUE(s.ok) << s.message;
     EXPECT_EQ(pl.getState("lc-proj-3").value(), ProjectState::ARCHIVED);
@@ -307,8 +307,8 @@ TEST_F(ProjectsTest, PL03_ArchiveTransitionsActiveToArchived) {
 
 TEST_F(ProjectsTest, PL04_DeleteProjectTransitionsToDeleted) {
     ProjectLifecycle pl(storage_);
-    pl.initProject("lc-proj-4");
-    pl.activate("lc-proj-4", "admin");
+    ASSERT_TRUE(pl.initProject("lc-proj-4", "test-user").ok);
+    ASSERT_TRUE(pl.activate("lc-proj-4", "admin").ok);
     auto s = pl.deleteProject("lc-proj-4", "admin");
     EXPECT_TRUE(s.ok) << s.message;
     EXPECT_EQ(pl.getState("lc-proj-4").value(), ProjectState::DELETED);
@@ -316,19 +316,19 @@ TEST_F(ProjectsTest, PL04_DeleteProjectTransitionsToDeleted) {
 
 TEST_F(ProjectsTest, PL05_DeletedIsTerminalState) {
     ProjectLifecycle pl(storage_);
-    pl.initProject("lc-proj-5");
-    pl.activate("lc-proj-5", "admin");
-    pl.deleteProject("lc-proj-5");
+    ASSERT_TRUE(pl.initProject("lc-proj-5", "test-user").ok);
+    ASSERT_TRUE(pl.activate("lc-proj-5", "admin").ok);
+    ASSERT_TRUE(pl.deleteProject("lc-proj-5", "admin").ok);
 
-    auto s = pl.activate("lc-proj-5");
+    auto s = pl.activate("lc-proj-5", "admin");
     EXPECT_FALSE(s.ok) << "Expected error: DELETED is terminal";
 }
 
 TEST_F(ProjectsTest, PL06_InvalidTransitionReturnsError) {
     ProjectLifecycle pl(storage_);
-    pl.initProject("lc-proj-6");
+    ASSERT_TRUE(pl.initProject("lc-proj-6", "test-user").ok);
     // CREATED → ARCHIVED is not a valid transition
-    auto s = pl.archive("lc-proj-6");
+    auto s = pl.archive("lc-proj-6", "admin");
     EXPECT_FALSE(s.ok);
     EXPECT_FALSE(s.message.empty());
 }

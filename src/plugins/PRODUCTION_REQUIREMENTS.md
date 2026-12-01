@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,6 +47,8 @@ and [`../../ROADMAP.md`](../../ROADMAP.md).
   executes with a sandbox or equivalent isolation.
 - **Observability:** metrics and health state exposed by these classes are
   process-local interfaces; they do not establish durable audit retention.
+  Recovery retries are bounded, but configured health/recovery timeout fields
+  are not an enforced cancellation boundary.
 
 ## Deployment decisions not established by this module
 
@@ -59,6 +61,8 @@ module:
 - native-plugin isolation and resource limits;
 - persistent security audit retention and log handling;
 - production-specific startup variables, retry policies, and resource quotas.
+- a timeout/cancellation boundary for synchronous plugin health and recovery
+  callbacks;
 
 **TODO / blocking policy gap:** identify the canonical owner and approved
 production acceptance criteria for these items before describing them as

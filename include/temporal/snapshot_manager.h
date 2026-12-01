@@ -133,6 +133,7 @@ public:
      * @param clock  Callable that returns the current time in milliseconds
      *               since epoch.  Defaults to the module-level now().
      *               Primarily used in tests to advance time deterministically.
+     * @throws std::invalid_argument when clock is empty.
      */
     explicit TemporalSnapshotManager(ClockFn clock = &now);
 
@@ -140,9 +141,15 @@ public:
      * Create a snapshot of the given tables at the current time.
      *
      * @param tables  Map of table_name → reference to the live table.
-     *                The snapshot captures the tables' state atomically
-     *                under a common timestamp.
+     *                Each table is captured at the common timestamp, but
+     *                multi-table capture is not a cross-table atomic commit:
+     *                writers may change different tables between scans. The
+     *                map must not contain null
+     *                pointers or aliases that disagree with tableName().
      * @return        Handle to the new snapshot.
+     * @throws std::invalid_argument for null table pointers or mismatched
+     *         map/table identities. Validation completes before capture, so
+     *         no partial snapshot is stored.
      */
     SnapshotHandle createSnapshot(
         const std::map<std::string, const SystemVersionedTable*>& tables);
@@ -268,6 +275,7 @@ private:
     size_t total_gc_collected_{0};
 
     static std::string generateSnapshotId();
+    [[nodiscard]] bool handleMatchesLocked(const SnapshotHandle& handle) const;
 };
 
 } // namespace temporal

@@ -45,17 +45,17 @@
 #include <string>
 #include <vector>
 #include <spdlog/spdlog.h>
+#include "llama_cpp/llama_cpp_plugin.h"
 
 #ifdef THEMIS_ENABLE_LLM
-#include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/llm_plugin_interface.h"
 #include "utils/checksum_utils.h"
 #endif
 
 using namespace themis;
+#ifdef THEMIS_ENABLE_LLM
 using LlamaPlugin = themis::llamacpp::LlamaCppPlugin;
 
-#ifdef THEMIS_ENABLE_LLM
 using namespace themis::llamacpp;
 using namespace themis::llm;
 #endif
@@ -93,13 +93,40 @@ protected:
                 }
             }
         }
+        const bool require_model =
+            requireRealModel(std::getenv("THEMIS_REQUIRE_REAL_MODEL"));
+        if (!model_available_ && require_model) {
+            ADD_FAILURE() << "Real-model evidence required but no GGUF fixture was found";
+            return;
+        }
         if (!model_available_) {
             spdlog::warn("[LlamaCppRealInferenceTest] no GGUF model found — all real-inference tests will be skipped.");
             spdlog::info("  Set THEMIS_TEST_MODEL_PATH or place a GGUF file in ./models/");
         }
+#ifdef THEMIS_ENABLE_LLM
+        if (model_available_) {
+            actual_model_sha256_ = themis::utils::calculateSHA256(model_path_);
+            ::testing::Test::RecordProperty("fixture_sha256", actual_model_sha256_);
+            const char* expected = std::getenv("THEMIS_TEST_MODEL_SHA256");
+            if (expected && *expected && actual_model_sha256_ != expected) {
+                ADD_FAILURE() << "GGUF fixture SHA-256 mismatch: expected=" << expected
+                              << " actual=" << actual_model_sha256_;
+            } else if (require_model && (!expected || !*expected)) {
+                ADD_FAILURE() << "THEMIS_TEST_MODEL_SHA256 is required for real-model evidence";
+            }
+        }
+#else
+        if (require_model) {
+            ADD_FAILURE() << "Real-model evidence required but THEMIS_ENABLE_LLM is disabled";
+        }
+#endif
     }
 
     void TearDown() override {}
+
+    static bool requireRealModel(const char* value) {
+        return value && std::string(value) == "1";
+    }
 
 #ifdef THEMIS_ENABLE_LLM
     /**
@@ -141,6 +168,7 @@ protected:
 #endif
 
     std::string model_path_;
+    std::string actual_model_sha256_;
     bool model_available_ = false;
 };
 
@@ -324,6 +352,29 @@ TEST_F(LlamaCppRealInferenceTest, C1_Streaming_CallbackReceivesTokens) {
     ASSERT_TRUE(resp.success) << resp.error_message;
     EXPECT_GT(token_count.load(), 0) << "stream_callback should have been called at least once";
     spdlog::info("[C1] stream callback calls={}", token_count.load());
+#endif
+}
+
+TEST_F(LlamaCppRealInferenceTest, C1b_Streaming_CancellationStopsInference) {
+#ifndef THEMIS_ENABLE_LLM
+    GTEST_SKIP() << "LLM support not enabled (THEMIS_ENABLE_LLM not set)";
+#else
+    if (!model_available_) {
+        GTEST_SKIP() << "Real inference test requires GGUF model (set THEMIS_TEST_MODEL_PATH)";
+    }
+    LlamaPlugin plugin;
+    ASSERT_TRUE(makePlugin(plugin));
+
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    auto req = makeReq("Explain cooperative cancellation in detail.", 32, 0.0f);
+    req.cancellation_token = cancelled;
+    req.stream_callback = [&cancelled](const std::string&) {
+        cancelled->store(true, std::memory_order_release);
+    };
+
+    const auto response = plugin.generate(req);
+    EXPECT_FALSE(response.success);
+    EXPECT_EQ(response.error_message, "Request cancelled");
 #endif
 }
 
@@ -593,4 +644,3 @@ TEST_F(LlamaCppRealInferenceTest, F2_PreCancelledRequest_FailsClosedBeforeInfere
     EXPECT_EQ(callback_count.load(std::memory_order_relaxed), 0);
 #endif
 }
-

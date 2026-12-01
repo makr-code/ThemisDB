@@ -29,7 +29,7 @@ Es definiert verbindliche Betriebs- und Sicherheitsanforderungen für Scraper-Me
 
 - **MUST:** Scraper-Zielquellen aus konfiguriertem und geprüftem Source-Catalog oder einer ausdrücklich freigegebenen Seed-Konfiguration; kein Scraping beliebiger Ziele ohne Freigabe.
 - **MUST:** Rate-Limits, Delay und Retry-Policy in der Integration passend zur Quelle konfigurieren. Der Plugin-Pfad implementiert keine allgemeine Retry-Policy; `request_delay_ms` gilt nur für die HTML-Suchstrecke.
-- **MUST:** Sicherheitsrelevante Konfiguration vor dem Start in der Integration validieren und bei ungültigen Werten fail-closed reagieren. `ScraperPlugin::initialize()` führt selbst keine umfassende semantische Validierung durch.
+- **MUST:** Sicherheitsrelevante Konfiguration vor dem Start in der Integration validieren und bei ungültigen Werten fail-closed reagieren. `ScraperPlugin::initialize()` validiert jetzt erforderliche Abhängigkeiten, Limits, Quellen, URL-Policy und konfigurierte Kataloge; produktionsspezifische Egress-/Identitäts-/Policyregeln bleiben Aufgabe der Integration.
 - **MUST NOT:** Sicherheits- oder Autorisierungs-Checks in Produktionspfaden deaktivieren.
 
 ## Verbindliche Sicherheitsanforderungen
@@ -43,9 +43,18 @@ Es definiert verbindliche Betriebs- und Sicherheitsanforderungen für Scraper-Me
 - Konfigurationswerte müssen deployment-spezifisch gesetzt sein; Default-Werte gelten nicht als produktionssicher.
 - Ressourcen-Limits (Größen, Counts, Timeouts) müssen mit den Deployment-Anforderungen übereinstimmen.
 - Externe Abhängigkeiten müssen mit expliziten Verbindungs-Timeouts und Retry-Policies konfiguriert sein.
-- `respect_robots`, `same_domain_only`, `max_depth`, crawl `max_pages`, `ScraperConfig::api_options`, `SearchOptions::results_per_page` sowie `LlmOptions::model_path` und `temperature` werden im aktuellen Plugin-Pfad nicht angewendet. `js_timeout_ms` wird an das Renderer-Kommando übergeben, beendet aber keinen hängenden Subprozess durch eine plugin-eigene Deadline.
+- `respect_robots`, `same_domain_only`, `max_depth`,
+  `SearchOptions::results_per_page`, `LlmOptions::model_path` und `temperature`
+  werden im aktuellen Plugin-Pfad nicht als eigenständige Controls angewendet.
+  `crawl_options.max_pages` begrenzt jetzt HTML-Fetch/Render und das
+  API-Paginationsbudget; `ScraperConfig::api_options` wird für nicht aus dem
+  Katalog stammende Endpunkte verwendet. Unter POSIX erzwingt
+  `js_timeout_ms` eine Prozess-Deadline.
 - `UrlPolicy` nutzt einfache URL-String-Präfix-/Wildcard-Prüfungen; Redirect-Ziele werden nicht erneut geprüft. Es ersetzt keine Netzwerk-Egress-Kontrolle.
-- `scraper_diagnostics.h` definiert Diagnose-Primitiven, aber der Plugin-Pfad emittiert keine strukturierten Diagnoseereignisse.
+- `scraper_diagnostics.h` definiert Diagnose-Primitiven; der Plugin-Pfad kann
+  diese über einen injizierten Sink emittieren. Der Default-Sink ist
+  absichtlich still, daher müssen produktive Deployments einen
+  operator-sichtbaren Sink und Redaktions-/Retentionregeln konfigurieren.
 
 ## Minimaler Produktions-Check (Audit-fähig)
 

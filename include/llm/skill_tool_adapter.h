@@ -17,6 +17,8 @@ class ToolRegistry;
  * @throws std::invalid_argument if skills is null or a skill tool name is
  *         already registered. No tools are registered on a detected conflict.
  * @note The active mode must allow the tools; skill content grants no permissions.
+ *       Each list_skills entry includes the discovered manifest's
+ *       revision_sha256; it does not pin resources or create an atomic package.
  */
 void registerSkillTools(ToolRegistry& tools,
                         std::shared_ptr<SkillRegistry> skills);

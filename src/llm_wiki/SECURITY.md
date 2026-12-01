@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,7 +20,7 @@ This page documents source-visible trust boundaries and residual risks for `llm_
 
 | Boundary | Source-visible behavior | Residual risk |
 |---|---|---|
-| Query and chunk text | The plugin has a small case-folded fixed-string matcher. `guardrail_patterns.h` is a separate, broader utility. | Matching is heuristic and incomplete; bypass/false-positive risk remains. With `fail_open=true`, a flagged query continues. |
+| Query and chunk text | The plugin has a small case-folded fixed-string matcher. `guardrail_patterns.h` is a separate, broader utility. | Matching is heuristic and incomplete. The default rejects flagged queries. With explicit `fail_open=true`, a flagged query continues with `degraded=true`. |
 | Edition availability | `edition_gate.cpp` maps `THEMISDB_LLM_WIKI_ENTERPRISE_ENABLED` to Enterprise, otherwise Community. | No independent runtime license verification; the gate does not establish caller authorization. |
 | Workspace selection | Workspace files are written below the configured root. | The plugin does not authenticate users or enforce tenant-to-root mapping or document ACLs. Filesystem ownership and service authorization are integration responsibilities. |
 | Workspace state | JSON state is checked against a 64-bit FNV-1a checksum formatted with a `sha256:` prefix; recovery attempts use stored log data. | This is not cryptographic integrity or tamper evidence. The state manager requires caller-side synchronization. |

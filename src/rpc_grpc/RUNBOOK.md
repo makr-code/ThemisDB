@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -57,6 +57,10 @@ tickets or logs.
 5. If `tls_enabled` is false, the server intentionally uses insecure
    credentials and emits `[RPC-W/GAP-016]`; stop and correct the configuration
    if encrypted transport was required.
+6. If an admin port is configured, verify its effective mode in the
+   `gRPC admin port bound ... using ... credentials` startup message. TLS/mTLS
+   admin listeners reuse the main listener credentials. Plaintext is permitted
+   only for development loopback binds and is rejected in production.
 
 Do not respond to a TLS error by disabling TLS. Invalid TLS credentials do not
 fall back to the main listener's insecure credentials.
@@ -64,11 +68,18 @@ fall back to the main listener's insecure credentials.
 ## Admin listener exposure
 
 When `extra_config["admin_port"]` is a valid integer in `1..65535`, the source
-adds a second gRPC listener using `InsecureServerCredentials()` and logs
-`[RPC-W/GAP-016]`. It is not a module-provided HTTP `/health` or `/metrics`
-endpoint. If that listener is reachable from an untrusted network, remove the
-admin-port configuration or restrict ingress at the host/network boundary,
-then verify the listener is no longer reachable.
+adds a second gRPC listener with the main listener's credential object.
+Therefore TLS-enabled main listeners produce TLS or mTLS admin listeners with
+the same certificate-validation policy. With TLS disabled, the only accepted
+binds are `localhost`, `127.0.0.1`, `::1`, and `[::1]`, and only in
+development mode; they log `[RPC-W/GAP-016]`.
+
+Startup returns false and emits `[RPC-E8302]` when plaintext is requested on a
+non-loopback bind, in production mode, or with an unrecognized production-mode
+value. Missing, unreadable, or invalid TLS material likewise cannot create the
+admin listener. The admin port is not a module-provided HTTP `/health` or
+`/metrics` endpoint. Correct the configuration rather than weakening TLS or
+opening a wildcard listener as a diagnostic shortcut.
 
 ## TLS credential reload
 

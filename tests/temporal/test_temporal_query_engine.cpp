@@ -452,16 +452,16 @@ TEST_F(TemporalQueryEngineTest, QueryAsOfWithIndex_EmptyIndex_FallsBackToFullSca
     EXPECT_EQ(rows.size(), 2u);
 }
 
-TEST_F(TemporalQueryEngineTest, QueryAsOfWithIndex_PopulatedIndexNoMatch_ReturnsEmpty) {
+TEST_F(TemporalQueryEngineTest, QueryAsOfWithIndex_StaleIndexCannotSuppressRows) {
     // Build an index that covers a time range wholly in the past (e.g. t=1..2).
     TemporalIndex populated_index{"old_index"};
     populated_index.insert({"emp1", {1, 2}, {}});
 
-    // Querying with a current timestamp finds no candidates, but since the
-    // index is populated we should get an empty result (not a fallback scan).
+    // The populated index has no generation token, so stale entries must not
+    // suppress authoritative rows.
     auto rows = TemporalQueryEngine::queryAsOfWithIndex(
         table, populated_index, now());
-    EXPECT_TRUE(rows.empty());
+    EXPECT_EQ(rows.size(), 2u);
 }
 
 // ── QueryCache ────────────────────────────────────────────────────────────────

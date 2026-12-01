@@ -331,9 +331,13 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
         const auto& entry = catalog["skills"][i];
         ASSERT_TRUE(entry.contains("name"));
         EXPECT_EQ(entry["name"], expected_names[i]);
+        ASSERT_TRUE(entry.contains("revision_sha256"));
+        EXPECT_EQ(entry["revision_sha256"].get<std::string>().size(), 64u);
         const auto loaded = tools.invokeTool(
             "load_skill", {{"name", entry["name"]}}, mode);
         ASSERT_TRUE(loaded.contains("instructions"));
+        ASSERT_TRUE(loaded.contains("revision_sha256"));
+        EXPECT_EQ(loaded["revision_sha256"], entry["revision_sha256"]);
         EXPECT_FALSE(loaded["instructions"].get<std::string>().empty());
     }
 

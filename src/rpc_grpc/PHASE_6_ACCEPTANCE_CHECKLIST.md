@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,7 +42,7 @@ readiness from source definitions alone; those claims are withdrawn.
 |------|----------|--------|
 | TLS reload validates, restarts, and attempts previous-config rollback | `GRPCServer::reloadTls()` | ✅ SOURCE |
 | Service registration rejects null, late, and duplicate pointers | `GRPCServer::registerService()` | ✅ SOURCE |
-| Admin listener uses insecure credentials | `GRPCServer::startWithCredentials()` | ✅ SOURCE |
+| Admin listener reuses TLS/mTLS credentials and restricts plaintext | `GRPCServer::startWithCredentials()` | ✅ SOURCE |
 | Health and metrics helpers are in-process only | `setServiceHealth()`, `recordRPC()`, `getMetricsText()` | ✅ SOURCE |
 
 ---
@@ -126,7 +126,7 @@ See [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md).
 
 | Issue | Severity | Mitigation | Status |
 |-------|----------|-----------|--------|
-| Admin listener is insecure | Operational risk | Bind/isolate it at the network boundary; see `TRUST.md` | Documented |
+| Plaintext admin listener is development-loopback-only | Operational risk | Startup rejection in production or on non-loopback hosts; see `TRUST.md` | Documented |
 | Stream finish does not cancel in-flight gRPC I/O | Reliability limitation | Caller owns cancellation and stream lifetime | Documented |
 | Metrics are manually recorded | Observability limitation | No automatic interceptor or scrape endpoint | Documented |
 | Historical generated gap scan | Stale evidence | Regenerate before relying on findings | Not current |

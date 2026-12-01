@@ -64,7 +64,10 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   gate also applies that policy to extracted packages before executing them.
   The corrected-source Windows lane in run `46497902684` failed its packaging
   fixture (`Runtime sync lost the source symlink`) before producing an
-  artifact; the skipped Windows runtime gate is not startup evidence.
+  artifact: Windows reported zero bytes for the link itself. The local fix
+  checks the target size instead; isolated Windows Sandbox and Linux fixtures
+  passed with symlinks. A new CI package and successful startup remain pending;
+  that run's skipped Windows runtime gate is not startup evidence.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
 
@@ -660,7 +663,9 @@ production baselines.
 - [x] `ILLMWikiPlugin` public C++ SDK interface in `include/llm_wiki/llm_wiki_plugin_interface.h`
   with typed request/response structs and C-linkage factory symbol
 - [x] `plugin.json` manifest with edition gating, sub-features, capabilities, and dependency metadata
-- [ ] Freeze ABI version at v0.1.0 and document backward-compatibility policy (Target: Q3 2026)
+- [~] Advance the beta LLM Wiki ABI to v0.2.0 for status/degradation-bearing
+  results and document that mixed v0.1.0/v0.2.0 host-plugin binaries are
+  unsupported; freeze the v1.0.0 policy at promotion. (Target: Q4 2026)
 - [ ] Document `initialize()` JSON config schema fully (Target: Q3 2026)
 
 #### Phase 2 — Core Implementation
@@ -719,11 +724,13 @@ production baselines.
 - `WikiWorkspaceOrchestrator` C++ port is present in the private plugin; remaining work is Phase B
   hardening and larger-scale production validation.
 - Wikipedia dump ingestion is wired through the `ILLMWikiPlugin` ABI; remaining work is production hardening.
-- `llm_wiki_plugin_interface.h` is BETA (v0.1.0); ABI may change until v1.0.0.
+- `llm_wiki_plugin_interface.h` is BETA (v0.2.0); result layout changes require
+  matched host/plugin builds, and ABI may change until v1.0.0.
 
 ### Breaking Changes
 
-- `llm_wiki_plugin_interface.h` v0.1.0 is BETA; callers must re-link when the interface is promoted to v1.0.0.
+- `llm_wiki_plugin_interface.h` v0.2.0 is BETA; callers and plugins must be
+  built against the same beta version, and callers must re-link at v1.0.0.
 - `plugin.json` sub-feature key `"llm_wiki_wikipedia"` added; loaders that do not understand
   sub-features must treat it as a no-op (backward-compatible).
 
@@ -904,6 +911,62 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 - **Protocol asymmetry risk:** 2PC/3PC/Percolator/Calvin/SAGA exist only in sharding; replication has different commit semantics (quorum/WAL), so shared refactoring must preserve module-specific invariants.
 - **Error-path consistency risk:** 3PC depends on injected PreCommit RPC callback and fail-closed behavior; misconfiguration handling differs from 2PC and from replication failover paths.
 - **Durability policy drift risk:** Multiple WAL layers (transaction WAL, sharding WAL manager, replication WAL manager, archival manager) increase chance of inconsistent fsync/retention/replay assumptions.
+
+### Unified Themis WAL program (planned, 2026-12-01)
+
+- [ ] **WAL-U1: Define and deliver one Themis-owned WAL service per replica**
+  (Target: v3.0.0; subject to the gates below). Storage, sharding,
+  transaction and replication owners must inventory every durable journal and
+  its real production wiring, including `WALStorage`, both `WALManager`
+  implementations, `RaftLog`, fencing and optional `CrashRecoveryManager`.
+  The existing common `WALStorage` backend does not make their files, payloads
+  or recovery contracts interchangeable. This is a target, not a claim that
+  the unified service is implemented.
+  - **Boundary:** retain RocksDB's internal WAL for RocksDB transactions; do
+    not disable it or claim cross-log atomicity. A replica owns its local
+    journal; a shared service is not a single file shared across machines.
+    Preserve logical stream identities, isolation and protocol-specific
+    ordering even if streams eventually share physical segments.
+  - **Phase 1 — contract:** specify exclusive ownership, versioned stream and
+    record identities, sequencing, durability acknowledgements, corruption
+    and incomplete-tail handling, concurrent access, memory/disk limits,
+    snapshot anchors, retention and consumer progress. Define exactly which
+    component owns each decision and how Raft committed state relates to 2PC
+    and RocksDB apply. No local append alone implies a quorum or DB commit.
+  - **Phase 2 — storage and codecs:** build on `include/storage/wal_storage.h`
+    and `src/storage/wal_storage.cpp`, adding only primitives required by the
+    approved contract. Preserve 2PC, Raft and replication-specific validation.
+    Do not place current independent managers in the same directory: current
+    keys, sequences, replay assumptions and ownership are not multiplexed.
+  - **Phase 3 — recovery and migration:** design explicit offline,
+    crash-resumable migration with source/target identity and integrity checks,
+    write fencing, durable cutover and operator-controlled rollback. Unknown
+    formats, incomplete history, conflicting decisions, missing anchors and
+    uncertain I/O must block readiness without deleting source logs. No new
+    legacy fallback or automatic conversion is authorized by this item.
+    Resolve whether optional local `CrashRecoveryManager` has a valid role
+    before migrating it: its undo semantics are not interchangeable with
+    RocksDB transaction recovery. Preserve Raft rewrite/truncation semantics.
+  - **Phase 4 — integration:** migrate consumers in separately reviewable
+    batches, including 2PC participants and coordinators, Raft journal and
+    term, replication/CDC and retention consumers. For every batch prove the
+    producer, startup recovery and runtime wiring, not just a shared class.
+  - **Phase 5 — evidence:** run real-file and process-restart tests for
+    acknowledged and uncertain appends, mixed streams, concurrent writers,
+    truncation/corruption, rotation, snapshot and checkpoint boundaries,
+    retention with lagging consumers, interrupted migration and restart.
+    Exercise multi-process 2PC/Raft/replica apply and exact primary/index
+    state at each decision boundary. Distinguish process-crash evidence from
+    power-loss guarantees. Compare replay against the existing STO-01
+    configuration-matched baseline and its ≤5% regression gate; record write
+    latency and throughput against the same workload before setting new gates.
+  - **Phase 6 — operations and acceptance:** document configuration, stream
+    ownership, upgrade, backup/restore, rollback, diagnostics and the RocksDB
+    boundary; publish executed platform-specific evidence. Completion requires
+    no supported Themis-owned durable journal outside the selected service,
+    all affected protocol and migration gates passing, and human sign-off.
+    Until then existing independent journals remain operational and the
+    unified-WAL objective remains open.
 
 ---
 
@@ -1744,7 +1807,7 @@ Plan: `src/MODULE_GAP_ANALYSIS_WAVE2.md` (Wave 2 + Wave 3 konsolidiert).
 | **governance** | HARDENING | LOC=16142, Stub/KLOC=7,19, Tests=75, TestRefs=71 |
 | **gpu** | HARDENING | LOC=7747, Stub/KLOC=8,13, Tests=975, TestRefs=0 |
 | **graph** | PRODUCTION_CANDIDATE | LOC=14828, Stub/KLOC=3,51, Tests=682, TestRefs=29 |
-| **image_analysis** | PRODUCTION_CANDIDATE | Phase 1-6 complete (2026-08-10), OCR + YOLOv8 ONNX integration delivered (`src/image_analysis/ROADMAP.md`) |
+| **image_analysis** | HARDENING | OCR + YOLOv8 source delivery exists; fail-safe validation is source-backed, while real-runtime and release-profile performance evidence remain open (`src/image_analysis/ROADMAP.md`) |
 | **importers** | HARDENING | LOC=22576, Stub/KLOC=6,07, Tests=0, TestRefs=40 |
 | **index** | PRODUCTION_CANDIDATE | LOC=42914, Stub/KLOC=4,94, Tests=343, TestRefs=419 |
 | **ingestion** | HARDENING | LOC=22666, Stub/KLOC=6,13, Tests=752, TestRefs=75 |
@@ -2273,7 +2336,7 @@ cross-backend consistency, error handling, and resource management.
 - [x] Versioned API routing (`/v2/`) with legacy compatibility (`/v1/` + redirects) (Target: v1.8.0)
 - [x] LLM API streaming (SSE/chunked) + OpenAI-compatible `/v1/chat/completions` with regression tests (Target: v1.7.0)
 - [x] Kafka consumer importer + S3-compatible source connectors production-ready (Target: v1.7.0–v1.8.0)
-- [x] Geo functionality production-ready: R-tree index, spatial JOIN, temporal-spatial queries, benchmarks (Target: v1.5.0–v1.8.0)
+- [~] Geo v3.0.0 hardening: in-memory R-tree validation, bounded failure semantics, and Linux Boost selection are source-backed; cross-module atomic geometry publication, exact predicate fidelity, and fresh production p95/p99 evidence remain required before release sign-off (Target: v3.0.0, Issue: #7519)
 - [x] OpenTelemetry full integration + custom metric types integrated (Target: v1.6.0)
 
 ---

@@ -1,5 +1,10 @@
 # LoRA Cross-Shard Transfer Implementation
 
+> Historical description: the HTTP push receiver has been removed. The
+> remaining `AdapterSyncManager` sender cannot deliver to upgraded receivers.
+> Raft-bound adapter distribution is not implemented; do not use this document
+> as a current deployment guide.
+
 ## Overview
 
 This implementation enables secure, efficient transfer of LoRA adapters between shards in ThemisDB, reusing the existing WAL shipper transport infrastructure.

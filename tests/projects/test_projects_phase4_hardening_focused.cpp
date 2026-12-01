@@ -12,8 +12,12 @@
 #include "projects/collaboration_manager.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,6 +75,285 @@ TEST_F(ProjectsPhase4Test, PRH02_LifecycleRejectsEmptyActor) {
     EXPECT_FALSE(trans_status.ok);
     EXPECT_NE(trans_status.message.find("actor"), std::string::npos)
         << "Error should mention empty actor validation";
+}
+
+TEST_F(ProjectsPhase4Test, PRH02A_LifecycleRejectsEmptyInitializationActor) {
+    ProjectLifecycle pl(storage_);
+
+    const auto status = pl.initProject("empty-actor-proj", "");
+
+    EXPECT_FALSE(status.ok);
+    EXPECT_FALSE(pl.getState("empty-actor-proj").has_value());
+    EXPECT_TRUE(pl.getAuditTrail("empty-actor-proj").empty());
+}
+
+TEST_F(ProjectsPhase4Test, PRH02B_LifecycleRejectsNullStorage) {
+    EXPECT_THROW(ProjectLifecycle(nullptr), std::invalid_argument);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02C_LifecycleCommitFailureLeavesStateAndAuditUnchanged) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("failed-transition-proj", "owner").ok);
+
+    storage_->close();
+    const auto status = pl.activate("failed-transition-proj", "operator");
+    EXPECT_FALSE(status.ok);
+    ASSERT_TRUE(storage_->open());
+
+    ASSERT_EQ(pl.getState("failed-transition-proj"),
+              std::optional<ProjectState>(ProjectState::CREATED));
+    const auto audit = pl.getAuditTrailChecked("failed-transition-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    ASSERT_EQ(audit.entries.size(), 1u);
+    EXPECT_EQ(audit.entries.front().to_state, ProjectState::CREATED);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02D_LifecycleAuditReadReportsMalformedEntries) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("corrupt-audit-proj", "owner").ok);
+    ASSERT_TRUE(storage_->put(
+        "lifecycle_log:corrupt-audit-proj:9999999999999999999",
+        R"({"project_id":"corrupt-audit-proj","to_state":"active"})"));
+
+    const auto audit = pl.getAuditTrailChecked("corrupt-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::DEGRADED);
+    EXPECT_TRUE(audit.isDegraded());
+    EXPECT_EQ(audit.invalid_entries, 1u);
+    ASSERT_EQ(audit.entries.size(), 1u);
+    EXPECT_EQ(audit.entries.front().to_state, ProjectState::CREATED);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02E_LifecycleAuditReadReportsUnavailableStorage) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("unavailable-audit-proj", "owner").ok);
+
+    storage_->close();
+    const auto audit = pl.getAuditTrailChecked("unavailable-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::UNAVAILABLE);
+    EXPECT_TRUE(audit.isDegraded());
+    EXPECT_FALSE(audit.isComplete());
+}
+
+TEST_F(ProjectsPhase4Test, PRH02F_LifecycleAuditReadRetainsHistoricalUnattributedEntry) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("legacy-audit-proj", "owner").ok);
+    ASSERT_TRUE(storage_->put(
+        "lifecycle_log:legacy-audit-proj:9999999999999999999",
+        R"({"project_id":"legacy-audit-proj","from_state":"active",)"
+        R"("to_state":"archived","timestamp":1,"actor":"","reason":"legacy"})"));
+
+    const auto audit = pl.getAuditTrailChecked("legacy-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::DEGRADED);
+    EXPECT_EQ(audit.unattributed_entries, 1u);
+    ASSERT_EQ(audit.entries.size(), 2u);
+    EXPECT_TRUE(std::any_of(
+        audit.entries.begin(), audit.entries.end(),
+        [](const auto& entry) { return entry.actor.empty(); }));
+}
+
+TEST_F(ProjectsPhase4Test, PRH02G_ConcurrentManagersAcceptOneTransition) {
+    ProjectLifecycle first(storage_);
+    ProjectLifecycle second(storage_);
+    ASSERT_TRUE(first.initProject("racing-transition-proj", "owner").ok);
+    ASSERT_TRUE(first.activate("racing-transition-proj", "operator").ok);
+
+    std::atomic<bool> start = false;
+    Status first_result(false);
+    Status second_result(false);
+    std::thread first_thread([&] {
+        while (!start.load()) {}
+        first_result = first.archive("racing-transition-proj", "first");
+    });
+    std::thread second_thread([&] {
+        while (!start.load()) {}
+        second_result = second.archive("racing-transition-proj", "second");
+    });
+    start = true;
+    first_thread.join();
+    second_thread.join();
+
+    EXPECT_NE(first_result.ok, second_result.ok);
+    EXPECT_EQ(first.getState("racing-transition-proj"),
+              std::optional<ProjectState>(ProjectState::ARCHIVED));
+    const auto audit = first.getAuditTrailChecked("racing-transition-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    EXPECT_EQ(audit.entries.size(), 3u);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02H_FencedModeRequiresCurrentToken) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        pl.acquireFencingToken("fenced-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto token = std::get<ProjectLifecycleFencingToken>(acquired);
+
+    EXPECT_FALSE(pl.initProject("fenced-proj", "owner").ok);
+    ASSERT_TRUE(pl.initProject("fenced-proj", "owner", token).ok);
+    ASSERT_TRUE(pl.activate("fenced-proj", "operator", token).ok);
+    EXPECT_FALSE(pl.archive("fenced-proj", "operator").ok);
+    EXPECT_TRUE(pl.archive("fenced-proj", "operator", token).ok);
+    EXPECT_EQ(pl.getState("fenced-proj"),
+              std::optional<ProjectState>(ProjectState::ARCHIVED));
+    const auto audit = pl.getAuditTrailChecked("fenced-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    EXPECT_EQ(audit.unfenced_entries, 0u);
+    ASSERT_FALSE(audit.entries.empty());
+    EXPECT_EQ(audit.entries.back().fencing_owner, "node-a");
+    EXPECT_EQ(audit.entries.back().fencing_epoch, token.epoch);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02I_FencingRejectsOtherActiveOwner) {
+    ProjectLifecycle first(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    ProjectLifecycle second(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        first.acquireFencingToken("exclusive-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+
+    const auto denied =
+        second.acquireFencingToken("exclusive-fence-proj", "node-b");
+    ASSERT_TRUE(std::holds_alternative<Status>(denied));
+    EXPECT_FALSE(std::get<Status>(denied).ok);
+    EXPECT_NE(std::get<Status>(denied).message.find("another owner"),
+              std::string::npos);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02J_ReleasedTokenCannotWrite) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto first_result =
+        pl.acquireFencingToken("stale-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        first_result));
+    const auto first = std::get<ProjectLifecycleFencingToken>(first_result);
+    ASSERT_TRUE(pl.initProject("stale-fence-proj", "owner", first).ok);
+    ASSERT_TRUE(pl.activate("stale-fence-proj", "operator", first).ok);
+    ASSERT_TRUE(pl.releaseFencingToken(first).ok);
+
+    auto second_result =
+        pl.acquireFencingToken("stale-fence-proj", "node-b");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        second_result));
+    const auto second =
+        std::get<ProjectLifecycleFencingToken>(second_result);
+    EXPECT_GT(second.epoch, first.epoch);
+    EXPECT_FALSE(
+        pl.archive("stale-fence-proj", "stale-owner", "bad", first).ok);
+    EXPECT_TRUE(
+        pl.archive("stale-fence-proj", "current-owner", "ok", second).ok);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02K_FencingConfigIsValidated) {
+    EXPECT_THROW(
+        ProjectLifecycle(
+            storage_,
+            ProjectLifecycleConfig{
+                static_cast<ProjectLifecycleCoordination>(99)
+            }),
+        std::invalid_argument);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02L_LegacyModeCannotBypassActiveFence) {
+    ProjectLifecycle fenced(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        fenced.acquireFencingToken("mixed-mode-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto token = std::get<ProjectLifecycleFencingToken>(acquired);
+
+    ProjectLifecycle legacy(storage_);
+    const auto bypass = legacy.initProject("mixed-mode-proj", "legacy-owner");
+    EXPECT_FALSE(bypass.ok);
+    EXPECT_NE(bypass.message.find("fencing token"), std::string::npos);
+    EXPECT_FALSE(legacy.getState("mixed-mode-proj").has_value());
+
+    ASSERT_TRUE(fenced.releaseFencingToken(token).ok);
+    EXPECT_TRUE(
+        legacy.initProject("mixed-mode-proj", "legacy-owner").ok);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02M_ForcedFenceSupersedesAndIsAuditable) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        pl.acquireFencingToken("forced-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto stale = std::get<ProjectLifecycleFencingToken>(acquired);
+    ASSERT_TRUE(pl.initProject(
+        "forced-fence-proj", "owner", stale).ok);
+
+    const auto forced = pl.forceAcquireFencingToken(
+        "forced-fence-proj", "node-b", "node-a crash recovery", "admin");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(forced));
+    const auto current = std::get<ProjectLifecycleFencingToken>(forced);
+    EXPECT_GT(current.epoch, stale.epoch);
+
+    const auto status =
+        pl.activate("forced-fence-proj", "stale-owner", stale);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("stale"), std::string::npos);
+    EXPECT_TRUE(pl.activate(
+        "forced-fence-proj", "current-owner", current).ok);
+
+    std::string event;
+    ASSERT_TRUE(storage_->get(
+        "lifecycle_fence_log:forced-fence-proj:" +
+            std::to_string(current.epoch),
+        event));
+    const auto parsed = nlohmann::json::parse(event);
+    EXPECT_EQ(parsed.value("actor", ""), "admin");
+    EXPECT_EQ(parsed.value("reason", ""), "node-a crash recovery");
+}
+
+TEST_F(ProjectsPhase4Test, PRH02N_SameOwnerReacquisitionFencesOldProcess) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto old_result =
+        pl.acquireFencingToken("same-owner-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        old_result));
+    const auto old_token =
+        std::get<ProjectLifecycleFencingToken>(old_result);
+    ASSERT_TRUE(pl.initProject(
+        "same-owner-proj", "owner", old_token).ok);
+
+    auto new_result =
+        pl.acquireFencingToken("same-owner-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        new_result));
+    const auto new_token =
+        std::get<ProjectLifecycleFencingToken>(new_result);
+    EXPECT_GT(new_token.epoch, old_token.epoch);
+    EXPECT_FALSE(pl.activate(
+        "same-owner-proj", "old-process", old_token).ok);
+    EXPECT_TRUE(pl.activate(
+        "same-owner-proj", "new-process", new_token).ok);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

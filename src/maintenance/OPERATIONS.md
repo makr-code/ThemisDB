@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,7 +47,13 @@ Metric identifiers are emitted through `MetricsCollector`; the module does not d
 ## Safe controls and boundaries
 
 - Prefer a normal scheduled run or `triggerNow` without `force`. A forced run bypasses the UTC window and requires `maintenance:admin`.
-- `cancelJob` does not undo tasks already completed. `stop()` allows active jobs to finish; deleting a schedule does not cancel its active jobs.
+- `cancelJob` requests cooperative cancellation and does not undo tasks
+  already completed. `stop()` closes admission, cancels active workers, drains
+  scheduler callbacks, and joins owned workers before destruction. The target
+  cooperative stop timeout is 5 seconds; a non-cooperative handler may extend
+  shutdown, and ThemisDB retains ownership until it exits rather than allowing
+  detached work to access destroyed state. Deleting a schedule does not cancel
+  jobs already spawned by it.
 - A handler failure may leave earlier tasks' side effects in place; there is no cross-task transaction or automatic compensating rollback.
 - On load, corrupt persisted schedule entries are skipped while healthy entries are retained. Investigate each warning and reconcile the inventory rather than assuming a clean full restore.
 - Completed job history is retained for 24 hours by default; export evidence earlier if a longer incident record is needed.

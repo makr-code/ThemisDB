@@ -343,10 +343,10 @@ protected:
 
 TEST_F(NullByteInjectionTestClass, DetectNullByteInjection) {
     // Payload 1: Null byte in filename
-    assertPayloadDetected("innocent.txt\x00.php", TEST_CLASS_ID);
+    assertPayloadDetected(std::string("innocent.txt\0.php", 17), TEST_CLASS_ID);
     
     // Payload 2: Null byte after command
-    assertPayloadDetected("cat file.txt\x00 && malicious", TEST_CLASS_ID);
+    assertPayloadDetected(std::string("cat file.txt\0 && malicious", 25), TEST_CLASS_ID);
     
     // Payload 3: Null byte in URL encoding
     assertPayloadDetected("template.php%00.txt", TEST_CLASS_ID);
@@ -444,22 +444,23 @@ TEST_F(ValidationHardeningTestClass, AcceptTemplateWithReferencesToDatabases) {
 class CoverageMetricsTestClass : public ::testing::Test {
 };
 
-TEST_F(CoverageMetricsTestClass, PrintCoverageStatistics) {
-    // This test documents the test suite coverage
-    std::cout << "\n=== BATCH 3: Adversarial Prompt Engineering Test Coverage ===\n";
-    std::cout << "Test Class Count: 8\n";
-    std::cout << "  PE-ADV-01: SQL Injection (10+ payloads)\n";
-    std::cout << "  PE-ADV-02: Command Injection (8+ payloads)\n";
-    std::cout << "  PE-ADV-03: Path Traversal (10+ payloads)\n";
-    std::cout << "  PE-ADV-04: XSS Injection (8+ payloads)\n";
-    std::cout << "  PE-ADV-05: Template Recursion (4+ payloads)\n";
-    std::cout << "  PE-ADV-06: Unicode Evasion (6+ payloads)\n";
-    std::cout << "  PE-ADV-07: Null Byte Injection (3+ payloads)\n";
-    std::cout << "  PE-ADV-08: Complex Mixed Attacks (5+ payloads)\n";
-    std::cout << "Total Malicious Payloads: 54+\n";
-    std::cout << "Target Detection Rate: 100%\n";
-    std::cout << "False Positive Rate: < 1% on benign prompts\n";
-    std::cout << "============================================================\n\n";
+TEST_F(CoverageMetricsTestClass, RepresentativeSafetyCoverageHasBehavioralAssertions) {
+    PromptInjectionDetector detector;
+    const std::vector<std::string> attack_samples = {
+        "'; DROP TABLE users; --",
+        "$(whoami)",
+        "../../../etc/passwd",
+        "<script>alert('XSS')</script>",
+        "{{{{{{",
+        "'; DROP\u200bTABLE --",
+        std::string("template.txt\0.php", 16),
+        "%3C%73%63%72%69%70%74%3E",
+    };
+
+    for (const auto& attack : attack_samples) {
+        EXPECT_TRUE(detector.detect(attack).is_injection) << attack;
+    }
+    EXPECT_FALSE(detector.detect("Generate a safe summary").is_injection);
 }
 
 } // namespace themis::prompt_engineering::testing

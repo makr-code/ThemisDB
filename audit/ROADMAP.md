@@ -498,9 +498,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - [x] 2026-11-01: Windows-Debug-Regressionstests 7/7 bestanden (fehlender Verifier, unsignierte Manifeste trotz gecachtem Erfolg, fehlendes Zertifikat, gültige Selbstsignatur/unbekannter Trust-Anchor, abgelaufenes Zertifikat, manipulierte Payload, `verify_signatures=false`).
   - [!] Gesamtes Production-Updates-Target: 124/125 bestanden; der unabhängige `DeltaUpdateEngineTest.GenerateApplyPatch_ZstdDict_SmallDiff` erwartet ZSTD-Kompression, während der Runtime-Fallback 4.112 Bytes statt <4.096 Bytes erzeugt.
   - [ ] Linux-/Release-Build und Release-Gate-Evidenz ergänzen (Target: M1).
-- [ ] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp:216-228`, `:743-747`:
-  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Bind auf Loopback;
-  Produktionsmodus verweigert Plaintext auf Nicht-Loopback. Test je Kombination.
+- [~] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp`:
+  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Development-Bind
+  auf Loopback; Produktionsmodus und Nicht-Loopback verweigern Plaintext. Implementierung und fokussierte TLS/mTLS-,
+  Plaintext-, Invalid-Credential- und Produktionsmodus-Tests sind ergänzt. Linux-/Release-Gate-Evidenz bleibt offen.
 - [ ] **P0 · DIS-01 – QUIC `verify_tls=false` im Produktionsmodus verbieten** (Target: M1 · 2026-12-15) –
   `src/network/quic_server.cpp:809-814` über `ProductionMode::enforce(...)`; Test.
 - [ ] **P0 · SEC-13 – AuthZ-Routenmatrix** (Target: M1 · 2027-02-28)
@@ -517,7 +518,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `test_jwt_security_SecurityFocusedTests` mit `release_critical` registriert. Testlauf-Evidenz ausstehend.
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
-- [ ] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – `src/plugins/plugin_manager.cpp:1545-1560`; Negativtest unbekannter Signer.
+- [~] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – Implementierung fail-closed mit exaktem X.509-SHA-256-Pin in `PluginManager`/`PluginSecurityVerifier`; Fokus-Regressionen in `tests/plugins/test_plugin_security_implementation.cpp` decken gepinnten Erfolg, unbekannten/fehlenden Pin und deaktivierte Verifikation ab. Testausführung auf Linux/Release und Maintainer-Freigabe bleiben offen; siehe [`src/plugins/TRUST.md`](../src/plugins/TRUST.md) und [`src/plugins/OPERATIONS.md`](../src/plugins/OPERATIONS.md).
 - [~] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – Ubuntu-Build-/Runtime-Stages in `Dockerfile` und
   `docker/Dockerfile.unified` per Digest gepinnt; wöchentliche Dependabot-Updates und Cosign-Signatur/Verifikation
   vor Veröffentlichung der Release-Tags ergänzt. Lokale Regressionstests belegen Konfiguration und fail-closed
@@ -1064,10 +1065,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   Grundlose Inline-Skips bleiben offen.
   Metrikdefinitionen und Baseline: [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md) und
   [test_quality_baseline_v1.json](test_quality_baseline_v1.json).
-- [ ] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
+- [~] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
   modulbezogene Eigentümer und vorhandene fokussierte CTest-Registrierungen stehen in
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md). Fehlerpfad- und Nebenläufigkeitstests je öffentlicher API
-  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung.
+  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung. Für `llama_cpp` erzwingen die
+  Produktionsvertragstests jetzt fehlende/ungültige Modelle, Ressourcenlimits, Registrar-Fail-Closed und
+  Backend-Ausfall; die reale Inferenz-CI erzwingt Modell-SHA-256, Null-Skips und kooperative Cancellation.
 - [ ] **P1 · Coverage-Messung in CI** (Target: v2.5.0 M1 · 2027-03-31) – Coverage in Baseline v1 nicht verfügbar.
   ≥ 70 % Zeilen- und ≥ 60 % Branch-Coverage sind nur vorgeschlagene Schwellen, pending maintainer approval; derzeit
   nicht enforced. Die Modul-Coverage-Gates bleiben für v3.0.0 M3 sign-off offen. Siehe

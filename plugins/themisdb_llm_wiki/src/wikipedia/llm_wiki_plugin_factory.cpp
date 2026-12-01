@@ -5,7 +5,7 @@
  * Exports `themisdb_llm_wiki_create()` with C linkage so that the
  * ThemisDB runtime can load the plugin without C++ name-mangling.
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @note Maturity: 🟡 BETA (Phase 2)
  * @note Edition: enterprise / hyperscaler / military
  */

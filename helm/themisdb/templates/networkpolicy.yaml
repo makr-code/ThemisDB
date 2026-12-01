@@ -28,7 +28,7 @@ spec:
 
     # Allow Prometheus scrape on the metrics port from the configured namespace.
     - ports:
-        - port: {{ .Values.service.metricsPort | default 9091 }}
+        - port: {{ .Values.service.targetPort }}
           protocol: TCP
       from:
         - namespaceSelector:

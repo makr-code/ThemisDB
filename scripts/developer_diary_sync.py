@@ -590,11 +590,9 @@ def render_diary(
 
 
 def _gh_api(repo_root: Path, path: str, *, method: str = "GET", fields: dict[str, Any] | None = None) -> Any:
-    command = ["gh", "api"]
+    command = ["gh", "api", "--method", method]
     if method == "GET":
         command.extend(["--paginate", "--slurp"])
-    if method != "GET":
-        command.extend(["--method", method])
     command.append(path)
     for name, value in (fields or {}).items():
         command.extend(["-f", f"{name}={value}"])

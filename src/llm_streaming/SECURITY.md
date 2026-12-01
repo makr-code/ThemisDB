@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,13 +27,17 @@ These are narrow formatting/input checks. The route is protected by the LLM
 handler's bearer-token validation and accepts prompt/request data in URL query
 parameters; this does not establish request-ID validation, payload size limits,
 rate limits, transport encryption, client isolation, or a complete defense
-against application-level injection. The handler buffers the full SSE response,
-and the caller/HTTP server owns transport behavior.
+against application-level injection. The handler accepts `max_tokens` only in
+the range 1..4096, rejects malformed or duplicate recognized query fields, and
+buffers at most 1 MiB. Provider failure or overflow returns HTTP 502 without
+publishing buffered partial output. The caller/HTTP server owns transport
+behavior; disconnect cancellation and network backpressure remain unavailable.
 
 The separate OpenAI-compatible `POST /v1/chat/completions` path uses API-key
-validation via `PolicyEngine`, not the JWT bearer-token gate. It also buffers
-SSE output. No route-level evidence was found for request-ID validation,
-disconnect cancellation, or bounded response-buffer limits.
+validation via `PolicyEngine`, not the JWT bearer-token gate. It uses the same
+1 MiB bound and only publishes success framing after a successful provider
+result. No route-level evidence was found for request-ID validation or
+disconnect cancellation.
 
 ## Unverified trust boundaries
 
@@ -46,7 +50,10 @@ backpressure controls, or diagnostic redaction.
 ## Security review requirements for future integration
 
 - Validate or constrain request identifiers and sensitive text before logging.
-- Review maximum token/event sizes and the caller's buffering behavior.
+- Retain the 1 MiB route bound and validate it after formatter or adapter
+  changes.
+- Do not turn SSE reconnect into an unbounded retry loop; the current routes do
+  not emit `retry:` or replay events.
 - Review prompt and request-ID exposure through the query string and logs.
 - Verify that the actual transport applies the intended authentication and
   authorization policies.

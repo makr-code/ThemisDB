@@ -17,6 +17,7 @@
 #include <functional>
 #include <numeric>
 #include <shared_mutex>
+#include <stdexcept>
 #include <yaml-cpp/yaml.h>
 
 #include "governance/policy_validator.h"
@@ -186,7 +187,7 @@ bool PolicyRule::appliesTo(const std::string &resource, const std::string &actio
             break;
         }
         // Simple wildcard matching: "data/*" matches "data/anything"
-        if (pattern.back() == '*' && pattern.size() > 1) {
+        if (pattern.size() > 1 && pattern.back() == '*') {
             std::string prefix = pattern.substr(0, pattern.size() - 1);
             if (resource.find(prefix) == 0) {
                 resource_match = true;
@@ -215,6 +216,72 @@ bool PolicyRule::appliesTo(const std::string &resource, const std::string &actio
 
 PolicyManager::PolicyManager() = default;
 
+namespace {
+
+void validatePolicyRuleForImport(const PolicyRule& rule) {
+    if (rule.id.empty()) {
+        throw std::invalid_argument("policy rule is missing a non-empty id");
+    }
+    if (rule.retention_days < 0) {
+        throw std::invalid_argument(
+            "policy rule '" + rule.id + "' has negative retention_days");
+    }
+    if (rule.redaction_level != "none"
+        && rule.redaction_level != "standard"
+        && rule.redaction_level != "strict") {
+        throw std::invalid_argument(
+            "policy rule '" + rule.id + "' has invalid redaction_level");
+    }
+    for (const auto& pattern : rule.resources) {
+        if (pattern.empty()) {
+            throw std::invalid_argument(
+                "policy rule '" + rule.id + "' has an empty resource pattern");
+        }
+    }
+    for (const auto& pattern : rule.actions) {
+        if (pattern.empty()) {
+            throw std::invalid_argument(
+                "policy rule '" + rule.id + "' has an empty action pattern");
+        }
+    }
+}
+
+std::shared_ptr<PolicySet> makePolicySet(
+    const std::unordered_map<std::string, PolicyRule>& rules) {
+    auto result = std::make_shared<PolicySet>();
+    result->rules = rules;
+
+    std::vector<std::string> ids;
+    ids.reserve(result->rules.size());
+    for (const auto& entry : result->rules) {
+        ids.push_back(entry.first);
+    }
+    std::sort(ids.begin(), ids.end());
+    std::string concat;
+    for (const auto& id : ids) {
+        concat += result->rules.at(id).toJson().dump();
+        concat += '|';
+    }
+    result->version_hash = std::to_string(std::hash<std::string>{}(concat));
+    result->loaded_at
+        = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::system_clock::now().time_since_epoch())
+              .count();
+    return result;
+}
+
+} // namespace
+
+void PolicyManager::republishPolicySetLocked() {
+    std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+    try {
+        active_policy_set_ = makePolicySet(rules_);
+    } catch (...) {
+        active_policy_set_.reset();
+        throw;
+    }
+}
+
 /**
  * @brief Load Rules.
  * @param[in] path Input parameter.
@@ -236,10 +303,12 @@ bool PolicyManager::loadRules(const std::string &path) {
                 return false;
             }
 
-            std::lock_guard<std::mutex> lock(mutex_);
-            rules_.clear();
-
+            std::unordered_map<std::string, PolicyRule> new_rules;
             const auto &rules_node = config["rules"];
+            if (!rules_node.IsSequence()) {
+                THEMIS_ERROR("YAML 'rules' field must be a sequence: {}", path);
+                return false;
+            }
             for (const auto &rule_node : rules_node) {
                 PolicyRule rule = {};
 
@@ -306,10 +375,22 @@ bool PolicyManager::loadRules(const std::string &path) {
                     rule.updated_at = rule_node["updated_at"].as<int64_t>();
                 }
 
-                rules_[rule.id] = rule;
+                validatePolicyRuleForImport(rule);
+                if (!new_rules.emplace(rule.id, std::move(rule)).second) {
+                    throw std::invalid_argument("duplicate policy rule id");
+                }
             }
 
-            THEMIS_INFO("Loaded {} policy rules from YAML: {}",rules_.size(), path);
+            auto new_set = makePolicySet(new_rules);
+            size_t loaded_count = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+                rules_.swap(new_rules);
+                active_policy_set_ = new_set;
+                loaded_count = rules_.size();
+            }
+            THEMIS_INFO("Loaded {} policy rules from YAML: {}", loaded_count, path);
             return true;
 
         } else {
@@ -369,6 +450,7 @@ bool PolicyManager::saveRules(const std::string &path) {
 void PolicyManager::addRule(const PolicyRule &rule) {
     std::lock_guard<std::mutex> lock(mutex_);
     rules_[rule.id] = rule;
+    republishPolicySetLocked();
     THEMIS_DEBUG("Added policy rule: {} ({})", rule.id, rule.name);
 }
 
@@ -380,6 +462,7 @@ void PolicyManager::addRule(const PolicyRule &rule) {
 void PolicyManager::removeRule(const std::string &rule_id) {
     std::lock_guard<std::mutex> lock(mutex_);
     rules_.erase(rule_id);
+    republishPolicySetLocked();
     THEMIS_DEBUG("Removed policy rule: {}", rule_id);
 }
 
@@ -490,10 +573,19 @@ PolicyManager::PolicyDecision PolicyManager::aggregateRules(const std::vector<Po
     PolicyDecision decision = {};
 
     if (rules.empty()) {
-        // Default permissive policy
-        decision.allowed = true;
+        decision.allowed = false;
+        decision.allow_export = false;
+        decision.allow_cache = false;
+        decision.retention_days = 0;
+        decision.redaction_level = "strict";
         return decision;
     }
+
+    decision.allowed = true;
+    decision.allow_export = true;
+    decision.allow_cache = true;
+    decision.retention_days = 365;
+    decision.redaction_level = "standard";
 
     // Aggregate effects from all applicable rules
     // More restrictive settings take precedence
@@ -618,22 +710,32 @@ nlohmann::json PolicyManager::exportRules() const {
  * @details Calls: lock(), contains(), THEMIS_ERROR(), clear(), PolicyRule::fromJson(), THEMIS_INFO(), size(), what().
  */
 bool PolicyManager::importRules(const nlohmann::json &j) {
-    std::lock_guard<std::mutex> lock(mutex_);
-
     try {
-        if (!j.contains("rules")) {
+        if (!j.contains("rules") || !j["rules"].is_array()) {
             THEMIS_ERROR("Invalid policy JSON: missing 'rules' field");
             return false;
         }
 
-        rules_.clear();
-
+        std::unordered_map<std::string, PolicyRule> new_rules;
         for (const auto &rule_json : j["rules"]) {
             PolicyRule rule = PolicyRule::fromJson(rule_json);
-            rules_[rule.id] = rule;
+            validatePolicyRuleForImport(rule);
+            if (!new_rules.emplace(rule.id, std::move(rule)).second) {
+                throw std::invalid_argument("duplicate policy rule id");
+            }
         }
 
-        THEMIS_INFO("Imported {} policy rules",rules_.size());
+        auto new_set = makePolicySet(new_rules);
+        size_t imported_count = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+            rules_.swap(new_rules);
+            active_policy_set_ = new_set;
+            imported_count = rules_.size();
+        }
+
+        THEMIS_INFO("Imported {} policy rules", imported_count);
         return true;
 
     } catch (const std::exception &e) {
@@ -650,7 +752,7 @@ bool PolicyManager::matchPattern(const std::string &pattern, const std::string &
         return true;
     }
     // Simple wildcard matching
-    if (pattern.back() == '*' && pattern.size() > 1) {
+    if (pattern.size() > 1 && pattern.back() == '*') {
         std::string prefix = pattern.substr(0, pattern.size() - 1);
         return value.find(prefix) == 0;
     }
@@ -726,6 +828,7 @@ bool PolicyManager::updateRule(const std::string &rule_id, const PolicyRule &upd
         = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
     rules_[rule_id] = new_rule;
+    republishPolicySetLocked();
 
     THEMIS_INFO("Updated policy rule {} to version {}", rule_id, new_rule.version);
     return true;
@@ -777,6 +880,7 @@ bool PolicyManager::rollbackToVersion(const std::string &rule_id, const std::str
         = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
     rules_[rule_id] = restored;
+    republishPolicySetLocked();
 
     THEMIS_INFO("Rolled back rule {} to version {} (new version: {})", rule_id, version, restored.version);
     return true;
@@ -916,43 +1020,22 @@ bool PolicyManager::reloadPolicies(const std::string &path, std::string *err) {
     }
 
     // 4. Build the new PolicySet snapshot via the public listRules() API.
-    auto new_set = std::make_shared<PolicySet>();
+    std::unordered_map<std::string, PolicyRule> staged_rules;
     for (const auto &rule : staging->listRules()) {
-        new_set->rules[rule.id] = rule;
+        staged_rules[rule.id] = rule;
     }
-    // Derive a deterministic version identifier from sorted rule IDs.
-    // Note: std::hash is not cryptographically secure; this hash is used
-    // only as a stable version tag for logging and audit entries, not for
-    // integrity verification.
-    std::vector<std::string> ids = {};
-
-    ids.reserve(new_set->rules.size());
-    for (const auto &[id, rule] : new_set->rules) {
-        ids.push_back(id);
-    }
-    std::sort(ids.begin(), ids.end());
-    std::string concat = {};
-    for (const auto &id : ids) {
-        concat += id;
-        concat += '|';
-    }
-    new_set->version_hash = std::to_string(std::hash<std::string>{}(concat));
-    new_set->loaded_at
-        = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-              .count();
+    // std::hash is a stable version tag for diagnostics, not integrity.
+    auto new_set = makePolicySet(staged_rules);
 
     // 5. Atomically promote the new PolicySet (double-buffer swap).
     //    Readers that already hold a shared_ptr snapshot to the old PolicySet
     //    complete normally; the old set stays alive via ref-count until all
     //    holders release it.
     {
-        std::unique_lock<std::shared_mutex> wlock(policy_set_mutex_);
-        active_policy_set_ = new_set; // implicit conversion to shared_ptr<const PolicySet>
-    }
-    // Also update rules_ so management operations (addRule, etc.) remain consistent.
-    {
         std::lock_guard<std::mutex> lock(mutex_);
-        rules_ = new_set->rules;
+        std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+        rules_.swap(staged_rules);
+        active_policy_set_ = new_set;
     }
 
     THEMIS_INFO("PolicyManager::reloadPolicies: {} rules loaded "
@@ -1070,6 +1153,7 @@ PolicyManager::PolicyResult PolicyManager::activateRuleWithValidation(
     // Log audit event
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule activated");
+    republishPolicySetLocked();
     
     result.error = PolicyError::kSuccess;
     result.rule_version = rule_it->second.version;
@@ -1106,6 +1190,7 @@ std::string PolicyManager::deprecateRule(
     
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule deprecated");
+    republishPolicySetLocked();
     
     return rule_it->second.version;
 }
@@ -1140,6 +1225,7 @@ std::string PolicyManager::retireRule(
     
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule retired");
+    republishPolicySetLocked();
     
     return rule_it->second.version;
 }

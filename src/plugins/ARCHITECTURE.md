@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,9 +28,15 @@ their own domain interfaces. The manager consumes the acceleration binary
 verifier and edition/license services. As concrete examples,
 [`ToolRegistry`](../llm/ai_orchestrator.cpp) loads tool plugins and
 [`ExportApiHandler`](../server/export_api_handler.cpp) requests an exporter
-from the manager; these source paths do not establish that either is enabled
-in every deployment. Instances returned by the manager are manager-owned.
-Capability snapshots and escalation checks are not per-invocation sandboxing.
+from the manager. The HTTP handler is composed for
+`POST /api/v1/export/jsonl_llm`, but `PluginManager::loadPlugin` only resolves
+an entry already populated by `scanPluginDirectory`. The inspected server
+bootstrap does not perform that discovery, and the JSONL manifest declares
+`auto_load: false`; successful route-time availability is therefore not
+established. Track this host boundary in
+[SVR-EXT-02](../server/ROADMAP.md#in-progress). Instances returned by the
+manager are manager-owned. Capability snapshots and escalation checks are
+not per-invocation sandboxing.
 
 **Target:** Plugin-provided operations follow the same provider/consumer
 contract as statically linked operations and server modules. Artifact admission
@@ -38,7 +44,7 @@ does not publish an operation or authenticate its caller. The host explicitly
 composes and authorizes capabilities at each transport, coordinates in-flight
 work and destroys instances before unloading their libraries. Untrusted native
 code needs an enforced process boundary; a C++ interface or valid signature
-does not confine it. See the [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+does not confine it. See the [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries-proposed)
 and [ROADMAP.md](ROADMAP.md).
 
 ## Native manifest load dataflow

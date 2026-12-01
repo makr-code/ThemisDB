@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -71,6 +71,11 @@ coordination flow as an architecture target and consult the
 [RAID coordination guide](../../docs/en/sharding/RAID_SHARD_REFERENCING_ARCHITECTURE.md).
 
 ## Planned Features
+
+- [ ] Align replication entries, terms, CDC and consumer retention with the
+  [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
+  (Target: v3.0.0). Preserve durable sequence and term semantics and test
+  lagging-consumer recovery before changing journal ownership.
 
 ### RocksDB-to-replica integration boundary (source review 2026-11-30)
 

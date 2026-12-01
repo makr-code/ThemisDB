@@ -25,7 +25,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## What these benchmarks measure
 
-The two source files define 36 Google Benchmark cases in total: 13 in
+The original two source files define 36 Google Benchmark cases in total: 13 in
 `bench_onnx_clip_cpu.cpp` and 23 in `bench_onnx_clip_vit_backend.cpp`. They are
 mock/synthetic workloads, not measurements of `ONNXClipPlugin` or ONNX model
 inference:
@@ -106,13 +106,21 @@ historical artifact (`generated: 2026-08-09`) containing baseline/gate figures;
 its own notes identify mock models. Those values are not results verified
 against the current plugin and do not establish that the thresholds were met.
 
+`bench_onnx_clip_plugin.cpp` is different: it calls the actual `ONNXClipPlugin`
+reference implementation for single-image, batch 1/8/16, text, and
+initialization timing. Its `degraded=1` counter and successful result checks
+make the evidence boundary explicit. These measurements characterize only the
+current deterministic host path; they are not ONNX Runtime, CLIP model,
+provider, semantic quality, or weight-memory evidence.
+
 ## Build wiring
 
-`CMakeLists.txt` adds `bench_onnx_clip_cpu` and
-`bench_onnx_clip_vit_backend` through the repository's standard benchmark helper
-only when `THEMIS_BUILD_BENCHMARKS` is enabled. It links the plugin target if
-that target exists, but the benchmark source code still executes its own mock
-classes rather than calling the plugin.
+`CMakeLists.txt` adds `bench_onnx_clip_cpu`,
+`bench_onnx_clip_vit_backend`, and `bench_onnx_clip_plugin` through the
+repository's standard benchmark helper only when `THEMIS_BUILD_BENCHMARKS` is
+enabled. The first two still execute mock classes. The actual-plugin benchmark
+links the plugin target when available and otherwise compiles the module source
+directly, as focused tests do.
 
 `run_baseline.sh` invokes those two executables and writes timestamped output
 files. Its existence does not establish that the generated values are
@@ -126,5 +134,7 @@ review and comparison.
 - `benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp` — synthetic CPU-labeled cases
 - `benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp` — synthetic backend,
   throughput, and RSS cases
+- `benchmarks/onnx_clip/bench_onnx_clip_plugin.cpp` — actual degraded reference
+  plugin timing for single, batch, text, and initialization paths
 - `benchmarks/onnx_clip/baselines.json` — unverified mock-baseline artifact
 - `src/onnx_clip/onnx_clip_plugin.cpp` — current reference implementation

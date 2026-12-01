@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -57,15 +57,14 @@ these surfaces are not fully synchronized.
 The current `LLMWikiPluginImpl` path must not be mistaken for the broader SDK
 contract:
 
-- `ingest()` creates a generic placeholder chunk for a matching path before
-  handing the input to the workspace orchestrator; the core path shown here
-  does not parse the source file contents into chunks.
-- `query()` does not use `WikiQueryOptions` to apply `top_k` or `min_score`;
-  it returns the in-memory chunk collection after its local unsafe-pattern
-  filter.
-- `ingestWikipediaDump()` currently ignores its arguments and returns fixed
-  counts. It is not evidence that dump ingestion is operational in this
-  implementation.
+- `ingest()` reads matching regular files, applies `WikiChunkSplitter`, and
+  reports invalid paths, empty matches, unreadable files, and partial batches
+  through the result status and counters. It remains process-local unless a
+  workspace is configured.
+- `query()` performs lexical token-overlap ranking in process memory and honors
+  `top_k` and `min_score`; it does not use `WikiIndexStore` or RocksDB.
+- `ingestWikipediaDump()` fails explicitly as unsupported after gate checks.
+  It is not evidence that dump ingestion is operational in this implementation.
 - **Synchronization:** plugin operations are thread-safe but serialized through
   the plugin mutex. `query()`, `wikiLint()`, and `stats()` all acquire the lock
   before accessing plugin or workspace state; configured concurrency evidence

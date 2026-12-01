@@ -1739,10 +1739,15 @@ endif()
 message(STATUS "Adding Storage: WALStorage focused tests")
 add_executable(test_wal_storage_focused "${CMAKE_CURRENT_LIST_DIR}/test_wal_storage.cpp")
 target_include_directories(test_wal_storage_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_storage)
+    set(_wal_storage_test_module themis_storage)
+else()
+    set(_wal_storage_test_module themis_core)
+endif()
 target_link_libraries(test_wal_storage_focused PRIVATE
     GTest::gtest
     ${_focused_test_gmock_link}
-    themis_core
+    ${_wal_storage_test_module}
     spdlog::spdlog
     Threads::Threads
 )
@@ -1754,7 +1759,8 @@ themis_register_test_target(
     NAME WALStorageFocusedTests
     TARGET test_wal_storage_focused
     LABELS storage wal focused unit
-    TIMEOUT 60
+    # Full suite includes 10,000 filesystem-backed corruption cases.
+    TIMEOUT 180
 )
 message(STATUS "  WALStorage: replay, rotation, fsync/write failure semantics")
 
@@ -23418,58 +23424,6 @@ if(THEMIS_ENABLE_STABLE_DIFFUSION
     endif()
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/stable_diffusion/tests/test_sd_plugin_real_backend_e2e.cpp")
     message(STATUS "  SDPlugin real-backend E2E not enabled (set THEMIS_ENABLE_STABLE_DIFFUSION=ON)")
-endif()
-
-# ── llama_cpp Plugin Tests ────────────────────────────────────────────────────
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/llama_cpp/tests/test_llama_cpp_plugin.cpp")
-    add_executable(test_llama_cpp_plugin
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/llama_cpp/tests/test_llama_cpp_plugin.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/llama_cpp/llama_cpp_plugin.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/rag/rag_context_assembler.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/content/stt_processor.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/content/tts_processor.cpp"
-        # Registrar (groups N1-N6) and its transitive dependencies compiled
-        # directly into the test so no shared library is needed.
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/llama_cpp/llama_cpp_registrar.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../src/rag/rag_context_assembler.cpp"
-    )
-    target_include_directories(test_llama_cpp_plugin PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
-    )
-    target_link_libraries(test_llama_cpp_plugin PRIVATE
-        GTest::gtest
-        GTest::gtest_main
-        themis_llm
-        themis_query
-        nlohmann_json::nlohmann_json
-        themis_llm
-        themis_query
-        themis_sharding
-        themis_graph
-        themis_ingestion
-        themis_content
-        themis_storage
-        themis_base
-        spdlog::spdlog
-        fmt::fmt
-        Threads::Threads
-    )
-    target_compile_features(test_llama_cpp_plugin PRIVATE cxx_std_17)
-    target_compile_definitions(test_llama_cpp_plugin PRIVATE
-        THEMIS_PLUGIN_EXPORTS
-        # Enable the stub-echo path (loadModel("","") returns success=true) so
-        # existing tests D2/D3/E1/E2 continue to work.  Production builds must NOT
-        # define this macro — see llama_cpp/FUTURE_ENHANCEMENTS.md §6 (Gap 1).
-        THEMIS_LLAMA_CPP_STUB_MODE
-    )
-    add_test(NAME LlamaCppPluginFocusedTests COMMAND $<TARGET_FILE:test_llama_cpp_plugin>)
-    set_tests_properties(LlamaCppPluginFocusedTests PROPERTIES
-        LABELS "plugins;llama_cpp;llm;v2.1.0"
-        TIMEOUT 60
-    )
-    message(STATUS "  LlamaCppPlugin: 56 tests (A-O + P1-P3 concurrency)")
-else()
-    message(STATUS "  LlamaCppPlugin tests not found - skipped")
 endif()
 
 # ---------------------------------------------------------------------------

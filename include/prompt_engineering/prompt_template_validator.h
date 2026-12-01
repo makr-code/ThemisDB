@@ -65,15 +65,20 @@ public:
 
     /**
      * @brief Validate @p templateJson against the built-in field rules.
-     * @return `TemplateValidationResult` with zero errors when the document is
-     *         structurally valid.
+     * @param templateJson Parsed prompt template document.
+     * @return `TemplateValidationResult` that is valid only when the document
+     *         is structurally valid and no injection pattern is detected.
+     * @note Injection findings are retained as warnings for diagnostics, but
+     *       they make the validation result invalid.
      */
     TemplateValidationResult validate(const nlohmann::json& templateJson) const;
 
     /**
      * @brief Convenience overload — parse @p json_str before validating.
+     * @param json_str Serialized prompt template document.
      *
-     * Returns an invalid result with a single error entry on parse failure.
+     * @return The same validation result as the JSON overload, or an invalid
+     *         result with a single error entry on parse failure.
      */
     TemplateValidationResult validate(const std::string& json_str) const;
 

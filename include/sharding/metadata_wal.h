@@ -71,6 +71,10 @@ struct MetadataWALEntry {
     
     /** @brief Reconstruct metadata entry from generic WAL entry payload. */
     static MetadataWALEntry fromWALEntry(const WALEntry& entry) {
+        const auto raw_type = static_cast<uint8_t>(entry.type);
+        if (raw_type != 120 && raw_type != 121 && raw_type != 122) {
+            throw std::invalid_argument("Not a metadata WAL entry");
+        }
         MetadataWALEntry metadata_entry;
         metadata_entry.lsn = entry.lsn;
         metadata_entry.type = static_cast<MetadataWALEntryType>(entry.type);

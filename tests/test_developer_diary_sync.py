@@ -536,3 +536,20 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         with patch.object(diary, "_gh_api", return_value=[too_many]):
             with self.assertRaisesRegex(RuntimeError, "safe limit"):
                 diary._issue_index(self.tmp_path, "owner/repo")
+
+    def test_issue_index_uses_explicit_get_with_query_fields(self):
+        with patch.object(diary.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps([[{"number": 1}]])
+            run.return_value.stderr = ""
+
+            issues = diary._issue_index(self.tmp_path, "owner/repo")
+
+        self.assertEqual(issues, [{"number": 1}])
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "gh", "api", "--method", "GET", "--paginate", "--slurp",
+                "repos/owner/repo/issues", "-f", "state=all", "-f", "per_page=100",
+            ],
+        )

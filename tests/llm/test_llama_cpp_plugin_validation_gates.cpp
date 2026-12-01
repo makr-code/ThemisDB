@@ -111,6 +111,52 @@ TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsNormal) {
     EXPECT_LE(req.top_p, 1.0f);
 }
 
+TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotDuplicateStreamedText) {
+    LlamaCppPlugin plugin;
+    ASSERT_TRUE(plugin.loadModel("", createDefaultConfig()));
+    plugin.setGenerateFn([](const themis::llm::InferenceRequest& request) {
+        request.stream_callback("A");
+        request.stream_callback("B");
+        themis::llm::InferenceResponse response;
+        response.success = true;
+        response.text = "AB";
+        return response;
+    });
+
+    auto request = createDefaultRequest();
+    std::string streamed;
+    request.stream_callback = [&streamed](const std::string& token) {
+        streamed += token;
+    };
+
+    const auto response = plugin.generate(request);
+    EXPECT_TRUE(response.success);
+    EXPECT_EQ(response.text, "AB");
+    EXPECT_EQ(streamed, "AB");
+}
+
+TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotPublishFailedFullTextFallback) {
+    LlamaCppPlugin plugin;
+    ASSERT_TRUE(plugin.loadModel("", createDefaultConfig()));
+    plugin.setGenerateFn([](const themis::llm::InferenceRequest&) {
+        themis::llm::InferenceResponse response;
+        response.success = false;
+        response.text = "partial";
+        response.error_message = "provider degraded";
+        return response;
+    });
+
+    auto request = createDefaultRequest();
+    bool callback_invoked = false;
+    request.stream_callback = [&callback_invoked](const std::string&) {
+        callback_invoked = true;
+    };
+
+    const auto response = plugin.generate(request);
+    EXPECT_FALSE(response.success);
+    EXPECT_FALSE(callback_invoked);
+}
+
 TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsZeroMaxTokens) {
     auto req = createDefaultRequest();
     req.max_tokens = 0;  // Invalid

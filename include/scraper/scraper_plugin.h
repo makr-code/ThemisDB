@@ -17,6 +17,7 @@
 #include "scraper/scraper_search_engine.h"
 #include "scraper/scraper_js_renderer.h"
 #include "scraper/scraper_api_client.h"
+#include "scraper/scraper_diagnostics.h"
 #include "scraper/gov_source_catalog.h"
 #include "scraper/scraper_burst_controller.h"
 
@@ -71,9 +72,9 @@ struct ScrapedDocument {
 /**
  * @brief Counters and timing returned by ScraperPlugin::scrape().
  *
- * All fields are zero-initialised and incremented atomically during a run.
- * Inspect after scrape() returns to measure throughput, acceptance rate,
- * and error counts.
+ * All fields are zero-initialised per run and updated while scrape() holds the
+ * plugin lifecycle mutex. Inspect after scrape() returns to measure acceptance
+ * and failure counts.
  */
 struct ScraperRunStats {
     int  urls_visited       = 0;  ///< Total URLs fetched (includes discarded and policy-blocked URLs)
@@ -85,6 +86,11 @@ struct ScraperRunStats {
     int  docs_discarded     = 0;  ///< Documents rejected by the LLM/heuristic evaluator
     int  docs_written       = 0;  ///< Documents successfully persisted to the DB
     int  write_errors       = 0;  ///< Persistence failures (run continues despite errors)
+    int  fetch_errors       = 0;  ///< Fetch or render requests that produced no content
+    int  parse_errors       = 0;  ///< HTML/API extraction/schema rejects
+    int  evaluation_errors  = 0;  ///< Evaluator exceptions or invalid evaluator output
+    int  flush_errors       = 0;  ///< Metadata-writer flush failures
+    int  degraded_operations= 0;  ///< Explicit fallback/degraded outcomes observed by the run
     int  urls_skipped       = 0;  ///< URLs skipped due to burst-limiter exhaustion
     long elapsed_ms         = 0;  ///< Total wall-clock duration of the scrape() call
 };
@@ -109,8 +115,10 @@ public:
     /**
      * @brief Initialise the plugin from a configuration.
      * @param config  Complete scraper configuration (seed URLs, crawl options, …).
-     * @return true on success; false when the config is structurally invalid.
-     * @throws std::runtime_error  When config.loadFromFile/Yaml parsing fails.
+     * @return true on success; false when config, required dependencies, or
+     *         configured catalog/capability state is invalid.
+     * @note Catalog-load exceptions are converted to false plus a diagnostic.
+     *       YAML parsing belongs to ScraperConfig and can still throw there.
      */
     virtual bool initialize(const ScraperConfig& config) = 0;
 
@@ -123,7 +131,7 @@ public:
      *
      * @pre initialize() must have been called and returned true.
      * @return Run statistics (URLs visited, documents accepted/discarded, …).
-     * @throws std::logic_error  When called before a successful initialize().
+     * @throws std::runtime_error When called before a successful initialize().
      */
     virtual ScraperRunStats scrape() = 0;
 
@@ -206,12 +214,18 @@ public:
     void setHttpFetch(HttpFn fn);
     /// Inject a burst-rate controller; null disables rate limiting (default).
     void setBurstController(std::shared_ptr<BurstCrawlController> bc);
+    /**
+     * @brief Replace the sink used for fail-safe scraper diagnostics.
+     * @param sink Operator-visible sink; null restores the no-op sink.
+     * @note Setting the sink is serialized with scrape(); events are never thrown.
+     */
+    void setDiagnosticSink(std::shared_ptr<IScraperDiagnosticSink> sink);
 
 private:
     // --- State ---
     ScraperConfig               config_;
     std::vector<ScrapedDocument> results_;
-    ScraperRunStats             stats_;
+    mutable ScraperRunStats     stats_;
     bool                        initialized_ = false;
     mutable std::mutex          mutex_;
 
@@ -224,15 +238,26 @@ private:
     HttpFn                                  http_fn_;
     GovSourceCatalog                        gov_catalog_;
     std::shared_ptr<BurstCrawlController>   burst_controller_; ///< Optional burst limiter.
+    std::shared_ptr<IScraperDiagnosticSink> diagnostic_sink_; ///< Never null.
+    mutable std::size_t                     pages_attempted_ = 0;
 
     // --- Internal methods ---
 
     /// Collect all effective seed URLs (config seeds + gov catalog sources).
-    std::vector<std::pair<std::string, std::string>> collectSeeds() const;
+    std::vector<std::pair<std::string, std::string>> collectSeeds();
     // returns pairs of (url, gov_source_id)
 
     /// Fetch page HTML using the configured render mode.
     std::string fetchPage(const std::string& url) const;
+
+    /// Consume one operation from the crawl-wide max_pages budget.
+    bool tryAcquirePageBudget(const std::string& url) const;
+
+    /// Emit a non-throwing classified diagnostic and mark the run degraded.
+    void reportDiagnostic(ScraperError error,
+                          ScraperFaultSeverity severity,
+                          const std::string& url,
+                          const std::string& message) const;
 
     /// Extract plain text from HTML.
     static std::string extractText(const std::string& html);

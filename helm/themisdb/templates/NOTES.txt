@@ -24,13 +24,15 @@
 
    HTTP API:     {{ if .Values.ingress.enabled }}https://{{ (first .Values.ingress.hosts).host }}{{ else }}http://localhost:8080{{ end }}
    Health check: http://localhost:{{ .Values.themisdb.healthPort | default 8081 }}/health
-   Metrics:      http://localhost:{{ .Values.service.metricsPort | default 9091 }}/metrics
+   Metrics:      use `kubectl port-forward service/{{ include "themisdb.fullname" . }} {{ .Values.service.metricsPort | default 9091 }}:{{ .Values.service.metricsPort | default 9091 }}`
+                 then request http://localhost:{{ .Values.service.metricsPort | default 9091 }}/metrics
 
 3. Prometheus / ServiceMonitor
 {{- if .Values.metrics.serviceMonitor.enabled }}
    ServiceMonitor is ENABLED — Prometheus Operator will scrape the 'metrics' port ({{ .Values.service.metricsPort | default 9091 }}).
    Namespace: {{ .Values.metrics.serviceMonitor.namespace | default .Release.Namespace }}
    Interval:  {{ .Values.metrics.serviceMonitor.interval | default "30s" }}
+   Non-loopback scrapes require a bearer token matching THEMIS_METRICS_TOKEN.
 {{- else }}
    ServiceMonitor is DISABLED. To enable Prometheus Operator scraping:
 

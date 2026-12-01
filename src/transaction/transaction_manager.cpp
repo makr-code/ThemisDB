@@ -27,6 +27,10 @@
 
 namespace themis {
 
+static std::vector<uint8_t> encodeVersion(uint64_t version);
+static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& bytes);
+static std::string versionKey(std::string_view table, std::string_view pk);
+
 TransactionManager::TransactionManager(RocksDBWrapper& db,
                                        SecondaryIndexManager& secIdx,
                                        GraphIndexManager& graphIdx,
@@ -1205,18 +1209,21 @@ TransactionManager::Status TransactionManager::Transaction::setReadOnly([[maybe_
  */
 TransactionManager::Status TransactionManager::Transaction::putEntity(std::string_view table, const BaseEntity& entity) {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return Status::Error("putEntity: keine aktive Transaktion");
+        return Status::Error("putEntity: keine aktive Transaktion");
     }
     if (isTimedOut()) {
-      return Status::Error("putEntity: transaction timed out");
+        return Status::Error("putEntity: transaction timed out");
     }
     if (read_only_) {
-      return Status::Error("putEntity: transaction is read-only");
+        return Status::Error("putEntity: transaction is read-only");
     }
-    
-    // Serialize entity
-    auto serialized = entity.serialize();
-    std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + entity.getPrimaryKey());
+
+    const std::string pk = entity.getPrimaryKey();
+    if (pk.empty()) {
+        return Status::Error("putEntity: entity primary key is empty");
+    }
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1224,36 +1231,40 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
       return Status::Error(conflict_msg);
     }
 
-    // Capture pre-write (base) value for potential conflict record.
-    // Capture only on first write to this key so base reflects the snapshot value.
-    if (history_mgr_ || conflict_mgr_) {
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
-        }
-        our_values_[key]  = serialized;
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    if (!mvcc_txn_->getForUpdate(ver_key)) {
+        return Status::Error("putEntity: failed to lock version marker");
     }
 
-    // Write to MVCC transaction
-    if (!mvcc_txn_->put(key, serialized)) {
-        return Status::Error("putEntity: MVCC conflict detected");
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return Status::Error(
+            "putEntity: failed to read version marker: " +
+            version_result.error().message());
+    }
+    const auto& raw_version = version_result.value();
+    uint64_t current_version = 0;
+    if (raw_version) {
+        const auto decoded = decodeVersion(*raw_version);
+        if (!decoded) {
+            return Status::Error("putEntity: malformed version marker");
+        }
+        current_version = *decoded;
     }
 
-    // Write atomic history entry in the same transaction.
-    if (history_mgr_) {
-        if (!history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
-            return Status::Error("putEntity: history write failed");
-        }
+    const auto entity_result = mvcc_txn_->getChecked(key);
+    if (!entity_result) {
+        return Status::Error(
+            "putEntity: failed to read entity: " +
+            entity_result.error().message());
     }
-    
-    // Update secondary indexes using MVCC transaction for atomicity
-    auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
+    if (current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("putEntity: version counter exhausted");
     }
-    
-    trackWrite(key, "put");
-    return Status::OK();
+
+    // A normal put is also the explicit migration point for an existing legacy
+    // entity: the write and its first marker commit atomically.
+    return stageEntityPut(table, entity, current_version + 1);
 }
 
 /**
@@ -1265,16 +1276,20 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
  */
 TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::string_view table, std::string_view pk) {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return Status::Error("eraseEntity: keine aktive Transaktion");
+        return Status::Error("eraseEntity: keine aktive Transaktion");
     }
     if (isTimedOut()) {
-      return Status::Error("eraseEntity: transaction timed out");
+        return Status::Error("eraseEntity: transaction timed out");
     }
     if (read_only_) {
-      return Status::Error("eraseEntity: transaction is read-only");
+        return Status::Error("eraseEntity: transaction is read-only");
     }
-    
-    std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    if (pk.empty()) {
+        return Status::Error("eraseEntity: entity primary key is empty");
+    }
+
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1282,36 +1297,40 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
       return Status::Error(conflict_msg);
     }
 
-    // Capture pre-delete (base) value for potential conflict record.
-    // Capture only on first write to this key so base reflects the snapshot value.
-    if (history_mgr_ || conflict_mgr_) {
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
-        }
-        our_values_[key]  = {};  // deletion → empty "ours"
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    if (!mvcc_txn_->getForUpdate(ver_key)) {
+        return Status::Error("eraseEntity: failed to lock version marker");
     }
 
-    // Delete from MVCC transaction
-    if (!mvcc_txn_->del(key)) {
-        return Status::Error("eraseEntity: MVCC conflict detected");
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return Status::Error(
+            "eraseEntity: failed to read version marker: " +
+            version_result.error().message());
+    }
+    const auto& raw_version = version_result.value();
+    uint64_t current_version = 0;
+    if (raw_version) {
+        const auto decoded = decodeVersion(*raw_version);
+        if (!decoded) {
+            return Status::Error("eraseEntity: malformed version marker");
+        }
+        current_version = *decoded;
+    }
+    const auto entity_result = mvcc_txn_->getChecked(key);
+    if (!entity_result) {
+        return Status::Error(
+            "eraseEntity: failed to read entity: " +
+            entity_result.error().message());
     }
 
-    // Write atomic tombstone history entry in the same transaction.
-    if (history_mgr_) {
-        if (!history_mgr_->recordDel(*mvcc_txn_, key, id_)) {
-            return Status::Error("eraseEntity: history write failed");
-        }
+    const bool entity_exists = entity_result.value().has_value();
+    if (entity_exists && current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("eraseEntity: version counter exhausted");
     }
-    
-    // Update secondary indexes using MVCC transaction
-    auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-    
-    trackWrite(key, "delete");
-    return Status::OK();
+    const uint64_t next_version = entity_exists ? current_version + 1 : current_version;
+
+    return stageEntityErase(table, pk, next_version);
 }
 
 /**
@@ -1493,7 +1512,7 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
 // OCC helpers
 // ---------------------------------------------------------------------------
 
-static std::vector<uint8_t> encodeVersion([[maybe_unused]] uint64_t v) {
+static std::vector<uint8_t> encodeVersion(uint64_t v) {
     std::vector<uint8_t> buf(8);
     for (int i = 0; i < 8; ++i) {
         buf[i] = static_cast<uint8_t>(v >> (8 * i));
@@ -1538,6 +1557,89 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
     return k;
 }
 
+TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
+    std::string_view table, const BaseEntity& entity, uint64_t new_version)
+{
+    const std::string pk = entity.getPrimaryKey();
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const auto serialized = entity.serialize();
+
+    if (history_mgr_ || conflict_mgr_) {
+        if (base_values_.count(key) == 0) {
+            auto base = mvcc_txn_->get(key);
+            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        }
+        our_values_[key] = serialized;
+    }
+
+    if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+        rollback();
+        return Status::Error("putEntity: MVCC conflict on version marker");
+    }
+    if (!mvcc_txn_->put(key, serialized)) {
+        rollback();
+        return Status::Error("putEntity: MVCC conflict detected");
+    }
+    if (history_mgr_ && !history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
+        rollback();
+        return Status::Error("putEntity: history write failed; transaction rolled back");
+    }
+
+    auto status = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
+    if (!status.ok) {
+        rollback();
+        return Status::Error(
+            "putEntity: secondary-index update failed; transaction rolled back: " +
+            status.message);
+    }
+
+    trackWrite(key, "put");
+    return Status::OK();
+}
+
+TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
+    std::string_view table, std::string_view pk, uint64_t new_version)
+{
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+
+    if (history_mgr_ || conflict_mgr_) {
+        if (base_values_.count(key) == 0) {
+            auto base = mvcc_txn_->get(key);
+            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        }
+        our_values_[key] = {};
+    }
+
+    if (new_version != 0 &&
+        !mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+        rollback();
+        return Status::Error("eraseEntity: MVCC conflict on version marker");
+    }
+    if (!mvcc_txn_->del(key)) {
+        rollback();
+        return Status::Error("eraseEntity: MVCC conflict detected");
+    }
+    if (history_mgr_ && !history_mgr_->recordDel(*mvcc_txn_, key, id_)) {
+        rollback();
+        return Status::Error("eraseEntity: history write failed; transaction rolled back");
+    }
+
+    auto status = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
+    if (!status.ok) {
+        rollback();
+        return Status::Error(
+            "eraseEntity: secondary-index update failed; transaction rolled back: " +
+            status.message);
+    }
+
+    trackWrite(key, "delete");
+    return Status::OK();
+}
+
 // ---------------------------------------------------------------------------
 // OCC public API
 // ---------------------------------------------------------------------------
@@ -1546,25 +1648,33 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
  * @brief Reads the OCC version marker for an entity.
  * @param[in] table Entity table name.
  * @param[in] pk Entity primary key.
- * @return Version zero when the marker is absent; nullopt when the transaction
- *         is inactive or the marker cannot be read or decoded.
+ * @return A live or tombstone version; zero only when neither entity nor marker
+ *         exists. Returns nullopt on read/decode failure or for an existing
+ *         legacy entity without a marker.
  */
 std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
     std::string_view table, std::string_view pk)
 {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return std::nullopt;
-    }
-    auto raw_result = mvcc_txn_->getChecked(
-        makeNamespacedKey(versionKey(table, pk)));
-    if (!raw_result) {
         return std::nullopt;
     }
-    const auto& raw = raw_result.value();
-    if (!raw) {
-        return 0;
+
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return std::nullopt;
     }
-    return decodeVersion(*raw);
+    if (version_result.value()) {
+        return decodeVersion(*version_result.value());
+    }
+
+    const std::string entity_key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    auto entity_result = mvcc_txn_->getChecked(entity_key);
+    if (!entity_result || entity_result.value()) {
+        return std::nullopt;
+    }
+    return 0;
 }
 
 /**
@@ -1584,8 +1694,13 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     if (read_only_)
         return Status::Error("optimisticPut: transaction is read-only");
 
-    const std::string pk    = entity.getPrimaryKey();
+    const std::string pk = entity.getPrimaryKey();
+    if (pk.empty()) {
+        return Status::Error("optimisticPut: entity primary key is empty");
+    }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string entKey = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
 
     // Lock the version marker so concurrent OCC writers cannot both validate
     // the same version before either stages its update.
@@ -1608,6 +1723,18 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         current_version = *decoded;
     }
 
+    auto entity_result = mvcc_txn_->getChecked(entKey);
+    if (!entity_result) {
+        return Status::Error(
+            "optimisticPut: failed to read entity: " +
+            entity_result.error().message());
+    }
+    const bool entity_exists = entity_result.value().has_value();
+    if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticPut: existing legacy entity has no OCC version marker");
+    }
+
     // Version check
     if (expected_version == 0 && current_version != 0) {
         return Status::Error(
@@ -1626,33 +1753,17 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     }
 
     // SSI: check for predicate conflict
-    const std::string entKey = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
     auto conflict = checkSerializableWriteConflict(entKey);
     if (!conflict.empty()) {
       return Status::Error(conflict);
     }
 
-    // Write new version
-    uint64_t new_version = expected_version + 1;
-    if (!mvcc_txn_->put(verKey, encodeVersion(new_version))) {
-        return Status::Error("optimisticPut: MVCC conflict on version key");
+    auto status = stageEntityPut(table, entity, expected_version + 1);
+    if (status.ok) {
+        THEMIS_DEBUG("OCC optimisticPut: table={} pk={} version {} -> {}",
+                     table, pk, expected_version, expected_version + 1);
     }
-
-    // Write entity
-    auto serialized = entity.serialize();
-    if (!mvcc_txn_->put(entKey, serialized)) {
-        return Status::Error("optimisticPut: MVCC conflict on entity key");
-    }
-
-    // Update secondary indexes
-    auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-    if (!st.ok) {
-      return Status::Error(st.message);
-    }
-
-    THEMIS_DEBUG("OCC optimisticPut: table={} pk={} version {} → {}",
-                 table, pk, expected_version, new_version);
-    return Status::OK();
+    return status;
 }
 
 /**
@@ -1672,7 +1783,12 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     if (read_only_)
         return Status::Error("optimisticErase: transaction is read-only");
 
+    if (pk.empty()) {
+        return Status::Error("optimisticErase: entity primary key is empty");
+    }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string entKey = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
 
     // Read current version
     if (!mvcc_txn_->getForUpdate(verKey)) {
@@ -1694,7 +1810,18 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
         current_version = *decoded;
     }
 
-    if (current_version == 0) {
+    auto entity_result = mvcc_txn_->getChecked(entKey);
+    if (!entity_result) {
+        return Status::Error(
+            "optimisticErase: failed to read entity: " +
+            entity_result.error().message());
+    }
+    const bool entity_exists = entity_result.value().has_value();
+    if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticErase: existing legacy entity has no OCC version marker");
+    }
+    if (current_version == 0 || !entity_exists) {
         return Status::Error(
             "OCC entity not found: table=" + std::string(table) +
             " pk=" + std::string(pk));
@@ -1707,32 +1834,22 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
             " actual=" + std::to_string(current_version));
     }
 
+    if (current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("optimisticErase: version counter exhausted");
+    }
+
     // SSI: check for predicate conflict
-    const std::string entKey = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
     auto conflict = checkSerializableWriteConflict(entKey);
     if (!conflict.empty()) {
       return Status::Error(conflict);
     }
 
-    // Delete version key
-    if (!mvcc_txn_->del(verKey)) {
-        return Status::Error("optimisticErase: MVCC conflict on version key");
+    auto status = stageEntityErase(table, pk, current_version + 1);
+    if (status.ok) {
+        THEMIS_DEBUG("OCC optimisticErase: table={} pk={} version={} tombstone={}",
+                     table, pk, expected_version, current_version + 1);
     }
-
-    // Delete entity
-    if (!mvcc_txn_->del(entKey)) {
-        return Status::Error("optimisticErase: MVCC conflict on entity key");
-    }
-
-    // Update secondary indexes
-    auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-    if (!st.ok) {
-      return Status::Error(st.message);
-    }
-
-    THEMIS_DEBUG("OCC optimisticErase: table={} pk={} version={}", table, pk, expected_version);
-    return Status::OK();
+    return status;
 }
 
 // ---------------------------------------------------------------------------
@@ -1757,31 +1874,35 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
     if (entities.empty())
         return Status::OK();
 
+    std::vector<std::string> version_keys;
+    version_keys.reserve(entities.size());
     for (size_t i = 0; i < entities.size(); ++i) {
-        const auto& entity = entities[i];
-        const std::string pk = entity.getPrimaryKey();
+        const std::string pk = entities[i].getPrimaryKey();
         if (pk.empty()) {
             return Status::Error("bulkPutEntities: entity[" + std::to_string(i) +
                                  "] has empty primary key");
         }
-        const std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
+        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+    }
 
-        // SSI: check for predicate conflict before writing
-        auto conflict = checkSerializableWriteConflict(key);
-        if (!conflict.empty()) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) + "]: " + conflict);
+    std::sort(version_keys.begin(), version_keys.end());
+    version_keys.erase(std::unique(version_keys.begin(), version_keys.end()),
+                       version_keys.end());
+    for (const auto& key : version_keys) {
+        if (!mvcc_txn_->getForUpdate(key)) {
+            return Status::Error("bulkPutEntities: failed to lock version marker");
         }
+    }
 
-        // Write entity data
-        if (!mvcc_txn_->put(key, entity.serialize())) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) +
-                                 "]: MVCC conflict detected for pk=" + pk);
-        }
-
-        // Update secondary indexes within the same MVCC transaction
-        auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-        if (!st.ok) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) + "]: " + st.message);
+    const size_t initial_write_count = write_set_.size();
+    for (size_t i = 0; i < entities.size(); ++i) {
+        const auto status = putEntity(table, entities[i]);
+        if (!status.ok) {
+            if (!isFinished() && write_set_.size() > initial_write_count) {
+                rollback();
+            }
+            return Status::Error(
+                "bulkPutEntities[" + std::to_string(i) + "]: " + status.message);
         }
     }
 
@@ -1807,29 +1928,34 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
     if (pks.empty())
         return Status::OK();
 
+    std::vector<std::string> version_keys;
+    version_keys.reserve(pks.size());
     for (size_t i = 0; i < pks.size(); ++i) {
         const auto& pk = pks[i];
         if (pk.empty()) {
             return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) + "] is empty");
         }
-        const std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
+        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+    }
 
-        // SSI: check for predicate conflict before writing
-        auto conflict = checkSerializableWriteConflict(key);
-        if (!conflict.empty()) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) + "]: " + conflict);
+    std::sort(version_keys.begin(), version_keys.end());
+    version_keys.erase(std::unique(version_keys.begin(), version_keys.end()),
+                       version_keys.end());
+    for (const auto& key : version_keys) {
+        if (!mvcc_txn_->getForUpdate(key)) {
+            return Status::Error("bulkEraseEntities: failed to lock version marker");
         }
+    }
 
-        // Delete entity
-        if (!mvcc_txn_->del(key)) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) +
-                                 "]: MVCC conflict detected for pk=" + pk);
-        }
-
-        // Update secondary indexes within the same MVCC transaction
-        auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-        if (!st.ok) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) + "]: " + st.message);
+    const size_t initial_write_count = write_set_.size();
+    for (size_t i = 0; i < pks.size(); ++i) {
+        const auto status = eraseEntity(table, pks[i]);
+        if (!status.ok) {
+            if (!isFinished() && write_set_.size() > initial_write_count) {
+                rollback();
+            }
+            return Status::Error(
+                "bulkEraseEntities[" + std::to_string(i) + "]: " + status.message);
         }
     }
 

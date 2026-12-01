@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -66,6 +66,14 @@ source files and module contracts linked below determine the current behavior.
 
 2. Adapter training plane
 - LoRA/AdaLoRA adapter, merge, checkpoint, and serving-handoff behavior
+- `AdaLoRAAdapter` exposes the unweighted orthogonality penalty and analytical
+  gradients for both full physical factor matrices, including inactive rank
+  components. These are explicit calculations, not a loss term automatically
+  applied by the existing training methods. Its cubic budget schedule is a
+  separate calculation, not connected to training or rank allocation. A
+  configured schedule makes v2 checkpoint saves fail rather than silently drop
+  state; successful v2 loads clear it. Native Λ, sensitivity-based rank
+  allocation, schedule integration, and v3 checkpoint state remain WP-T1 work.
 
 3. Governance and orchestration plane
 - provenance tracking, data selection, and end-to-end training pipeline behavior
@@ -242,7 +250,10 @@ different already-loaded model and skips without the specified model artifact.
 The current
 [checkpoint writer/loader](ada_lora_adapter.cpp) writes version 2 and restores
 stored rank, alpha and importance into a temporary implementation before
-swapping it into place after validation. Its FNV checksum detects accidental
+swapping it into place after validation. Before warm-start training, the
+pipeline also checks ordered shard names, individual input/output dimensions,
+maximum ranks and alpha against the model and requested configuration, without
+copying weight tensors. Its FNV checksum detects accidental
 corruption but is not artifact authentication; end-to-end resume and deployment
 trust still require the [roadmap](ROADMAP.md) recovery and signing gates.
 

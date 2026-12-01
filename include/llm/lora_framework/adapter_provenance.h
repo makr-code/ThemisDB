@@ -199,6 +199,10 @@ private:
  * `themis.adapter.sha256_tensors` stays valid); the header is re-serialised
  * and space-padded to an 8-byte boundary.  Writes `<path>.tmp` and renames.
  *
+ * @param path Existing safetensors file; the caller must serialize rewrites
+ *        and other modifications of this path and its temporary sibling.
+ * @param metadata String-valued metadata to replace the existing metadata.
+ * @param error Optional destination for failure details.
  * @return false with @p error on I/O or format errors (original untouched).
  */
 bool rewriteSafetensorsMetadata(const std::filesystem::path& path,

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,39 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 - **WAL:** ordered, durable append/replay contract; checksum corruption halts replay with `WAL_CORRUPTION`.
 - **Migration:** explicit state transitions, conflict rejection, and rollback/fault reporting for incomplete work.
 - **Router calls:** `ShardRouter` accepts resolver/executor dependencies and exposes point operations; `ShardResult.success` must be checked before consuming its data.
+
+### Sharding WAL type domains
+
+`WALManager` keeps the historical constructor and `WALEntry::deserialize(bytes)`
+canonical contract: only logical types 1 through 8 are accepted. Typed sharding
+facades must use the additive
+`WALManager(config, WALTypeDomain)` constructor with an exclusive domain:
+Paxos accepts only persisted values 110..116, metadata accepts 120..122, and
+the transaction facade accepts 130..137. The domain is checked before append
+and before a recovery callback is invoked during startup, so foreign and
+unknown bytes fail closed without reaching coordinator, participant, or
+cross-shard consumers that otherwise intentionally ignore unrelated canonical
+records. The one-byte on-disk format, directory names, and LSN encoding are
+unchanged. There is no migration fallback and WAL directories remain
+single-owner domain-specific; do not share one directory across facades.
+
+The explicit domain overload changes `WALManager` C++ object layout by adding
+an immutable domain selector. Rebuild all `WALManager` consumers together; the
+old constructor remains source-compatible and selects the canonical domain.
+Because canonical type 7 is the only `WALManager::checkpoint()` record, typed
+custom domains reject that operation rather than persisting a canonical record
+into a custom stream. Their backing storage may still be checkpointed through
+domain-specific maintenance. `PaxosWAL::compact()` is currently fail-closed:
+it returns false without writing a marker or deleting segments.
+`WALStorage::checkpoint(true)` is segment-granular, but a logical tail LSN
+alone cannot prove that an independently created snapshot is durable,
+installed, valid, and selected by startup. The Paxos snapshot path currently
+publishes a checksummed file, yet does not bind it to WAL cleanup through a
+durable manifest; either deletion-first or marker-first ordering exposes a
+crash/append-failure window. `WALManager::truncate()` therefore throws without
+changing cache or files until a crash-safe snapshot-install protocol exists.
+Metadata and transaction facades currently expose no logical or physical WAL
+checkpoint operation; their consumers own snapshots separately.
 
 `RaftConsensusAdapter::propose` returns the index assigned by the Raft proposal only
 when the existing quorum mechanism reports commit; it no longer guesses the next
@@ -249,7 +282,7 @@ for snapshots.
 The new callback setters and optional manager resolver also change the C++ class
 and configuration layouts; consumers must rebuild against these headers.
 `RaftDbStateMachine` provides a local apply primitive for versioned entity
-PUT/DELETE commands and validated `themisdb.2pc.decision.v1` entries. Entity
+PUT/DELETE and owner commands and validated `themisdb.2pc.decision.v1` entries. Entity
 commands mutate entity/index state; a valid decision for the configured shard
 group is a DB no-op that advances the applied watermark so it remains aligned
 with the shared Raft log. Malformed, foreign-group, and unsupported commands
@@ -264,7 +297,18 @@ this primitive when configured; it does not apply the 2PC decision store's own
 projection. Its committed-prefix
 drain reads the Raft commit index, applies only available committed entries in
 order, and resumes from the durable DB watermark after a partial failure. Before
-any replay or caught-up result, a nonzero watermark must match the retained
+reading or applying that prefix it rejects a volatile or unhealthy Raft journal,
+even at genesis or when caught up. Consequently manager initialization with the
+DB resolver now rejects a single-voter volatile group too; callers must configure
+a healthy durable journal. This is a behavioral restriction, not a proof of
+quorum, filesystem integrity, or crash-atomic snapshots. Journal health is sampled
+and external journal mutation or loss remains outside this check. Direct
+`applyCommittedEntry()` still relies on its caller to supply a committed entry.
+An isolated Windows MSVC run compiled the changed DB applier and sharding test
+source, linked them with existing archives and passed 22 selected Raft DB tests,
+including volatile and failed journals, startup replay and unknown commands.
+This is not a clean build or CTest, nor multi-process recovery evidence.
+Before any replay or caught-up result, a nonzero watermark must match the retained
 log entry's term and stored command SHA-256. A conflict is rejected; a missing
 or inaccessible entry is a storage error. This behavior also blocks replay
 when the watermark entry has been compacted, until a coordinated snapshot
@@ -298,6 +342,43 @@ per-shard DB mapping with stable generation identity, startup committed-prefix
 replay, and readiness gating until recovery completes. Coordinated DB/Raft/2PC
 snapshot activation and crash-atomic recovery, multi-process recovery evidence,
 and RAID/Raft writes remain open; `enable_raft_consensus` stays fail-closed.
+
+The DB applier also recognizes `themisdb.lora.owner.v1:` commands. Their JSON
+object has exactly `schema_version`, `group_id`, `tenant_id`, `domain`,
+`base_model_digest`, `expected_epoch`, `expected_owner`, and `new_owner`.
+Duplicate or unknown fields, wrong groups, invalid UTF-8/ASCII controls,
+empty identities, identities over 256 bytes, non-lowercase SHA-256 digests,
+invalid epoch/owner combinations, and epoch overflow fail closed. Tenant,
+domain and digest are mandatory; strings compare as exact bytes. No training
+documents or adapter weights are carried in this command.
+
+Within one group-local DB, the length-delimited owner key includes group,
+tenant, domain and digest. A transition matching the current epoch and owner
+increments the epoch and replaces the owner. A byte-identical retry of the
+latest successful transition records `duplicate`; another stale compare-and-swap
+records `stale` without changing the owner. These recognized rejections advance
+the DB watermark, so a stale committed proposal does not stall replay. Only the
+latest per-key outcome is retained, not a request-ID history. Owner state,
+outcome and the shared DB watermark commit in one synchronous-WAL transaction;
+corruption or unknown commands stop apply. `getOwnerState()` reads the state
+and watermark from the same local DB snapshot.
+
+This is **not** a quorum-bound read, a cross-group ownership authority, a lease,
+or authorization. Independent groups can project conflicting owners. No
+training or publication path enforces the epoch; no exclusivity or fencing is
+claimed. Selecting one authoritative group, wiring admission and use-site
+fencing, and coordinating DB/Raft/2PC snapshots and crash recovery remain
+required. Compacted DB boundaries still fail closed; this projection does not
+add a snapshot restore path.
+
+An isolated Windows MSVC run compiled the changed applier and test source and
+linked existing archives: 28 selected Raft DB tests passed, including owner
+replay, invalid commands and an in-process three-replica leader change. The
+owner compaction test first failed once with Windows `Access is denied` during
+atomic journal replacement; five isolated repetitions and the later selected
+suite passed. The intermittent failure's cause is unconfirmed. This is not a
+clean build, CTest, multi-process test or crash-atomicity proof.
+
 Secondary-index metadata is scoped to the DB wrapper. Same-wrapper managers
 share invalidations; close clears the cache and move transfers ownership.
 Schema changes still need external serialization against writes and
@@ -788,6 +869,18 @@ total heap used by callback-maintained transaction maps.
 sequence prefix, LSN gaps, non-complete storage recovery, explicit truncation,
 an append with an ambiguous failure outcome, or an unsuccessful durability
 confirmation; recovery also requires a confirmed durable tail.
+An unsuccessful physical checkpoint also permanently invalidates the current
+instance's replay-integrity flag; a later flush cannot restore that flag.
+`WALStorage::flush()` returns `ERR_STORAGE_TRANSACTION_FAILED` if rotation left
+no active writable segment, rather than reporting successful durability.
+
+The added WAL configuration fields and callback-recovery members change C++
+object layouts. Rebuild WALStorage, WALManager, both transaction managers,
+coordinator/participant implementations and their consumers together through
+the configured CMake dependency graph. Relinking only changed objects against
+older archives or loading older DLLs is unsupported, even when linking succeeds.
+This binary ABI requirement is separate from the on-disk encoding contract;
+it does not require deleting or rewriting existing WAL files.
 
 Coordinator WAL startup uses strict incomplete-tail rejection: a physically
 partial final record prevents construction, remains on disk as evidence, and

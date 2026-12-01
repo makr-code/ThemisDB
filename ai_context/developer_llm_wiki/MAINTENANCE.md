@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-01"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,8 +29,11 @@ for the detailed module documentation.
 
 - [`DatabaseMaintenanceOrchestrator`](../../include/maintenance/database_maintenance_orchestrator.h)
   owns schedule CRUD, dispatch coordination, optional persistence, and job/
-  health reporting. Schedule operations return repository `Result<T>` and
-  `Error` values.
+  health reporting. Ad-hoc dispatch uses owned cancellable `std::jthread`
+  workers; shutdown closes admission, requests cancellation, and drains
+  workers plus scheduler callbacks. Cooperative cancellation targets 5 seconds,
+  with lifetime-safe blocking for handlers that ignore cancellation. Schedule
+  operations return repository `Result<T>` and `Error` values.
 - [`MaintenanceScheduleEntry`](../../include/maintenance/maintenance_schedule.h)
   is the schedule type accepted by the orchestrator.
 - [`MaintenanceHealthReport`](../../include/maintenance/maintenance_health_report.h)

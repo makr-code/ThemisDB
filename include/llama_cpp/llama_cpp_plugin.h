@@ -53,7 +53,8 @@ public:
     bool loadModel(const std::string& model_path, const json& config) override;
     void unloadModel() override;
     std::optional<llm::ModelInfo> getModelInfo() const override;
-    bool isModelLoaded() const override { return model_loaded_; }
+    /// @copydoc llm::ILLMPlugin::isModelLoaded
+    [[nodiscard]] bool isModelLoaded() const override;
 
     /**
      * @brief Return whether a real llama.cpp wrapper is loaded.
@@ -162,7 +163,12 @@ public:
      * When set, `generate()` delegates to @p fn before using the built-in
      * fail-closed stub path. This allows non-llama.cpp builds to forward text
      * generation into an external backend while preserving the existing error
-     * response when no callback is configured.
+     * response when no callback is configured. A backend that emits stream
+     * callbacks owns the deltas for that request; the plugin emits the returned
+     * full text only when no delta was emitted and the response succeeded.
+     * A failed response never receives a synthetic full-text callback.
+     *
+     * @note The callback must not assume serialized concurrent invocation.
      */
     using GenerateFn = std::function<llm::InferenceResponse(const llm::InferenceRequest&)>;
     void setGenerateFn(GenerateFn fn);
@@ -255,7 +261,7 @@ private:
 #ifdef THEMIS_LLM_ENABLED
     /// Real llama.cpp inference backend, created when a non-empty model path is
     /// provided to loadModel().  Null in stub/CI mode (empty model path).
-    std::unique_ptr<llm::LlamaWrapper> wrapper_;
+    std::shared_ptr<llm::LlamaWrapper> wrapper_;
 #endif
 };
 

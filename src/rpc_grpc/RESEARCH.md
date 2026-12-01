@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -58,7 +58,7 @@ with a standard or has achieved a performance result.
 | Performance and scaling | `GRPCServer::start` configures message-size limits and selected keepalive options. The registered benchmarks exercise contract operations or stubs, not the plugin listener; the high-cardinality stress test uses local stubs. | No reproducible live-server latency/throughput baseline exists in the inspected artifacts. The current source does not establish a safe concurrency or throughput envelope. |
 | Usability and configuration | The plugin consumes host/port, TLS inputs, `auth_required`, two keepalive values, and `admin_port`. Generic connection, request-timeout, rate-limit, compression, and worker-count fields are not applied. | Callers can configure fields that do not affect runtime behavior; supported versus unsupported configuration needs a validated contract and explicit errors. |
 | Streaming and resilience | `BidiStreamAdapter` uses a bounded item queue and synchronous `Write`; `finish()` wakes queue waiters but cannot interrupt an in-flight read/write. `stop()` has no plugin-level deadline. | Blocking, cancellation, queue sizing, write-result propagation, and bounded shutdown lack an end-to-end contract and live failure tests. |
-| Security | TLS file presence/readability is checked and TLS reload validates files before a disruptive restart with rollback attempt. `admin_port` uses insecure credentials; TLS file readability does not itself prove certificate/key validity or policy compliance. | The insecure admin listener must be removed or explicitly protected by a secure design; certificate semantics and reload-under-load need negative and integration tests. |
+| Security | TLS file presence/readability is checked and TLS reload validates files before a disruptive restart with rollback attempt. `admin_port` reuses the main TLS/mTLS credentials; plaintext is development-loopback-only. | Certificate semantics, expired/revoked material, and reload-under-load still need broader negative and integration evidence. |
 | Observability and governance | Metrics are manually recorded, expose cumulative latency rather than histograms, and have no scrape endpoint or automatically installed request interceptor. Test/benchmark registration is conditional on build configuration. | Standard instrumentation, bounded dimensions, exact build/runtime evidence, and a release support matrix are missing. No test or benchmark result is claimed by this note. |
 
 ## Evaluation method

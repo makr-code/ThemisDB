@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -145,18 +145,26 @@ The maturity gap is primarily consistency across process failure, source integra
   no status while incrementing its processed count for a nonempty collection.
   Outbox relay emits its value without before/after snapshots; HTTP captures
   the before image from stored bytes, which can be binary when a `BaseEntity`
-  has been rebuilt, while its after image is request JSON. These are source
-  format/contract risks if a host connects these components, not proof of
-  active wiring or a deployed incorrect view.
+  has been rebuilt, while its after image is request JSON. The HTTP entity
+  producer reads those before images with `RocksDBWrapper::get()`, which
+  collapses NotFound and backend read errors to `nullopt`; it still emits an
+  event without a snapshot in either case. Batch before-image reads occur
+  outside the `WriteBatch`, and post-commit event capture is best-effort.
+  These are source format/contract risks if a host connects these components,
+  not proof of active wiring or a deployed incorrect view.
   With [analytics](../analytics/ROADMAP.md), specify collection/tenant identity,
-  before/after encoding and missing/invalid-image behavior, duplicate and
-  out-of-order handling, bootstrap, retention gaps and the relationship
-  between view state and a durable checkpoint. Do not equate processed counts
-  or last-update time with a safe CDC cursor. Require visible failure or a
-  justified rebuild when an event cannot be applied, without changing feed
-  delivery promises silently. Test real HTTP and outbox event shapes,
-  same-key updates/deletes, binary and encrypted fields, malformed and empty
-  rows, duplicate/reordered delivery, batch interruption and restart; compare
+  before/after encoding and missing/invalid-image behavior; only confirmed
+  NotFound may mean an absent prior row, while a read failure must be surfaced
+  or represented as explicitly unknown. Define duplicate and out-of-order
+  handling, bootstrap, retention gaps and the relationship between view state
+  and a durable checkpoint. Do not equate processed counts or last-update time
+  with a safe CDC cursor. Require visible failure or a justified rebuild when
+  an event cannot be applied, without changing feed delivery promises silently.
+  Coordinate source-read and mutation-outcome tests with the
+  [server CDC task](../server/ROADMAP.md#in-progress). Test real HTTP and
+  outbox event shapes, same-key updates/deletes, injected before-image read
+  errors, binary and encrypted fields, malformed and empty rows,
+  duplicate/reordered delivery, mixed-success batches and restart; compare
   each view against a source snapshot under a defined consistent handoff.
   Existing `tests/cdc/test_cdc_materialized_view.cpp` constructs synthetic
   events, mostly with sequence zero and JSON snapshots; its malformed-JSON

@@ -1,6 +1,20 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-03"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Namespace Index (Alphabetical)
 
-Datum: 2026-08-03  
+Datum: 2026-12-01
 **Status:** Active  
 **Primary:** include/<module>/*.h, src/<module>/*.cpp  
 **Bezug:** AI-freundliche Namespace-Navigation
@@ -29,7 +43,7 @@ Datum: 2026-08-03
 | `themis::document` | document | Document store operations, JSON/BSON handling | document_store.h, bson_codec.h |
 | `themis::ethics_ai` | ethics_ai | AI ethics validation, bias detection, compliance checks | ethics_validator.h, bias_detector.h |
 | `themis::evaluation` | evaluation | Model evaluation framework, metrics collection | evaluator.h, metrics.h |
-| `themis::execution` | execution | Query execution engine, operator implementations | executor.h, operator_registry.h |
+| `themis::execution` | execution | Bounded deadline scheduler and fixed-worker task pool | query_scheduler.h, thread_pool_manager.h |
 | `themis::exporters` | exporters | Data export: Parquet, Arrow, CSV, JSON | exporter_factory.h, format_registry.h |
 | `themis::failover` | failover | Auto-failover, disaster recovery, state transitions | auto_failover_manager.h, dr_manager.h |
 | `themis::geo` | geo | Geospatial indexing (R-tree), PostGIS compatibility | geo_index.h, spatial_query.h |

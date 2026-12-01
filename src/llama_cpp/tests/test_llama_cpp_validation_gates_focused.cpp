@@ -37,17 +37,14 @@ static std::unique_ptr<LlamaCppPlugin> make_loaded() {
 
 // ── Group VG — Validation Gates ───────────────────────────────────────────────
 
-// VG1: context_length below MIN (128) is treated as default (4096)
-TEST(LlamaCppValidationGatesFocusedTests, VG1_ContextLength_BelowMin_UsesDefault) {
+// VG1: context_length below MIN (128) is rejected.
+TEST(LlamaCppValidationGatesFocusedTests, VG1_ContextLength_BelowMin_IsRejected) {
     LlamaCppPlugin p;
     json cfg;
     cfg["n_ctx"] = 10;  // below MIN_CONTEXT_LENGTH
-    EXPECT_TRUE(p.loadModel("/stub/m.gguf", cfg));
-    EXPECT_TRUE(p.isModelLoaded());
-    // Plugin must not crash; context window defaults gracefully
-    auto info = p.getModelInfo();
-    ASSERT_TRUE(info.has_value());
-    EXPECT_GT(info->context_length, 0);
+    EXPECT_FALSE(p.loadModel("/stub/m.gguf", cfg));
+    EXPECT_FALSE(p.isModelLoaded());
+    EXPECT_FALSE(p.getModelInfo().has_value());
 }
 
 // VG2: context_length at the valid boundary (128)
@@ -79,10 +76,8 @@ TEST(LlamaCppValidationGatesFocusedTests, VG4_MaxTokensZero_IsRejected) {
     req.prompt     = "hello";
     req.max_tokens = 0;
     auto resp = p.generate(req);
-    // Either success==false or text is empty (stub may bypass, but must not crash)
-    // The key invariant: no UB, no crash
-    (void)resp;
-    SUCCEED();  // reaching here means no crash
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }
 
 // VG5: negative max_tokens is handled gracefully
@@ -93,8 +88,8 @@ TEST(LlamaCppValidationGatesFocusedTests, VG5_MaxTokensNegative_IsRejected) {
     req.prompt     = "test";
     req.max_tokens = -1;
     auto resp = p.generate(req);
-    (void)resp;
-    SUCCEED();
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }
 
 // VG6: very large max_tokens (exceeding 50% of context) is capped but not fatal
@@ -105,8 +100,8 @@ TEST(LlamaCppValidationGatesFocusedTests, VG6_MaxTokensExceedsHalfContext_NotFat
     req.prompt     = "query";
     req.max_tokens = 100000;  // likely > 50% of the 4096 default context
     auto resp = p.generate(req);
-    (void)resp;
-    SUCCEED();
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }
 
 // VG7: temperature out of [0.0, 2.0] is clamped, not fatal
@@ -117,8 +112,8 @@ TEST(LlamaCppValidationGatesFocusedTests, VG7_TemperatureOutOfRange_NotFatal) {
     req.prompt      = "test";
     req.temperature = 5.0f;  // out of [0.0, 2.0]
     auto resp = p.generate(req);
-    (void)resp;
-    SUCCEED();
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }
 
 // VG8: top_p out of [0.0, 1.0] is clamped, not fatal
@@ -129,8 +124,8 @@ TEST(LlamaCppValidationGatesFocusedTests, VG8_TopPOutOfRange_NotFatal) {
     req.prompt = "test";
     req.top_p  = 1.5f;  // out of [0.0, 1.0]
     auto resp = p.generate(req);
-    (void)resp;
-    SUCCEED();
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }
 
 // VG9: empty prompt results in a failed generation (not a crash)
@@ -141,7 +136,6 @@ TEST(LlamaCppValidationGatesFocusedTests, VG9_EmptyPrompt_ReturnsError) {
     req.prompt     = "";
     req.max_tokens = 32;
     auto resp = p.generate(req);
-    // In stub mode the plugin may succeed; the important invariant is no crash.
-    (void)resp;
-    SUCCEED();
+    EXPECT_FALSE(resp.success);
+    EXPECT_FALSE(resp.error_message.empty());
 }

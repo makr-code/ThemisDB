@@ -1,6 +1,7 @@
 /**
  * @file scraper_api_contract.h
- * @brief Frozen scraper pipeline and metadata writer API contract for v1.x.
+ * @brief Scraper pipeline and metadata writer behavior contract for the
+ *        evidence-first v2.5 hardening line.
  * @version 1.0.0
  *
  * ## §Purpose
@@ -12,16 +13,17 @@
  * ## §API Contracts
  *
  * Key behavioural invariants:
- *   1. Fetch failures are always surfaced as kFetchFailed; the scraper never
- *      silently returns empty content for a failed fetch.
- *   2. JS render operations are bounded by kDefaultRenderTimeoutMs; expiry
- *      produces kRenderTimeout and the partially-rendered content is discarded.
- *   3. Parse errors do not abort an entire crawl run; they produce kParseError
- *      for the affected page and the run continues.
- *   4. LLM evaluator failures produce kEvaluationFailed; content is NOT written
- *      to the metadata store unless evaluation succeeds (fail-closed on quality).
- *   5. Metadata writes are atomic; a partial write failure leaves no orphaned
- *      records and returns kMetadataWriteFailed.
+ *   1. Fetch/render failures are counted and available as kFetchFailed/
+ *      kRenderTimeout diagnostics. An affected page contributes no content.
+ *   2. POSIX JS render operations are bounded by their request timeout; expiry
+ *      terminates the child and discards captured partial content.
+ *   3. Extraction failures do not abort other seeds; the affected page is
+ *      rejected and an observable kParseError is emitted.
+ *   4. Missing/malformed/out-of-range evaluator output is fail-closed. LLM
+ *      unavailability may use a heuristic only as an explicitly degraded path.
+ *   5. Writer partial/flush failures are reported as kMetadataWriteFailed.
+ *      Cross-layer atomic rollback is writer-defined and is not guaranteed by
+ *      the default in-memory implementation.
  *
  * ## §Error Taxonomy
  *
@@ -47,8 +49,9 @@
  *
  * ## §Contract Freeze
  *
- * This contract is stable within v1.x.  Breaking changes require a v2.0 bump
- * with migration notes and a CHANGELOG entry.
+ * Existing C++ signatures remain source-compatible in the v2.x line. Breaking
+ * result or lifecycle changes require a v3.0 migration note and CHANGELOG
+ * entry.
  *
  * @see src/scraper/ROADMAP.md — Phase 1 item
  */
@@ -118,7 +121,10 @@ struct ScrapeRequest {
 };
 
 /**
- * @brief Lightweight result descriptor returned from a scrape operation.
+ * @brief Lightweight result descriptor for callers that aggregate scraper
+ * operations.
+ * @note The production plugin currently returns ScraperRunStats. This type is
+ *       a value contract and is not emitted by ScraperPlugin::scrape().
  */
 struct ScrapeResult {
     std::string  source_url;         ///< URL that was scraped.

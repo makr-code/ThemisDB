@@ -1,162 +1,6468 @@
 {
-  "module": "vector_search",
+  "module": "tensor",
   "generated_from": "check_module_direct_doxygen.py",
   "source_mode": "direct_doxygen_markers",
   "findings": [
     {
       "rule": "missing_symbol",
-      "symbol": "GateFlatIndex",
+      "symbol": "CompressionAlgorithm",
       "count": 1,
-      "scope": "benchmarks",
+      "scope": "include",
       "scope_breakdown": {
-        "benchmarks": 1
+        "include": 1
       },
       "source_examples": [
         {
-          "file": "/home/runner/work/ThemisDB/ThemisDB/benchmarks/vector_search/bench_vector_search_dedicated_gates.cpp",
-          "line": 63,
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\compression_strategy.h",
+          "line": 31,
           "kind": "class",
-          "name": "GateFlatIndex",
-          "scope": "benchmarks"
+          "name": "CompressionAlgorithm",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "ConstImageEncoder",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+          "line": 880,
+          "kind": "class",
+          "name": "ConstImageEncoder",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "ConstTextEncoder",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+          "line": 835,
+          "kind": "class",
+          "name": "ConstTextEncoder",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "DreamGateStatus",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+          "line": 45,
+          "kind": "class",
+          "name": "DreamGateStatus",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "DreamRunAuditReasonClass",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+          "line": 30,
+          "kind": "class",
+          "name": "DreamRunAuditReasonClass",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "DreamRunState",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\dream_orchestrator.h",
+          "line": 20,
+          "kind": "class",
+          "name": "DreamRunState",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "EncoderQuality",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\encoder_interface.h",
+          "line": 36,
+          "kind": "class",
+          "name": "EncoderQuality",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "H",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 43,
+          "kind": "function",
+          "name": "H",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "MockDevice",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_contract_hardening_focused.cpp",
+          "line": 113,
+          "kind": "class",
+          "name": "MockDevice",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "OperatorType",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_butterfly_operator.h",
+          "line": 30,
+          "kind": "class",
+          "name": "OperatorType",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "SummaryFreshnessState",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_summary_types.h",
+          "line": 146,
+          "kind": "class",
+          "name": "SummaryFreshnessState",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "TensorDtype",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_api_contract.h",
+          "line": 199,
+          "kind": "class",
+          "name": "TensorDtype",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "TensorErrorCode",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_api_contract.h",
+          "line": 146,
+          "kind": "class",
+          "name": "TensorErrorCode",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "TensorIncidentClass",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_error_handling.h",
+          "line": 512,
+          "kind": "class",
+          "name": "TensorIncidentClass",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "TensorLayerKind",
+      "count": 1,
+      "scope": "include",
+      "scope_breakdown": {
+        "include": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_mid_layer.h",
+          "line": 26,
+          "kind": "class",
+          "name": "TensorLayerKind",
+          "scope": "include"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "TrackingTextEncoder",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+          "line": 915,
+          "kind": "class",
+          "name": "TrackingTextEncoder",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "WrongSizeTextEncoder",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_utr.cpp",
+          "line": 861,
+          "kind": "class",
+          "name": "WrongSizeTextEncoder",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "appendU64",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+          "line": 132,
+          "kind": "function",
+          "name": "appendU64",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "appendU8",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+          "line": 142,
+          "kind": "function",
+          "name": "appendU8",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "autoRegisterRocksDBBackend",
+      "count": 2,
+      "scope": "mixed",
+      "scope_breakdown": {
+        "include": 1,
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\include\\tensor\\tensor_core_bridge.h",
+          "line": 128,
+          "kind": "function",
+          "name": "autoRegisterRocksDBBackend",
+          "scope": "include"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+          "line": 258,
+          "kind": "function",
+          "name": "autoRegisterRocksDBBackend",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "backendFactoryMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+          "line": 55,
+          "kind": "function",
+          "name": "backendFactoryMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "backendFactoryStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_core_bridge.cpp",
+          "line": 61,
+          "kind": "function",
+          "name": "backendFactoryStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "bytes",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+          "line": 176,
+          "kind": "function",
+          "name": "bytes",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "coreEntropy",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 71,
+          "kind": "function",
+          "name": "coreEntropy",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "deleteIfPresent",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\persistent_tensor_fingerprint_graph.cpp",
+          "line": 35,
+          "kind": "function",
+          "name": "deleteIfPresent",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "denseElementCount",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 126,
+          "kind": "function",
+          "name": "denseElementCount",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "ensureInit",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hnsw_tt_bridge.cpp",
+          "line": 72,
+          "kind": "function",
+          "name": "ensureInit",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "estimateBytes",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_index.cpp",
+          "line": 657,
+          "kind": "function",
+          "name": "estimateBytes",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "exactSimilarityFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 67,
+          "kind": "function",
+          "name": "exactSimilarityFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "exactSimilarityFnStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 73,
+          "kind": "function",
+          "name": "exactSimilarityFnStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "fiber",
+      "count": 4,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 4
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 422,
+          "kind": "function",
+          "name": "fiber",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 449,
+          "kind": "function",
+          "name": "fiber",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 490,
+          "kind": "function",
+          "name": "fiber",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "fourierTransformFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 203,
+          "kind": "function",
+          "name": "fourierTransformFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "fourierTransformFnStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 209,
+          "kind": "function",
+          "name": "fourierTransformFnStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "frobNorm",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_ht.cpp",
+          "line": 109,
+          "kind": "function",
+          "name": "frobNorm",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "greensFiberTransform",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 153,
+          "kind": "function",
+          "name": "greensFiberTransform",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "greensTransformFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 237,
+          "kind": "function",
+          "name": "greensTransformFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "greensTransformFnStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 243,
+          "kind": "function",
+          "name": "greensTransformFnStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "hilbertRotate",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\utr_converter.cpp",
+          "line": 194,
+          "kind": "function",
+          "name": "hilbertRotate",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "inferFlatModeShape",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_index.cpp",
+          "line": 36,
+          "kind": "function",
+          "name": "inferFlatModeShape",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "iota",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_phase3.cpp",
+          "line": 166,
+          "kind": "function",
+          "name": "iota",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "iss",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_summary_types.cpp",
+          "line": 158,
+          "kind": "function",
+          "name": "iss",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "lk",
+      "count": 7,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 7
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 580,
+          "kind": "function",
+          "name": "lk",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 664,
+          "kind": "function",
+          "name": "lk",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 678,
+          "kind": "function",
+          "name": "lk",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "lock",
+      "count": 41,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 41
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 388,
+          "kind": "function",
+          "name": "lock",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 420,
+          "kind": "function",
+          "name": "lock",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 433,
+          "kind": "function",
+          "name": "lock",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "makeRandom",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_recompress.cpp",
+          "line": 38,
+          "kind": "function",
+          "name": "makeRandom",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "mmapLoadFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 51,
+          "kind": "function",
+          "name": "mmapLoadFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "mmapLoadFnStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 57,
+          "kind": "function",
+          "name": "mmapLoadFnStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "multi_idx",
+      "count": 2,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 2
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 255,
+          "kind": "function",
+          "name": "multi_idx",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 318,
+          "kind": "function",
+          "name": "multi_idx",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "normalizeToken",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\utr_converter.cpp",
+          "line": 351,
+          "kind": "function",
+          "name": "normalizeToken",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "radonFiberTransform",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 120,
+          "kind": "function",
+          "name": "radonFiberTransform",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "radonTransformFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 220,
+          "kind": "function",
+          "name": "radonTransformFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "radonTransformFnStorage",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 226,
+          "kind": "function",
+          "name": "radonTransformFnStorage",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "relError",
+      "count": 1,
+      "scope": "tests",
+      "scope_breakdown": {
+        "tests": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\tests\\tensor\\test_tensor_ht.cpp",
+          "line": 118,
+          "kind": "function",
+          "name": "relError",
+          "scope": "tests"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "scopeKindForDomain",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\adapter_repository.cpp",
+          "line": 84,
+          "kind": "function",
+          "name": "scopeKindForDomain",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "sk",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hnsw_tt_bridge.cpp",
+          "line": 721,
+          "kind": "function",
+          "name": "sk",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "slock",
+      "count": 2,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 2
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_fingerprint_graph.cpp",
+          "line": 406,
+          "kind": "function",
+          "name": "slock",
+          "scope": "src"
+        },
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_fingerprint_graph.cpp",
+          "line": 662,
+          "kind": "function",
+          "name": "slock",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "splitParagraphs",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\utr_converter.cpp",
+          "line": 242,
+          "kind": "function",
+          "name": "splitParagraphs",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "splitSentences",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\utr_converter.cpp",
+          "line": 266,
+          "kind": "function",
+          "name": "splitSentences",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "sstMapFnMutex",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_mmap_bridge.cpp",
+          "line": 46,
+          "kind": "function",
+          "name": "sstMapFnMutex",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "ttNorm",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_index.cpp",
+          "line": 490,
+          "kind": "function",
+          "name": "ttNorm",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "u64",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+          "line": 155,
+          "kind": "function",
+          "name": "u64",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "u8",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\ht_index.cpp",
+          "line": 165,
+          "kind": "function",
+          "name": "u8",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "whtTransform",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\tensor_butterfly_operator.cpp",
+          "line": 65,
+          "kind": "function",
+          "name": "whtTransform",
+          "scope": "src"
+        }
+      ]
+    },
+    {
+      "rule": "missing_symbol",
+      "symbol": "xorshift64",
+      "count": 1,
+      "scope": "src",
+      "scope_breakdown": {
+        "src": 1
+      },
+      "source_examples": [
+        {
+          "file": "C:\\Projects\\ThemisDB\\src\\tensor\\hiss_structural_search.cpp",
+          "line": 111,
+          "kind": "function",
+          "name": "xorshift64",
+          "scope": "src"
         }
       ]
     },
     {
       "rule": "missing_brief",
-      "symbol": "FlatVectorIndex",
+      "symbol": "Threads",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 60,
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 88,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Threads",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 88,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_deduplication_manager.cpp",
+      "line": 99,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_deduplication_manager.cpp",
+      "line": 99,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_deduplication_manager.cpp",
+      "line": 281,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_deduplication_manager.cpp",
+      "line": 281,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU01_DeltaLogAppendThroughput",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 86,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU01_DeltaLogAppendThroughput",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 86,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 102,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 102,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU02_ExtractWindowSmall",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 110,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU02_ExtractWindowSmall",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 110,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU03_ExtractWindowLarge",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 125,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU03_ExtractWindowLarge",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 125,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU04_EstimateChangeFraction",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 141,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU04_EstimateChangeFraction",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 141,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU05_SerializeDeserializeRoundTrip",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 154,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU05_SerializeDeserializeRoundTrip",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 154,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU06_DecideStrategyPatch",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 177,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU06_DecideStrategyPatch",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 177,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU07_DecideStrategyPartialRefit",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 195,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU07_DecideStrategyPartialRefit",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 195,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU08_DecideStrategyRebuild",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 213,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU08_DecideStrategyRebuild",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 213,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU09_GarbageCollectCost",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 231,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU09_GarbageCollectCost",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 231,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU10_GetStatsHighEntryCount",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 249,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU10_GetStatsHighEntryCount",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 249,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU_Smoke_AppendAndExtract",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 264,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU_Smoke_AppendAndExtract",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 264,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Iterations",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 273,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Iterations",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 273,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BDU_Smoke_DecideStrategy",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 276,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "BDU_Smoke_DecideStrategy",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dynamic_update.cpp",
+      "line": 276,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "makeRandVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 29,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeRandVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 29,
+      "scope": "benchmarks",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeRandVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 29,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "makeSharedVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 39,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeSharedVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 39,
+      "scope": "benchmarks",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeSharedVec",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 39,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "makeBenchTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 50,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeBenchTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 50,
+      "scope": "benchmarks",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeBenchTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 50,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "makeBenchEngine",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 61,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeBenchEngine",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 61,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 132,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 132,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 197,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 197,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 293,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint.cpp",
+      "line": 293,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 136,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 136,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Args",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 207,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Args",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 207,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 295,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 295,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 327,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Arg",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_fingerprint_graph.cpp",
+      "line": 327,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "ChaosInjector",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 179,
       "scope": "tests"
     },
     {
       "rule": "missing_param_docs",
-      "symbol": "FlatVectorIndex",
+      "symbol": "ChaosInjector",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 60,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 179,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "shouldFail",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 184,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "DreamOrchestrator",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 165,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "startRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 212,
+      "scope": "include",
+      "param_total": 6,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "startRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 212,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "abortRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 244,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "abortRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 244,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "failRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 252,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "failRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 252,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "getRunById",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 282,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "getRunById",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 282,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "auditLog",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 288,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "serializeRunDescriptor",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 293,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serializeRunDescriptor",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 293,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "isAllowedTransition",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 170,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isAllowedTransition",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 170,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "toString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 176,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 176,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "reasonClassToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 181,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "reasonClassToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 181,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "gateStatusToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 188,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "recordAuditLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 297,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "recordAuditLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 297,
+      "scope": "include",
+      "param_total": 5,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "updateDescriptorTimestampLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 303,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "updateDescriptorTimestampLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 303,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "FindSimilarFixture",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "FingerprintInsertFixture",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "record",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 145,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "record",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 145,
       "scope": "tests",
       "param_total": 1,
       "param_docs_count": 0
     },
     {
       "rule": "missing_brief",
-      "symbol": "insert",
+      "symbol": "p50_ms",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 62,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 149,
       "scope": "tests"
     },
     {
-      "rule": "missing_param_docs",
-      "symbol": "insert",
-      "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 62,
-      "scope": "tests",
-      "param_total": 2,
-      "param_docs_count": 0
-    },
-    {
       "rule": "missing_return_docs",
-      "symbol": "insert",
+      "symbol": "p50_ms",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 62,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 149,
       "scope": "tests"
     },
     {
       "rule": "missing_brief",
-      "symbol": "knn",
+      "symbol": "p95_ms",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 73,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 150,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "p95_ms",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 150,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "p99_ms",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 151,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "p99_ms",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 151,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "count",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 153,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "count",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 153,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "percentile",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 156,
       "scope": "tests"
     },
     {
       "rule": "missing_param_docs",
-      "symbol": "knn",
+      "symbol": "percentile",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 73,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 156,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "percentile",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 156,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "currentUsageBytes",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 216,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "currentUsageBytes",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 216,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "StorageReductionFixture",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorCoreRegistryTest",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIndexManagerConcurrentTest",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIngestionBridgeConcurrentTest",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorStressTest",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "WorkloadMixer",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 229,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "WorkloadMixer",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 229,
       "scope": "tests",
       "param_total": 2,
       "param_docs_count": 0
     },
     {
-      "rule": "missing_return_docs",
-      "symbol": "knn",
+      "rule": "missing_brief",
+      "symbol": "execute",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 73,
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 246,
       "scope": "tests"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "execute",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 246,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "populateOperationSequence",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 301,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "populateOperationSequence",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 301,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "executeQuery",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 318,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "executeStore",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 331,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "executeRemove",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 337,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "WorkloadMixer",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 184,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 184,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 184,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 193,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 193,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "store",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 193,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "listAdapters",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 241,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 301,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeKey",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 329,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeKey",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 329,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "AdaptiveRouting",
+      "kind": "function",
+      "file": "include/tensor/tensor_routing_strategy.h",
+      "line": 326,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~CompressionGuard",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 203,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "hashSummary",
+      "kind": "function",
+      "file": "include/tensor/tensor_redundancy_detection.h",
+      "line": 169,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "hashSummary",
+      "kind": "function",
+      "file": "include/tensor/tensor_redundancy_detection.h",
+      "line": 169,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "storageKeyFor",
+      "kind": "function",
+      "file": "include/tensor/dream_candidate_store.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "DreamOrchestrator",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 165,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "startRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 212,
+      "scope": "include",
+      "param_total": 6,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "startRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 212,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "abortRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 244,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "abortRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 244,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "failRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 252,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "failRun",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 252,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "getRunById",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 282,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "getRunById",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 282,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "auditLog",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 288,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "serializeRunDescriptor",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 293,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serializeRunDescriptor",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 293,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "isAllowedTransition",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 170,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isAllowedTransition",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 170,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "toString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 176,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 176,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "reasonClassToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 181,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "reasonClassToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 181,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "gateStatusToString",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 188,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "recordAuditLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 297,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "recordAuditLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 297,
+      "scope": "include",
+      "param_total": 5,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "updateDescriptorTimestampLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 303,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "updateDescriptorTimestampLocked",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 303,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/tensor_redundancy_detection.h",
+      "line": 201,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/tensor_redundancy_detection.h",
+      "line": 201,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "trySequentially",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 376,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "trySequentially",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 376,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "createSafeDefault",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 407,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "createSafeDefault",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 407,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "FlatHTIndex",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 110,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~FlatHTIndex",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 111,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "innerProduct",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 244,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "innerProduct",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 244,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "frobeniusNorm",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 247,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "frobeniusNorm",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 247,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 250,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 250,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "computeGram",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 255,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "computeGram",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 255,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "computeGram",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 255,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HashingStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 336,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "HashingStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 336,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "search",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 77,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "search",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 77,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~HnswTTBridge",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 70,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "searchFlat",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 86,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "searchFlat",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 86,
+      "scope": "include"
     },
     {
       "rule": "missing_brief",
       "symbol": "size",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 93,
-      "scope": "tests"
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 99,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 100,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "config",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "ttCosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 128,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "ttCosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/hnsw_tt_bridge.h",
+      "line": 128,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~ICompressionStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 109,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~IHierarchicalTuckerIndex",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 47,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "remove",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 64,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
     },
     {
       "rule": "missing_return_docs",
       "symbol": "size",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
+      "file": "include/tensor/ht_index.h",
+      "line": 79,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serialize",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 86,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "deserialize",
+      "kind": "function",
+      "file": "include/tensor/ht_index.h",
+      "line": 92,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~IImageEncoder",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 117,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isAvailable",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 146,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "quality",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 151,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~IPrioritizationStrategy",
+      "kind": "function",
+      "file": "include/tensor/tensor_routing_strategy.h",
+      "line": 88,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~IRedundancyDetector",
+      "kind": "function",
+      "file": "include/tensor/tensor_redundancy_detection.h",
+      "line": 62,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~IRoutingStrategy",
+      "kind": "function",
+      "file": "include/tensor/tensor_routing_strategy.h",
+      "line": 210,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~ITensorIndex",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 61,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "remove",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 97,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "remove",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 97,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "searchFlat",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 123,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "searchFlat",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 123,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "get",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 154,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "size",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 192,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "size",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 192,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 193,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/tensor_index.h",
+      "line": 193,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~ITextEncoder",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 61,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isAvailable",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 84,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "quality",
+      "kind": "function",
+      "file": "include/tensor/encoder_interface.h",
+      "line": 89,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "PersistentTensorFingerprintGraph",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 32,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "PersistentTensorFingerprintGraph",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 32,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "graph",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 73,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "graph",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 73,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "entryPrefix",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 86,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "entryPrefix",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 86,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "entryKeyFor",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 87,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "entryKeyFor",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 87,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "entryKeyFor",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 87,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "journalPrefix",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 88,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "journalPrefix",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 88,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "readEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 92,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "readEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 92,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "readEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 92,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "entryMatchesKey",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 93,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "entryMatchesKey",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 93,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "entryMatchesKey",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 93,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "serializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 101,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "serializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 101,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 101,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "deserializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 102,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "deserializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 102,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "deserializeEntry",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 102,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "serializeJournalRecord",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 104,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "serializeJournalRecord",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 104,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serializeJournalRecord",
+      "kind": "function",
+      "file": "include/tensor/persistent_tensor_fingerprint_graph.h",
+      "line": 104,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "QuantizationStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 228,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "QuantizationStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 228,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~RoutingGuard",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 270,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "SamplingStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 282,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "SamplingStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 282,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~TNSRTask",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 203,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TNSRTask",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 206,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TNSRTask",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 206,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 207,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 207,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 207,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TNSRTask",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 208,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TNSRTask",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 208,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 209,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 209,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 209,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isCancelRequested",
+      "kind": "function",
+      "file": "include/tensor/tnsr_task.h",
+      "line": 243,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TTDecompositionStrategy",
+      "kind": "function",
+      "file": "include/tensor/compression_strategy.h",
+      "line": 169,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "lookup",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 249,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "size",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 250,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "build",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 112,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "type",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 155,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "type",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 155,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "gridShape",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 156,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "gridShape",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 156,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "precision",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 157,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "precision",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 157,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "describe",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 160,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorButterflyOperator",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 203,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorButterflyOperator",
+      "kind": "function",
+      "file": "include/tensor/tensor_butterfly_operator.h",
+      "line": 203,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorCompressionRoutingAccelerator",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 30,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "compressToInt8",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 32,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "compressToInt8",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 32,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "compressToInt8",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 32,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "computeRoutingScores",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 36,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "computeRoutingScores",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 36,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "computeRoutingScores",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 36,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 40,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 40,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "compressToInt8Cpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 43,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "compressToInt8Cpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 43,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "compressToInt8Cpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 43,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "computeRoutingScoresCpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 44,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "computeRoutingScoresCpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 44,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "computeRoutingScoresCpu",
+      "kind": "function",
+      "file": "include/tensor/tensor_compression_routing_accelerator.h",
+      "line": 44,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "writeCount",
+      "kind": "function",
+      "file": "include/tensor/tensor_core_bridge.h",
+      "line": 67,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "writeCount",
+      "kind": "function",
+      "file": "include/tensor/tensor_core_bridge.h",
+      "line": 67,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "backend",
+      "kind": "function",
+      "file": "include/tensor/tensor_core_bridge.h",
+      "line": 72,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "getRaw",
+      "kind": "function",
+      "file": "include/tensor/tensor_core_bridge.h",
+      "line": 75,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "getRaw",
+      "kind": "function",
+      "file": "include/tensor/tensor_core_bridge.h",
+      "line": 75,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "getStats",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 505,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "emitDiagnostic",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 523,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "formatErrorMessage",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 526,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "formatErrorMessage",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 526,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "isRecoverable",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 530,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isRecoverable",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 530,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorErrorHandler",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 82,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "getResilienceMonitor",
+      "kind": "function",
+      "file": "include/tensor/tensor_error_handling.h",
+      "line": 165,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorFingerprintGraph",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 98,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "addAdapter",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 134,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "addAdapter",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 134,
+      "scope": "include",
+      "param_total": 5,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "addAdapter",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 134,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "stats",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 262,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "replaceTenantDomainEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 290,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "replaceTenantDomainEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 290,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "replaceTenantDomainEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 290,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "replaceTenantEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 293,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "replaceTenantEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 293,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "replaceTenantEntries",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 293,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "findSimilarImpl",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 297,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "findSimilarImpl",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 297,
+      "scope": "include",
+      "param_total": 6,
+      "param_docs_count": 2
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "columnMeans",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 305,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "columnMeans",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 305,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "columnMeans",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 305,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 311,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 311,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "cosineSimilarity",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 311,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "cosineSimilarityZeroPadded",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 316,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "cosineSimilarityZeroPadded",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 316,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "cosineSimilarityZeroPadded",
+      "kind": "function",
+      "file": "include/tensor/tensor_fingerprint_graph.h",
+      "line": 316,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "create",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 78,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "create",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 78,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~TensorIndexManager",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 80,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "getIndex",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 144,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 1
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIndexManager",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 280,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorIndexManager",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 280,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "indexFilePath",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 283,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "indexFilePath",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 283,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "legacyIndexFilePath",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 285,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "legacyIndexFilePath",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 285,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "tenantDataDir",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 287,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "tenantDataDir",
+      "kind": "function",
+      "file": "include/tensor/tensor_index_manager.h",
+      "line": 287,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~TensorIngestionBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 58,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIngestionBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 61,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorIngestionBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 61,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 62,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 62,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 62,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIngestionBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 63,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorIngestionBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 63,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 64,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 64,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 64,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "setEpsilon",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 69,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "setMaxRank",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 71,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "setMinKappa",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 73,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "shouldDecompose",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 110,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "shouldDecompose",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 110,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isAvailable",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 115,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "description",
+      "kind": "function",
+      "file": "include/tensor/tensor_ingestion_bridge.h",
+      "line": 118,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorMidLayer",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 98,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~TensorMidLayer",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 99,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "plan",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 105,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "plan",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 105,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "plan",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 105,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "classify",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 131,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "classify",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 131,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "classify",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 131,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "annScopeKindForLayer",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 132,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "annScopeKindForLayer",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 132,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "annScopeKindForLayer",
+      "kind": "function",
+      "file": "include/tensor/tensor_mid_layer.h",
+      "line": 132,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "slices",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 69,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "coreCount",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 74,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "totalBytes",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 79,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isLocked",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 90,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "lockedRegions",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 93,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 113,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 115,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 115,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 116,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 116,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 116,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 118,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 118,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 119,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 119,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 119,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorMmapBridge",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 126,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "buildFromTrain",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 143,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "buildFromTrain",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 143,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "buildFromFd",
+      "kind": "function",
+      "file": "include/tensor/tensor_mmap_bridge.h",
+      "line": 168,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "nodeCount",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 49,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "nodeCount",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 49,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "edgeCount",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 50,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "edgeCount",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 50,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "nodes",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 51,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "nodes",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 51,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "edges",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 52,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "edges",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 52,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "neighbors",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 55,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "neighbors",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 55,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "neighbors",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 55,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "exportPrometheusText",
+      "kind": "function",
+      "file": "include/tensor/tensor_workflow_observability.h",
+      "line": 58,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "evaluateSlo",
+      "kind": "function",
+      "file": "include/tensor/tensor_workflow_observability.h",
+      "line": 59,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "makeSyntheticTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_integration_baseline.cpp",
+      "line": 42,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeSyntheticTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_integration_baseline.cpp",
+      "line": 42,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeSyntheticTrain",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_integration_baseline.cpp",
+      "line": 42,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "populateAdapters",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_integration_baseline.cpp",
+      "line": 70,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "populateAdapters",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_integration_baseline.cpp",
+      "line": 70,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorPipelineFixture",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "FederatedTensorSummariesTest",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "RegistryTestCompressionStrategy",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 67,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "RegistryTestCompressionStrategy",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 67,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "RegistryTestCompressionStrategy",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorEdgeCaseHandlerFixture",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_bridge_edge_cases_focused.cpp",
+      "line": 26,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorEdgeCaseHandlerFixture",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Test",
+      "kind": "class",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "f32ToF16",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 82,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "f32ToF16",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 82,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "matMul128",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 92,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "matMul128",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 92,
+      "scope": "benchmarks",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "mockReshape",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 113,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockReshape",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 113,
+      "scope": "benchmarks",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockReshape",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 113,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "elementWiseAdd",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 119,
+      "scope": "benchmarks",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "convertF32ToF16",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 126,
+      "scope": "benchmarks",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 133,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 133,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 133,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "mockSliceView",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 143,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockSliceView",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 143,
+      "scope": "benchmarks",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockSliceView",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 143,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Repetitions",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 182,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Repetitions",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_release_gates.cpp",
+      "line": 182,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "isHardTensorError",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 175,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isHardTensorError",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 175,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "isResourceError",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 187,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "isResourceError",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 187,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "dtypeByteSize",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 213,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "dtypeByteSize",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 213,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "areDtypesCompatible",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 233,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "areDtypesCompatible",
+      "kind": "function",
+      "file": "include/tensor/tensor_api_contract.h",
+      "line": 233,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "emitUnifiedDiagnostic",
+      "kind": "function",
+      "file": "src/tensor/tensor_error_handling.cpp",
+      "line": 606,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "emitUnifiedDiagnostic",
+      "kind": "function",
+      "file": "src/tensor/tensor_error_handling.cpp",
+      "line": 606,
+      "scope": "src",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "shapeProduct",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 67,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "shapeProduct",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 67,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockReshapeValidate",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 76,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockReshapeValidate",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 76,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "mockSlice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 108,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockSlice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 108,
+      "scope": "tests",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockSlice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 108,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 114,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 114,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockSelectDevice",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 114,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockResultsAgree",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 119,
+      "scope": "tests",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockResultsAgree",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 119,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "mockDtypeCheck",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 125,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "mockDtypeCheck",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 125,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "utcTimestamp",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 34,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "utcTimestamp",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 34,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "utcTimestamp",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 34,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "expectUnsupportedCompression",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 53,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "expectUnsupportedCompression",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_mid_layer_abstractions.cpp",
+      "line": 53,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toJson",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 140,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "route",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 53,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "route",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 53,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "route",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 53,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "BridgeRouter",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "dedup",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 44,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "dedup",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 44,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "dedup",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 44,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "DedupEngine",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "replay",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 40,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "replay",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 40,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "replay",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 40,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "DedupGraph",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "query",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 35,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "query",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 35,
+      "scope": "benchmarks",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "query",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 35,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "GraphQuery",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "write_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 54,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "write_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 54,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "write_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 54,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "read_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 58,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "read_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 58,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "read_node",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 58,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "GraphStore",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 26,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 26,
+      "scope": "benchmarks",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "benchmarks/tensor/bench_tensor_dedicated_gates.cpp",
+      "line": 26,
+      "scope": "benchmarks"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIndex",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 30,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 30,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "insert",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_highcardinality_stress.cpp",
+      "line": 30,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorStore",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "RepositoryStats",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "RouteMetrics",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "ColumnSchema",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "DetectorEntry",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "CompressionConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "toJson",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 154,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toJson",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 154,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toJson",
+      "kind": "function",
+      "file": "include/tensor/dream_orchestrator.h",
+      "line": 140,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Ok",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 143,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "Ok",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 143,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "Error",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 146,
+      "scope": "include",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "Error",
+      "kind": "function",
+      "file": "include/tensor/tensor_edge_case_handler.h",
+      "line": 146,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Entry",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "paramCount",
+      "kind": "function",
+      "file": "include/tensor/adapter_repository.h",
+      "line": 65,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "atU",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 69,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "atU",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 69,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "atU",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 70,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "atU",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 70,
+      "scope": "include",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "atU",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 70,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "atB",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 73,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "atB",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 73,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "atB",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 75,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "atB",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 75,
+      "scope": "include",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "atB",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 75,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "numParams",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 79,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "totalParams",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 82,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "clone",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 85,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HTSearchResult",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "order",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 133,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "totalParams",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 136,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "compressionRatio",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 138,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toTTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 157,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "reconstruct",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 160,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "serialize",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 165,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 172,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 176,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "HTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 176,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 190,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 190,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 190,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 207,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "HTTrain",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 207,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 208,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 208,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 208,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "clone",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 211,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "deserialize",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 168,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "deserialize",
+      "kind": "function",
+      "file": "include/tensor/ht_train.h",
+      "line": 168,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HissConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HnswLayer",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 92,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "HnswLayer",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 92,
+      "scope": "src",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~HnswLayer",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 103,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HnswLayer",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 110,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "HnswLayer",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 110,
+      "scope": "src",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 111,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 111,
+      "scope": "src",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 111,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "search",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 176,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "search",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 176,
+      "scope": "src",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "search",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 176,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "size",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 223,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "size",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 223,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HnswLayer",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "get",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 261,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "get",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 261,
+      "scope": "src",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "get",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 261,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "size",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 265,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "size",
+      "kind": "function",
+      "file": "src/tensor/hnsw_tt_bridge.cpp",
+      "line": 265,
+      "scope": "src"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TTStore",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HnswTTConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "HyperIndexConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "ForeignKeyEdge",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "ForeignKeyGraphConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "contract",
+      "kind": "function",
+      "file": "include/tensor/hyper_index_builder.h",
+      "line": 77,
+      "scope": "include",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "contract",
+      "kind": "function",
+      "file": "include/tensor/hyper_index_builder.h",
+      "line": 77,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "IndexHandle",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "PersistedEntry",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "toTTTrain",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 169,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "toTTTrain",
+      "kind": "function",
+      "file": "include/tensor/hiss_structural_search.h",
+      "line": 169,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "SimilarityResult",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TNSRConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TNSRReport",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TableRow",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorAccelerationStats",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "OperationStats",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "GraphStats",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorGraphEdge",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorGraphNode",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorIndexStats",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "Region",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorSearchResult",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorTrain",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorTrainCore",
+      "kind": "function",
+      "file": "include/tensor/tensor_compat.h",
+      "line": 30,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator const themis::storage::TTTrain &",
+      "kind": "function",
+      "file": "include/tensor/tensor_compat.h",
+      "line": 33,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator themis::storage::TTTrain &",
+      "kind": "function",
+      "file": "include/tensor/tensor_compat.h",
+      "line": 34,
+      "scope": "include"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorTrainCore",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorWorkflowHealthSummary",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "TensorWorkflowSloConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "UTRConfig",
+      "kind": "struct",
+      "file": "",
+      "line": 0,
+      "scope": "other"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "MockTensor",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
       "line": 93,
       "scope": "tests"
     },
     {
-      "rule": "missing_brief",
-      "symbol": "makeVec",
+      "rule": "missing_param_docs",
+      "symbol": "MockTensor",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 40,
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 93,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "~MockTensor",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 94,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "MockTensor",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 97,
       "scope": "tests"
     },
     {
       "rule": "missing_param_docs",
-      "symbol": "makeVec",
+      "symbol": "MockTensor",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 40,
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 97,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 98,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 98,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "operator=",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_contract_hardening_focused.cpp",
+      "line": 98,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "expectNear",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_core_matmul.cpp",
+      "line": 101,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "expectNear",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_core_matmul.cpp",
+      "line": 101,
+      "scope": "tests",
+      "param_total": 3,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeConstantEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 68,
       "scope": "tests",
       "param_total": 2,
       "param_docs_count": 0
     },
     {
       "rule": "missing_return_docs",
-      "symbol": "makeVec",
+      "symbol": "makeConstantEmbedding",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 40,
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 68,
       "scope": "tests"
     },
     {
       "rule": "missing_brief",
-      "symbol": "l2sq",
+      "symbol": "makeRankOneEmbedding",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 48,
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 74,
       "scope": "tests"
     },
     {
       "rule": "missing_param_docs",
-      "symbol": "l2sq",
+      "symbol": "makeRankOneEmbedding",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 48,
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 74,
       "scope": "tests",
       "param_total": 2,
       "param_docs_count": 0
     },
     {
       "rule": "missing_return_docs",
-      "symbol": "l2sq",
+      "symbol": "makeRankOneEmbedding",
       "kind": "function",
-      "file": "tests/vector_search/test_vector_search_highcardinality_stress.cpp",
-      "line": 48,
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 74,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeContextWithEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 90,
+      "scope": "tests",
+      "param_total": 4,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeContextWithEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 90,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "makeConfig",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 117,
+      "scope": "tests",
+      "param_total": 1,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "makeConfig",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge.cpp",
+      "line": 117,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "generateRandomEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 26,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "generateRandomEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 26,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "generateRandomEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 26,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_brief",
+      "symbol": "generateRankOneEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 37,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "generateRankOneEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 37,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "generateRankOneEmbedding",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp",
+      "line": 37,
+      "scope": "tests"
+    },
+    {
+      "rule": "missing_param_docs",
+      "symbol": "generateTestTrain",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 106,
+      "scope": "tests",
+      "param_total": 2,
+      "param_docs_count": 0
+    },
+    {
+      "rule": "missing_return_docs",
+      "symbol": "generateTestTrain",
+      "kind": "function",
+      "file": "tests/tensor/test_tensor_stress_suite_focused.cpp",
+      "line": 106,
       "scope": "tests"
     }
   ]

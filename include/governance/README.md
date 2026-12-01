@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -60,10 +60,9 @@ The repository's `linux-release` preset exists in `CMakePresets.json`; it
 requires the documented Linux/vcpkg toolchain and configures tests and
 benchmarks off by default. Consult `SETUP.md` and the selected preset before
 building. There is no module-specific `ENABLE_GOVERNANCE` switch. Tests are
-registered through the repository CMake configuration;
-`tests/governance/CMakeLists.txt` currently excludes the
-operational-audit-evidence and policy-versioning/approval suites from that
-module-focused registration. Check the current configured CTest list before
+registered through the repository CMake configuration, including the
+operational-audit-evidence and policy-versioning/approval suites. Check the
+current configured CTest list and passing run artifacts before
 selecting a test. Benchmarks are optional (`THEMIS_BUILD_BENCHMARKS`) and their
 current location/targets are documented in
 [`benchmarks/governance/README.md`](../../benchmarks/governance/README.md).

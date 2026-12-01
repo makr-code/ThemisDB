@@ -50,8 +50,12 @@
 
 #include <chrono>
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <future>
+#include <mutex>
+#include <optional>
+#include <condition_variable>
 #include <stdexcept>
 
 namespace themis {
@@ -114,44 +118,108 @@ class FirstWriteWinsStrategy : public IConflictResolutionStrategy {
 
 class ApplicationCustomStrategy : public IConflictResolutionStrategy {
  public:
+  struct CallbackAdmission {
+    std::atomic_flag in_flight = ATOMIC_FLAG_INIT;
+  };
+
+  struct CallbackState {
+    std::mutex mutex;
+    std::condition_variable completed;
+    std::optional<std::string> winner;
+    std::exception_ptr failure;
+    bool ready{false};
+  };
+
   /**
    * @brief Application Custom Strategy.
    * @param[in] callback Input parameter.
    * @return Return value.
    */
   explicit ApplicationCustomStrategy(
-      std::shared_ptr<ProcessConflictResolverCallback> callback)
-      : callback_(std::move(callback)), fallback_(std::make_unique<LastWriteWinsStrategy>()) {}
+      std::shared_ptr<ProcessConflictResolverCallback> callback,
+      std::chrono::milliseconds callback_timeout,
+      std::shared_ptr<CallbackAdmission> admission)
+      : callback_(std::move(callback)),
+        callback_timeout_(callback_timeout),
+        admission_(std::move(admission)),
+        fallback_(std::make_unique<LastWriteWinsStrategy>()) {}
 
   std::string ResolveConflict(const ConflictMetadata& metadata) override {
     if (!callback_) {
+      utils::Logger::Warn(
+          "Custom conflict resolver callback is not registered, using LWW fallback");
       return fallback_->ResolveConflict(metadata);
     }
 
+    if (admission_->in_flight.test_and_set(std::memory_order_acq_rel)) {
+      utils::Logger::Warn(
+          "Conflict resolver callback already in flight, using LWW fallback");
+      return fallback_->ResolveConflict(metadata);
+    }
+
+    const auto callback = callback_;
+    const auto state = std::make_shared<CallbackState>();
+    const auto admission = admission_;
     try {
-      // Call application callback with timeout
-      auto future = std::async(std::launch::async, [this, &metadata]() {
-        return callback_->Resolve(metadata);
+      std::thread worker([callback, admission, state, metadata] {
+        try {
+          state->winner = callback->Resolve(metadata);
+        } catch (...) {
+          state->failure = std::current_exception();
+        }
+        {
+          std::lock_guard<std::mutex> lock(state->mutex);
+          state->ready = true;
+        }
+        admission->in_flight.clear(std::memory_order_release);
+        state->completed.notify_one();
       });
-
-      const auto kTimeoutMs = std::chrono::milliseconds(5000);
-      if (future.wait_for(kTimeoutMs) == std::future_status::timeout) {
-        utils::Logger::Warn(
-            "Conflict resolver callback timed out, using LWW fallback");
-        return fallback_->ResolveConflict(metadata);
-      }
-
-      return future.get();
+      worker.detach();
     } catch (const std::exception& e) {
+      admission_->in_flight.clear(std::memory_order_release);
       utils::Logger::Error(
-          "Conflict resolver callback failed: %s, using LWW fallback",
+          "Conflict resolver callback could not be scheduled: %s, using LWW fallback",
           e.what());
       return fallback_->ResolveConflict(metadata);
     }
+
+    std::unique_lock<std::mutex> lock(state->mutex);
+    if (!state->completed.wait_for(
+            lock, callback_timeout_, [&state] { return state->ready; })) {
+      utils::Logger::Warn(
+          "Conflict resolver callback timed out after %lld ms, using LWW fallback",
+          static_cast<long long>(callback_timeout_.count()));
+      return fallback_->ResolveConflict(metadata);
+    }
+
+    if (state->failure) {
+      try {
+        std::rethrow_exception(state->failure);
+      } catch (const std::exception& e) {
+        utils::Logger::Error(
+            "Conflict resolver callback failed: %s, using LWW fallback",
+            e.what());
+      } catch (...) {
+        utils::Logger::Error(
+            "Conflict resolver callback failed with a non-standard exception, "
+            "using LWW fallback");
+      }
+      return fallback_->ResolveConflict(metadata);
+    }
+
+    if (!state->winner ||
+        (*state->winner != metadata.v1_id && *state->winner != metadata.v2_id)) {
+      utils::Logger::Error(
+          "Conflict resolver callback returned an invalid winner, using LWW fallback");
+      return fallback_->ResolveConflict(metadata);
+    }
+    return *state->winner;
   }
 
  private:
   std::shared_ptr<ProcessConflictResolverCallback> callback_;
+  std::chrono::milliseconds callback_timeout_;
+  std::shared_ptr<CallbackAdmission> admission_;
   std::unique_ptr<IConflictResolutionStrategy> fallback_;
 };
 
@@ -168,7 +236,11 @@ class ProcessConflictResolverImpl {
    */
   explicit ProcessConflictResolverImpl(const ConflictResolverConfig& config)
       : config_(config),
-        strategy_(CreateStrategy(config.strategy, nullptr)),
+        callback_admission_(std::make_shared<ApplicationCustomStrategy::CallbackAdmission>()),
+        strategy_(CreateStrategy(
+            config.strategy, nullptr,
+            std::chrono::milliseconds(config.callback_timeout_ms),
+            callback_admission_)),
         conflicts_detected_(0),
         conflicts_resolved_(0) {
     utils::Logger::Info(
@@ -222,18 +294,21 @@ class ProcessConflictResolverImpl {
    * @return Return value.
    * @details Calls: std::move().
    */
-  static std::unique_ptr<IConflictResolutionStrategy> CreateStrategy(
+  static std::shared_ptr<IConflictResolutionStrategy> CreateStrategy(
       const std::string& strategy_name,
-      std::shared_ptr<ProcessConflictResolverCallback> callback) {
+      std::shared_ptr<ProcessConflictResolverCallback> callback,
+      std::chrono::milliseconds callback_timeout,
+      std::shared_ptr<ApplicationCustomStrategy::CallbackAdmission> admission) {
     if (strategy_name == "LWW") {
-      return std::make_unique<LastWriteWinsStrategy>();
+      return std::make_shared<LastWriteWinsStrategy>();
     } else if (strategy_name == "FWW") {
-      return std::make_unique<FirstWriteWinsStrategy>();
+      return std::make_shared<FirstWriteWinsStrategy>();
     } else if (strategy_name == "custom") {
-      return std::make_unique<ApplicationCustomStrategy>(std::move(callback));
+      return std::make_shared<ApplicationCustomStrategy>(
+          std::move(callback), callback_timeout, std::move(admission));
     }
-    // Default to LWW
-    return std::make_unique<LastWriteWinsStrategy>();
+    throw std::invalid_argument(
+        "Conflict resolver strategy must be LWW, FWW, or custom");
   }
 
   /**
@@ -256,7 +331,8 @@ class ProcessConflictResolverImpl {
   ConflictResolverConfig config_;
 
   mutable std::mutex resolver_mutex_;
-  std::unique_ptr<IConflictResolutionStrategy> strategy_;
+  std::shared_ptr<ApplicationCustomStrategy::CallbackAdmission> callback_admission_;
+  std::shared_ptr<IConflictResolutionStrategy> strategy_;
   std::shared_ptr<ProcessConflictResolverCallback> callback_;
 
   mutable std::mutex conflict_history_mutex_;
@@ -290,7 +366,12 @@ std::string ProcessConflictResolverImpl::ResolveConflict(
     uint64_t v1_timestamp, const std::string& v1_sender,
     const std::string& v2_id, uint64_t v2_timestamp,
     const std::string& v2_sender) {
-  auto start_time = std::chrono::high_resolution_clock::now();
+  if (model_id.empty() || v1_id.empty() || v2_id.empty() || v1_id == v2_id) {
+    throw std::invalid_argument(
+        "Conflict resolution requires a model ID and two distinct version IDs");
+  }
+
+  const auto start_time = std::chrono::steady_clock::now();
 
   ConflictMetadata metadata;
   metadata.model_id = model_id;
@@ -303,19 +384,25 @@ std::string ProcessConflictResolverImpl::ResolveConflict(
       std::chrono::system_clock::time_point{std::chrono::milliseconds(v2_timestamp)};
   metadata.v2_sender_node_id = v2_sender;
 
-  conflicts_detected_++;
+  std::shared_ptr<IConflictResolutionStrategy> strategy;
+  {
+    std::lock_guard<std::mutex> lock(resolver_mutex_);
+    strategy = strategy_;
+  }
+  const std::string winner = strategy->ResolveConflict(metadata);
 
-  std::lock_guard<std::mutex> lock(resolver_mutex_);
-  std::string winner = strategy_->ResolveConflict(metadata);
-
-  auto end_time = std::chrono::high_resolution_clock::now();
-  uint64_t duration_ms =
+  const auto end_time = std::chrono::steady_clock::now();
+  const uint64_t duration_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(end_time -
                                                              start_time)
           .count();
 
-  total_resolution_time_ms_ += duration_ms;
-  conflicts_resolved_++;
+  {
+    std::lock_guard<std::mutex> lock(metrics_mutex_);
+    ++conflicts_detected_;
+    ++conflicts_resolved_;
+    total_resolution_time_ms_ += duration_ms;
+  }
 
   utils::Logger::Info(
       "ResolveConflict: model=%s, winner=%s, duration_ms=%llu",
@@ -333,7 +420,10 @@ void ProcessConflictResolverImpl::RegisterResolver(
     std::shared_ptr<ProcessConflictResolverCallback> resolver) {
   std::lock_guard<std::mutex> lock(resolver_mutex_);
   callback_ = resolver;
-  strategy_ = CreateStrategy("custom", resolver);
+  strategy_ = CreateStrategy(
+      "custom", std::move(resolver),
+      std::chrono::milliseconds(config_.callback_timeout_ms),
+      callback_admission_);
   utils::Logger::Info("Conflict resolver callback registered");
 }
 

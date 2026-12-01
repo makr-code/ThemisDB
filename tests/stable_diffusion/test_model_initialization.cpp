@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -30,18 +31,15 @@ TEST(StableDiffusionModelInitialization, DefaultConfigValuesAreValid) {
     const SDConfig cfg = SDConfig::fromJson({});
     EXPECT_EQ(cfg.width, 512);
     EXPECT_EQ(cfg.height, 512);
-    EXPECT_EQ(cfg.steps, 1);
+    EXPECT_EQ(cfg.steps, 20);
     EXPECT_FLOAT_EQ(cfg.cfg_scale, 7.0f);
     EXPECT_EQ(cfg.sampler, "euler_a");
 }
 
-TEST(StableDiffusionModelInitialization, InvalidDimensionsAreClampedToSafeDefaults) {
-    const SDConfig cfg = SDConfig::fromJson({{"width", 0}, {"height", -4}, {"steps", 0}});
-    EXPECT_GE(cfg.width, 1);
-    EXPECT_GE(cfg.height, 1);
-    EXPECT_GE(cfg.steps, 1);
-    EXPECT_EQ(cfg.width, 512);
-    EXPECT_EQ(cfg.height, 512);
+TEST(StableDiffusionModelInitialization, InvalidDimensionsAreRejected) {
+    EXPECT_THROW(
+        SDConfig::fromJson({{"width", 0}, {"height", -4}, {"steps", 0}}),
+        std::invalid_argument);
 }
 
 TEST(StableDiffusionModelInitialization, PluginInitializesInStubModeWithoutModelFile) {
@@ -49,12 +47,31 @@ TEST(StableDiffusionModelInitialization, PluginInitializesInStubModeWithoutModel
     EXPECT_TRUE(plugin.initialize("", {}));
     EXPECT_TRUE(plugin.isInitialized());
     EXPECT_EQ(plugin.getModelId(), "stub");
+    EXPECT_EQ(plugin.getBackendMode(), "stub");
+    EXPECT_TRUE(plugin.isDegraded());
+    EXPECT_EQ(plugin.getStatistics()["backend_mode"], "stub");
 }
 
-TEST(StableDiffusionModelInitialization, PluginUsesIncomingModelIdDuringInitialization) {
+TEST(StableDiffusionModelInitialization, StubBackendRejectsRequestedModelPath) {
     SDPlugin plugin(std::make_unique<SDStubGenerator>(), SDPromptSanitizer({}));
-    EXPECT_TRUE(plugin.initialize("/models/safetensors/model.safetensors", {}));
-    EXPECT_EQ(plugin.getModelId(), "/models/safetensors/model.safetensors");
+    EXPECT_FALSE(plugin.initialize("/models/safetensors/model.safetensors", {}));
+    EXPECT_FALSE(plugin.isInitialized());
+    EXPECT_NE(plugin.getModelId(), "/models/safetensors/model.safetensors");
+}
+
+TEST(StableDiffusionModelInitialization, InvalidPolicyFileFailsClosed) {
+    SDPlugin plugin(std::make_unique<InMemorySDGenerator>(), SDPromptSanitizer({"fallback"}));
+    EXPECT_FALSE(plugin.initialize("", {
+        {"blocked_keywords_file", "/path/that/does/not/exist/policy.txt"}
+    }));
+    EXPECT_FALSE(plugin.isInitialized());
+    EXPECT_FALSE(plugin.generate("fallback prompt", {}).success);
+}
+
+TEST(StableDiffusionModelInitialization, DigestWithoutModelPathFailsClosed) {
+    SDPlugin plugin(std::make_unique<SDStubGenerator>(), SDPromptSanitizer({}));
+    EXPECT_FALSE(plugin.initialize("", {{"model_sha256", std::string(64, 'a')}}));
+    EXPECT_FALSE(plugin.isInitialized());
 }
 
 TEST(StableDiffusionModelInitialization, BlockedKeywordsFileOverridesDefaultPolicy) {

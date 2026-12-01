@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <memory>
@@ -90,11 +91,16 @@ struct ImageMetadata {
 };
 
 /**
- * @brief Image Embedding Result
+ * @brief Image embedding result, including explicit degradation information.
+ * @note A successful result may have degraded=true when a backend provides a
+ *       usable non-production reference vector rather than model inference.
+ *       Callers must check both fields before admitting semantic outputs.
  */
 struct EmbeddingResult {
     bool success = false;
     std::string error_message;
+    bool degraded = false;              ///< Valid output, but not production-model inference
+    std::string degradation_reason;     ///< Non-empty explanation when degraded is true
     
     std::vector<float> embedding;      // Embedding vector
     int dimension = 0;                 // Embedding dimension
@@ -261,6 +267,31 @@ public:
                 return settings_.at(ptr).get<T>();
             }
         } catch (...) {}
+        return default_value;
+    }
+
+    /**
+     * @brief Read a configuration value and distinguish invalid types.
+     * @param path Dot-delimited JSON path.
+     * @param default_value Value returned when the path is absent.
+     * @param valid Set to false when a present value cannot be converted to T.
+     * @return The configured value, or default_value when absent/invalid.
+     * @note Missing values preserve valid=true and use the documented default;
+     *       present values with an invalid type fail closed via valid=false.
+     */
+    template<typename T>
+    T getValidated(const std::string& path, T default_value, bool& valid) const {
+        try {
+            std::string fixed_path = path;
+            std::replace(fixed_path.begin(), fixed_path.end(), '.', '/');
+            json::json_pointer ptr("/" + fixed_path);
+
+            if (settings_.contains(ptr)) {
+                return settings_.at(ptr).get<T>();
+            }
+        } catch (...) {
+            valid = false;
+        }
         return default_value;
     }
     

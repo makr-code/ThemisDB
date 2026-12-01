@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,13 +30,19 @@ their own operational plan.
   policy depends on manifest edition/license restrictions: those paths do not
   read `plugin.json`. OCI verifies the downloaded layer digest, not manifest
   policy or publisher identity.
-- Keep production and development build modes distinct. In `NDEBUG` builds,
-  the current manager requires its manifest `.sig` hash check and configures
-  the binary verifier to require signatures; development builds permit unsigned
-  plugins. `THEMIS_TEST_MODE` skips the manifest check in tests. See
-  [`TRUST.md`](./TRUST.md) for the exact limits of these controls.
+- Keep manifest and binary verification distinct. The manager requires a
+  signed binary from a certificate whose SHA-256 fingerprint is configured in
+  `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS` (or supplied to its constructor)
+  in every build mode; an empty pin set rejects all binaries. In `NDEBUG`
+  builds, the manager additionally requires its manifest `.sig` hash check.
+  Development builds allow unsigned or mismatched manifests with warnings, and
+  `THEMIS_TEST_MODE` skips that manifest check. See [`TRUST.md`](./TRUST.md)
+  for the limits of these controls.
 - Restrict write access to plugin directories and cache directories to the
-  deployment mechanism. Hot-plug can react to directory changes without a
+  trusted deployment mechanism. The verifier and native loader access a binary
+  by pathname in separate operations, so signer pinning does not protect
+  against replacement by a principal that can write those directories during
+  loading or reload. Hot-plug can react to directory changes without a
   separate operator confirmation.
 - Configure OCI credentials per registry according to deployment policy.
   `OciRegistryClient` defaults to a 30-second request timeout; no separate
@@ -57,9 +63,19 @@ chooses the collection interval and backend.
 
 The health monitor defaults are a 30-second check interval, three recovery
 attempts, exponential backoff beginning at five seconds and capped at 300
-seconds, a 10-second health-check timeout, and a 30-second recovery timeout.
+seconds, and configuration fields for 10-second health-check and 30-second
+recovery timeouts. The timeout fields are currently not enforced because
+health and recovery methods execute synchronously in process; they are
+configuration metadata, not a cancellation guarantee. Plugin implementations
+must therefore return promptly and cannot be assumed to have a killable
+recovery path. Recovery retries are bounded by `max_recovery_attempts`.
+Automatic and manual triggering share that bound. A successful recovery resets
+the consecutive budget; an action that remains unhealthy is a failed recovery,
+and a `DEGRADED` post-check is explicitly reported as degraded.
+
 These are defaults, not deployment SLOs. Validate actual plugin health-check
-and recovery behavior under the target workload.
+and recovery behavior under the target workload. Treat a blocking plugin
+health/recovery implementation as an operator-visible host-process risk.
 
 Hot-plug monitoring is disabled by default. When enabled, automatic load,
 reload, and unload flags default to true; set them explicitly to match the

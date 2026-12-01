@@ -103,6 +103,9 @@ struct RetentionRule {
  * Policy that governs how historical data is cleaned up.
  */
 struct RetentionPolicy {
+    /// Upper bound for retry loops. Larger values are rejected.
+    static constexpr int kMaxRetentionRetries = 8;
+
     RetentionType type{RetentionType::TIME_BASED};
 
     // --- TIME_BASED ---
@@ -141,7 +144,7 @@ struct RetentionPolicy {
 
     // --- Retry ---
     /// How many times to retry enforcement when errors are encountered.
-    /// 0 means no retry (single attempt only).
+    /// 0 means no retry (single attempt only); valid range is 0..8.
     int max_retries{0};
 
     // --- Archiving ---
@@ -208,6 +211,8 @@ public:
      * @brief Set the retention policy for a named table.
      * @param table_name Logical table name.
      * @param policy Policy copied and applied to that table by enforcement.
+     * @throws std::invalid_argument when table_name is empty or max_retries
+     *         is outside the bounded supported range.
      */
     void setPolicy(const std::string& table_name, const RetentionPolicy& policy);
 

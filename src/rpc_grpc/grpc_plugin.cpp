@@ -11,7 +11,10 @@
 
 #include "grpc_plugin.h"
 #include "rpc_grpc/rpc_grpc_api_contract.h"
+#include "core/production_mode.h"
 #include <spdlog/spdlog.h>
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -35,6 +38,18 @@ bool tryParseConfigInt(const std::string& value, int& parsed_value) noexcept {
     } catch (const std::out_of_range&) {
         return false;
     }
+}
+
+bool isLoopbackHost(const std::string& host) {
+    std::string normalized = host;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char character) {
+                       return static_cast<char>(std::tolower(character));
+                   });
+    return normalized == "localhost" ||
+           normalized == "127.0.0.1" ||
+           normalized == "::1" ||
+           normalized == "[::1]";
 }
 
 } // namespace
@@ -219,13 +234,24 @@ bool GRPCServer::startWithCredentials(
             int admin_port = 0;
             if (tryParseConfigInt(ap_it->second, admin_port)
                 && admin_port > 0 && admin_port < 65536) {
+                if (!config_.tls_enabled &&
+                    (!isLoopbackHost(config_.host) ||
+                     themis::core::ProductionMode::isEnabled())) {
+                    std::cerr << "[RPC-E8302] gRPC admin listener rejected: plaintext "
+                                 "credentials are permitted only on development loopback binds"
+                              << std::endl;
+                    admin_address_.clear();
+                    return false;
+                }
+
                 admin_address_ = config_.host + ":" + std::to_string(admin_port);
-                // GAP-016: Log warning for insecure admin port binding (CWE-295).
-                std::cerr << "[RPC-W/GAP-016] GRPCServer: admin port " << admin_port
-                          << " bound with insecure credentials (CWE-295)."
-                          << std::endl;
-                builder.AddListeningPort(admin_address_,
-                                         grpc::InsecureServerCredentials());
+                if (!config_.tls_enabled) {
+                    std::cerr << "[RPC-W/GAP-016] GRPCServer: development admin listener "
+                              << admin_address_
+                              << " uses plaintext credentials on loopback."
+                              << std::endl;
+                }
+                builder.AddListeningPort(admin_address_, credentials);
             } else {
                 admin_address_.clear();
             }
@@ -265,7 +291,11 @@ bool GRPCServer::startWithCredentials(
             start_time_ = std::chrono::steady_clock::now();
             std::cout << "gRPC server listening on " << server_address_ << std::endl;
             if (!admin_address_.empty()) {
-                std::cout << "gRPC admin port bound on " << admin_address_ << std::endl;
+                std::cout << "gRPC admin port bound on " << admin_address_ << " using "
+                          << (config_.tls_enabled
+                                  ? (config_.auth_required ? "mTLS" : "TLS")
+                                  : "development-loopback plaintext")
+                          << " credentials" << std::endl;
             }
 
             // v0.3.0: mark global health as SERVING

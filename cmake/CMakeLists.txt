@@ -2638,8 +2638,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/toolbox/content_toolbox_bridge.cpp>
 
     # LLM core components
-    # ../src/llm/inference_admission.cpp is added conditionally below
-    ../src/llm/inference_admission.cpp
+    # ../src/llm/inference_admission.cpp is added conditionally below.
     ../src/cdc/changefeed.cpp
     ../src/cdc/changefeed_buffer.cpp
     ../src/cdc/consumer_group.cpp
@@ -6198,6 +6197,14 @@ else()
 endif()
 
 option(THEMIS_PLUGIN_SAGA_ORCHESTRATOR "Build the SAGA orchestrator plugin" ON)
+option(THEMIS_PLUGIN_IMAGE_YOLOV8 "Build the YOLOv8 ONNX image analysis plugin" OFF)
+option(THEMIS_PLUGIN_IMAGE_TESSERACT "Build the Tesseract OCR image analysis plugin" OFF)
+
+if((THEMIS_PLUGIN_IMAGE_YOLOV8 OR THEMIS_PLUGIN_IMAGE_TESSERACT) AND
+   EXISTS "${THEMIS_ROOT_DIR}/src/image_analysis/CMakeLists.txt")
+    add_subdirectory(${THEMIS_ROOT_DIR}/src/image_analysis
+                     ${CMAKE_CURRENT_BINARY_DIR}/src/image_analysis)
+endif()
 
 # Ethics AI Plugin: always available when THEMIS_PLUGIN_ETHICS_AI is set,
 # regardless of THEMIS_BUILD_ENTERPRISE_PLUGINS (dev-override supported).
@@ -6256,7 +6263,8 @@ if(THEMIS_BUILD_ENTERPRISE_PLUGINS)
 
     # Scraper Plugin – src/scraper/
     # -------------------------------------------------------------------------
-    if(EXISTS "${THEMIS_ROOT_DIR}/src/scraper/CMakeLists.txt")
+    if(EXISTS "${THEMIS_ROOT_DIR}/src/scraper/CMakeLists.txt" AND
+       NOT TARGET scraper_plugin)
         add_subdirectory(${THEMIS_ROOT_DIR}/src/scraper
                          ${CMAKE_CURRENT_BINARY_DIR}/src/scraper)
     endif()

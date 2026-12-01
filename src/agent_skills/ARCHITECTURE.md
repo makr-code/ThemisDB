@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,7 +23,7 @@ adapter retains a shared registry and uses the existing mode allow/deny
 checks; package text grants no capabilities. `excerpt` neither calls the
 registry nor receives implicit access through skill content.
 
-The core target depends on yaml-cpp and shared utility contracts, not on LLM
+The core target depends on yaml-cpp, OpenSSL and shared utility contracts, not on LLM
 or Excerpt. The `themis::llm` namespace remains unchanged, although the
 registry and adapter have separate public headers and targets. See the
 [module README](README.md) for source migration and shared error-registry
@@ -44,7 +44,8 @@ derived wiki. This is a source review, not runtime or performance evidence.
   `themis::Result<T>` values; there is no RocksDB read/write, package executor,
   or dependency resolver in this flow.
 - [Core CMake](CMakeLists.txt) lines 17–31 builds the C++20 static
-  `themis_agent_skills` target, linking yaml-cpp, spdlog and nlohmann_json.
+  `themis_agent_skills` target, linking yaml-cpp, spdlog, nlohmann_json and
+  OpenSSL::Crypto.
   The root [build](../../cmake/CMakeLists.txt) lines 3809–3814 adds it when
   `yaml-cpp::yaml-cpp` exists and errors if required by enabled LLM without
   that target. The monolithic LLM-enabled core links it at lines 4183–4185;
@@ -77,8 +78,10 @@ keys, a 1–64-byte lowercase alphanumeric/hyphen name matching the directory,
 and a nonempty UTF-8 description of at most 1,024 bytes. Unknown metadata
 fields are not execution declarations or validated dependency contracts.
 Output is `Result<size_t>{count}` and a published map of
-`SkillDescriptor{name, description, canonical package_root}`.
-See [parser](skill_registry.cpp) lines 249–377 and refresh lines 468–575.
+`SkillDescriptor{name, description, canonical package_root, revision_sha256}`.
+Discovery separately reads the entire manifest within the combined
+frontmatter/instruction byte limit and hashes those bytes.
+See the [parser and refresh implementation](skill_registry.cpp).
 
 The candidate is built outside the mutex and published under an exclusive
 lock only after every root succeeds. Invalid roots, duplicate names, malformed
@@ -92,36 +95,39 @@ instructions. Failure preserves metadata, not availability of the old files.
 
 `load("weather")` takes a shared snapshot, finds the exact name and selected
 root, validates `SKILL.md`, then reads the current whole file. It reparses
-frontmatter and compares **name and description only** with the descriptor.
-A changed description yields `ERR_LLM_SKILL_INVALID_METADATA`; unchanged
-metadata plus changed body yields the new body. Output is
-`SkillDocument{descriptor, instructions}` with owned string/path values,
-not an immutable revision. The header's “changed since discovery” error
-description is therefore broader than the implemented check.
-See [load](skill_registry.cpp) lines 599–650 and
-[contract](../../include/agent_skills/skill_registry.h) lines 94–103.
+frontmatter and compares name, description and the SHA-256 of the entire
+manifest with the descriptor. A changed description or body yields
+`ERR_LLM_SKILL_INVALID_METADATA` if otherwise valid. Output is
+`SkillDocument{descriptor, instructions}` with owned string/path values and
+a manifest SHA-256. This digest proves only the opened manifest bytes; it
+is not an immutable package or signed release revision.
+See [load](skill_registry.cpp) and the
+[contract](../../include/agent_skills/skill_registry.h).
 
 `readResource("weather", "references/format.md")` selects the same metadata
-root but does **not** call `load()` or revalidate `SKILL.md`; it returns only
-`Result<string>{"Use Celsius.\n"}` from the current file. A resource can
-change independently or remain readable after manifest deletion.
+root and checks the current manifest digest against the selected descriptor.
+It returns only `Result<string>{"Use Celsius.\n"}`; the companion
+`readResourceWithRevision()` also returns the manifest and resource hashes.
+Resource bytes can change independently and are hashed when read; neither
+operation pins resources across calls. A missing or changed manifest fails.
 `canonicalPackageFile()` rejects empty/absolute/rooted paths, dot/traversal
 components, symlinks, nonregular files and out-of-root resolution; malformed
 UTF-8/NUL paths fail before conversion. Missing files produce NOT_FOUND,
 other filesystem failures IO_FAILED, invalid content INVALID_CONTENT and
 oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
-See [path checks and resource read](skill_registry.cpp) lines 379–446,
-652–696. Neither operation pins opened bytes to the earlier validation.
+See [path checks and resource read](skill_registry.cpp). Neither operation
+pins opened bytes to the earlier path validation.
 
 ### 3. Optional tools to explicit host handoff
 
 `registerSkillTools(tools, shared_registry)` registers ordinary handlers:
-`list_skills({}) -> {skills:[{name,description}]}`,
-`load_skill({name}) -> {name,description,instructions}`, and
-`read_skill_resource({name,path}) -> {name,path,content}`.
+`list_skills({}) -> {skills:[{name,description,revision_sha256}]}`,
+`load_skill({name}) -> {name,description,revision_sha256,instructions}`, and
+`read_skill_resource({name,path}) -> {name,path,content,manifest_sha256,resource_sha256}`.
 The [adapter](../llm/skill_tool_adapter.cpp) lines 15–117 drops the core
 descriptor's root from list/load output; resource output echoes the requested
-path, not an opened-file identity. It supplies neither digest nor revision.
+path, not an opened-file identity. The digests identify the bytes read, not
+an atomic package revision.
 Registry failures become `{error,error_code}` without success content.
 Null registry or a detected name conflict throws before registration;
 the three prechecks/registrations are not an atomic registration transaction.
@@ -151,7 +157,7 @@ pinned to a revision.
 
 Registry content is untrusted. Configured roots, package contents and parents
 must be protected against untrusted modification because validation and open
-are not atomic. Reads may buffer ahead during discovery. Neither discovery nor
+are not atomic. Discovery reads the bounded whole manifest. Neither discovery nor
 loading runs scripts, authorizes tools or persists package state in ThemisDB.
 Revision pinning, path race mitigation and end-to-end authorization are tracked
 in the [roadmap](ROADMAP.md).
@@ -168,8 +174,8 @@ lines 163–209 uses stable package bytes, not concurrent filesystem mutation.
 
 Default limits are 16 KiB frontmatter, 1 MiB instructions and 1 MiB resources
 ([options](../../include/agent_skills/skill_registry.h) lines 29–34).
-Discovery bounds characters consumed through the closing delimiter, not
-physical filesystem read-ahead; it does not apply the body limit.
+Discovery bounds frontmatter parsing and reads the entire manifest under the
+combined frontmatter/body limit; it does not separately apply the body limit.
 [Whole-file reads](skill_registry.cpp) lines 131–175 check file size, then use
 4,096-byte reads and check before appending. A growth/overflowing read can
 consume bytes past the accepted-content budget; this is not a strict physical

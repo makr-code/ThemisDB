@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,7 +34,9 @@ that a build or test passed.
 
 The largest gaps are consistency of artifact/publisher policy across load paths,
 the native in-process trust boundary, operational ownership of durable audit
-retention, and reproducible end-to-end performance evidence. Existing focused
+retention, reproducible end-to-end performance evidence, and an enforced
+cancellation boundary for synchronous plugin health/recovery callbacks.
+Existing focused
 test sources cover lifecycle, contracts, concurrency, monitoring, and security;
 their registration in `tests/plugins/CMakeLists.txt` is not execution evidence.
 Likewise, source-level benchmark thresholds are not measured results. No test,
@@ -45,6 +47,7 @@ build, or benchmark was run for this roadmap update.
 | Performance and scale | `bench_plugins_release_gates` measures error-code/descriptor micro-operations. The separate `bench_plugin_system` and `bench_plugin_hot_plug` sources include scans, queries, and monitor operations, but the release-gate target does not measure a successful end-to-end load of a real plugin artifact. No verified current baseline was found. See [`PERFORMANCE_EXPECTATIONS.md`](./PERFORMANCE_EXPECTATIONS.md). |
 | Use cases and usability | Public declarations cover generic lifecycle, RPC, image/audio, ingestion, OCI, catalog, and WASM surfaces. Distinct registration, loading, and trust paths mean operators and plugin authors need a single documented policy matrix, compatibility rules, and a conformance workflow. Header presence alone does not establish a working integration. |
 | Security and resilience | Native libraries run in the server process. Explicit-path and OCI loading do not apply manifest edition/license rules; OCI digest checks establish content equality, not publisher identity. The signed catalog is a separate API, and a registered WASM callback owns its own validation/runtime behavior. These boundaries are documented in [`TRUST.md`](./TRUST.md) and [`SECURITY.md`](./SECURITY.md). |
+| Contract evidence (issue #7535) | Manifest-backed discovery fail-closes invalid type, visibility, dependency, edition, capability, hash, ABI, and runtime-version metadata. Discovery does not invent fallback registry entries for arbitrary JSON. All seven capability flags participate in escalation detection. Health recovery attempts are bounded and observable, but callback timeout configuration is not yet an enforced cancellation contract. |
 | Governance and maintainability | The module has separate manager, factory-registry, catalog, distribution, monitor, and runtime surfaces. No single approved publisher-identity policy or durable audit-retention owner was identified in the sources reviewed. `PluginMetrics` and health state are process-local. |
 | Architecture and operations | The plugin manager is classified in the trusted T0 core while dynamically loaded plugins are a least-trusted T5 boundary in [`ai_context/ARCHITECTURE_CLASSIFICATION.md`](../../ai_context/ARCHITECTURE_CLASSIFICATION.md). Moving the execution boundary therefore needs explicit architecture and compatibility review, not only a loader change. |
 
@@ -103,11 +106,16 @@ least-authority execution model and a stable plugin compatibility contract.
   revocation ownership, plus separate operation/tenant authorization and
   explicit HTTP/MCP/RPC/wire exposure. Coordinate native-process isolation,
   teardown and durable audit decisions with the
-  [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+  [cross-module design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries-proposed)
   and [themis loader](../themis/ROADMAP.md) and
   [core adapter](../core/ROADMAP.md) roadmaps. Require real positive
   and negative tests per supported activation path, including in-flight unload;
-  no capability declaration or signature alone grants remote access.
+  no capability declaration or signature alone grants remote access. One
+  source-verified server consumer to cover is the JSONL export route: it calls
+  `PluginManager::loadPlugin` but the inspected server bootstrap does not
+  discover the manifest first. Coordinate this concrete host case with
+  [SVR-EXT-02](../server/ROADMAP.md#in-progress); do not conflate it with the
+  separate `ModuleLoader` route.
 - [?] Approve the required publisher-identity/provenance policy for every load
   path and name its security owner (Target: v2.5.0 Wave 1).
 - [?] Decide the native-plugin isolation and durable audit-retention ownership
@@ -115,6 +123,9 @@ least-authority execution model and a stable plugin compatibility contract.
 
 ## Planned Features
 
+- [~] Preserve v2.5.0 compatibility while enforcing source-backed manifest
+  admission, complete capability escalation, and bounded health recovery
+  semantics (Target: v2.5.0).
 - [ ] Close trust-policy and execution-evidence gaps without an unapproved
   public-API/ABI break (Target: v2.5.0; proposed, pending owner approval).
 - [ ] Define a capability-limited, resource-bounded plugin execution and
@@ -144,6 +155,17 @@ owner approval and migration guidance before implementation.
 **v2.5.0 completion gate:** Waves 1–4 have approved owners and retained
 validation evidence; no API/ABI break is introduced; root release readiness is
 still determined only by [`../../ROADMAP.md`](../../ROADMAP.md).
+
+Issue #7535 validation gates for the implemented subset:
+
+- Correctness: focused discovery tests accept valid policy-capability manifests
+  and reject invalid type, visibility, capability, ABI, and version-range state.
+- Safety: each invalid manifest leaves zero registry entries; both provider
+  policy flags are covered by capability-escalation tests; manual and automatic
+  recovery share a finite attempt budget.
+- Runtime evidence: existing source comments are not SLOs. End-to-end
+  discovery/load/unload/reload and recovery-latency baselines remain open until
+  a real plugin artifact is measured on a retained runner.
 
 ### v3.0.0 — strategic execution and contract redesign
 

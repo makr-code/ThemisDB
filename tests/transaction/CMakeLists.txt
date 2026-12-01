@@ -231,6 +231,10 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
         spdlog::spdlog
         Threads::Threads
     )
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_storage)
+        target_link_libraries(test_transaction_distributed_2pc_focused PRIVATE
+            themis_storage)
+    endif()
 
     target_compile_definitions(test_transaction_distributed_2pc_focused PRIVATE
         THEMIS_TEST_BUILD=1

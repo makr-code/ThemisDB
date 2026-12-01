@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,6 +48,17 @@ Row and statement size limits also default to 0 (unlimited). These are header
 defaults, not a production-safe deployment profile; connector implementations
 may apply additional configuration.
 
+`FlatFileImporter` enforces additional fail-safe preconditions. Initialization
+rejects unknown formats and ambiguous delimiter/quote configuration without
+replacing the previous usable configuration. `batch_size` must be positive.
+CSV/TSV rows must match the header width, and mapped column-name collisions are
+rejected rather than truncating fields or overwriting values. JSONL mapping
+collisions are also rejected. Non-dry-run use requires a
+`streaming_row_callback` to acknowledge rows; without one, the call returns
+`INVALID_CONFIGURATION` and does not report imported rows. Callback stops and
+cancellation are observable as `IMPORT_CANCELLED` with partial-progress
+warning text.
+
 The permission callback, when supplied, is called at import start with
 `("import", "write")`; a denial is reported as `PERMISSION_DENIED`. An unset
 callback is not an authorization policy.
@@ -92,6 +103,20 @@ severity, message, and location. The separate contract helper
 `isRetryableImportError()` identifies timeout and unavailable-connector
 conditions for that contract enum; callers must not automatically retry every
 failed `ImportStats` result.
+
+## Flat-file capability and lifecycle
+
+Call `initialize()`, then `validateSource()`, then import with explicit bounds.
+Initialization may retain the prior configuration after a rejected update, so
+callers must handle a `false` result and must not assume the attempted settings
+became active. Format validation is build-sensitive: Parquet is rejected unless
+`ARROW_ENABLED` is present even when the header begins with `PAR1`.
+
+An accepted streaming callback is a row handoff, not durable commit evidence.
+The importer preserves parser order and reports rows handed to the callback,
+but the host remains responsible for idempotent application, transaction
+visibility, rollback, replay, and tenant/source identity. Cancellation does
+not rewind callback side effects.
 
 `importers_api_contract.h` declares stability within v1.x and says breaking
 changes require a v2.0 change. This is the contract's stated policy, not proof

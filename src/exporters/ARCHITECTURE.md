@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -48,9 +48,9 @@ opening output when a policy engine is supplied; a null engine is a no-op.
 [`StreamingExporter::exportFromCursor`](streaming_exporter.cpp) does not call
 the policy guard itself, unlike its `exportEntities` entry point.
 Optional tenant context checks scopes, not proof that every input belongs to
-that tenant. The server checks an admin token but takes `requesting_user` from
-the request body and passes an optional policy pointer: neither is evidence of
-trusted per-tenant identity. The caller owns authorization, source snapshot and
+that tenant. The HTTP host's actual policy binding and scan order are traced
+below; an admin token and request-body identity alone do not establish trusted
+per-tenant authorization. The caller owns authorization, source snapshot and
 output access. Stats/exception paths can leave partial artifacts; do not assume
 rollback or a universal cancellation operation. Buffer thresholds and join
 budget are not total-memory bounds. Caller synchronization and borrowed
@@ -78,8 +78,14 @@ The [HTTP route](../server/http_server.cpp) dispatches to the handler when
 the admin token and must successfully load the named plugin and obtain an
 `IExporter` instance. This trace is conditional on that instance actually
 being the [JSONL implementation](jsonl_llm_exporter.cpp), not proof that the
-plugin is installed or loaded. The handler builds an AQL predicate string for
-logging, but does not execute it as a query. It scans all raw default storage
+plugin is installed or loaded. Specifically, the handler calls
+`PluginManager::loadPlugin("jsonl_llm_exporter")`; that call requires a
+manifest entry already discovered by `scanPluginDirectory`. The inspected
+server bootstrap does not perform this scan, and the checked-in manifest has
+`auto_load: false`, so successful route-time activation remains unproven.
+This is tracked as [SVR-EXT-02](../server/ROADMAP.md#in-progress), separate
+from exporter serialization/publication work. The handler builds an AQL
+predicate string for logging, but does not execute it as a query. It scans all raw default storage
 keys via [`scanAll`](../storage/rocksdb_wrapper.cpp), constructs
 `BaseEntity::fromJson(key, value)`, parses `toJson()` and applies its own
 filters; its 100,000 cap is on accepted records. Missing/non-string equality
@@ -93,6 +99,18 @@ RocksDB iterator and operation guard for the callback, passes borrowed
 key/value views valid during iteration, returns `void`, and does not check
 iterator status; neither a reusable snapshot token nor scan-error/EOF
 distinction reaches the handler.
+
+The HTTP host also does not bind the handler's optional policy engine:
+`HttpServer` owns `themis::PolicyEngine`, while `ExportApiHandler` expects
+`themis::governance::PolicyEngine`; the inspected construction sets the audit
+logger but not the policy setter. The handler copies `requesting_user` from
+the request body into export options, and a null policy engine makes
+`enforceExportPolicy` a no-op. Even after a compatible provider is wired, the
+handler currently scans and materializes records before calling the exporter,
+so exporter-side policy alone cannot prevent an unauthorized scan. The admin
+token check is separate from trusted principal and collection authorization.
+The [provider/consumer follow-up](ROADMAP.md#provider-consumer-follow-up-proposed)
+owns this boundary and its pre-scan denial tests.
 
 The accepted entities are materialized in a vector. With default JSONL config,
 `question` and `answer` string accessors feed `instruction` and `output`

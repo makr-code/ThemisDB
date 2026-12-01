@@ -192,7 +192,9 @@ public:
      * @brief Injects context variables into a template string.
      * @param template_str Template source text containing {variable} placeholders.
      * @param context Mapping from placeholder key to replacement value.
-     * @return Prompt text with placeholder substitutions applied.
+     * @return Prompt text with placeholders from the original template substituted.
+     * @note Replacement values are inserted literally and are never interpreted as
+     *       additional placeholders. Unknown placeholders remain unchanged.
      */
     std::string injectContext(const std::string& template_str, 
                              const std::unordered_map<std::string, std::string>& context) const;
@@ -224,6 +226,7 @@ public:
      * @param t Prompt template to render.
      * @param context Optional context values for placeholder substitution.
      * @return Multi-modal prompt text suitable for LLM dispatch.
+     * @note Replacement values are literal and unknown placeholders remain unchanged.
      */
     static std::string buildMultiModalPrompt(
         const PromptTemplate& t,

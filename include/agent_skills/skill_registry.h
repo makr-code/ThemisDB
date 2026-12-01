@@ -23,8 +23,9 @@ namespace themis::llm {
  * @brief Resource limits and explicitly configured roots for skill packages.
  *
  * A package is a child directory containing a `SKILL.md`. Discovery parses
- * bounded YAML frontmatter only; buffered file reads may read ahead into the
- * instruction body. Limits apply before content is returned to callers.
+ * bounded YAML frontmatter and reads the whole manifest, bounded by the sum of
+ * the frontmatter and instruction limits, to compute its revision digest.
+ * The instruction limit is also checked separately when loading.
  */
 struct SkillRegistryOptions {
     std::vector<std::filesystem::path> roots;
@@ -113,8 +114,9 @@ public:
      * @param relative_path Non-empty UTF-8 package-relative path without NUL
      *        bytes; absolute paths, traversal components, symlinks, and
      *        out-of-root targets are rejected.
-     * @return UTF-8 resource contents, or a typed error on invalid paths,
-     *         missing files, encoding errors, or size-limit violations.
+     * @return UTF-8 resource contents, or a typed error on an uninitialized
+     *         registry, changed or missing manifest, invalid paths, missing
+     *         files, encoding errors, or size-limit violations.
      */
     [[nodiscard]] ::themis::Result<std::string> readResource(
         std::string_view name,
@@ -124,7 +126,9 @@ public:
      * @brief Read a resource and return its manifest/file SHA-256 identities.
      * @param name Exact discovered skill name.
      * @param relative_path Bounded package-relative resource path.
-     * @return Resource bytes and identities, or a typed path/content/size error.
+     * @return Resource bytes and identities, or a typed error if the registry
+     *         is uninitialized, the manifest has changed or is missing, or
+     *         path, content, filesystem, or size validation fails.
      * @note The returned values describe the bytes opened by this call. They
      *       do not create an atomic package revision across separate calls.
      */

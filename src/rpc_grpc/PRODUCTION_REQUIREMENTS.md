@@ -1,4 +1,18 @@
-> **Status:** 2026-06-01 – mit aktuellem Rpc_grpc-Code (`grpc_plugin.cpp`) abgeglichen.
+---
+Author: "ThemisDB Team"
+Created: "2026-06-01"
+Last Updated: "2026-12-01"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+> **Status:** 2026-12-01 – mit aktuellem Rpc_grpc-Code (`grpc_plugin.cpp`) abgeglichen.
 
 # ThemisDB Rpc_grpc Module - Production Requirements
 
@@ -19,6 +33,11 @@ Es definiert verbindliche Betriebs- und Sicherheitsanforderungen für gRPC-Plugi
 - **MUST:** gRPC-Verbindungen mit TLS und Auth-Interceptor konfiguriert; kein unauthentifizierter RPC-Zugriff.
 - **MUST:** RPC-Timeout-Metadaten werden verarbeitet; verbleibende Deadline wird in alle Downstream-Calls propagiert.
 - **MUST:** Alle sicherheitsrelevanten Konfigurationswerte beim Start validiert; fehlende oder ungültige Werte führen zu Fail-Closed-Verhalten.
+- **MUST:** Ein TLS-aktivierter Admin-Listener verwendet dieselben TLS/mTLS-Zugangsdaten
+  und dieselbe Client-Zertifikatsrichtlinie wie der Hauptlistener.
+- **MUST NOT:** Ein Plaintext-Admin-Listener darf nur im Entwicklungsmodus auf
+  Loopback binden; Produktionsmodus und Nicht-Loopback-Binds werden beim Start
+  abgewiesen.
 - **MUST NOT:** Sicherheits- oder Autorisierungs-Checks in Produktionspfaden deaktivieren.
 
 ## Verbindliche Sicherheitsanforderungen

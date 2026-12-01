@@ -9,6 +9,7 @@
  */
 
 #include "llm/inference_engine_enhanced.h"
+#include "llm/inference_admission.h"
 #include <stdexcept>
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/llama_wrapper.h"

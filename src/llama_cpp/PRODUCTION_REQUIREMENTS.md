@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -35,10 +35,10 @@ Canonical implementation and contracts:
   and attempts a `LlamaWrapper` load only when `THEMIS_LLM_ENABLED` is compiled
   in and a non-empty model path is supplied.
 - Wrapper initialization/load exceptions are caught. In non-stub builds a
-  non-empty configured path fails if no wrapper loaded; empty paths or stub
-  builds can report loaded without a wrapper. The registrar ignores the load
-  result. Neither registration, the return value nor the loaded flag replaces
-  a real model-readiness probe.
+  configured load fails if the path is empty, no real wrapper can be loaded, or
+  runtime resource configuration is invalid. The registrar propagates that
+  failure and does not register the plugin. Stub builds retain explicit
+  synthetic behavior and are never production-readiness evidence.
 - Without a wrapper or injected `GenerateFn`, normal generation returns an error.
   Synthetic echo/tool responses require the test-only
   `THEMIS_LLAMA_CPP_STUB_MODE` compile definition.
@@ -46,13 +46,15 @@ Canonical implementation and contracts:
   RAG dispatch, but the callback is not built-in authentication or authorization.
 - `loadLoRA()` delegates to a live wrapper; its empty-path test-stub registry
   stores metadata only. `importLoRA()` checks size and GGUF magic, but a
-  no-wrapper path can return success without loading adapter weights.
+  no-wrapper production path returns false instead of reporting an adapter
+  import.
 - Embedding throws if unloaded, without a backend, or if the result is empty,
   all-zero or non-finite. A wrapper is preferred; a callback is used only when
   no wrapper exists, and backend exceptions propagate without fallback.
 - The opt-in model digest uses FNV-64 and is not a cryptographic integrity or
-  authenticity mechanism. The separate validation helpers are not automatically
-  invoked by `loadModel()`.
+  authenticity mechanism. Production deployments MUST use the wrapper's
+  SHA-256 integrity configuration; requesting the plugin digest without an
+  expected value is rejected.
 
 ## Deployment acceptance requirements
 
@@ -75,6 +77,10 @@ Before admitting traffic, the service owner MUST:
 7. Retain the previous approved model/configuration and use the deployment
    system's rollback process; this plugin does not provide atomic promotion or
    rollback.
+8. Treat a llama.cpp coverage artifact below 70% line or 60% branch coverage as
+   an explicit exception. The exception artifact must name the uncovered
+   runtime path, owner, tracking issue, and compensating real-model evidence;
+   it is not a production-readiness waiver.
 
 ## Production readiness evidence
 
@@ -83,6 +89,10 @@ registrar behavior, validation helpers, and stress paths. The focused CMake test
 compile test fixtures; the llama_cpp integration soak also uses in-process
 simulation and is not evidence of real model throughput or load reliability.
 Attach real-backend probe evidence separately for each production model/config.
+The real-model suite fails instead of skipping when
+`THEMIS_REQUIRE_REAL_MODEL=1`, verifies `THEMIS_TEST_MODEL_SHA256`, and records
+the fixture hash in each test run. CI uses the repository's pinned TinyLlama
+digest and enforces a zero-skip model-required budget.
 
 Run the relevant repository checks:
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,14 @@ a different benchmark directory and are not plugin runtime measurements.
 Before using any benchmark as a release gate, identify its built target,
 benchmark cases, build profile, baseline artifact, comparison rule, and
 machine/environment. Record actual results separately from source labels.
+
+For issue #7535, manifest discovery correctness is a safety gate rather than a
+performance claim. The release evidence set must retain the focused
+`test_plugin_manager`, `test_plugin_capability_escalation`, and
+`test_plugin_health_monitor` results. A performance sign-off still requires
+executed end-to-end discovery/load/unload/reload measurements with a real
+signed test artifact; contract micro-benchmark latency cannot substitute for
+that evidence.
 
 **TODO:** No verified end-to-end plugin load/unload/reload or hot-plug
 performance threshold and no current release baseline were found in the

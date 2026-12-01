@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,9 +26,10 @@ This document describes the runtime data and decision models represented by `inc
 
 An attached OPA evaluator is consulted first. A concrete OPA decision replaces
 the native decision, after which the CCPA opt-out export restriction is applied.
-An unavailable REST evaluator can result in native evaluation. Explicit WASM
-mode uses only its injected evaluator and returns an enforced strict deny if
-unavailable; it does not fall through. See [Trust](TRUST.md).
+An unavailable selected REST evaluator returns an enforced strict deny instead
+of substituting a native decision. Explicit WASM mode likewise uses only its
+injected evaluator and denies if unavailable; it does not fall through. See
+[Trust](TRUST.md).
 
 ## Compliance and evidence model
 

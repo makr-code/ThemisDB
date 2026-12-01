@@ -2,8 +2,15 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-16
-**Last Updated:** 2026-09-16
+**Last Updated:** 2026-12-01
 **Status:** active
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+
+Exact model backend not verifiable from final document text alone.
 
 **Audience:** Database Operators, SREs, Ingestion Platform Team Lead
 **Purpose:** Triage and recover from scraper fetch failures, ingest overflow, rate-limit breaches, and long-run degradation events
@@ -23,9 +30,13 @@ This runbook guides operators through diagnosing and recovering from failures in
 5. **Diagnostics** — incident taxonomy, fault class, severity mapping (`scraper_diagnostics.h`)
 
 **Key Principles:**
-- The scraper pipeline is fail-closed; fetch, parse, and write faults return explicit error codes, not silent skips
+- Invalid evaluation/write state is fail-closed for the affected artifact;
+  fetch/render/parse failures continue other seeds but are counted and can be
+  emitted as structured diagnostics.
 - Burst controller enforces token-bucket rate limits; `tryAcquire()` returning `false` is expected under burst pressure
-- JS render is optional; plain HTTP fetch degrades gracefully when renderer is unavailable
+- JS render mode requires an available renderer at initialization; it does
+  not silently switch to static fetch. The POSIX subprocess path enforces its
+  configured timeout.
 - Provenance stamps are written with every result; missing stamps indicate a write-path fault
 
 ---
@@ -34,8 +45,10 @@ This runbook guides operators through diagnosing and recovering from failures in
 
 Before beginning any intervention, verify:
 
-- [ ] Access to server logs with `[SCRAPER:*]` tag filtering
-- [ ] Prometheus/Grafana dashboard showing `scraper_*` metrics
+- [ ] An injected `IScraperDiagnosticSink` exports scraper events to the
+      deployment's log/metric system; the library default is a no-op
+- [ ] Deployment-provided dashboard metrics derived from emitted events and
+      `ScraperRunStats` (the module exports no built-in Prometheus endpoint)
 - [ ] Knowledge of active source catalog and crawl policy configuration
 - [ ] Burst controller state accessible via `BurstCrawlController` admin API or log scan
 

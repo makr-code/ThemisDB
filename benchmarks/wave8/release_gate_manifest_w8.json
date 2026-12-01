@@ -129,8 +129,8 @@
       "threshold": 3.0,
       "direction": "lower_is_better",
       "severity": "warning",
-      "description": "Per-benchmark CV across repetitions should stay below 3% (flake noise floor).",
-      "rationale": "High CV masks real regressions and increases false-positive rate."
+      "description": "Within-run CV across 500 steady-state batches of 100 reads should stay below 3% (flake noise floor).",
+      "rationale": "High within-run sample CV masks real regressions; this remains a warning until confirmed on a controlled host."
     },
     {
       "id": "SGATE-W8-05",

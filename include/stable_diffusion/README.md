@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,23 +37,28 @@ Public headers for Stable Diffusion image-generation plugin integration.
 
 ### `SDPlugin` (`sd_plugin.h`)
 
-- `SDPlugin()` — default constructor; uses `SDStubGenerator` (no model required)
+- `SDPlugin()` — default constructor; uses the build-selected native strategy or explicitly degraded `SDStubGenerator`
 - `SDPlugin(std::unique_ptr<ISDGenerator>, SDPromptSanitizer)` — injection constructor for tests
 - `initialize(model_path, config)` — load model and apply `SDConfig`
 - `isInitialized() const` — readiness check
 - `generate(prompt, cfg)` — text-to-image; returns `GeneratedImage` with provenance stamps
 - `generateBatch(prompts, cfg)` — generate multiple images; results in same order as input
-- `generateImg2Img(prompt, cfg)` — image-to-image denoising; stub/in-memory generators fall back to text-to-image
+- `generateImg2Img(prompt, cfg)` — image-to-image denoising; unsupported strategies fail explicitly
 - `isPromptAllowed(prompt) const` — content-policy pre-check without generating
 - `getModelId() const` — active model path or `"stub"`
 - `getPluginVersion() const` — returns `"2.3.0"`
-- `getStatistics() const` — JSON: `generation_count`, `blocked_count`, `error_count`, `model_path`
+- `getBackendMode() const` — `"native"`, `"stub"`, `"test"`, `"unknown"`, or `"unavailable"`
+- `isDegraded() const` — `true` unless the active strategy is native
+- `getStatistics() const` — JSON counters plus initialization, model, backend mode, and degraded state
 
 ### `ISDGenerator` / concrete generators (`sd_generator.h`)
 
+- `ISDGeneratorCapabilities` — optional mixin for model, img2img, ControlNet, LoRA,
+  and backend-mode capability publication without changing the existing `ISDGenerator` vtable;
+  strategies predating this mixin retain delegated-call behavior
 - `ISDGenerator::initialize(cfg)` / `isInitialized()` / `getModelId()`
 - `ISDGenerator::generate(prompt, cfg, out_width, out_height, out_seed)` — returns raw RGB byte buffer
-- `ISDGenerator::generateImg2Img(prompt, cfg, ...)` — default falls back to `generate()`
+- `ISDGenerator::generateImg2Img(prompt, cfg, ...)` — default fails closed; implementations opt in
 - `SDStubGenerator` — always available; returns zero-filled RGB; img2img passes input image through
 - `InMemorySDGenerator` — pre-settable pixel data; records img2img call details for assertions
 - `SDCppGenerator` — delegates to `stable-diffusion.cpp` C API; available only when `THEMIS_ENABLE_STABLE_DIFFUSION` is defined
@@ -85,21 +90,23 @@ Public headers for Stable Diffusion image-generation plugin integration.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `model_path` | string | `""` | Path to GGUF/safetensors model; empty → `SDStubGenerator` used |
-| `width` | integer | `512` | Output image width in pixels; clamped to minimum 1 |
-| `height` | integer | `512` | Output image height in pixels; clamped to minimum 1 |
-| `steps` | integer | `20` | Diffusion steps; clamped to minimum 1 |
-| `cfg_scale` | float | `7.0` | Classifier-free guidance scale |
-| `sampler` | string | `"euler_a"` | Sampler name: `euler`, `euler_a` (recommended for general use), `heun`, `dpm2`, `dpm++2s_a`, `dpm++2m`, `dpm++2mv2`, `lcm`; unknown names fall back to `euler_a` |
+| `model_path` | string | `""` | Non-empty paths require a strategy capable of model loading; stub-only builds reject them |
+| `width` | integer | `512` | Output image width; invalid initialization/request state is rejected (`1..8192`) |
+| `height` | integer | `512` | Output image height; invalid initialization/request state is rejected (`1..8192`) |
+| `steps` | integer | `20` | Diffusion steps; requests must be in `[1,1000]` |
+| `cfg_scale` | float | `7.0` | Finite positive classifier-free guidance scale |
+| `sampler` | string | `"euler_a"` | One of `euler`, `euler_a`, `heun`, `dpm2`, `dpm++2s_a`, `dpm++2m`, `dpm++2mv2`, `lcm`; unknown names fail |
 | `seed` | integer | `-1` | Fixed seed; `-1` = random |
 | `blocked_keywords_file` | string | `""` | Path to plain-text keyword blocklist (one per line) |
 | `negative_prompt` | string | `""` | Negative conditioning text; screened by `SDPromptSanitizer` |
-| `model_sha256` | string | `""` | Optional expected SHA-256 digest for fail-closed model integrity verification |
+| `model_sha256` | string | `""` | Expected SHA-256; when non-empty, verification availability and a 64-digit hexadecimal match are required |
 
 ## Runtime Behavior, Errors, and Limits
 
 - **Stub mode** is always available without a model file; `SDStubGenerator` returns a
-  zero-filled RGB buffer (solid black) and records the seed actually used.
+  zero-filled RGB buffer (solid black), records the seed actually used, and reports
+  `getBackendMode()=="stub"` / `isDegraded()==true` without changing `GeneratedImage` ABI
+  layout. It cannot satisfy a non-empty requested model path.
 - **Real inference** (`SDCppGenerator`) requires `THEMIS_ENABLE_STABLE_DIFFUSION=ON` at
   build time, the stable-diffusion.cpp library to be found and linked, and a valid GGUF or
   safetensors model at the path given to `initialize()`.
@@ -112,6 +119,9 @@ Public headers for Stable Diffusion image-generation plugin integration.
   `GeneratedImage{success=false, error_message="...not initialized..."}`.
 - **Generator exception**: exceptions thrown by the generator are caught; the result is
   `success=false` with `error_message=exception.what()` and `error_count` is incremented.
+- **Capability validation**: unsupported sampler, ControlNet, LoRA, img2img, or mask requests
+  return `success=false`. The default `ISDGenerator::generateImg2Img()` does not substitute
+  text-to-image behavior.
 - **Thread safety**: `generate()`, `generateBatch()`, and `generateImg2Img()` are
   serialized by an internal `std::mutex`. `initialize()` and `shutdown()` are not
   concurrently safe with each other or with generate paths.
@@ -120,10 +130,10 @@ Public headers for Stable Diffusion image-generation plugin integration.
   `SDPluginRealBackendE2ETests`; test presence alone is not evidence that a specific model
   or deployment runtime has been exercised. External deployment policy may require stricter
   process-level serialization.
-- **Provenance stamps** are populated by `SDPlugin`, not by generators. In the current
-  implementation `generation_timestamp` is assigned on success; some early error results
-  do not include every provenance field. **TODO:** reconcile this with
-  `image_generation_interface.h`, whose comments describe these fields as mandatory.
+- **Provenance stamps** are populated by `SDPlugin`, not by generators. `GeneratedImage`
+  retains model identity and plugin version; concrete backend mode and degraded state are
+  available from plugin getters/statistics for ABI compatibility. `generation_timestamp`
+  is assigned on successful generation only.
 - **`prompt_hash`** uses FNV-1a 64-bit (not cryptographic; the algorithm is fixed across
   plugin versions so hash values are stable and reproducible for the same sanitized prompt
   on accepted requests; blocked requests fingerprint the original prompt.
@@ -206,22 +216,19 @@ target_include_directories(your_target PRIVATE ${THEMISDB_INCLUDE_DIR})
 
 ## Troubleshooting
 
-- **`initialize()` always succeeds but images are black**: no real model is loaded;
-  `SDStubGenerator` is active. Pass a non-empty `model_path` and build with
-  `THEMIS_ENABLE_STABLE_DIFFUSION=ON`.
+- **Images are black and `degraded=true`**: `SDStubGenerator` is explicitly active. Build
+  with `THEMIS_ENABLE_STABLE_DIFFUSION=ON` and initialize with a non-empty model path for
+  native generation.
 - **`generate()` returns `success=false` with "not initialized"**: call `initialize()`
   before any generate path.
 - **Prompt blocked unexpectedly**: inspect `isPromptAllowed(prompt)` and check the
   keyword list passed to the constructor or loaded via `blocked_keywords_file`.
-- **`SDCppGenerator` not available**: the build does not include
-  `THEMIS_ENABLE_STABLE_DIFFUSION=ON` or the `stable-diffusion.cpp` submodule is not
-  present; the plugin automatically falls back to `SDStubGenerator`.
-- **`generateImg2Img()` behavior depends on the generator**: `SDStubGenerator` returns a
-  valid input image unchanged (or falls back to text-to-image when input is invalid);
-  `InMemorySDGenerator` uses its preset output; `SDCppGenerator` calls real img2img inference.
-- **Header-comment discrepancy:** `sd_plugin.h` still describes real-backend img2img as
-  future work, but `sd_generator.h` contains an `SDCppGenerator` img2img implementation.
-  **TODO:** reconcile the header comment; runtime behavior is evidenced by the implementation.
+- **`SDCppGenerator` not available**: enabling
+  `THEMIS_ENABLE_STABLE_DIFFUSION=ON` now fails CMake configuration if the native library
+  cannot be found. Keep the option off only for explicitly degraded stub/test operation.
+- **`generateImg2Img()` behavior depends on the generator**: supported test/native generators
+  opt in. `SDStubGenerator` pass-through is degraded by contract; the generic strategy
+  fallback is no longer treated as img2img capability.
 - **Thread-safety concerns with `SDCppGenerator`**: parallel calls depend on the
   downstream `stable-diffusion.cpp` runtime. Run the opt-in real-backend test with the
   deployment model/runtime; serialize externally if that evidence is unavailable.

@@ -152,6 +152,83 @@ Status: Active
 - Modular builds register the audit integrity suite as separate focused and
   `soak` CTests. The latter runs concurrent and high-volume cases.
 
+#### MCP tool-group implementation status (2026-12-01)
+
+- Group 1 registers `kg_neighbours`, `kg_shortest_path` and
+  `kg_node_properties`, but not the planned `kg_subgraph`. `max_nodes` is
+  applied after the full query result returns; `max_hops` does not bound
+  shortest-path execution. Focused graph-tool tests lack successful mapped
+  results and positive work-limit coverage. See
+  [SVR-MCP-GRAPH-01](../../src/server/ROADMAP.md#short-term-3-6-months);
+  raw-key access in `kg_node_properties` remains a separate P0.
+- Group 2 tools are registered but have no successful default retrieval path:
+  semantic search passes bindings rejected by `toolQuery` (or fails without
+  LLM support), so hybrid and RAG fail through their semantic dependency.
+  Hybrid uses `CONTAINS` with a constant score rather than BM25; RAG does not
+  call a reranker, and vector-index status is hardcoded `ready`. The 19 search
+  unit cases are local calculations/JSON fixtures, not handler tests. See
+  [SVR-MCP-VECTOR-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Cross-cutting dispatch currently advertises each `inputSchema` but does not
+  validate tool arguments against it: only the top-level object shape is
+  checked before calling the handler. Tests verify that shape and schema
+  advertisement, not required/type/range constraints. See
+  [SVR-MCP-TOOL-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Prompt argument schemas are transport-inconsistent: stdio/SSE/standalone
+  WebSocket use `handleRequest`, while HTTP and HTTP-hosted WebSocket convert
+  registered JSON-Schema objects into prompt descriptors. `prompts/get` does
+  not validate declarations; `simple_query.limit` is integer-typed internally
+  although prompt arguments are strings, and two other default prompts ignore
+  their declared arguments. See
+  [SVR-MCP-PROMPT-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Default MCP resource metadata lists raw operations removed from network MCP;
+  resource reads wrap error-shaped schema output as successful content, and
+  documented schema/stats URIs differ from registered URIs. The schema
+  resource must share the HTTP metadata-authorization contract. See
+  [SVR-MCP-RES-01](../../src/server/ROADMAP.md#short-term-3-6-months) and the
+  server schema-authorization P0.
+- MCP handshake capabilities differ across adapters: legacy `initialize`
+  hardcodes protocol version `2024-11-05` and disables list-change flags;
+  stateless dispatch rejects `initialize`; HTTP discovery advertises three
+  list-change capabilities not present in the base discovery response. Tests
+  do not pin cross-transport behavior, and the API specification describes
+  initialize without this distinction. See
+  [SVR-MCP-CAP-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- MCP `tools/list`, `resources/list` and `prompts/list` ignore cursor params,
+  return whole registries without `nextCursor`, and construct responses under
+  the shared registry mutex. There is no configured registration ceiling, so
+  response allocation and registration blocking scale with registry growth.
+  See [SVR-MCP-PAGE-01](../../src/server/ROADMAP.md#short-term-3-6-months) and
+  the [MCP pagination contract](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination).
+- The base MCP `query` handler invokes `executeAql()` without request
+  cancellation or `QueryResourceLimits`, returns full results, and the common
+  tool dispatcher serializes them into text before outer JSON encoding. The
+  query-limit helper checks after execution returns, so it alone does not bound
+  backend work or peak result memory. See
+  [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Group 3 plugin/model management tools are absent from default registration.
+  `attachOrchestrator` adds only `llm_orchestrate` and `llm_list_modes`, has no
+  inspected host call site, and the proposed MCP test file is absent. See
+  [SVR-MCP-EXT-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 4 operations/monitoring tools are absent. HTTP monitoring, health and
+  shard-repair surfaces are not MCP providers; proposed generic scopes do not
+  match shard-repair scopes, and the planned test file is absent. See
+  [SVR-MCP-OPS-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 5 update and backup tools are absent. `UpdateApiHandler` serves
+  `UpdateChecker` status/check/configuration, not migration apply/rollback;
+  storage and sharding restore-safety gates remain open. See
+  [SVR-MCP-UPD-01 and SVR-MCP-BKP-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 6 audit/security tools are absent. The HTTP audit route does not bind
+  request filters to caller identity, returns sensitive fields and reads the
+  full log before paging; MCP handlers receive JSON, not trusted caller
+  context. The proposed MCP audit test file and a `security_scan_status`
+  provider are absent. See
+  [SVR-MCP-SEC-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 7 schema tools are registered but partial: schema diff returns empty
+  deltas, validation checks required/null fields only, and explain returns an
+  empty zero-cost plan. The separate schema-version/diff and AQL explain APIs
+  are not connected. See
+  [SVR-MCP-SCHEMA-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+
 
 ## include/acceleration/ai_hardware_dispatcher.h
 - Kategorie: modules_and_api
@@ -385,7 +462,7 @@ Status: Active
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `26c6c06a31f3db16`
+- Hash: `a6cba02fa91bb776`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h

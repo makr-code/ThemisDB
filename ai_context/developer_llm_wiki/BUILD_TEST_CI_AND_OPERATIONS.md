@@ -38,6 +38,13 @@ Status: Active
 - `test_wal_storage_focused` compiles the existing root source
   `tests/test_wal_storage.cpp`. The historical `tests/wal/test_wal_storage.cpp`
   path is absent and is not the path used by the current target.
+- In modular builds, the WALStorage focused target links `themis_storage` and
+  the 2PC focused target links `themis_sharding`, rather than the aggregate
+  `themis_core`. The distributed-manager focused target explicitly links its
+  WALStorage provider, `themis_storage`. Rebuild their configured dependencies
+  together after WAL C++ layout changes; manually relinked old archives/DLLs
+  are not compatibility evidence. WALStorage's 180-second whole-suite budget
+  includes 10,000 filesystem-backed corruption cases, not a longer fsync timeout.
 - `tools/ci/check_test_registration.py --inventory-report` inventories every
   `tests/**/test_*.cpp` for one configured build profile. `not_in_profile`
   entries receive `review_status: requires_review`; this means the profile does
@@ -165,6 +172,24 @@ Status: Active
   Aggregate benchmark process time was 655.73 s and CTest wall time was
   659.15 s. The successful rerun followed removal of a stale benchmark
   `current.lease` after its owner PID was confirmed gone.
+- A confirmation rerun passed 10/10 again with setup 0.56 s, W8A 223.97 s,
+  W8B 348.66 s, W8C 103.22 s, W8D 298.72 s, W9A 2.97 s, W9B 2.40 s,
+  W9C 3.08 s, W9D 1.52 s, and postprocessing 2.31 s. Aggregate benchmark
+  process time was 984.52 s and CTest wall time was 988.44 s. The two passing
+  W8/W9 samples document host/load variance and must not be merged into a
+  single deterministic baseline.
+- W8A/W8B CTest budgets were raised to 420 s and 600 s after observed Windows
+  durations showed 300/420 s outer limits were too low. W8C was raised to
+  180 s and had DCH-02/DCH-08 implementation fixes: no zero-time item-throughput
+  counter for DCH-02, and 100-read batches for DCH-08 flake samples. W8A passed
+  in 153.25 s, W8B in 231.91 s, and W8C in 30.29 s with valid finite JSON.
+  The 2026-12-01 exact W8C rerun passed benchmark and postprocessing (3/3,
+  48.48 s total) with finite JSON. DCH-08 pre-generates and prewarms its
+  deterministic shuffled key set and measures within-run CV across 500 batches
+  of 100 steady-state reads. Its seven latest values were 18.315-31.861%, so
+  the unchanged 3% soft warning remains unmet; this is not a certified
+  performance baseline. Llama bridge callback tracking and the missing
+  inference-admission include were fixed to unblock the W8C rebuild.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive
@@ -407,7 +432,7 @@ Status: Active
 
 - [`release-build-matrix.yml`](../../.github/workflows/release-build-matrix.yml) validates packages per selected OS/architecture lane. If a lane fails before producing its package artifact, the runtime gate skips that lane rather than treating the missing package as a validation failure.
 - The final Windows runtime gate checks each extracted package tree against `cmake/packaging/WindowsRuntimePolicy.cmake` via CMake before executing `--version` or starting the server. Missing CMake/policy or a forbidden OS DLL fails the check; VC and third-party runtimes remain admissible. This source change is not evidence that an updated official release exists or starts successfully.
-- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. Local native fixture execution passed without symlink privileges, so that CI-specific behavior is not reproduced locally.
+- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. An isolated Windows Sandbox reproduced the failure: `file(SIZE)` reported zero for a nonempty DLL symlink. The local runtime-sync fix checks the resolved target's size, retains valid symlinks and still rejects empty or dangling targets. Fresh Windows Sandbox and WSL packaging fixtures passed with symlinks, and the local MSVC dependency fixture passed without symlink privileges. A post-fix CI run and official package startup remain unverified.
 - `release-build-matrix.yml` defaults to `run_ctest: true` for existing release callers. `build-mainline.yml` sets `run_ctest: false` and runs CTest/benchmarks only through its separate reusable validation gates.
 - Mainline packaging and nightly GitHub Release publication may proceed when at least one package exists and every produced package passes the runtime gate. A runtime validation failure still blocks publication, and a release with no distributable package fails closed.
 - A partial platform release does not hide the failed build lane: the aggregate matrix and final release status remain failed. Nightly Docker manifest promotion still requires both validated `amd64` and `arm64` image digests.
@@ -474,7 +499,7 @@ Status: Active
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `7e31bfcbd6d42d66`
+- Hash: `33870c809fce9df0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
@@ -534,7 +559,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `34e77f3c44b56550`
+- Hash: `23ad360f32759a2e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml

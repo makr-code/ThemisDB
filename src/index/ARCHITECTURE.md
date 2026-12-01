@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -75,6 +75,11 @@ that operation already staged mutations. The transaction overload reads its
 old entity through the transaction, but checks uniqueness by scanning the
 database; regular/composite sentinel locks do not make that scan include
 staged entries. Sparse and partial unique paths do not acquire those sentinels.
+The ordinary `put(table, entity)` and `erase(table, pk)` overloads also create
+a `WriteBatchWrapper` and delegate to these batch overloads. Consequently the
+same isolation boundary applies to single entity writes, including the HTTP
+`EntityApiHandler` path; the existence of transaction overloads does not mean
+those host calls use them.
 These are source-derived risks, not reproduced violations;
 the [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
 define the pending real-RocksDB and ingress evidence.

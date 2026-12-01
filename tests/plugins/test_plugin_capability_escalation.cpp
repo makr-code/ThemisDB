@@ -214,6 +214,20 @@ TEST(CapabilityEscalationLogicTests, GpuAcceleratedEscalationDetected) {
     EXPECT_TRUE(escalated);
 }
 
+TEST(CapabilityEscalationLogicTests, VramPolicyEscalationDetectedByContract) {
+    PluginCapabilities frozen, current;
+    current.provides_vram_policy = true;
+
+    EXPECT_TRUE(hasCapabilityEscalation(frozen, current));
+}
+
+TEST(CapabilityEscalationLogicTests, ShardPolicyEscalationDetectedByContract) {
+    PluginCapabilities frozen, current;
+    current.provides_shard_policy = true;
+
+    EXPECT_TRUE(hasCapabilityEscalation(frozen, current));
+}
+
 // ============================================================================
 // Core logic: capability *removal* (false that was true) is NOT escalation
 // ============================================================================

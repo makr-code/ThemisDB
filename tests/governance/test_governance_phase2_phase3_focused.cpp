@@ -175,6 +175,123 @@ TEST_F(Phase23Test, P2304_ActivateRuleWithValidation) {
     EXPECT_GT(updated_rule->lifecycle.activated_at, 0);
 }
 
+TEST_F(Phase23Test, PolicyEvaluationWithoutApplicableRuleFailsClosed) {
+    PolicyManager manager;
+    PolicyRule rule;
+    rule.id = "restricted";
+    rule.resources = {"private/*"};
+    rule.actions = {"read"};
+    rule.required_roles = {"operator"};
+    manager.addRule(rule);
+
+    const auto decision = manager.evaluatePolicy("private/item", "read", {"viewer"});
+    EXPECT_FALSE(decision.allowed);
+    EXPECT_FALSE(decision.allow_export);
+    EXPECT_FALSE(decision.allow_cache);
+    EXPECT_EQ(decision.redaction_level, "strict");
+}
+
+TEST_F(Phase23Test, InvalidJsonImportKeepsPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "candidate"}},
+            {{"name", "missing-id"}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+    EXPECT_FALSE(manager.getRule("candidate").has_value());
+}
+
+TEST_F(Phase23Test, DuplicateJsonRulesKeepPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "duplicate"}},
+            {{"id", "duplicate"}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+    EXPECT_FALSE(manager.getRule("duplicate").has_value());
+}
+
+TEST_F(Phase23Test, EmptyRulePatternsKeepPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "empty-pattern"},
+             {"resources", nlohmann::json::array({""})}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+}
+
+TEST_F(Phase23Test, ImportedRulesAreUsedForEvaluationImmediately) {
+    PolicyManager manager;
+    nlohmann::json imported = {
+        {"rules", nlohmann::json::array({
+            {{"id", "public-read"},
+             {"resources", nlohmann::json::array({"data/public/*"})},
+             {"actions", nlohmann::json::array({"read"})},
+             {"required_roles", nlohmann::json::array()}}
+        })}
+    };
+
+    ASSERT_TRUE(manager.importRules(imported));
+    const auto decision = manager.evaluatePolicy(
+        "data/public/item", "read", {});
+    EXPECT_TRUE(decision.allowed);
+    ASSERT_EQ(decision.applied_rules.size(), 1u);
+    EXPECT_EQ(decision.applied_rules.front(), "public-read");
+
+    PolicyRule added;
+    added.id = "private-read";
+    added.resources = {"data/private/*"};
+    added.actions = {"read"};
+    manager.addRule(added);
+
+    const auto added_decision = manager.evaluatePolicy(
+        "data/private/item", "read", {});
+    EXPECT_TRUE(added_decision.allowed);
+}
+
+TEST_F(Phase23Test, RuleContentChangesAdvancePublishedVersion) {
+    PolicyManager manager;
+    PolicyRule rule;
+    rule.id = "versioned";
+    rule.resources = {"data/*"};
+    rule.actions = {"read"};
+    manager.addRule(rule);
+    const auto original_version = manager.activePolicyVersion();
+
+    auto updated = rule;
+    updated.allow_export = false;
+    ASSERT_TRUE(manager.updateRule(
+        rule.id, updated, "reviewer", "disable export"));
+
+    EXPECT_NE(manager.activePolicyVersion(), original_version);
+    const auto decision = manager.evaluatePolicy("data/item", "read", {});
+    EXPECT_FALSE(decision.allow_export);
+}
+
 TEST_F(Phase23Test, P2304_ActivateNonExistentRule) {
     PolicyManager pm;
     

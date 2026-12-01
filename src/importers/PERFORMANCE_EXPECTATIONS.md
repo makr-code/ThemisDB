@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -75,6 +75,17 @@ calculate p99 or contain threshold assertions.
 
 ## Validation
 
+Correctness and degraded-state gates are release prerequisites, separate from
+throughput:
+
+- build and run
+  `module_importers_test_importers_flatfile_validation_focused_focused`;
+- require pass results for invalid configuration, absent sink, zero batch size,
+  unsupported Parquet capability, CSV width mismatch, mapping collisions, and
+  callback-stop partial progress;
+- treat any result that reports imported rows after an invalid/degraded
+  precondition as a release blocker.
+
 - Phase 5 Release Gates (IMRG-01..IMRG-06):
   - A target is evaluated only after running the corresponding binary and retaining
     its output, toolchain/build profile, and machine context.
@@ -84,6 +95,11 @@ calculate p99 or contain threshold assertions.
   - The 2026-10-31 standalone run completed all six cases, but its DEBUG
     Google Benchmark library and small repetition count make it unsuitable as
     release-profile or p99 evidence.
+  - A v2.5.0 performance sign-off additionally requires five independent
+    Release-profile runs, retained JSON output, compiler/build/hardware
+    metadata, error counts, and p50/p95/p99 values. Connector throughput remains
+    unclaimed until a named end-to-end workload invokes production importer I/O
+    rather than the current in-memory helpers.
   
 - Historical IMPP-1..IMPP-7 references from earlier versions are not treated as
   current cases; use only symbols present in the benchmark sources above.

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -38,9 +38,11 @@ deployment certification or cluster-scale capacity.
 
 The evidence base is uneven:
 
-- The integration suite exercises production task lifecycle behavior, while the
-  coordination-failure suite skips its scenarios and some burst/retention cases
-  remain simulated or placeholders.
+- The integration suite now verifies priority-before-capacity dispatch, bounded
+  tick concurrency, retry cancellation, and observable timeout failure through
+  production `TaskScheduler` paths. The coordination suite verifies fail-closed
+  leadership loss and recovery. Some burst/retention cases remain simulated or
+  placeholders.
 - `bench_task_scheduler.cpp` calls production `TaskScheduler` APIs. Its registered
   CTest is a smoke check; no agreed hardware baseline, statistic, owner, or
   scheduler performance threshold is established. Other “gate” benchmark labels
@@ -86,8 +88,10 @@ scheduler-specific target or demonstrates ThemisDB performance.
   validation/evaluation boundaries.
 - [x] Require explicit request contexts for security-sensitive scheduler
   operations and use operation-limited scopes in trusted callers.
-- [ ] Replace skipped coordination-failure and simulated burst/retention
-  scenarios with production-behavior tests.
+- [~] Replace skipped coordination-failure and simulated burst/retention
+  scenarios with production-behavior tests; coordinator leadership loss and
+  recovery plus scheduler fairness, capacity, timeout, and cancellation are
+  covered, while burst/retention production evidence remains open.
 - [ ] Obtain security/deployment-owner review of production requirements and
   configuration defaults.
 - [ ] Establish a production-path benchmark baseline and an owner-approved

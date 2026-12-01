@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Team"
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,13 +45,18 @@ The Agent Skills module provides `themis::llm::SkillRegistry`, an opt-in,
 read-only catalog for portable skill packages. A package is a child directory
 of an explicitly configured root containing a `SKILL.md` with YAML frontmatter.
 `refresh()` validates package metadata and atomically publishes a snapshot;
-`list()` returns sorted name/description metadata, while `load(name)` and
+`list()` returns sorted metadata including the manifest digest, while `load(name)` and
 `readResource(name, relative_path)` return selected content only on request.
+Discovery reads the bounded whole manifest and records its SHA-256; load and
+resource reads reject a changed manifest. `readResourceWithRevision()` also
+returns the manifest and resource hashes for the bytes read. Resource bytes
+can change independently, so this is not an atomic package revision.
 
 The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
 and `read_skill_resource` through the existing `ToolRegistry`. Registration
 does not enable these tools: the active `ModeSpec` allow/deny rules still
-control calls. See the [package catalog](../../config/agent_skills/README.md)
+control calls. List entries and load output include `revision_sha256`; resource output includes
+`manifest_sha256` and `resource_sha256`. See the [package catalog](../../config/agent_skills/README.md)
 for the shipped skills and their purposes. They do not
 automatically invoke one another. Mutation and file-edit guidance does not
 grant execution or filesystem permission. The YAML configuration skill treats
@@ -127,8 +132,7 @@ The registry validates paths and content, including symlinks, path escapes,
 UTF-8 and configured size limits. Path validation and opening are not atomic
 against concurrent filesystem replacement; configured roots, packages and
 parent directories must not be writable by untrusted users while the registry
-is in use. Buffered discovery may read ahead into the instruction body, so
-zero body-byte I/O is not guaranteed.
+is in use. Discovery reads the bounded whole manifest, including its body.
 
 The CMake runtime install and ZIP staging include the complete `config/`
 directory, which contains these packages. Package presence does not make them

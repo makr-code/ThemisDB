@@ -90,6 +90,8 @@ class RenderedProfileTests(unittest.TestCase):
         pod_spec = deployment["spec"]["template"]["spec"]
         self.assertEqual(deployment["spec"]["replicas"], 1)
         self.assertNotIn("PodDisruptionBudget", self.dev_resources)
+        self.assertNotIn("ServiceMonitor", self.dev_resources)
+        self.assertNotIn("PrometheusRule", self.dev_resources)
         self.assertIn("NetworkPolicy", self.dev_resources)
         self.assertNotIn("affinity", pod_spec)
         self.assertNotIn("topologySpreadConstraints", pod_spec)
@@ -100,6 +102,8 @@ class RenderedProfileTests(unittest.TestCase):
         pod_spec = deployment["spec"]["template"]["spec"]
         deployment_selector = deployment["spec"]["selector"]["matchLabels"]
         self.assertEqual(deployment["spec"]["replicas"], 3)
+        self.assertIn("ServiceMonitor", self.prod_resources)
+        self.assertIn("PrometheusRule", self.prod_resources)
 
         pdb = self.prod_resources["PodDisruptionBudget"]
         self.assertEqual(pdb["spec"]["minAvailable"], 2)
@@ -151,13 +155,13 @@ class RenderedProfileTests(unittest.TestCase):
             policy_allows(policy, "ingress", namespace, {"role": "client"}, "TCP", 8080, namespace)
         )
         self.assertTrue(
+            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 8080, namespace)
+        )
+        self.assertFalse(
             policy_allows(policy, "ingress", "monitoring", {}, "TCP", 9091, namespace)
         )
         self.assertFalse(
             policy_allows(policy, "ingress", "outside", {}, "TCP", 8080, namespace)
-        )
-        self.assertFalse(
-            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 8080, namespace)
         )
         self.assertFalse(
             policy_allows(policy, "ingress", namespace, {}, "TCP", 9999, namespace)
@@ -204,6 +208,64 @@ class RenderedProfileTests(unittest.TestCase):
     def test_policy_can_be_explicitly_disabled(self):
         resources = resources_by_kind(render("development", overrides=["--set", "networkPolicy.enabled=false"]))
         self.assertNotIn("NetworkPolicy", resources)
+
+    def test_monitoring_resources_use_service_and_metrics_port(self):
+        service = self.prod_resources["Service"]
+        metrics_port = next(port for port in service["spec"]["ports"] if port["name"] == "metrics")
+        self.assertEqual(metrics_port["port"], 9091)
+        self.assertEqual(metrics_port["targetPort"], "http")
+
+        monitor = self.prod_resources["ServiceMonitor"]
+        self.assertEqual(
+            monitor["spec"]["namespaceSelector"]["matchNames"],
+            ["production"],
+        )
+        self.assertEqual(monitor["spec"]["selector"]["matchLabels"], service["spec"]["selector"])
+        self.assertEqual(monitor["spec"]["endpoints"][0]["port"], "metrics")
+        self.assertEqual(monitor["spec"]["endpoints"][0]["path"], "/metrics")
+
+    def test_production_alerts_are_present_with_configurable_thresholds(self):
+        rules = self.prod_resources["PrometheusRule"]["spec"]["groups"][0]["rules"]
+        alerts = {rule["alert"]: rule for rule in rules}
+        self.assertEqual(
+            set(alerts),
+            {
+                "ThemisDBUnavailable",
+                "ThemisDBHighErrorRate",
+                "ThemisDBCPUSaturated",
+                "ThemisDBMemorySaturated",
+                "ThemisDBReplicationLagHigh",
+            },
+        )
+        self.assertIn("> 0.05", alerts["ThemisDBHighErrorRate"]["expr"])
+        self.assertIn("> 0.9", alerts["ThemisDBCPUSaturated"]["expr"])
+        self.assertIn("> 5000", alerts["ThemisDBReplicationLagHigh"]["expr"])
+
+        custom = render("production", "values-production.yaml", [
+            "--set", "metrics.prometheusRule.alerts.errorRate.threshold=0.2",
+            "--set", "metrics.prometheusRule.alerts.replicationLag.thresholdMs=15000",
+        ])
+        custom_rules = resources_by_kind(custom)["PrometheusRule"]["spec"]["groups"][0]["rules"]
+        custom_alerts = {rule["alert"]: rule for rule in custom_rules}
+        self.assertIn("> 0.2", custom_alerts["ThemisDBHighErrorRate"]["expr"])
+        self.assertIn("> 15000", custom_alerts["ThemisDBReplicationLagHigh"]["expr"])
+
+    def test_service_monitor_can_reference_metrics_token_secret(self):
+        resources = resources_by_kind(render("production", "values-production.yaml", [
+            "--set", "metrics.serviceMonitor.bearerTokenSecret.name=themisdb-monitoring",
+            "--set", "metrics.serviceMonitor.bearerTokenSecret.key=metrics-token",
+        ]))
+        secret = resources["ServiceMonitor"]["spec"]["endpoints"][0]["bearerTokenSecret"]
+        self.assertEqual(secret, {"name": "themisdb-monitoring", "key": "metrics-token"})
+
+    def test_monitoring_resources_can_be_explicitly_disabled(self):
+        documents = render("production", "values-production.yaml", [
+            "--set", "metrics.enabled=false",
+        ])
+        resources = resources_by_kind(documents)
+        self.assertNotIn("ServiceMonitor", resources)
+        self.assertNotIn("PrometheusRule", resources)
+        self.assert_unique_resources(documents)
 
     def test_configured_peer_and_optional_egress(self):
         resources = resources_by_kind(render("production", "values-production.yaml", [

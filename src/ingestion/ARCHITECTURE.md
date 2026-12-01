@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,10 +56,13 @@ does not establish that a plugin is loaded in a deployment.
 
 **Contract.** Sink writers declare thread-safe write methods, but that does not
 make every manager, callback or workflow operation concurrently safe.
-`writeAll()` is ordered and fail-fast without rollback; default coordinator
-checkpoint/leader state is in-process. Pause is not proof of cancellation of
-active connector I/O, and shutdown/rollback guarantees depend on the concrete
-path. Caller/service owns trusted tenant context, authorization, source
+`writeAll()` attempts each configured sink once in graph/vector/document order,
+returns an aggregate per-sink failure outcome, and does not retry or roll back.
+It returns failure when no sink is applicable rather than reporting a
+successful no-op.
+Default coordinator checkpoint/leader state is in-process. Pause is not proof
+of cancellation of active connector I/O, and shutdown/rollback guarantees
+depend on the concrete path. Caller/service owns trusted tenant context, authorization, source
 allowlisting and resource limits; in-process admin methods are not an auth
 boundary. Dynamic-step lifetime is unsafe to assume: the
 [registry implementation](workflow_engine.cpp) closes library handles during
@@ -117,9 +120,11 @@ The bridge now returns an explicit `IndexStatus`, marks fallback as
 `DEGRADED`, reports sink failures as `PARTIAL` or `FAILED`, and includes
 confirmed vector and graph write counts. Graph relations are withheld when
 graph entities fail to write. The returned status does not establish atomicity:
-`IngestionSinkBundle::writeAll()` is ordered and fail-fast, but the inspected
-implementation does not roll back earlier sink writes. These observations
-apply to the inspected call paths, not to every ingestion workflow.
+`IngestionSinkBundle::writeAll()` is ordered and attempts all configured sinks,
+but a failure does not roll back earlier successful writes. It returns a
+bounded per-sink outcome summary and the first failure's error code without
+internal retries. These observations apply to the inspected call paths, not to
+every ingestion workflow.
 
 ## Schnittstellen
 
@@ -231,7 +236,8 @@ Kafka code additionally requires `THEMIS_ENABLE_KAFKA` and librdkafka in the
    source, quality, node/provenance, edge and chunk data; actual durability is
    that of the injected store, not inherent in the adapter. The header's
    `source_doc_id`/UUID description differs from this implementation. The
-   bundle writes graph → vector → document fail-fast without rollback.
+   bundle writes graph → vector → document, attempts every configured sink once,
+   and reports partial outcomes without rollback.
    Identity, version, scope and required-writer assumptions are tracked in
    [ING-FLOW-03](ROADMAP.md#functional-pipeline-contracts-proposed-refinements);
    underlying content publication is tracked by the
