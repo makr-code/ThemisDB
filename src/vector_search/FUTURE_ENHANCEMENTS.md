@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,8 +48,8 @@ Exact model backend not verifiable from final document text alone.
 - Implement and test field-specific routing for `searchMultiField()` (or narrow
   its contract), and define behavior for currently unused `index_name` and
   `ef_search` fields before advertising them as functional configuration.
-- Close the direct-commit `addEntity()` dimension-validation gap and verify
-  finite-value handling with focused tests.
+- Retain focused regression coverage for direct and manager-owned batch
+  dimension/finite-value validation, and add backend-output numerical checks.
 - Validate the current distributed-index behavior, including the hash-based
   `RANGE` alias, shard balancing, and behavior after a shard failure.
 - Define a migration and recovery plan before changing persisted index formats
@@ -65,8 +65,9 @@ Exact model backend not verifiable from final document text alone.
 - Keep the flat-index stress/soak fixtures labeled as fixture-level evidence.
 - Add or identify integration coverage that exercises `VectorIndexManager`
   against RocksDB for lifecycle, search, persistence, and recovery.
-- Add tests that distinguish direct-commit, `WriteBatchWrapper`, and MVCC
-  dimension validation, and exercise field-specific routing if implemented.
+- Add/retain tests that distinguish direct and manager-owned validation from
+  external `WriteBatchWrapper`/MVCC rejection, and exercise field-specific
+  routing if implemented.
 - Validate distributed work with partition, empty-shard, removal, and failure
   cases before asserting deployment readiness.
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,13 +27,15 @@ production approval.
   dimension; operation status must be checked by the caller.
 - Use a query dimension consistent with the initialized index. Dimension
   mismatch is returned as a failed `Status`.
-- The direct-commit `addEntity()` overload currently does not check vector
-  length; callers requiring dimension safety must validate before using it. The
-  `WriteBatchWrapper` and MVCC overloads perform that dimension check.
+- Direct-commit and manager-owned batch writes validate dimension and finite
+  values. External `WriteBatchWrapper` and MVCC overloads fail before mutation;
+  callers must not interpret their retained signatures as supported atomic
+  vector-write publication.
 - Treat entity field, RocksDB, persistence, and optional encryption failures as
   operation failures; do not report success when the manager returns an error.
 - Determine optional HNSW/advanced backend availability from the build and
-  runtime configuration. Do not assume a backend from the module name.
+  runtime configuration. A requested but unavailable or failed advanced backend
+  must be treated as an initialization failure, not as implicit HNSW fallback.
 - Use the explicit save/load and rebuild/reindex operations where the
   deployment requires those lifecycle behaviors.
 
@@ -41,8 +43,9 @@ The public API uses `VectorIndexManager::Status`; the former E5400-series error
 codes in this module's older documentation are not part of the verified API
 contract.
 
-The source does not establish NaN/Inf rejection. Do not claim finite-value
-validation until it is verified in code and covered by tests.
+Direct/owned-batch writes and KNN/filtered/radius query entry points reject
+NaN/Inf values. Backend result values and release-scale numerical quality still
+require runtime-backed evidence.
 
 ## Test and release evidence
 

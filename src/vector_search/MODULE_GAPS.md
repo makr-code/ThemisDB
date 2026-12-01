@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -90,15 +90,16 @@ shared vector search implementation. It does not claim implementation findings i
 
 ### VS-GAP-06: Entity dimension and finite-value validation
 
-- **Current:** Query dimensions are checked, and `WriteBatchWrapper` and MVCC
-  `addEntity` overloads check entity-vector dimensions. The direct-commit
-  `addEntity` overload does not check vector length. The source does not
-  establish rejection of NaN/Inf values.
-- **Impact:** Callers cannot assume uniform dimension validation or finite-value
-  validation across input paths.
-- **Action:** Add runtime validation and tests for each insertion overload and
-  finite-value edge cases, or retain explicit caller-side validation.
-- **Status:** Open validation gap.
+- **Current:** Direct and manager-owned batch write paths validate vector
+  dimension and finite values; external batch and MVCC paths reject before
+  mutation. KNN, filtered KNN, and radius search paths reject non-finite query
+  vectors. Focused regression tests cover these fail-closed paths.
+- **Impact:** Prior documentation drift is removed for these paths; callers now
+  receive explicit errors instead of silent degradation on malformed query
+  vectors.
+- **Action:** Keep backend-output NaN/Inf handling and cross-backend numerical
+  validation in runtime-backed benchmarks/tests before release-signoff.
+- **Status:** Partially closed; residual backend-quality evidence gap remains.
 
 ## Closed documentation cleanup
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -74,9 +74,9 @@ execution or a performance baseline.
   `searchMultiField()` implementation does not select field-specific indexes;
   it repeats one query vector through the shared manager.
 - **AdvancedVectorIndex:** optional backend integration configured through the
-  shared index API. `setAdvancedIndexConfig()` can report unsupported
-  configurations through `Status`; some backend-specific cases, such as
-  unavailable DiskANN support, warn and fall back during initialization.
+  shared index API. `setAdvancedIndexConfig()` and `init()` report unsupported
+  configurations through `Status`; an unavailable DiskANN/FAISS backend or
+  advanced-index load/init failure does not silently fall back to HNSW.
 - **DistributedVectorIndex:** a separate in-process, sharded ANN implementation
   in `src/index/`. Its presence does not imply durable replication or a
   production multi-node service.

@@ -995,6 +995,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 	if (dim <= 0) {
 	  return Status::Error("init: dim muss > 0 sein");
 	}
+	if (M <= 0 || efConstruction <= 0 || efSearch <= 0) {
+		return Status::Error("init: M, efConstruction and efSearch must be positive");
+	}
 	if (advanced_config_.enabled && advanced_config_.index_type == AdvancedIndexConfig::Type::SCANN) {
 		bool found = false;
 		const auto& candidatePath = savePath.empty() ? savePath_ : savePath;
@@ -1044,8 +1047,8 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 			else if (advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN) {
 				if (advanced_config_.diskann_index_path.empty()) {
 					THEMIS_ERROR("DiskANN index_path must be set in AdvancedIndexConfig");
-					advanced_config_.enabled = false;
-					// Fall through to HNSW
+					ann_inconsistent_ = true;
+					return Status::Error("init: DiskANN index_path must be set");
 				} else {
 					ann_backend_ = std::make_unique<index::DiskAnnAdapter>(
 					    advanced_config_.diskann_index_path,
@@ -1056,8 +1059,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 			}
 #else
 			else if (advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN) {
-				THEMIS_WARN("DiskANN requires THEMIS_ENABLE_DISKANN. Falling back to HNSW.");
-				advanced_config_.enabled = false;
+				THEMIS_WARN("DiskANN requires THEMIS_ENABLE_DISKANN.");
+				ann_inconsistent_ = true;
+				return Status::Error("init: DiskANN requested but THEMIS_ENABLE_DISKANN is not enabled");
 			}
 #endif
 			if (ann_backend_) {
@@ -1067,11 +1071,8 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		} catch (const std::exception& e) {
 			THEMIS_ERROR("Failed to initialize ANN backend: {}", e.what());
 			ann_backend_.reset();
-			if (advanced_config_.index_type == AdvancedIndexConfig::Type::SCANN) {
-				ann_inconsistent_ = true;
-				return Status::Error("init: ScaNN initialization failed: " + std::string(e.what()));
-			}
-			advanced_config_.enabled = false;
+			ann_inconsistent_ = true;
+			return Status::Error("init: ANN backend initialization failed: " + std::string(e.what()));
 		}
 	}
 
@@ -1119,7 +1120,8 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 					if (advanced_index_->load(advanced_path)) {
 						THEMIS_INFO("Advanced vector index loaded from '{}'", advanced_path);
 					} else {
-						THEMIS_WARN("Failed to load advanced index from '{}', will create new", advanced_path);
+						ann_inconsistent_ = true;
+						return Status::Error("init: failed to load advanced index from '" + advanced_path + "'");
 					}
 				}
 			}
@@ -1133,8 +1135,8 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		} catch (const std::exception& e) {
 			THEMIS_ERROR("Failed to initialize advanced vector index: {}", e.what());
 			advanced_index_.reset();
-			advanced_config_.enabled = false;
-			// Fall through to standard HNSW initialization
+			ann_inconsistent_ = true;
+			return Status::Error("init: advanced vector index initialization failed: " + std::string(e.what()));
 		}
 	}
 	#endif
@@ -1798,6 +1800,9 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnn: Query-Dimension passt nicht"), std::vector<Result>()};
 	}
+	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
+		return {Status::Error("searchKnn: query contains NaN or Inf values"), std::vector<Result>()};
+	}
 	if (k == 0) return {Status::OK(), {}};
 	bool encryptVectors = false;
 	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
@@ -1969,8 +1974,14 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 					maxAttempts = j.value("whitelist_max_attempts", 4);
 					growthFactor = j.value("whitelist_growth_factor", 2.0);
 				}
-			} catch (...) {
-				// Ignoriere Parsingfehler und nutze Defaults
+			} catch (const std::exception& ex) {
+				return {Status::Error("searchKnn: invalid whitelist prefilter configuration: " +
+				                      std::string(ex.what())), {}};
+			}
+			if (initialFactor <= 0 || minCandidatesFloor <= 0 ||
+			    maxAttempts <= 0 || maxAttempts > 32 ||
+			    !std::isfinite(growthFactor) || growthFactor <= 1.0 || growthFactor > 8.0) {
+				return {Status::Error("searchKnn: invalid whitelist prefilter configuration"), {}};
 			}
 
 			if (!prefilterEnabled) {
@@ -1979,13 +1990,24 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 				return bruteForce();
 			}
 
-			// Starte mit konfigurierter Kandidatenanzahl und wachse bis ausreichend Treffer
-			// Adaptive Begrenzung: Cap candidate count to memory-efficient size
-			size_t candidateCount = std::max(static_cast<size_t>(k * initialFactor), static_cast<size_t>(std::max(efSearch_ * 2, minCandidatesFloor)));
-			
-			// Cap to whitelist size * 2 to avoid excessive memory bandwidth
-			if (whitelist && !whitelist->empty()) {
-				candidateCount = std::min(candidateCount, whitelist->size() * 2);
+			const auto initialFactorSize = static_cast<size_t>(initialFactor);
+			if (k > std::numeric_limits<size_t>::max() / initialFactorSize) {
+				return {Status::Error("searchKnn: candidate count overflow"), {}};
+			}
+			const auto efCandidates = static_cast<size_t>(efSearch_);
+			const auto baseline = efCandidates > std::numeric_limits<size_t>::max() / 2
+				? std::numeric_limits<size_t>::max()
+				: efCandidates * 2;
+			const size_t whitelistCandidateCap = whitelist->size() >
+				(std::numeric_limits<size_t>::max() / 2)
+				? std::numeric_limits<size_t>::max()
+				: whitelist->size() * 2;
+			size_t candidateCount = std::min(
+				std::max(k * initialFactorSize,
+				         std::max(baseline, static_cast<size_t>(minCandidatesFloor))),
+				whitelistCandidateCap);
+			if (candidateCount == 0) {
+				return {Status::Error("searchKnn: candidate count is zero"), {}};
 			}
 
 			std::vector<Result> filtered;
@@ -2046,7 +2068,10 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 				}
 
 				// Nächster Versuch mit Wachstum
-				candidateCount = static_cast<size_t>(candidateCount * growthFactor);
+				const auto grown = static_cast<double>(candidateCount) * growthFactor;
+				candidateCount = grown >= static_cast<double>(whitelistCandidateCap)
+					? whitelistCandidateCap
+					: static_cast<size_t>(grown);
 			}
 
 			if (filtered.size() >= k) {
@@ -2192,11 +2217,14 @@ VectorIndexManager::searchKnnEvaluatedImpl_(
 
 	const std::string evaluator_type = evaluator->get_expression_type();
 	if (evaluator_type != "themis_json_context_v1") {
-		THEMIS_WARN("searchKnnEvaluated: unsupported evaluator type '{}', falling back to unfiltered search", evaluator_type);
-		return searchKnnImpl_(query, k, whitelist, request, stop_reason);
+		THEMIS_WARN("searchKnnEvaluated: unsupported evaluator type '{}'", evaluator_type);
+		return {Status::Error("searchKnnEvaluated: unsupported evaluator type '" + evaluator_type + "'"), {}};
 	}
 
 	const size_t safe_multiplier = std::max<size_t>(1, candidateMultiplier);
+	if (k > std::numeric_limits<size_t>::max() / safe_multiplier) {
+		return {Status::Error("searchKnnEvaluated: candidate count overflow"), {}};
+	}
 	const size_t candidate_count = std::max(k, k * safe_multiplier);
 	::themis::query::StopReason candidate_stop = ::themis::query::StopReason::None;
 	auto [status, candidates] = searchKnnImpl_(
@@ -2268,8 +2296,8 @@ VectorIndexManager::searchKnnRadiusEvaluated(
 
 	const std::string evaluator_type = evaluator->get_expression_type();
 	if (evaluator_type != "themis_json_context_v1") {
-		THEMIS_WARN("searchKnnRadiusEvaluated: unsupported evaluator type '{}', falling back to unfiltered radius search", evaluator_type);
-		return searchKnnRadius(query, epsilon, max_results, whitelist);
+		THEMIS_WARN("searchKnnRadiusEvaluated: unsupported evaluator type '{}'", evaluator_type);
+		return {Status::Error("searchKnnRadiusEvaluated: unsupported evaluator type '" + evaluator_type + "'"), {}};
 	}
 
 	auto [status, candidates] = searchKnnRadius(query, epsilon, max_results, whitelist);
@@ -2332,6 +2360,9 @@ VectorIndexManager::searchKnnFiltered(
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnFiltered: Query-Dimension passt nicht"), std::vector<Result>()};
 	}
+	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
+		return {Status::Error("searchKnnFiltered: query contains NaN or Inf values"), std::vector<Result>()};
+	}
 	if (k == 0) return {Status::OK(), {}};
 
 	if (filters.empty()) {
@@ -2343,8 +2374,10 @@ VectorIndexManager::searchKnnFiltered(
 
 	// Strategy: Fetch k * candidateMultiplier candidates from HNSW, then post-filter
 	const auto multiplier = std::max<size_t>(1, candidateMultiplier);
-	size_t candidateCount = k > std::numeric_limits<size_t>::max() / multiplier
-		? std::numeric_limits<size_t>::max() : k * multiplier;
+	if (k > std::numeric_limits<size_t>::max() / multiplier) {
+		return {Status::Error("searchKnnFiltered: candidate count overflow"), {}};
+	}
+	const size_t candidateCount = k * multiplier;
 
 #ifdef THEMIS_HNSW_ENABLED
 	if (useHnsw_) {
@@ -2515,6 +2548,9 @@ VectorIndexManager::searchKnnPreFiltered(
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnPreFiltered: Query-Dimension passt nicht"), std::vector<Result>()};
 	}
+	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
+		return {Status::Error("searchKnnPreFiltered: query contains NaN or Inf values"), {}};
+	}
 
 	if (filters.empty()) {
 		// No filters: standard KNN
@@ -2522,16 +2558,8 @@ VectorIndexManager::searchKnnPreFiltered(
 	}
 
 	if (!secondaryIdx) {
-		// No SecondaryIndexManager: fallback to post-filtering
-		THEMIS_WARN("searchKnnPreFiltered: SecondaryIndexManager nicht verf\u00fcgbar, Fallback auf Post-Filtering");
-		std::vector<AttributeFilter> legacyFilters = {};
-
-		for (const auto& f : filters) {
-			if (f.op == AttributeFilterV2::Op::EQUALS) {
-				legacyFilters.push_back({f.field, f.value, AttributeFilter::Op::EQUALS});
-			}
-		}
-		return searchKnnFiltered(query, k, legacyFilters, 3);
+		THEMIS_WARN("searchKnnPreFiltered: SecondaryIndexManager not available");
+		return {Status::Error("searchKnnPreFiltered: SecondaryIndexManager is required when filters are provided"), {}};
 	}
 
 	// Strategy: Generate whitelist from SecondaryIndex scans, then HNSW with whitelist
@@ -2546,8 +2574,12 @@ VectorIndexManager::searchKnnPreFiltered(
 			auto j = nlohmann::json::parse(s);
 			maxFilterScanSize = j.value<size_t>("max_filter_scan_size", 100000);
 		}
-	} catch (...) {
-		// Ignore parse errors, use default
+	} catch (const std::exception& ex) {
+		return {Status::Error("searchKnnPreFiltered: invalid max_filter_scan_size configuration: " +
+		                      std::string(ex.what())), {}};
+	}
+	if (maxFilterScanSize == 0) {
+		return {Status::Error("searchKnnPreFiltered: max_filter_scan_size must be positive"), {}};
 	}
 
 	// Process filters and build whitelist
@@ -2563,7 +2595,7 @@ VectorIndexManager::searchKnnPreFiltered(
 				} else {
 					THEMIS_WARN("searchKnnPreFiltered: SecondaryIndex scan failed for {}={}: {}", 
 						filter.field, filter.value, st.message);
-					// Continue with empty result for this filter
+					return {Status::Error("searchKnnPreFiltered: secondary equality scan failed: " + st.message), {}};
 				}
 				break;
 			}
@@ -2582,6 +2614,7 @@ VectorIndexManager::searchKnnPreFiltered(
 				} else {
 					THEMIS_WARN("searchKnnPreFiltered: Range scan failed for {} [{}, {}]: {}", 
 						filter.field, filter.value_min, filter.value_max, st.message);
+					return {Status::Error("searchKnnPreFiltered: secondary range scan failed: " + st.message), {}};
 				}
 				break;
 			}
@@ -2592,6 +2625,8 @@ VectorIndexManager::searchKnnPreFiltered(
 					auto [st, pks] = secondaryIdx->scanKeysEqual(objectName_, filter.field, val);
 					if (st.ok) {
 						inResults.insert(pks.begin(), pks.end());
+					} else {
+						return {Status::Error("searchKnnPreFiltered: secondary IN scan failed: " + st.message), {}};
 					}
 				}
 				filterResults.assign(inResults.begin(), inResults.end());
@@ -2633,16 +2668,15 @@ VectorIndexManager::searchKnnPreFiltered(
 				);
 				if (st.ok) {
 					filterResults = std::move(pks);
+				} else {
+					return {Status::Error("searchKnnPreFiltered: secondary range scan failed: " + st.message), {}};
 				}
 				break;
 			}
 			case AttributeFilterV2::Op::NOT_EQUALS:
 				[[fallthrough]];
 			case AttributeFilterV2::Op::CONTAINS: {
-				// These require full scan, not supported for pre-filtering
-				THEMIS_WARN("searchKnnPreFiltered: {} operator requires post-filtering, skipping", 
-					filter.op == AttributeFilterV2::Op::NOT_EQUALS ? "NOT_EQUALS" : "CONTAINS");
-				continue;
+				return {Status::Error("searchKnnPreFiltered: operator requires unsupported full-scan prefilter"), {}};
 			}
 		}
 
@@ -2676,17 +2710,9 @@ VectorIndexManager::searchKnnPreFiltered(
 
 	// Check if whitelist is too large (inefficient for HNSW prefilter)
 	if (whitelist.size() > maxFilterScanSize) {
-		THEMIS_WARN("searchKnnPreFiltered: Whitelist size {} exceeds max {}, using post-filtering instead", 
+		THEMIS_WARN("searchKnnPreFiltered: Whitelist size {} exceeds max {}",
 			whitelist.size(), maxFilterScanSize);
-		// Fallback to standard KNN with post-filtering
-		std::vector<AttributeFilter> legacyFilters = {};
-
-		for (const auto& f : filters) {
-			if (f.op == AttributeFilterV2::Op::EQUALS) {
-				legacyFilters.push_back({f.field, f.value, AttributeFilter::Op::EQUALS});
-			}
-		}
-		return searchKnnFiltered(query, k, legacyFilters, 5);
+		return {Status::Error("searchKnnPreFiltered: whitelist exceeds configured max_filter_scan_size"), {}};
 	}
 
 	// Execute HNSW with whitelist
@@ -2714,9 +2740,15 @@ VectorIndexManager::searchKnnRadius(
 	if (dim_ <= 0) {
 		return {Status::Error("searchKnnRadius: Invalid index dimension"), std::vector<Result>()};
 	}
+	if (!std::isfinite(epsilon) || epsilon < 0.0f) {
+		return {Status::Error("searchKnnRadius: epsilon must be finite and non-negative"), {}};
+	}
 	const auto expected_dim = static_cast<size_t>(dim_);
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnRadius: Query dimension mismatch"), std::vector<Result>()};
+	}
+	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
+		return {Status::Error("searchKnnRadius: query contains NaN or Inf values"), std::vector<Result>()};
 	}
 	bool encryptVectors = false;
 	if (metric_ == Metric::COSINE) {
@@ -2728,6 +2760,9 @@ VectorIndexManager::searchKnnRadius(
 #ifdef THEMIS_HNSW_ENABLED
 	if (useHnsw_) {
 		// HNSW unterstützt keine native radius search; nutze searchKnn mit großem k und filter
+		if (max_results > std::numeric_limits<size_t>::max() / 2) {
+			return {Status::Error("searchKnnRadius: candidate count overflow"), {}};
+		}
 		size_t fetchK = max_results > 0 ? std::max(max_results * 2, size_t(100)) : pkToId_.size();
 		auto [st, candidates] = searchKnn(query, fetchK, whitelistPks);
 		if (!st.ok) return {st, std::vector<Result>()};
@@ -2813,14 +2848,20 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	if (query.size() != expected_dim) {
 		return {Status::Error("searchKnnRadiusPreFiltered: Query dimension mismatch"), std::vector<Result>()};
 	}
+	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
+		return {Status::Error("searchKnnRadiusPreFiltered: query contains NaN or Inf values"), {}};
+	}
+	if (!std::isfinite(epsilon) || epsilon < 0.0f) {
+		return {Status::Error("searchKnnRadiusPreFiltered: epsilon must be finite and non-negative"), {}};
+	}
 
 	if (filters.empty()) {
 		return searchKnnRadius(query, epsilon, max_results, nullptr);
 	}
 
 	if (!secondaryIdx) {
-		THEMIS_WARN("searchKnnRadiusPreFiltered: SecondaryIndexManager nicht verfügbar, Fallback ohne Filter");
-		return searchKnnRadius(query, epsilon, max_results, nullptr);
+		THEMIS_WARN("searchKnnRadiusPreFiltered: SecondaryIndexManager not available");
+		return {Status::Error("searchKnnRadiusPreFiltered: SecondaryIndexManager is required when filters are provided"), {}};
 	}
 
 	// Reuse whitelist generation from searchKnnPreFiltered
@@ -2834,7 +2875,13 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 			auto j = nlohmann::json::parse(s);
 			maxFilterScanSize = j.value<size_t>("max_filter_scan_size", 100000);
 		}
-	} catch (...) {}
+	} catch (const std::exception& ex) {
+		return {Status::Error("searchKnnRadiusPreFiltered: invalid max_filter_scan_size configuration: " +
+		                      std::string(ex.what())), {}};
+	}
+	if (maxFilterScanSize == 0) {
+		return {Status::Error("searchKnnRadiusPreFiltered: max_filter_scan_size must be positive"), {}};
+	}
 
 	bool isFirstFilter = true;
 	for (const auto& filter : filters) {
@@ -2845,6 +2892,8 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 				auto [st, pks] = secondaryIdx->scanKeysEqual(objectName_, filter.field, filter.value);
 				if (st.ok) {
 				  filterResults = std::move(pks);
+				} else {
+				  return {Status::Error("searchKnnRadiusPreFiltered: secondary equality scan failed: " + st.message), {}};
 				}
 				break;
 			}
@@ -2857,6 +2906,8 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 				);
 				if (st.ok) {
 				  filterResults = std::move(pks);
+				} else {
+				  return {Status::Error("searchKnnRadiusPreFiltered: secondary range scan failed: " + st.message), {}};
 				}
 				break;
 			}
@@ -2867,6 +2918,8 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 					auto [st, pks] = secondaryIdx->scanKeysEqual(objectName_, filter.field, val);
 					if (st.ok) {
 					  inResults.insert(pks.begin(), pks.end());
+					} else {
+					  return {Status::Error("searchKnnRadiusPreFiltered: secondary IN scan failed: " + st.message), {}};
 					}
 				}
 				filterResults.assign(inResults.begin(), inResults.end());
@@ -2896,12 +2949,13 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 				);
 				if (st.ok) {
 				  filterResults = std::move(pks);
+				} else {
+				  return {Status::Error("searchKnnRadiusPreFiltered: secondary range scan failed: " + st.message), {}};
 				}
 				break;
 			}
 			default:
-				THEMIS_WARN("searchKnnRadiusPreFiltered: Unsupported op, skipping");
-				continue;
+				return {Status::Error("searchKnnRadiusPreFiltered: unsupported filter operator for pre-filter"), {}};
 		}
 
 		if (isFirstFilter) {
@@ -2926,6 +2980,9 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 
 	whitelist.assign(whitelistSet.begin(), whitelistSet.end());
 	THEMIS_INFO("searchKnnRadiusPreFiltered: Generated whitelist with {} candidates",whitelist.size());
+	if (whitelist.size() > maxFilterScanSize) {
+		return {Status::Error("searchKnnRadiusPreFiltered: whitelist exceeds configured max_filter_scan_size"), {}};
+	}
 
 	return searchKnnRadius(query, epsilon, max_results, &whitelist);
 }

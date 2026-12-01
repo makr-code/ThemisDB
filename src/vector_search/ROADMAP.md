@@ -42,7 +42,7 @@ by ThemisDB.
 | Research / technical finding | Current code and evidence | Gap and roadmap implication |
 |---|---|---|
 | HNSW uses a hierarchy of proximity graphs and trades memory/build work against search quality and latency; parameter sweeps need a quality measure as well as time. | `VectorIndexManager` exposes HNSW `M`, `efConstruction`, `efSearch`, and optional advanced indexes in `include/index/vector_index.h`. `benchmarks/ann/bench_vector_search.cpp` sweeps `efSearch`, but does not calculate recall against an exact oracle. | For v2.5, benchmark recall@k against exact search alongside p50/p95/p99, throughput, build time, and memory; do not promote existing flat-fixture counters as HNSW results. |
-| DiskANN demonstrates an SSD-resident graph as a capacity/memory alternative, with outcomes dependent on the dataset, SSD, RAM, and hardware. | The API exposes optional DiskANN configuration, but module docs report that availability is build-dependent and unavailable support may fall back. The `DistributedVectorIndex` remains in-process, not an SSD-backed distributed service. | For v3, evaluate storage-aware alternatives with matched workloads and resource budgets before choosing a backend; do not infer scale or deployment support from the configuration enum. |
+| DiskANN demonstrates an SSD-resident graph as a capacity/memory alternative, with outcomes dependent on the dataset, SSD, RAM, and hardware. | The API exposes optional DiskANN configuration. Missing build support/path or advanced-index initialization failure now returns an error rather than silently falling back. The `DistributedVectorIndex` remains in-process, not an SSD-backed distributed service. | For v3, evaluate storage-aware alternatives with matched workloads and resource budgets before choosing a backend; do not infer scale or deployment support from the configuration enum. |
 | ANN-Benchmarks emphasizes comparable recall/quality and performance measurements over documented datasets and common interfaces. | The dedicated `benchmarks/vector_search/` suite uses a synthetic flat index and exports threshold counters; `tests/vector_search/` uses in-process flat-index fixtures. | Preserve fixture-level tests, add or identify runtime-backed lifecycle/search tests, and archive benchmark manifests that include dataset, metric, index settings, backend, hardware, sample count, and measured percentiles. |
 | Filtered ANN results vary with filter selectivity, predicate/data correlation, and strategy; a single unfiltered KNN result does not characterize filtered retrieval. | `VectorIndexManager` offers filtered search. The module-specific tests and dedicated gate benchmark do not cover filter selectivity/correlation, and `searchMultiField()` does not perform field-specific index routing. | Add a selectivity/correlation matrix and exact filtered baseline before changing filter routing or promising recall/latency behavior. Treat the 2026 filtered-ANN study as a preprint, not a normative SLO. |
 | Embedding research shows vectors can leak information about inputs, attributes, and membership; vector data must be treated as potentially sensitive. | The manager exposes optional encryption and audit hooks, but this module does not supply authentication/authorization or prove encryption, key-management, or audit-retention deployment settings. | Keep authorization at the integrating service boundary; document data classification, key handling, retention, and audit evidence. Do not claim that encryption alone prevents embedding leakage. |
@@ -100,9 +100,15 @@ approval; they are planning ranges, not schedule commitments.
   - [ ] Retain regression evidence for direct and manager-owned batch dimension
     and finite-value validation, and external batch/MVCC rejection; revisit
     those paths only with commit-aware publication (Target: v2.5.0; proposed).
-  - [ ] Verify and test the policy for NaN/Inf vectors and search results,
+  - [~] Verify and test the policy for NaN/Inf vectors and search results,
     malformed vectors, invalid `k`, and dimension mismatch; fail with the
-    existing status/result contracts (Target: v2.5.0).
+    existing status/result contracts. Query-path non-finite rejection is now
+    enforced in KNN/filtered/radius paths with focused tests; backend-output
+    numerical-policy evidence is still open (Target: v2.5.0).
+  - [~] Enforce fail-closed filtering semantics: unsupported evaluator types,
+    missing `SecondaryIndexManager`, unsupported pre-filter operators, and
+    secondary scan failures now return explicit errors; retain broader route/
+    observability evidence before status promotion (Target: v2.5.0).
   - [ ] Decide and document whether `searchMultiField()` performs actual
     field-specific routing; implement and test the selected contract, including
     `require_all_fields`, `index_name`, and `ef_search`, or narrow the API
@@ -380,8 +386,8 @@ approved by this roadmap.
   repository-supported preset and attach the result to the issue.
 - [ ] Add or identify runtime-backed tests for production index lifecycle,
   search, persistence, and advanced-backend behavior.
-- [ ] Add focused tests for insertion-overload dimension checks, finite-value
-  handling, and field-specific routing/configuration behavior.
+- [~] Add focused tests for insertion-overload dimension checks and finite-value
+  handling; retain field-routing/configuration tests as a separate open item.
 
 ### Phase 5: Performance / Hardening
 
@@ -408,8 +414,8 @@ approved by this roadmap.
 - [ ] Focused vector-search CTest evidence is attached from a configured preset.
 - [ ] Production-runtime benchmark evidence meets agreed release gates.
 - [ ] Maintainer release sign-off is recorded.
-- [ ] Current write validation and multi-field routing/configuration behavior
-  are verified by focused tests.
+- [~] Current write/query validation is covered by focused tests; multi-field
+  routing/configuration behavior remains unverified.
 
 ## Known Issues & Limitations
 
@@ -435,4 +441,9 @@ approved by this roadmap.
 
 ## Breaking Changes
 
-No runtime or public API change is made by this documentation update.
+No signature or persisted-format change is made. This release hardens existing
+semantics: invalid numeric inputs, unsupported evaluators, unavailable advanced
+backends, and unavailable/failed filtering dependencies now fail instead of
+returning unfiltered or implicit fallback success. Callers that previously
+ignored `Status` failures or relied on those fallback semantics must update
+their handling.
