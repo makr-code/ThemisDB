@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-11-23"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -228,6 +228,20 @@ All five machine-dreaming acceptance tests are required for BRAIN-DREAM-* gate c
   - benchmark JSON artifacts
   - CTest command log with pass/fail summary
   - go/no-go decision note
+
+## Correctness and Degraded-State Gates (Issue #7547)
+
+| Gate ID | Required evidence | Release rule |
+|---|---|---|
+| TEN-CORR-1 | `test_tensor_phase3_tensor_FocusedTests` exercises malformed TT rank/mode/core storage rejection and callback fiber-length preservation | malformed inputs throw before core access; zero unsafe executions |
+| TEN-CORR-2 | `test_tensor_acceleration_observability_tensor_FocusedTests` covers invalid values/shapes and successful-empty outcomes | every invalid call has `status=InvalidArgument`; no empty-result ambiguity |
+| TEN-CORR-3 | `test_tensor_ingestion_bridge_concurrent_focused_tensor_FocusedTests` records active permits and saturation rejection | active decompositions <= 16; no unbounded wait |
+| TEN-CORR-4 | `test_tensor_mid_layer_integration_tensor_FocusedTests` verifies guard payload semantics and the eight-attempt fallback ceiling | no synthetic success and attempts <= 8 |
+| TEN-RT-1 | production-symbol accelerator benchmark plus injected GPU-failure test | exactly one CPU fallback after GPU failure; missing GPU evidence blocks GPU sign-off |
+
+These are correctness/safety gates, not latency claims. Runtime performance
+sign-off still requires the release benchmark manifest, raw samples and the
+hardware/build metadata described above.
 
 ## Sourcecode Verification (Module: tensor/performance)
 

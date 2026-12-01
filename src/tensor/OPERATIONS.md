@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,23 @@ is available unless a non-production caller explicitly sets
 lexical representation as semantic output. Production mode always rejects
 this fallback, regardless of the opt-in flag. Configure an available encoder
 or bridge for production workloads.
+
+### Tensor execution and degraded states
+
+- Accelerator callers should consume `tryCompressToInt8()` or
+  `tryComputeRoutingScores()`. Treat `degraded=true` as a valid but reduced
+  CPU-fallback execution; treat `status != Success` as failure, never as an
+  empty successful result.
+- A CUDA dispatch failure permits at most one CPU fallback attempt. Repeated
+  `gpu_error_calls` or `cpu_fallback_calls` are operational signals and must be
+  correlated with hardware/driver logs rather than counted as silent success.
+- Tensor ingestion admits at most 16 active decompositions. Admission
+  saturation is bounded: it returns an empty train with
+  `metadata["tt_failure"]="concurrency_limit_reached"`. Hosts must propagate or
+  record that failure; they must not resubmit without an external bounded
+  retry policy.
+- Fallback compression attempts at most eight non-null strategies per call.
+  Exhaustion includes the attempt limit in `error_message`.
 
 ### Daily checks
 
