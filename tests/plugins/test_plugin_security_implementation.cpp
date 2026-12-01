@@ -301,6 +301,16 @@ TEST_F(PluginSecurityImplementationTest, PluginManagerUsesConfiguredSignerPins) 
         << error_message;
 }
 
+TEST_F(PluginSecurityImplementationTest, PluginManagerRejectsSignedPluginWithEmptySignerPins) {
+    writeSignedPluginMetadata();
+    themis::plugins::PluginManager manager(std::vector<std::string>{});
+    std::string error_message;
+
+    EXPECT_FALSE(themis::plugins::PluginManagerTestAccess::verifyPlugin(
+        manager, test_plugin_path_.string(), error_message));
+    EXPECT_EQ(error_message, "Plugin signer identity is not pinned");
+}
+
 TEST_F(PluginSecurityImplementationTest, PluginManagerRejectsUnknownConfiguredSigner) {
     writeSignedPluginMetadata();
     ScopedPluginSignerPins pins(std::string(64, '0'));
@@ -330,6 +340,7 @@ TEST_F(PluginSecurityImplementationTest, PluginManagerRejectsMalformedConfigured
 }
 
 TEST_F(PluginSecurityImplementationTest, VerifierRejectsDisabledSignaturePolicy) {
+    writeSignedPluginMetadata();
     PluginSecurityPolicy policy;
     policy.requireSignature = false;
     policy.allowUnsigned = true;
