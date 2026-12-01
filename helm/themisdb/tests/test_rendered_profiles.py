@@ -8,10 +8,11 @@ import yaml
 CHART = Path(__file__).resolve().parents[1]
 
 
-def render(namespace, values_file=None):
+def render(namespace, values_file=None, overrides=()):
     command = ["helm", "template", "themisdb", str(CHART), "--namespace", namespace]
     if values_file:
         command.extend(["--values", str(CHART / values_file)])
+    command.extend(overrides)
     result = subprocess.run(command, check=True, capture_output=True, text=True)
     return [document for document in yaml.safe_load_all(result.stdout) if document]
 
@@ -89,7 +90,7 @@ class RenderedProfileTests(unittest.TestCase):
         pod_spec = deployment["spec"]["template"]["spec"]
         self.assertEqual(deployment["spec"]["replicas"], 1)
         self.assertNotIn("PodDisruptionBudget", self.dev_resources)
-        self.assertNotIn("NetworkPolicy", self.dev_resources)
+        self.assertIn("NetworkPolicy", self.dev_resources)
         self.assertNotIn("affinity", pod_spec)
         self.assertNotIn("topologySpreadConstraints", pod_spec)
         self.assert_unique_resources(self.development)
@@ -121,69 +122,106 @@ class RenderedProfileTests(unittest.TestCase):
         self.assert_unique_resources(self.production)
 
     def test_production_network_policy_selectors_health_and_default_deny(self):
-        deployment = self.prod_resources["Deployment"]
+        self.assert_network_policy(self.prod_resources, "production")
+        probes = self.prod_resources["Deployment"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(probes["readinessProbe"]["httpGet"]["port"], "health")
+        self.assertEqual(probes["livenessProbe"]["httpGet"]["port"], "health")
+
+    def test_default_network_policy_selectors_health_and_default_deny(self):
+        self.assert_network_policy(self.dev_resources, "development")
+
+    def assert_network_policy(self, resources, namespace):
+        deployment = resources["Deployment"]
         selector = deployment["spec"]["selector"]["matchLabels"]
-        policy = self.prod_resources["NetworkPolicy"]
+        policy = resources["NetworkPolicy"]
         self.assertEqual(policy["spec"]["podSelector"]["matchLabels"], selector)
         self.assertEqual(set(policy["spec"]["policyTypes"]), {"Ingress", "Egress"})
 
         probes = deployment["spec"]["template"]["spec"]["containers"][0]
-        self.assertEqual(probes["readinessProbe"]["httpGet"]["port"], "health")
-        self.assertEqual(probes["livenessProbe"]["httpGet"]["port"], "health")
         health_port = next(
             port["containerPort"]
             for port in deployment["spec"]["template"]["spec"]["containers"][0]["ports"]
             if port["name"] == "health"
         )
         self.assertTrue(
-            policy_allows(policy, "ingress", "outside", {}, "TCP", health_port, "production")
+            policy_allows(policy, "ingress", "outside", {}, "TCP", health_port, namespace)
         )
 
         self.assertTrue(
-            policy_allows(policy, "ingress", "production", {"role": "client"}, "TCP", 8080, "production")
+            policy_allows(policy, "ingress", namespace, {"role": "client"}, "TCP", 8080, namespace)
         )
         self.assertTrue(
-            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 9091, "production")
+            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 9091, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "ingress", "outside", {}, "TCP", 8080, "production")
+            policy_allows(policy, "ingress", "outside", {}, "TCP", 8080, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 8080, "production")
+            policy_allows(policy, "ingress", "monitoring", {}, "TCP", 8080, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "ingress", "production", {}, "TCP", 9999, "production")
+            policy_allows(policy, "ingress", namespace, {}, "TCP", 9999, namespace)
         )
 
         dns_labels = {"k8s-app": "kube-dns"}
         self.assertTrue(
-            policy_allows(policy, "egress", "kube-system", dns_labels, "UDP", 53, "production")
+            policy_allows(policy, "egress", "kube-system", dns_labels, "UDP", 53, namespace)
         )
         self.assertTrue(
-            policy_allows(policy, "egress", "kube-system", dns_labels, "TCP", 53, "production")
+            policy_allows(policy, "egress", "kube-system", dns_labels, "TCP", 53, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "egress", "outside", dns_labels, "UDP", 53, "production")
+            policy_allows(policy, "egress", "outside", dns_labels, "UDP", 53, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "egress", "outside", {}, "TCP", 443, "production")
+            policy_allows(policy, "egress", "outside", {}, "TCP", 443, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "egress", "outside", {}, "TCP", 1234, "production")
+            policy_allows(policy, "egress", "outside", {}, "TCP", 1234, namespace)
         )
 
         self.assertTrue(
-            policy_allows(policy, "egress", "production", selector, "TCP", 8766, "production")
+            policy_allows(policy, "egress", namespace, selector, "TCP", 8766, namespace)
         )
         self.assertTrue(
-            policy_allows(policy, "egress", "production", selector, "UDP", 8769, "production")
+            policy_allows(policy, "egress", namespace, selector, "UDP", 8769, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "egress", "outside", selector, "TCP", 8766, "production")
+            policy_allows(policy, "egress", "outside", selector, "TCP", 8766, namespace)
         )
         self.assertFalse(
-            policy_allows(policy, "egress", "production", selector, "TCP", 8769, "production")
+            policy_allows(policy, "egress", namespace, selector, "TCP", 8769, namespace)
         )
+        for protocol, port in (("TCP", 8766), ("UDP", 8769)):
+            self.assertTrue(policy_allows(policy, "ingress", namespace, selector, protocol, port, namespace))
+            self.assertFalse(policy_allows(policy, "ingress", namespace, {"role": "client"}, protocol, port, namespace))
+            self.assertFalse(policy_allows(policy, "ingress", "outside", selector, protocol, port, namespace))
+
+    def test_policy_can_be_explicitly_disabled(self):
+        resources = resources_by_kind(render("development", overrides=["--set", "networkPolicy.enabled=false"]))
+        self.assertNotIn("NetworkPolicy", resources)
+
+    def test_configured_peer_and_optional_egress(self):
+        resources = resources_by_kind(render("production", "values-production.yaml", [
+            "--set-json", 'networkPolicy.additionalIngressPeers=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"clients"}},"podSelector":{"matchLabels":{"role":"gateway"}}}]',
+            "--set", "networkPolicy.allowHttpsEgress=true",
+        ]))
+        policy = resources["NetworkPolicy"]
+        self.assertTrue(policy_allows(policy, "ingress", "clients", {"role": "gateway"}, "TCP", 8080, "production"))
+        self.assertFalse(policy_allows(policy, "ingress", "clients", {"role": "other"}, "TCP", 8080, "production"))
+        self.assertFalse(policy_allows(policy, "ingress", "outside", {"role": "gateway"}, "TCP", 8080, "production"))
+        self.assertTrue(policy_allows(policy, "egress", "outside", {}, "TCP", 443, "production"))
+
+    def test_empty_peer_ports_do_not_allow_unrestricted_ingress_or_egress(self):
+        resources = resources_by_kind(render("production", "values-production.yaml", [
+            "--set-json", "networkPolicy.storageEgressPorts=[]",
+            "--set-json", "networkPolicy.storageUdpEgressPorts=[]",
+        ]))
+        policy = resources["NetworkPolicy"]
+        selector = resources["Deployment"]["spec"]["selector"]["matchLabels"]
+        for direction in ("ingress", "egress"):
+            for protocol, port in (("TCP", 8766), ("UDP", 8769)):
+                self.assertFalse(policy_allows(policy, direction, "production", selector, protocol, port, "production"))
 
 
 if __name__ == "__main__":
