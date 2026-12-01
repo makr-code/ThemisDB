@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,8 +51,11 @@ Correct the cause, then use the normal schedule or an approved `triggerNow`. A f
 
 ### Cancel, stop, or delete during a run
 
-- `cancelJob` signals the running job to abort, but completed tasks are not rolled back.
-- `stop()` deregisters schedules and lets running jobs finish.
+- `cancelJob` requests cooperative cancellation through the handler's stop
+  token, but completed tasks are not rolled back.
+- `stop()` closes admission, requests cancellation, deregisters schedules, and
+  joins callbacks and owned workers. Expect cooperative work to drain within
+  5 seconds; treat a longer stop as evidence of a non-cooperative handler.
 - Deleting a schedule does not cancel jobs already spawned by it.
 
 Before any retry, identify completed side effects and confirm the handler is safe to rerun. Do not describe cancellation as transaction rollback.

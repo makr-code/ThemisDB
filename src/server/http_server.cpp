@@ -3003,6 +3003,12 @@ void HttpServer::stop() {
         // Time-series is in RocksDB, will be flushed with DB
     }
     
+    // Drain maintenance callbacks and owned workers before stopping the
+    // scheduler they use.
+    if (maintenance_orchestrator_) {
+        maintenance_orchestrator_->stop();
+    }
+
     // Stop Task Scheduler gracefully before closing storage
     if (task_scheduler_ && task_scheduler_->isRunning()) {
         THEMIS_INFO("Stopping Task Scheduler...");

@@ -12,6 +12,7 @@
 
 #include "maintenance/maintenance_task.h"
 #include "utils/expected.h"
+#include <stop_token>
 #include <string>
 
 namespace themis {
@@ -38,6 +39,29 @@ public:
      */
     [[nodiscard]] virtual Result<std::string> execute(const std::string& job_id,
                                         MaintenanceTaskType task_type) = 0;
+
+    /**
+     * @brief Execute the maintenance task with cooperative cancellation.
+     *
+     * Handlers that perform multi-step or blocking work should override this
+     * method, poll @p stop_token, and return promptly when cancellation is
+     * requested. The default preserves source compatibility for handlers
+     * whose underlying operation cannot be interrupted.
+     *
+     * @param job_id The orchestrator job identifier (for logging/tracing).
+     * @param task_type The task type being executed.
+     * @param stop_token Requested when the job or orchestrator is stopping.
+     * @return The same result contract as execute(); no partial-effect rollback
+     *         is implied by cancellation.
+     */
+    [[nodiscard]] virtual Result<std::string> execute(
+        const std::string& job_id,
+        MaintenanceTaskType task_type,
+        std::stop_token stop_token)
+    {
+        (void)stop_token;
+        return execute(job_id, task_type);
+    }
 
     /**
      * @brief Human-readable handler name for diagnostics.

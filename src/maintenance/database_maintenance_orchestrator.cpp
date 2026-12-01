@@ -47,8 +47,10 @@ namespace {
  * @details Calls: std::setfill(), std::setw(), dist(), str().
  */
 std::string generateUuid() {
+    static std::mutex rng_mutex;
     static std::mt19937_64 rng{std::random_device{}()};
     static std::uniform_int_distribution<uint64_t> dist;
+    std::lock_guard<std::mutex> lock(rng_mutex);
     std::ostringstream ss = {};
     ss << std::hex << std::setfill('0')
        << std::setw(8) << (dist(rng) & 0xFFFFFFFF)
@@ -108,6 +110,49 @@ bool isInMaintenanceWindow(int window_start_hour, int window_end_hour) {
 
 } // anonymous namespace
 
+bool DatabaseMaintenanceOrchestrator::ExecutionGate::tryEnter() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!accepting) {
+        return false;
+    }
+    ++active_callbacks;
+    return true;
+}
+
+void DatabaseMaintenanceOrchestrator::ExecutionGate::leave() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (active_callbacks > 0) {
+        --active_callbacks;
+    }
+    if (active_callbacks == 0) {
+        idle.notify_all();
+    }
+}
+
+void DatabaseMaintenanceOrchestrator::ExecutionGate::open() {
+    std::lock_guard<std::mutex> lock(mutex);
+    stop_source = {};
+    accepting = true;
+}
+
+void DatabaseMaintenanceOrchestrator::ExecutionGate::closeAndCancel() {
+    std::lock_guard<std::mutex> lock(mutex);
+    accepting = false;
+    stop_source.request_stop();
+}
+
+bool DatabaseMaintenanceOrchestrator::ExecutionGate::waitForIdle(
+    std::chrono::milliseconds timeout)
+{
+    std::unique_lock<std::mutex> lock(mutex);
+    return idle.wait_for(lock, timeout, [this] { return active_callbacks == 0; });
+}
+
+std::stop_token DatabaseMaintenanceOrchestrator::ExecutionGate::stopToken() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return stop_source.get_token();
+}
+
 // ---------------------------------------------------------------------------
 // Constructor / Destructor
 // ---------------------------------------------------------------------------
@@ -121,6 +166,7 @@ DatabaseMaintenanceOrchestrator::DatabaseMaintenanceOrchestrator(
     , index_maintenance_(std::move(index_maintenance))
     , audit_logger_(std::move(audit_logger))
     , schedule_store_(storage ? std::make_unique<MaintenanceScheduleStore>(storage) : nullptr)
+    , execution_gate_(std::make_shared<ExecutionGate>())
 {}
 
 DatabaseMaintenanceOrchestrator::~DatabaseMaintenanceOrchestrator() {
@@ -137,6 +183,7 @@ DatabaseMaintenanceOrchestrator::~DatabaseMaintenanceOrchestrator() {
  * @details Calls: load(), loadAll(), has_value(), spdlog::error(), error(), message(), lock(), insert_or_assign().
  */
 Result<void> DatabaseMaintenanceOrchestrator::start() {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     if (running_.load()) {
         return {}; // Already running – idempotent
     }
@@ -169,6 +216,12 @@ Result<void> DatabaseMaintenanceOrchestrator::start() {
                                     "DatabaseMaintenanceOrchestrator: TaskScheduler is null"));
     }
 
+    execution_gate_ = std::make_shared<ExecutionGate>();
+    {
+        std::lock_guard<std::mutex> worker_lock(workers_mutex_);
+        workers_accepting_ = true;
+        reapCompletedWorkers();
+    }
     running_.store(true);
 
     // Re-register all currently enabled schedules.
@@ -189,17 +242,83 @@ Result<void> DatabaseMaintenanceOrchestrator::start() {
  * @details Calls: exchange(), lock(), deregisterFromScheduler(), spdlog::info().
  */
 void DatabaseMaintenanceOrchestrator::stop() {
-    if (!running_.exchange(false)) {
-      return;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    const bool was_running = running_.exchange(false);
+    const auto stop_started = std::chrono::steady_clock::now();
+    bool had_workers = false;
+
+    execution_gate_->closeAndCancel();
+    {
+        std::lock_guard<std::mutex> worker_lock(workers_mutex_);
+        workers_accepting_ = false;
+        had_workers = !workers_.empty();
+        for (auto& [job_id, worker] : workers_) {
+            (void)job_id;
+            worker.thread.request_stop();
+        }
+    }
+
+    {
+        std::unique_lock<std::shared_mutex> job_lock(jobs_mutex_);
+        const auto now = nowMs();
+        for (auto& [job_id, job] : jobs_) {
+            (void)job_id;
+            if (job.state == MaintenanceJobState::RUNNING ||
+                job.state == MaintenanceJobState::PENDING) {
+                job.state = MaintenanceJobState::CANCELLED;
+                job.finished_at_ms = now;
+                job.error_message = "Cancelled during orchestrator shutdown";
+            }
+        }
     }
 
     // Deregister all schedules from the scheduler.
     std::unique_lock<std::shared_mutex> lock(schedules_mutex_);
     for (auto& [id, entry] : schedules_) {
-        deregisterFromScheduler(id);
+        (void)entry;
+        try {
+            deregisterFromScheduler(id);
+        } catch (const std::exception& ex) {
+            spdlog::error("DatabaseMaintenanceOrchestrator::stop: failed to "
+                          "deregister schedule {}: {}", id, ex.what());
+        } catch (...) {
+            spdlog::error("DatabaseMaintenanceOrchestrator::stop: failed to "
+                          "deregister schedule {}", id);
+        }
+    }
+    lock.unlock();
+
+    bool callbacks_drained = execution_gate_->waitForIdle(kStopTimeout);
+    if (!callbacks_drained) {
+        spdlog::warn("DatabaseMaintenanceOrchestrator stop exceeded the {} ms "
+                     "cancellation budget; waiting for scheduler callbacks "
+                     "before destruction safety can be guaranteed",
+                     kStopTimeout.count());
+        callbacks_drained = execution_gate_->waitForIdle(
+            std::chrono::hours(24));
     }
 
-    spdlog::info("DatabaseMaintenanceOrchestrator stopped");
+    {
+        std::lock_guard<std::mutex> worker_lock(workers_mutex_);
+        for (auto& [job_id, worker] : workers_) {
+            (void)job_id;
+            if (worker.thread.joinable()) {
+                worker.thread.join();
+            }
+        }
+        workers_.clear();
+    }
+
+    if (!callbacks_drained || std::chrono::steady_clock::now() - stop_started >
+                                 kStopTimeout) {
+        spdlog::warn("DatabaseMaintenanceOrchestrator stop exceeded the {} ms "
+                     "cancellation budget while draining non-cooperative work",
+                     kStopTimeout.count());
+    }
+
+    if (was_running || had_workers) {
+        spdlog::info("DatabaseMaintenanceOrchestrator stopped");
+    }
 }
 
 bool DatabaseMaintenanceOrchestrator::isRunning() const noexcept {
@@ -587,6 +706,17 @@ Result<void> DatabaseMaintenanceOrchestrator::deleteSchedule(const std::string& 
 Result<OrchestratorJob> DatabaseMaintenanceOrchestrator::triggerNow(
     const std::string& schedule_id, bool force)
 {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    {
+        std::lock_guard<std::mutex> worker_lock(workers_mutex_);
+        if (!workers_accepting_) {
+            return tl::unexpected(Error(
+                errors::ErrorCode::ERR_UTIL_UNSUPPORTED_OPERATION,
+                "DatabaseMaintenanceOrchestrator is stopping; new jobs are not accepted"));
+        }
+        reapCompletedWorkers();
+    }
+
     MaintenanceScheduleEntry entry;
     {
         /**
@@ -642,11 +772,41 @@ Result<OrchestratorJob> DatabaseMaintenanceOrchestrator::triggerNow(
     MetricsCollector::getInstance().addCounter("maintenance_jobs_triggered_total", 1,
         {{"schedule_id", schedule_id}});
 
-    // Run asynchronously
     std::string job_id = job.id;
-    std::thread([this, schedule_id, job_id, force]() {
-        executeSchedule(schedule_id, job_id, force);
-    }).detach();
+    auto completed = std::make_shared<std::atomic<bool>>(false);
+    try {
+        ManagedWorker worker;
+        worker.job_id = job_id;
+        worker.completed = completed;
+        worker.thread = std::jthread(
+            [this, completed, schedule_id, job_id, force](std::stop_token stop_token) {
+                try {
+                    executeSchedule(schedule_id, job_id, force, stop_token);
+                } catch (const std::exception& ex) {
+                    spdlog::error("MaintenanceJob {} worker failed: {}", job_id, ex.what());
+                } catch (...) {
+                    spdlog::error("MaintenanceJob {} worker failed with an unknown error",
+                                  job_id);
+                }
+                completed->store(true, std::memory_order_release);
+            });
+        std::lock_guard<std::mutex> worker_lock(workers_mutex_);
+        if (!workers_accepting_) {
+            worker.thread.request_stop();
+        }
+        workers_.emplace(job_id, std::move(worker));
+    } catch (const std::exception& ex) {
+        std::unique_lock<std::shared_mutex> job_lock(jobs_mutex_);
+        if (auto it = jobs_.find(job_id); it != jobs_.end()) {
+            it->second.state = MaintenanceJobState::FAILED;
+            it->second.error_message = std::string("Failed to start maintenance worker: ") +
+                                       ex.what();
+            it->second.finished_at_ms = nowMs();
+        }
+        return tl::unexpected(Error(errors::ErrorCode::ERR_UTIL_UNSUPPORTED_OPERATION,
+                                    "Failed to start maintenance worker: " +
+                                    std::string(ex.what())));
+    }
 
     return job;
 }
@@ -683,6 +843,8 @@ Result<void> DatabaseMaintenanceOrchestrator::cancelJob(const std::string& job_i
 
     MetricsCollector::getInstance().addCounter("maintenance_jobs_cancelled_total", 1);
 
+    lock.unlock();
+    requestWorkerStop(job_id);
     return {};
 }
 
@@ -1043,8 +1205,18 @@ void DatabaseMaintenanceOrchestrator::registerWithScheduler(
 
     // Register a function handler that invokes executeSchedule
     std::string eid = entry.id;
+    const auto execution_gate = execution_gate_;
     scheduler_->registerFunction(task.id,
-        [this, eid](const nlohmann::json&) -> nlohmann::json {
+        [this, execution_gate, eid](const nlohmann::json&) -> nlohmann::json {
+            if (!execution_gate->tryEnter()) {
+                return {{"status", "inactive"},
+                        {"error", "maintenance_orchestrator_stopping"}};
+            }
+            struct GateLease {
+                std::shared_ptr<ExecutionGate> gate;
+                ~GateLease() { gate->leave(); }
+            } lease{execution_gate};
+
             std::string job_id = generateUuid();
 
             OrchestratorJob job;
@@ -1082,7 +1254,7 @@ void DatabaseMaintenanceOrchestrator::registerWithScheduler(
                 jobs_[job_id] = job;
             }
 
-            executeSchedule(eid, job_id);
+            executeSchedule(eid, job_id, false, execution_gate->stopToken());
 
             /**
              * @brief Jlock.
@@ -1133,7 +1305,8 @@ void DatabaseMaintenanceOrchestrator::deregisterFromScheduler(
  * @param[in] force Input parameter.
  */
 void DatabaseMaintenanceOrchestrator::executeSchedule(
-    const std::string& schedule_id, const std::string& job_id, bool force)
+    const std::string& schedule_id, const std::string& job_id, bool force,
+    std::stop_token stop_token)
 {
     // ---- Phase 2: in-flight concurrent guard -------------------------------
     // If this schedule is already executing on another thread, skip with
@@ -1433,7 +1606,9 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
 
     // ---- Execute tasks (ordered, respecting halt_on_task_failure) ------
     bool all_ok = true;
+    bool any_skipped = false;
     std::string last_error;
+    std::string last_result_summary;
     int64_t job_start_ms = themis::maintenance::nowMs();
 
     // Determine execution order: use DAG sort when task_dependencies are
@@ -1469,7 +1644,11 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
     }
 
     for (auto task_type : ordered_tasks) {
-        // Check cancellation
+        if (stop_token.stop_requested()) {
+            return;
+        }
+
+        // Check per-job cancellation for compatibility with cancelJob().
         {
             /**
              * @brief Jlock.
@@ -1491,7 +1670,12 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
         sub_job.state       = MaintenanceJobState::RUNNING;
         sub_job.started_at_ms = themis::maintenance::nowMs();
 
-        executeTask(task_type, sub_job);
+        executeTask(task_type, sub_job, stop_token);
+
+        if (stop_token.stop_requested()) {
+            return;
+        }
+        last_result_summary = sub_job.result_summary;
 
         // Per-task metrics
         if (sub_job.finished_at_ms > sub_job.started_at_ms) {
@@ -1509,6 +1693,11 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
                 {{"task_type", taskTypeToString(task_type)}});
             if (entry.halt_on_task_failure) {
               break;
+            }
+        } else if (sub_job.state == MaintenanceJobState::SKIPPED) {
+            any_skipped = true;
+            if (last_error.empty()) {
+                last_error = sub_job.error_message;
             }
         } else {
             MetricsCollector::getInstance().addCounter(
@@ -1531,9 +1720,11 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
         auto jit = jobs_.find(job_id);
         if (jit != jobs_.end() &&
             jit->second.state != MaintenanceJobState::CANCELLED) {
-            jit->second.state         = all_ok ? MaintenanceJobState::SUCCEEDED
-                                                : MaintenanceJobState::FAILED;
+            jit->second.state = !all_ok ? MaintenanceJobState::FAILED
+                              : any_skipped ? MaintenanceJobState::SKIPPED
+                                            : MaintenanceJobState::SUCCEEDED;
             jit->second.error_message = last_error;
+            jit->second.result_summary = last_result_summary;
             jit->second.finished_at_ms = now;
             jit->second.progress_pct  = 100.0;
         }
@@ -1600,7 +1791,8 @@ void DatabaseMaintenanceOrchestrator::executeSchedule(
  * @param[in,out] job Input/output parameter.
  */
 void DatabaseMaintenanceOrchestrator::executeTask(
-    MaintenanceTaskType task_type, OrchestratorJob& job)
+    MaintenanceTaskType task_type, OrchestratorJob& job,
+    std::stop_token stop_token)
 {
     spdlog::info("Maintenance task starting: type={} job={}",
                  taskTypeToString(task_type), job.id);
@@ -1764,7 +1956,7 @@ void DatabaseMaintenanceOrchestrator::executeTask(
             }
 
             if (handler) {
-                auto result = handler->execute(job.id, task_type);
+                auto result = handler->execute(job.id, task_type, stop_token);
                 if (!result) {
                     job.state         = MaintenanceJobState::FAILED;
                     job.error_message = result.error().message();
@@ -1838,6 +2030,26 @@ void DatabaseMaintenanceOrchestrator::pruneCompletedJobs() {
         } else {
             ++it;
         }
+    }
+}
+
+void DatabaseMaintenanceOrchestrator::reapCompletedWorkers() {
+    for (auto it = workers_.begin(); it != workers_.end();) {
+        if (!it->second.completed->load(std::memory_order_acquire)) {
+            ++it;
+            continue;
+        }
+        if (it->second.thread.joinable()) {
+            it->second.thread.join();
+        }
+        it = workers_.erase(it);
+    }
+}
+
+void DatabaseMaintenanceOrchestrator::requestWorkerStop(const std::string& job_id) {
+    std::lock_guard<std::mutex> lock(workers_mutex_);
+    if (auto it = workers_.find(job_id); it != workers_.end()) {
+        it->second.thread.request_stop();
     }
 }
 

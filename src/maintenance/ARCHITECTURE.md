@@ -3,7 +3,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -39,12 +39,14 @@ The maintenance module provides an orchestration layer for schedule definition, 
   index maintenance. The [main](../../cmake/CMakeLists.txt) and
   [modular](../../cmake/ModularBuild.cmake) lists gate orchestrator sources on
   `THEMIS_ENABLE_HTTP_SERVER`.
-- **Contract:** the scheduler must outlive the orchestrator. Scheduled callbacks
-  capture `this`; `triggerNow` detaches a worker capturing `this`, while
-  `stop()` deregisters schedules without joining those workers
-  ([implementation](database_maintenance_orchestrator.cpp)). Safe destruction
-  with in-flight work is not established. Missing handlers skip, failed tasks
-  do not roll back prior effects, and the optional lock has no fencing token
+- **Contract:** the scheduler must outlive the orchestrator. Ad-hoc work is
+  owned by joinable `std::jthread` records; scheduled callbacks acquire a
+  shared admission gate before accessing orchestrator state. `stop()` closes
+  both paths, requests cancellation, deregisters schedules, and drains workers
+  and callbacks before returning. Cooperative stop targets 5 seconds, while a
+  non-cooperative handler can extend the drain to preserve lifetime safety.
+  Missing handlers skip, failed tasks do not roll back prior effects, and the
+  optional lock has no fencing token
   ([interface](../../include/maintenance/i_distributed_lock.h)). HTTP route
   checks for maintenance scopes are separate from in-process calls
   ([server](../server/http_server.cpp)).
@@ -101,7 +103,10 @@ The maintenance module provides an orchestration layer for schedule definition, 
 ### Critical Integration: DatabaseMaintenanceOrchestrator ↔ Server API Handler
 **Files:** `include/maintenance/database_maintenance_orchestrator.h`, `include/server/maintenance_api_handler.h` ↔ `src/server/`
 **Contract:** `MaintenanceApiHandler` translates HTTP requests into orchestrator calls; the orchestrator owns the in-memory schedule state and dispatches task work. The handler does not own schedule state. Authorization is enforced by HTTP route registration, not by the handler or orchestrator.
-**Execution:** Scheduled callbacks call `executeSchedule`; `triggerNow` starts a detached worker thread. Orchestrator state access is guarded by its mutexes; this is not a separate serialized dispatch queue.
+**Execution:** Scheduled callbacks call `executeSchedule`; `triggerNow` starts
+an orchestrator-owned cancellable worker. Stop drains both execution paths
+before destruction. Orchestrator state access is guarded by its mutexes; this
+is not a separate serialized dispatch queue.
 **Failure Mode:** A missing delegated task handler produces `SKIPPED_NO_HANDLER` at task level. Direct index tasks fail when `IndexMaintenanceManager` is unavailable. Neither condition rejects schedule creation solely because the capability is absent.
 
 ### Task dispatch ↔ owning module
