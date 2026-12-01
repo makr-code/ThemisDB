@@ -247,6 +247,7 @@ using RequestHandler = std::function<http::response<http::string_body>(
  */
 class HttpServer {
     friend struct McpHttpTestAccess;
+    friend struct ServerAuthorizationTestAccess;
 public:
     struct Config {
         std::string host = "0.0.0.0";
@@ -1520,6 +1521,18 @@ private:
         std::string_view scope
     );
 
+    /**
+     * @brief Enforce the registered ingress policy before dispatch or upgrade.
+     * @param req Request with its canonical target.
+     * @param websocket_upgrade Whether to use the exact WebSocket path registry.
+     * @return Rejection response, or no value when the ingress gate permits dispatch.
+     * @details Unknown policies fail closed even when authentication is disabled.
+     * Handler-owned resource and conditional authorization is not replaced.
+     */
+    std::optional<http::response<http::string_body>> requireRegisteredAccess(
+        const http::request<http::string_body>& req,
+        bool websocket_upgrade = false);
+
     struct AuthContext {
         std::string user_id;
         std::string tenant_id;
@@ -1534,6 +1547,7 @@ private:
      * @param[in] resource_path Path to the resource.
      * @param[in] require_explicit_policy When true, authenticated non-admin
      *        requests are denied if no policy explicitly authorizes the resource.
+     *        Maintenance resources always require explicit policy, including admin.
      * @param[out] auth_context Receives the identity from the same successful
      *        authorization decision; remains empty when authentication is disabled.
      * @param[in] client_ip_override Trusted client IP for policy evaluation, if

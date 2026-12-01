@@ -833,6 +833,10 @@ http::response<http::string_body> MonitoringApiHandler::handleMetrics(
             out += "# HELP themis_authz_invalid_token_total Invalid or missing tokens\n";
             out += "# TYPE themis_authz_invalid_token_total counter\n";
             out += "themis_authz_invalid_token_total " + std::to_string(m.authz_invalid_token_total.load()) + "\n";
+            out += "# HELP themis_auth_validator_unavailable_total Fail-closed validator outages\n";
+            out += "# TYPE themis_auth_validator_unavailable_total counter\n";
+            out += "themis_auth_validator_unavailable_total " +
+                std::to_string(m.auth_validator_unavailable_total.load()) + "\n";
         }
 
         out += "# HELP rocksdb_block_cache_usage_bytes RocksDB block cache usage in bytes\n";

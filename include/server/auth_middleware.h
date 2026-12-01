@@ -45,6 +45,8 @@ public:
         std::vector<std::string> groups;
     };
     struct AuthResult {
+        /** @brief Transport-independent failure classification; never inferred from reason text. */
+        enum class Failure { None, InvalidCredentials, PermissionDenied, ValidatorUnavailable };
         bool authorized = false;
         std::string user_id;
         std::string tenant_id;  // Tenant from JWT claim or token config
@@ -56,6 +58,7 @@ public:
          * this redaction when recording the result.
          */
         std::string reason;
+        Failure failure = Failure::None;
         static AuthResult OK(std::string_view uid, std::string_view tid = "", std::vector<std::string> grps = {}) { 
             return {true, std::string(uid), std::string(tid), std::move(grps), ""}; 
         }
@@ -65,7 +68,27 @@ public:
          * @return Return value.
          * @details Calls: std::move().
          */
-        static AuthResult Denied(std::string msg) { return {false, "", "", {}, std::move(msg)}; }
+        static AuthResult Denied(std::string msg) {
+            return {false, "", "", {}, std::move(msg), Failure::PermissionDenied};
+        }
+        /**
+         * @brief Reject invalid credentials without exposing validator details.
+         * @return Denied decision classified as InvalidCredentials (HTTP 401).
+         */
+        static AuthResult InvalidToken() {
+            return {false, "", "", {}, "Invalid token", Failure::InvalidCredentials};
+        }
+        /**
+         * @brief HTTP status for the decision, including retryable fail-closed outages.
+         * @return 200 on success, 401 for invalid credentials, 403 for denied scope,
+         *         or 503 when validation could not be completed.
+         */
+        [[nodiscard]] unsigned httpStatus() const noexcept {
+            if (authorized) return 200;
+            if (failure == Failure::ValidatorUnavailable) return 503;
+            if (failure == Failure::InvalidCredentials) return 401;
+            return 403;
+        }
     };
 
     struct TokenConfig {
@@ -195,6 +218,7 @@ public:
         std::atomic<uint64_t> authz_invalid_token_total{0};
         std::atomic<uint64_t> jwt_validation_success_total{0};
         std::atomic<uint64_t> jwt_validation_failed_total{0};
+        std::atomic<uint64_t> auth_validator_unavailable_total{0};
     };
 
     const Metrics& getMetrics() const { return metrics_; }
@@ -218,6 +242,8 @@ public:
     void setJWKSForTesting(const nlohmann::json& jwks);
 
 private:
+    /** @brief Record a sanitized outage event and return a fail-closed decision. */
+    [[nodiscard]] AuthResult validatorUnavailable() const;
     mutable std::mutex mutex_;
     std::unordered_map<std::string, TokenConfig> tokens_; // token -> config
     mutable Metrics metrics_;
@@ -305,4 +331,3 @@ private:
 };
 
 } // namespace themis
-

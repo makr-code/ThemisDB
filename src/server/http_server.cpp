@@ -170,6 +170,7 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 }
 #include "server/reports_api_handler.h"
 #include "server/auth_middleware.h"
+#include "server/route_auth_policy.h"
 #include "server/ranger_adapter.h"
 #include "server/pii_api_handler.h"
 #if THEMIS_ENABLE_LLM
@@ -3902,6 +3903,32 @@ namespace {
         NotFound
     };
 
+    constexpr const server::RouteAuthPolicy* routeAuthPolicy(Route route) {
+        switch (route) {
+#define THEMIS_ROUTE_POLICY(name, scope) \
+            case Route::name: { \
+                constexpr auto* policy = server::findRouteAuthPolicy(#name); \
+                return policy; \
+            }
+#include "server/route_auth_policy.inc"
+#undef THEMIS_ROUTE_POLICY
+            default: return nullptr;
+        }
+    }
+
+    // Both inventories are deliberately explicit: adding a dispatcher route
+    // without an authorization decision must fail compilation, not become public.
+    static_assert([] {
+        if (std::size(server::kRouteAuthPolicies) != static_cast<unsigned>(Route::NotFound))
+            return false;
+        for (unsigned i = 0; i < static_cast<unsigned>(Route::NotFound); ++i) {
+            if (routeAuthPolicy(static_cast<Route>(i)) == nullptr) return false;
+        }
+        return true;
+    }(), "Every dispatcher route requires an explicit ingress authorization policy");
+    static_assert(routeAuthPolicy(Route::NotFound) == nullptr);
+    static_assert(routeAuthPolicy(static_cast<Route>(-1)) == nullptr);
+
     /**
     * @brief Classify an HTTP request without modifying its target.
     * @param[in] req Request whose method and endpoint path select the route.
@@ -6000,6 +6027,12 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
     }
     // tenant_guard will automatically release connection/query slots when it goes out of scope
+
+    // HTTP/1, HTTP/2 and HTTP/3 all enter here, including REST and SSE.
+    // Enforce before early plugin dispatch and before parsing request bodies.
+    if (auto denied = requireRegisteredAccess(req)) {
+        return *denied;
+    }
 
     // Early routing for Ethics AI API
     {
@@ -12928,7 +12961,7 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         try { audit_logger_->logEvent(entry); } catch (...) {}
     }
     if (!ar.authorized) {
-        http::response<http::string_body> res{http::status::forbidden, req.version()};
+        http::response<http::string_body> res{static_cast<http::status>(ar.httpStatus()), req.version()};
         res.set(http::field::content_type, "application/json");
         res.keep_alive(req.keep_alive());
         std::string body = std::string("{\"error\":\"forbidden\",\"message\":\"") + ar.reason + "\"}";
@@ -12938,6 +12971,34 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         return res;
     }
     return std::nullopt;
+}
+
+std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAccess(
+    const http::request<http::string_body>& req, bool websocket_upgrade) {
+    std::string_view path(req.target().data(), req.target().size());
+    path = path.substr(0, path.find('?'));
+    const auto* policy = websocket_upgrade
+        ? server::websocketAuthPolicy(path) : routeAuthPolicy(classifyRoute(req));
+
+    // These module-owned routers dispatch before the enum switch. Prefixes end
+    // in '/' so lookalikes cannot inherit an authorization registration.
+    if (!policy && !websocket_upgrade) {
+        for (const auto& extension : server::kExtensionAuthPolicies) {
+            if (path.substr(0, extension.name.size()) == extension.name) {
+                policy = &extension;
+                break;
+            }
+        }
+    }
+    if (!policy) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "Unregistered route authorization policy", req);
+    }
+    if (policy->scope.empty()) return std::nullopt;
+    if (policy->name == "Config" && req.method() != http::verb::get) {
+        return requireScope(req, "config:write");
+    }
+    return requireScope(req, policy->scope);
 }
 
 /**
@@ -12963,6 +13024,17 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
         *auth_context = {};
     }
 
+    // Maintenance has no implicit admin or empty-policy bypass. This boundary
+    // is based on the canonical resource, not a caller-controlled action string.
+    auto request_path = std::string_view(req.target().data(), req.target().size());
+    request_path = request_path.substr(0, request_path.find('?'));
+    auto boundary_path = resource_path.empty() ? request_path : resource_path;
+    boundary_path = boundary_path.substr(0, boundary_path.find('?'));
+    const bool maintenance_request = server::isMaintenanceResource(request_path);
+    const bool maintenance_boundary =
+        maintenance_request || server::isMaintenanceResource(boundary_path);
+    require_explicit_policy = require_explicit_policy || maintenance_boundary;
+
     // If auth is disabled and no policy engine configured, allow
     bool auth_enabled = (auth_ && auth_->isEnabled());
     bool policy_enabled = (policy_engine_ != nullptr);
@@ -12979,6 +13051,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
     if (qpos != std::string::npos) {
       resource = resource.substr(0, qpos);
     }
+    // The requested schedule/job owns the policy decision. A handler's
+    // collection-level alias must not broaden or suppress that ownership.
+    if (maintenance_request) resource = std::string(request_path);
 
     // 1) Scope-based authorization (if auth enabled)
     std::string user_id = "";
@@ -13009,6 +13084,10 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
         if (audit_token_validation) {
             try {
                 auto vres = auth_->validateToken(*token);
+                if (!vres.authorized) {
+                    return makeErrorResponse(static_cast<http::status>(vres.httpStatus()),
+                                             vres.reason, req);
+                }
                 THEMIS_INFO("requireAccess: validateToken -> authorized={}",
                             vres.authorized);
                 if (audit_logger_) {
@@ -13037,7 +13116,7 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             );
         }
         if (!ar.authorized) {
-            http::response<http::string_body> res{http::status::forbidden, req.version()};
+            http::response<http::string_body> res{static_cast<http::status>(ar.httpStatus()), req.version()};
             res.set(http::field::content_type, "application/json");
             res.keep_alive(req.keep_alive());
             std::string body = std::string("{\"error\":\"forbidden\",\"message\":\"") + ar.reason + "\"}";
@@ -13054,7 +13133,8 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
         }
     }
 
-    if (require_explicit_policy && auth_enabled && user_id != "admin" &&
+    if (require_explicit_policy && auth_enabled &&
+        (user_id != "admin" || maintenance_boundary) &&
         !policy_enabled) {
         http::response<http::string_body> res{http::status::forbidden, req.version()};
         res.set(http::field::content_type, "application/json");
@@ -13073,7 +13153,7 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             return std::nullopt;
         }
         // Admin users bypass policy checks by design
-        if (!user_id.empty() && user_id == "admin") {
+        if (!maintenance_boundary && !user_id.empty() && user_id == "admin") {
             THEMIS_INFO("Policy check bypass for admin user_id='{}'", user_id);
             if (audit_logger_) {
                 nlohmann::json entry;
@@ -15612,6 +15692,13 @@ void HttpServer::Session::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
+            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+                response_ = std::move(*denied);
+                response_.keep_alive(false);
+                doWrite();
+                return;
+            }
+
             if (ws_path == "/mcp/ws") {
                 bool mcp_available = false;
 #ifdef THEMIS_ENABLE_MCP
@@ -15657,6 +15744,7 @@ void HttpServer::Session::processRequest() {
                     nlohmann::json err = {{"error", decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
+                    doWrite();
                     return;
                 }
                 THEMIS_INFO("WebSocket /v2/changes upgrade accepted "
@@ -15713,7 +15801,7 @@ void HttpServer::Session::processRequest() {
                 }
                 auto ar = server_->auth_->validateToken(*token);
                 if (!ar.authorized) {
-                    response_.result(http::status::forbidden);
+                    response_.result(static_cast<http::status>(ar.httpStatus()));
                     response_.set(http::field::content_type, "application/json");
                     response_.keep_alive(false);
                     response_.body() = R"({"error":"forbidden","message":"Access denied"})";
@@ -16076,6 +16164,13 @@ void HttpServer::SslSession::processRequest() {
                                             ? ws_target
                                             : ws_target.substr(0, ws_qpos);
 
+            if (auto denied = server_->requireRegisteredAccess(request_, true)) {
+                response_ = std::move(*denied);
+                response_.keep_alive(false);
+                doWrite();
+                return;
+            }
+
             if (ws_path == "/mcp/ws") {
                 bool mcp_available = false;
 #ifdef THEMIS_ENABLE_MCP
@@ -16121,6 +16216,7 @@ void HttpServer::SslSession::processRequest() {
                     nlohmann::json err = {{"error", decision.reject_reason}};
                     response_.body() = err.dump();
                     response_.prepare_payload();
+                    doWrite();
                     return;
                 }
                 THEMIS_INFO("WebSocket /v2/changes (TLS) upgrade accepted "
@@ -16176,7 +16272,7 @@ void HttpServer::SslSession::processRequest() {
                 }
                 auto ar = server_->auth_->validateToken(*token);
                 if (!ar.authorized) {
-                    response_.result(http::status::forbidden);
+                    response_.result(static_cast<http::status>(ar.httpStatus()));
                     response_.set(http::field::content_type, "application/json");
                     response_.keep_alive(false);
                     response_.body() = R"({"error":"forbidden","message":"Access denied"})";

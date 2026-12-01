@@ -28,6 +28,14 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [~] **SEC-13 / #7543: Complete authorization boundary evidence**
+  (Target: v2.5.0). Explicit dispatcher/upgrade policy inventories, unregistered
+  rejection, maintenance ownership, typed validator-outage decisions and
+  mandatory focused-test/70%-line/60%-branch publication gates are wired.
+  See [AUTHORIZATION_MATRIX.md](AUTHORIZATION_MATRIX.md). Native proto methods
+  have a complete static inventory, not runtime transport qualification.
+  Measured coverage and full enabled-transport CI evidence remain acceptance
+  requirements; do not infer them from registration or workflow changes.
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
   `PITRApiHandler`. Restore reads options from `body.options`, but preview

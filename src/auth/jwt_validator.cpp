@@ -10,6 +10,7 @@
 
 
 #include "auth/jwt_validator.h"
+#include "auth/auth_error.h"
 
 #include <algorithm>
 #include <cstring>
@@ -173,13 +174,10 @@ nlohmann::json JWTValidator::fetchJWKS() {
             [this] { return !jwks_refreshing_; });
 
         if (!refresher_done) {
-            // Timeout expired — return stale cache or empty set (fail-open
-            // is avoided: callers must handle an empty JWKS set as an error).
-            THEMIS_WARN("JWKS single-flight wait timed out after {}ms; "
-                        "returning stale/empty cache",
+            THEMIS_WARN("JWKS single-flight wait timed out after {}ms; failing closed",
                         cfg_.refresh_wait_timeout.count());
-            std::shared_lock<std::shared_mutex> read_lock(jwks_cache_mutex_);
-            return jwks_cache_;
+            throw AuthException(AuthError(AuthErrorCode::JWT_JWKS_FETCH_FAILED,
+                                          "Token validator unavailable"));
         }
 
         // Double-check: the refreshing thread may have just updated the cache.
@@ -333,7 +331,10 @@ nlohmann::json JWTValidator::fetchJWKS() {
     }
 
     if (fetch_exc) {
-        std::rethrow_exception(fetch_exc);
+        // A provider failure is not evidence that the presented credential is
+        // invalid. Preserve that distinction without exporting URL/body details.
+        throw AuthException(AuthError(AuthErrorCode::JWT_JWKS_FETCH_FAILED,
+                                      "Token validator unavailable"));
     }
 
     // Return whatever is now in the cache (may be from a concurrent refresher).

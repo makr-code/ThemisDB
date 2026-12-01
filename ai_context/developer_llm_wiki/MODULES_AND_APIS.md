@@ -19,6 +19,18 @@ Status: Active
 
 ## Curated module contexts
 
+### Server authorization ingress (#7543)
+
+The explicit dispatcher and WebSocket policy inventories now guard the shared
+HTTP route ingress and both upgrade adapters; missing policies deny access.
+Authenticated maintenance has no implicit admin/empty-policy bypass. Typed
+JWKS outages fail closed as 503 with a sanitized event/separate counter rather
+than an invalid-token 401. The generated inventory includes every tracked proto
+RPC declaration, but is static evidence, not native-service authorization or
+enabled-transport qualification. Scope provisioning, public exceptions and
+remaining boundaries: [server authorization matrix](../../src/server/AUTHORIZATION_MATRIX.md).
+Measured 70/60 coverage and runtime CI acceptance remain unverified until run.
+
 ### Plugins extension contract (2026-12-01)
 
 Manifest-backed discovery rejects malformed type, visibility, dependency,

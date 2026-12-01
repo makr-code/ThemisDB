@@ -11,6 +11,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  server-authorization-inventory:
+    name: "Validate: Server Authorization Transport Inventory"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check registry completeness and transport evidence tooling
+        run: |
+          python3 -m unittest discover -s tests -p test_server_authorization_evidence.py -v
+          python3 tools/ci/server_authorization_evidence.py inventory \
+            --output server-transport-inventory.json
+      - name: Publish static transport inventory
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: server-authorization-transport-inventory
+          path: server-transport-inventory.json
+          if-no-files-found: error
+          retention-days: 30
+
   release-critical-tests:
     name: "Validate: Release-Critical Test Suite"
     # Boost.System is available on this baseline, matching the other C++ gates.
@@ -87,6 +107,31 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Explicit selection is intentional: the broad release-critical selector
+      # excludes focused/autogen labels and must not silently omit this boundary.
+      - name: Build mandatory server authorization tests
+        run: |
+          cmake --build build-community-release \
+            --target module_server_test_route_authorization_matrix_focused \
+                     module_server_test_route_authorization_ingress_focused \
+            --parallel "$(nproc)"
+
+      - name: Run mandatory server authorization tests
+        run: |
+          ctest --test-dir build-community-release \
+            --tests-regex '^test_route_authorization_(matrix|ingress)_server_FocusedTests$' \
+            --no-tests=error --output-on-failure --timeout 120 \
+            --output-junit "$PWD/build-community-release/server-authorization-tests.xml"
+
+      - name: Publish mandatory server authorization test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: server-authorization-test-results
+          path: build-community-release/server-authorization-tests.xml
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build release-critical targets
         run: |
           set -euo pipefail
@@ -141,13 +186,14 @@ jobs:
     name: "Validate: Build Components Summary"
     runs-on: ubuntu-latest
     if: always() && github.event_name == 'pull_request'
-    needs: [release-critical-tests]
+    needs: [release-critical-tests, server-authorization-inventory]
     steps:
       - name: Validate reusable build components outcomes
         run: |
           set -euo pipefail
 
           release_result="${{ needs.release-critical-tests.result }}"
+          inventory_result="${{ needs.server-authorization-inventory.result }}"
 
           {
             echo "## Build Components Gate"
@@ -155,10 +201,15 @@ jobs:
             echo "| Gate | Result |"
             echo "|------|--------|"
             echo "| Release-Critical Tests | ${release_result} |"
+            echo "| Server Authorization Inventory | ${inventory_result} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "${release_result}" != "success" && "${release_result}" != "skipped" ]]; then
             echo "::error::release-critical-tests failed with result=${release_result}"
+            exit 1
+          fi
+          if [[ "${inventory_result}" != "success" ]]; then
+            echo "::error::server-authorization-inventory failed with result=${inventory_result}"
             exit 1
           fi
 

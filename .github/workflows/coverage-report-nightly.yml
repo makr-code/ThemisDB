@@ -74,7 +74,7 @@ jobs:
             -DTHEMIS_ENABLE_CUDA=OFF \
             -DTHEMIS_ENABLE_HIP=OFF \
             -DTHEMIS_ENABLE_VULKAN=OFF \
-            -DTHEMIS_ENABLE_HTTP_SERVER=OFF \
+            -DTHEMIS_ENABLE_HTTP_SERVER=ON \
             -DTHEMIS_ALLOW_MISSING_ROCKSDB=OFF \
             -DTHEMIS_DIAGNOSTIC_MODE=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
@@ -271,6 +271,18 @@ jobs:
           cmake --build build --parallel 8 --config Debug
           echo "✓ Build complete with coverage flags"
       
+      - name: Run mandatory server authorization tests
+        id: server_auth_tests
+        if: always() && steps.coverage_build.outcome == 'success'
+        run: |
+          python3 -m unittest discover -s tests -p test_server_authorization_evidence.py -v
+          python3 tools/ci/server_authorization_evidence.py inventory \
+            --output build/server-transport-inventory.json
+          ctest --test-dir build \
+            --tests-regex '^test_route_authorization_(matrix|ingress)_server_FocusedTests$' \
+            --no-tests=error --output-on-failure --timeout 120 \
+            --output-junit "$PWD/build/server-authorization-tests.xml"
+
       - name: Run analytics focused tests
         id: analytics_focus_tests
         run: |
@@ -359,6 +371,27 @@ jobs:
           
           echo "Coverage report summary:"
           lcov --summary coverage.lcov | head -20
+
+      - name: Publishable server coverage and release-critical 70/60 gate
+        if: always() && steps.collect_coverage.outcome == 'success'
+        run: |
+          lcov --extract coverage.lcov '*/src/server/*' '*/src/auth/jwt_validator.cpp' \
+            --branch-coverage --output-file server-coverage.lcov
+          python3 tools/ci/server_authorization_evidence.py coverage \
+            --lcov server-coverage.lcov --output server-coverage-evidence.json
+
+      - name: Upload server authorization coverage evidence
+        if: always() && steps.collect_coverage.outcome == 'success'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: server-authorization-coverage-${{ github.run_id }}
+          path: |
+            server-coverage.lcov
+            server-coverage-evidence.json
+            build/server-transport-inventory.json
+            build/server-authorization-tests.xml
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Generate and enforce prompt engineering coverage evidence
         if: steps.collect_coverage.outcome == 'success'
@@ -1036,7 +1069,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Fail workflow when required tests fail
-        if: always() && (steps.analytics_focus_tests.outcome == 'failure' || steps.prompt_engineering_focus_tests.outcome == 'failure' || steps.focused_tests.outcome == 'failure' || steps.distributed_tensor_tests.outcome == 'failure' || steps.critical_tests.outcome == 'failure')
+        if: always() && (steps.server_auth_tests.outcome == 'failure' || steps.analytics_focus_tests.outcome == 'failure' || steps.prompt_engineering_focus_tests.outcome == 'failure' || steps.focused_tests.outcome == 'failure' || steps.distributed_tensor_tests.outcome == 'failure' || steps.critical_tests.outcome == 'failure')
         run: |
           echo "::error::Focused or release-critical coverage tests failed; see their logs and the uploaded coverage artifacts."
           exit 1
