@@ -7,7 +7,7 @@
  *   InMemoryGraphWriter                                      GW-01..GW-05
  *   InMemoryVectorWriter                                     VW-01..VW-05
  *   InMemoryDocWriter                                        DW-01..DW-03
- *   IngestionSinkBundle                                      SB-01..SB-03
+ *   IngestionSinkBundle                                      SB-01..SB-08
  *
  * Acceptance criteria:
  *
@@ -46,6 +46,11 @@
  * SB-01  IngestionSinkBundle: writeAll() calls all three sinks
  * SB-02  IngestionSinkBundle: nullptr sink is skipped (no crash)
  * SB-03  IngestionSinkBundle: empty chunks → no vector write called
+ * SB-04  IngestionSinkBundle: graph failure still attempts later sinks
+ * SB-05  IngestionSinkBundle: vector failure preserves graph and still writes doc
+ * SB-06  IngestionSinkBundle: document failure reports prior successful writes
+ * SB-07  IngestionSinkBundle: every failing sink is attempted exactly once
+ * SB-08  IngestionSinkBundle: no applicable sink fails rather than silently succeeding
  */
 
 #include <gtest/gtest.h>
@@ -89,6 +94,67 @@ static BaseEntitySet makeEntitySet(const std::string& file_id = "sha256:test") {
     es.quality_score  = 0.8;
     return es;
 }
+
+class RecordingGraphWriter : public InMemoryGraphWriter {
+public:
+    explicit RecordingGraphWriter(bool fail = false) : fail_(fail) {}
+
+    Result<void> write(const BaseEntitySet& entity_set) override {
+        ++write_calls;
+        if (fail_) {
+            return ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                           "injected graph failure");
+        }
+        return InMemoryGraphWriter::write(entity_set);
+    }
+
+    std::size_t write_calls{0};
+
+private:
+    bool fail_;
+};
+
+class RecordingVectorWriter : public InMemoryVectorWriter {
+public:
+    explicit RecordingVectorWriter(bool fail = false) : fail_(fail) {}
+
+    Result<void> writeVectors(const std::vector<VectorRecord>& records) override {
+        ++write_calls;
+        if (fail_) {
+            return ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                           "injected vector failure");
+        }
+        return InMemoryVectorWriter::writeVectors(records);
+    }
+
+    std::size_t write_calls{0};
+
+private:
+    bool fail_;
+};
+
+class RecordingDocWriter : public InMemoryDocWriter {
+public:
+    explicit RecordingDocWriter(bool fail = false) : fail_(fail) {}
+
+    Result<std::string> writeDocument(
+        const BaseEntitySet& entity_set,
+        const std::string& collection) override {
+        ++write_calls;
+        if (fail_) {
+            return tl::make_unexpected(
+                themis::Error(
+                    themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                    "injected document failure"));
+        }
+        return InMemoryDocWriter::writeDocument(entity_set, collection);
+    }
+
+    std::size_t write_calls{0};
+
+private:
+    bool fail_;
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EN — EntityNormalizer
@@ -522,4 +588,106 @@ TEST(IngestionSinkBundle, SB03_EmptyChunks_NoVectorWrite) {
     auto result = bundle.writeAll(es);
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(vw->vectorCount(), 0u); // no vectors written
+}
+
+TEST(IngestionSinkBundle, SB04_GraphFailure_StillWritesLaterSinks) {
+    auto gw = std::make_shared<RecordingGraphWriter>(true);
+    auto vw = std::make_shared<RecordingVectorWriter>();
+    auto dw = std::make_shared<RecordingDocWriter>();
+    IngestionSinkBundle bundle{gw, vw, dw};
+    auto es = makeEntitySet("graph-failure");
+    es.chunks.push_back(makeVecRec("chunk:graph-failure"));
+
+    const auto result = bundle.writeAll(es);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(gw->write_calls, 1u);
+    EXPECT_EQ(vw->write_calls, 1u);
+    EXPECT_EQ(dw->write_calls, 1u);
+    EXPECT_EQ(gw->nodeCount(), 0u);
+    EXPECT_EQ(vw->vectorCount(), 1u);
+    EXPECT_EQ(dw->documentCount(), 1u);
+    EXPECT_NE(result.error().message().find("graph=failed"), std::string::npos);
+    EXPECT_NE(result.error().message().find("vector=succeeded"),
+              std::string::npos);
+    EXPECT_NE(result.error().message().find("document=succeeded"),
+              std::string::npos);
+}
+
+TEST(IngestionSinkBundle, SB05_VectorFailure_PreservesPriorAndWritesLaterSink) {
+    auto gw = std::make_shared<RecordingGraphWriter>();
+    auto vw = std::make_shared<RecordingVectorWriter>(true);
+    auto dw = std::make_shared<RecordingDocWriter>();
+    IngestionSinkBundle bundle{gw, vw, dw};
+    auto es = makeEntitySet("vector-failure");
+    es.nodes.push_back(makeEntity(EntityType::PERSON, "A", 1.0, "person:a"));
+    es.chunks.push_back(makeVecRec("chunk:vector-failure"));
+
+    const auto result = bundle.writeAll(es);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(gw->write_calls, 1u);
+    EXPECT_EQ(vw->write_calls, 1u);
+    EXPECT_EQ(dw->write_calls, 1u);
+    EXPECT_EQ(gw->nodeCount(), 1u);
+    EXPECT_EQ(vw->vectorCount(), 0u);
+    EXPECT_EQ(dw->documentCount(), 1u);
+    EXPECT_NE(result.error().message().find("graph=succeeded"),
+              std::string::npos);
+    EXPECT_NE(result.error().message().find("vector=failed"), std::string::npos);
+}
+
+TEST(IngestionSinkBundle, SB06_DocumentFailure_PreservesPriorWrites) {
+    auto gw = std::make_shared<RecordingGraphWriter>();
+    auto vw = std::make_shared<RecordingVectorWriter>();
+    auto dw = std::make_shared<RecordingDocWriter>(true);
+    IngestionSinkBundle bundle{gw, vw, dw};
+    auto es = makeEntitySet("document-failure");
+    es.nodes.push_back(makeEntity(EntityType::PERSON, "B", 1.0, "person:b"));
+    es.chunks.push_back(makeVecRec("chunk:document-failure"));
+
+    const auto result = bundle.writeAll(es);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(gw->nodeCount(), 1u);
+    EXPECT_EQ(vw->vectorCount(), 1u);
+    EXPECT_EQ(dw->documentCount(), 0u);
+    EXPECT_NE(result.error().message().find("graph=succeeded"),
+              std::string::npos);
+    EXPECT_NE(result.error().message().find("vector=succeeded"),
+              std::string::npos);
+    EXPECT_NE(result.error().message().find("document=failed"),
+              std::string::npos);
+}
+
+TEST(IngestionSinkBundle, SB07_MultipleFailures_AreAttemptedOnceAndAggregated) {
+    auto gw = std::make_shared<RecordingGraphWriter>(true);
+    auto vw = std::make_shared<RecordingVectorWriter>(true);
+    auto dw = std::make_shared<RecordingDocWriter>(true);
+    IngestionSinkBundle bundle{gw, vw, dw};
+    auto es = makeEntitySet("all-fail");
+    es.chunks.push_back(makeVecRec("chunk:all-fail"));
+
+    const auto result = bundle.writeAll(es);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(gw->write_calls, 1u);
+    EXPECT_EQ(vw->write_calls, 1u);
+    EXPECT_EQ(dw->write_calls, 1u);
+    EXPECT_NE(result.error().message().find("graph=failed"), std::string::npos);
+    EXPECT_NE(result.error().message().find("vector=failed"), std::string::npos);
+    EXPECT_NE(result.error().message().find("document=failed"),
+              std::string::npos);
+}
+
+TEST(IngestionSinkBundle, SB08_NoApplicableSink_FailsSafely) {
+    IngestionSinkBundle bundle{nullptr, nullptr, nullptr};
+
+    const auto result = bundle.writeAll(makeEntitySet("no-sink"));
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code(),
+              themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED);
+    EXPECT_NE(result.error().message().find("no applicable sink"),
+              std::string::npos);
 }

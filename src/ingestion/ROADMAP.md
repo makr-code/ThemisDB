@@ -13,7 +13,7 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -27,6 +27,16 @@ creation; earlier evidence dates and planning history remain below.
 These are source-review findings, not implemented fixes or runtime results; they
 refine Waves 1, 3–5 and 7–8 below rather than create a separate framework. See
 the [traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-boundaries).
+
+- [x] **ING-SINK-01 — Explicit bounded cross-sink failure semantics**
+  (Owner: ingestion; files: `ingestion_sinks.cpp`,
+  `include/ingestion/ingestion_sinks.h`; Delivered: 2026-12-01). `writeAll()`
+  attempts each configured graph/vector/document sink at most once, reports
+  every sink outcome in a single bounded error, and retains the first failure
+  code. Successful writes are not rolled back; callers receive partial-state
+  evidence rather than a claim of atomicity. Focused fault-injection coverage
+  verifies failures after each sink. Backend-specific compensation,
+  idempotency, and durable restart guarantees remain follow-up scope.
 
 - [ ] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**
   (Owner: ingestion; files: `ingestion_manager.cpp`,
@@ -479,6 +489,8 @@ are deployment/owner decisions and must not be inferred from this module alone.
 - runtime behavior depends on connector capability, runtime flags, and workflow configuration.
 - the filesystem workflow path does not currently deliver its result to a sink;
   in-memory coordinator state is not durable restart evidence.
+- `IngestionSinkBundle::writeAll()` exposes non-atomic partial outcomes but
+  does not implement cross-sink rollback or compensation.
 - The normal filesystem and Kafka paths examined also count extraction rather
   than sink writes; Kafka offset/checkpoint ordering does not establish
   at-least-once delivery to a durable sink. Retry may report success without a
