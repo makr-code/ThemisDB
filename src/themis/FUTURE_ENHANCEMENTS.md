@@ -47,12 +47,17 @@ non-empty scheme and credential, explicit trusted-transport attestation, a
 provider-derived principal, and a per-operation authorization decision.
 The legacy username/namespace fields remain non-authoritative for migration.
 Missing, invalid, expired, revoked, tenant-mismatched and degraded-provider
-states are denied without retries or fallback.
+states are denied without retries or fallback. An allowed request passes an
+immutable `WireRequestContext` to backend adapters; context-free legacy
+callbacks are not used for authenticated dispatch.
+The principal carries an opaque credential identity and optional fixed expiry.
+Expiration is enforced on every protected operation; deployed authorization
+providers own bounded revocation checks for that identifier.
 
 Native TLS termination is still a host/infrastructure responsibility. Future
-work may move that trust boundary into the listener, add credential challenge
-semantics, and carry immutable principal context into every backend callback
-rather than only the authorization boundary.
+work may move that trust boundary into the listener and add credential
+challenge semantics. BPMN and other direct engine dispatches still require
+context-aware adapters before they can consume authenticated principal state.
 
 ## Implementation Notes
 

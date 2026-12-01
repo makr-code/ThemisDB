@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -91,6 +92,8 @@ class BpmnTaskCompleteRequest;
 class BpmnQueryInstanceRequest;
 class PingRequest;
 class CloseRequest;
+class GeoQueryResponse;
+class TimeSeriesQueryResponse;
 }
 }
 }
@@ -229,6 +232,21 @@ struct WirePrincipal {
     std::string tenant_id;
     std::vector<std::string> roles;
     std::vector<std::string> scopes;
+    std::string credential_id; ///< Opaque non-secret credential identity for audit.
+    std::chrono::system_clock::time_point expires_at{}; ///< Zero means no fixed expiry.
+};
+
+/**
+ * @brief Immutable provider-derived request identity passed to backends.
+ * @note Created only after successful authentication and authorization. The
+ *       embedded principal is a value copy so later reauthentication cannot
+ *       mutate an in-flight callback's identity.
+ */
+struct WireRequestContext {
+    WirePrincipal principal;
+    std::string action;
+    std::string resource;
+    std::string session_id;
 };
 
 /**
@@ -420,6 +438,32 @@ public:
     /// Cursor-close executor: (cursor_id) -> JSON response string.
     using CursorCloseFn = std::function<std::string(const std::string& cursor_id)>;
 
+    /// Context-aware AQL executor. Preferred over the legacy callback.
+    using AqlQueryContextFn =
+        std::function<std::vector<std::string>(
+            const std::string&, const WireRequestContext&)>;
+    /// Context-aware geo executor. Preferred over the legacy callback.
+    using GeoQueryContextFn =
+        std::function<v1::GeoQueryResponse(
+            const v1::GeoQueryRequest&, const WireRequestContext&)>;
+    /// Context-aware time-series executor. Preferred over the legacy callback.
+    using TimeseriesQueryContextFn =
+        std::function<v1::TimeSeriesQueryResponse(
+            const v1::TimeSeriesQueryRequest&, const WireRequestContext&)>;
+    /// Context-aware graph executor. Preferred over the legacy callback.
+    using GraphTraverseContextFn =
+        std::function<std::string(
+            std::string_view, const WireRequestContext&)>;
+    using BpmnStartContextFn =
+        std::function<std::string(
+            const v1::BpmnStartProcessRequest&, const WireRequestContext&)>;
+    using BpmnTaskCompleteContextFn =
+        std::function<std::string(
+            const v1::BpmnTaskCompleteRequest&, const WireRequestContext&)>;
+    using BpmnQueryContextFn =
+        std::function<std::string(
+            const v1::BpmnQueryInstanceRequest&, const WireRequestContext&)>;
+
 #if !THEMIS_WIRE_V1_PB_HEADER_FOUND
     /// AQL query executor: (aql_string, db_namespace) -> JSON response string.
     using AqlQueryFn = std::function<std::string(const std::string& aql,
@@ -458,6 +502,18 @@ public:
      * @param fn Policy callback; empty denies all protected operations.
      */
     void setAuthorizationFn(WireAuthorizationFn fn);
+
+    /// @brief Set the context-aware AQL backend used by authenticated requests.
+    void setAqlQueryContextFn(AqlQueryContextFn fn);
+    /// @brief Set the context-aware geospatial backend.
+    void setGeoQueryContextFn(GeoQueryContextFn fn);
+    /// @brief Set the context-aware time-series backend.
+    void setTimeseriesQueryContextFn(TimeseriesQueryContextFn fn);
+    /// @brief Set the context-aware graph backend.
+    void setGraphTraverseContextFn(GraphTraverseContextFn fn);
+    void setBpmnStartContextFn(BpmnStartContextFn fn);
+    void setBpmnTaskCompleteContextFn(BpmnTaskCompleteContextFn fn);
+    void setBpmnQueryContextFn(BpmnQueryContextFn fn);
 
     /**
      * @brief Mark the transport as terminated by a trusted encrypted ingress.
@@ -588,7 +644,8 @@ private:
     void handle_close(const v1::CloseRequest& req);
     
     // Utility methods
-    bool authorizeRequest(std::string_view action, std::string_view resource);
+    std::optional<WireRequestContext> authorizeRequest(
+        std::string_view action, std::string_view resource);
     void async_write_bytes(std::vector<uint8_t> bytes);
     void async_write_next_locked();
     void send_error(uint32_t error_code, const std::string& message);
@@ -625,6 +682,13 @@ private:
     GeoQueryFn        geo_query_fn_;
     TimeseriesQueryFn timeseries_query_fn_;
     GraphTraverseFn   graph_traverse_fn_;
+    AqlQueryContextFn aql_query_context_fn_;
+    GeoQueryContextFn geo_query_context_fn_;
+    TimeseriesQueryContextFn timeseries_query_context_fn_;
+    GraphTraverseContextFn graph_traverse_context_fn_;
+    BpmnStartContextFn bpmn_start_context_fn_;
+    BpmnTaskCompleteContextFn bpmn_task_complete_context_fn_;
+    BpmnQueryContextFn bpmn_query_context_fn_;
     
     // Statistics
     uint64_t messages_received_;
@@ -695,6 +759,18 @@ public:
     void setTimeseriesQueryFn(WireProtocolSession::TimeseriesQueryFn fn);
     /** @brief Inject graph traversal executor into all new sessions. */
     void setGraphTraverseFn(WireProtocolSession::GraphTraverseFn fn);
+    void setAqlQueryContextFn(WireProtocolSession::AqlQueryContextFn fn);
+    void setGeoQueryContextFn(WireProtocolSession::GeoQueryContextFn fn);
+    void setTimeseriesQueryContextFn(
+        WireProtocolSession::TimeseriesQueryContextFn fn);
+    void setGraphTraverseContextFn(
+        WireProtocolSession::GraphTraverseContextFn fn);
+    void setBpmnStartContextFn(
+        WireProtocolSession::BpmnStartContextFn fn);
+    void setBpmnTaskCompleteContextFn(
+        WireProtocolSession::BpmnTaskCompleteContextFn fn);
+    void setBpmnQueryContextFn(
+        WireProtocolSession::BpmnQueryContextFn fn);
     /** @brief Configure the fail-closed credential provider for new sessions. */
     void setAuthenticationFn(WireAuthenticationFn fn);
     /** @brief Configure the required authorization provider for new sessions. */
@@ -725,6 +801,13 @@ private:
     WireProtocolSession::GeoQueryFn        geo_query_fn_;
     WireProtocolSession::TimeseriesQueryFn timeseries_query_fn_;
     WireProtocolSession::GraphTraverseFn   graph_traverse_fn_;
+    WireProtocolSession::AqlQueryContextFn aql_query_context_fn_;
+    WireProtocolSession::GeoQueryContextFn geo_query_context_fn_;
+    WireProtocolSession::TimeseriesQueryContextFn timeseries_query_context_fn_;
+    WireProtocolSession::GraphTraverseContextFn graph_traverse_context_fn_;
+    WireProtocolSession::BpmnStartContextFn bpmn_start_context_fn_;
+    WireProtocolSession::BpmnTaskCompleteContextFn bpmn_task_complete_context_fn_;
+    WireProtocolSession::BpmnQueryContextFn bpmn_query_context_fn_;
     WireAuthenticationFn authentication_fn_;
     WireAuthorizationFn authorization_fn_;
     bool credential_transport_trusted_ = false;

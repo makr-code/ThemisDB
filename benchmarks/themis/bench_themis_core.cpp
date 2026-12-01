@@ -3,6 +3,7 @@
 #include "themis/build_info.h"
 #include "themis/edition.h"
 #include "themis/license_info.h"
+#include "themis/base/module_loader.h"
 #include "themis/module_hash_verifier.h"
 #include "themis/network/wire_protocol_server.hpp"
 
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -164,6 +166,36 @@ void BM_ModuleLoad_WithHashVerify(benchmark::State& state) {
     if (expected_hash.empty()) {
         state.SkipWithError("Unable to hash benchmark module file");
         return;
+        state.SetLabel("mode=direct-hash-and-os-open; gate_eligible=false");
+    }
+
+    void BM_ModuleLoader_DenialBeforeNativeOpen(benchmark::State& state) {
+        auto path = std::filesystem::temp_directory_path() /
+                    "themis_bench_untrusted_module.so";
+        {
+            std::ofstream file(path, std::ios::binary | std::ios::trunc);
+            file << "untrusted-benchmark-fixture";
+        }
+
+        themis::modules::ModuleLoader loader;
+        std::size_t denied = 0;
+        for (auto _ : state) {
+            const auto result = loader.loadModule(
+                path.string(), "themis_bench_untrusted_module");
+            benchmark::DoNotOptimize(result.success);
+            if (result.success) {
+                state.SkipWithError("canonical loader admitted an unsigned fixture");
+                break;
+            }
+            ++denied;
+            loader.clearFailureHistory(path.string());
+            static_cast<void>(loader.releaseFromQuarantine(path.string()));
+        }
+        state.SetItemsProcessed(static_cast<std::int64_t>(denied));
+        state.SetLabel(
+            "path=canonical-loader; outcome=denied-before-native-open; gate_eligible=false");
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
     }
 
     for (auto _ : state) {
@@ -318,6 +350,10 @@ void BM_EditionManager_IsFeatureEnabled_HotPath(benchmark::State& state) {
 } // namespace
 
 BENCHMARK(BM_ModuleLoad_WithHashVerify)
+    BENCHMARK_UNIT(benchmark::kMicrosecond)
+    ->Iterations(300);
+
+BENCHMARK(BM_ModuleLoader_DenialBeforeNativeOpen)
     BENCHMARK_UNIT(benchmark::kMicrosecond)
     ->Iterations(300);
 

@@ -463,12 +463,22 @@ ProtobufBootstrapState collectProtobufBootstrapState(
     const WireProtocolSession::AqlQueryFn& aql_query_fn,
     const WireProtocolSession::GeoQueryFn& geo_query_fn,
     const WireProtocolSession::TimeseriesQueryFn& timeseries_query_fn,
-    const WireProtocolSession::GraphTraverseFn& graph_traverse_fn) {
+    const WireProtocolSession::GraphTraverseFn& graph_traverse_fn,
+    const WireProtocolSession::AqlQueryContextFn& aql_query_context_fn,
+    const WireProtocolSession::GeoQueryContextFn& geo_query_context_fn,
+    const WireProtocolSession::TimeseriesQueryContextFn& timeseries_query_context_fn,
+    const WireProtocolSession::GraphTraverseContextFn& graph_traverse_context_fn) {
     auto state = ProtobufBootstrapState{};
-    state.has_aql = static_cast<bool>(aql_query_fn);
-    state.has_geo = static_cast<bool>(geo_query_fn);
-    state.has_timeseries = static_cast<bool>(timeseries_query_fn);
-    state.has_graph = static_cast<bool>(graph_traverse_fn);
+    state.has_aql =
+        static_cast<bool>(aql_query_fn) || static_cast<bool>(aql_query_context_fn);
+    state.has_geo =
+        static_cast<bool>(geo_query_fn) || static_cast<bool>(geo_query_context_fn);
+    state.has_timeseries =
+        static_cast<bool>(timeseries_query_fn) ||
+        static_cast<bool>(timeseries_query_context_fn);
+    state.has_graph =
+        static_cast<bool>(graph_traverse_fn) ||
+        static_cast<bool>(graph_traverse_context_fn);
 
     std::lock_guard<std::mutex> lock(s_bridge_mutex);
     state.has_aql = state.has_aql || static_cast<bool>(s_query_aql_fn);
@@ -534,6 +544,44 @@ void WireProtocolSession::setCredentialTransportTrusted(bool trusted) {
     credential_transport_trusted_ = trusted;
 }
 
+void WireProtocolSession::setAqlQueryContextFn(AqlQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    aql_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setGeoQueryContextFn(GeoQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    geo_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setTimeseriesQueryContextFn(
+    TimeseriesQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    timeseries_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setGraphTraverseContextFn(
+    GraphTraverseContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    graph_traverse_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnStartContextFn(BpmnStartContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_start_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnTaskCompleteContextFn(
+    BpmnTaskCompleteContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_task_complete_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnQueryContextFn(BpmnQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_query_context_fn_ = std::move(fn);
+}
+
 std::optional<WirePrincipal> WireProtocolSession::principal() const {
     std::lock_guard<std::mutex> lock(session_mutex_);
     return principal_;
@@ -554,6 +602,11 @@ void WireProtocolSession::close(const std::string& /*reason*/) {
     {
         std::lock_guard<std::mutex> lock(session_mutex_);
         if (disconnect_notified_) {
+          return;
+        }
+        if (verified->expires_at != std::chrono::system_clock::time_point{} &&
+          verified->expires_at <= std::chrono::system_clock::now()) {
+          send_error(0x0401, "Authentication rejected: expired credential");
           return;
         }
         disconnect_notified_ = true;
@@ -950,7 +1003,7 @@ void WireProtocolSession::send_error(uint32_t           err_code,
     async_write_bytes(std::move(frame));
 }
 
-bool WireProtocolSession::authorizeRequest(
+std::optional<WireRequestContext> WireProtocolSession::authorizeRequest(
     std::string_view action, std::string_view resource) {
     std::optional<WirePrincipal> trusted_principal;
     WireAuthorizationFn authorize;
@@ -963,22 +1016,44 @@ bool WireProtocolSession::authorizeRequest(
     }
     if (!trusted_principal) {
         send_error(0x0401, "Authentication required");
-        return false;
+        return std::nullopt;
+    }
+    if (trusted_principal->expires_at != std::chrono::system_clock::time_point{} &&
+        trusted_principal->expires_at <= std::chrono::system_clock::now()) {
+        {
+            std::lock_guard<std::mutex> lock(session_mutex_);
+            authenticated_ = false;
+            username_.clear();
+            namespace_.clear();
+            principal_.reset();
+        }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+        {
+            std::lock_guard<std::mutex> lock(cursors_mutex_);
+            cursors_.clear();
+        }
+#endif
+        send_error(0x0401, "Authentication expired");
+        return std::nullopt;
     }
     if (!authorize) {
         send_error(503, "Authorization provider is not configured");
-        return false;
+        return std::nullopt;
     }
     try {
         if (authorize(*trusted_principal, action, resource)) {
-            return true;
+            return WireRequestContext{
+                *trusted_principal,
+                std::string(action),
+                std::string(resource),
+                session_id_};
         }
     } catch (const std::exception&) {
         send_error(503, "Authorization provider is degraded");
-        return false;
+        return std::nullopt;
     }
     send_error(0x0403, "Authorization denied");
-    return false;
+    return std::nullopt;
 }
 
 /**
@@ -1129,9 +1204,10 @@ void WireProtocolSession::handle_hello(const v1::HelloRequest& /*req*/) {
 
 /**
  * @brief Handle auth response.
- * @param[in] req Unverifiable v1 identity assertion.
- * @note The v1 message has no credential; any assertion is denied and prior
- *       identity state is cleared.
+ * @param[in] req Versioned credential envelope; legacy identity assertions
+ *        remain denied.
+ * @note Provider output must contain a subject and tenant. Any attempt clears
+ *       prior identity and cursors before validation.
  */
 void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
     {
@@ -1183,12 +1259,12 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
         send_error(503, "Authentication provider is degraded");
         return;
     }
-    if (!verified || verified->subject.empty()) {
+    if (!verified || verified->subject.empty() ||
+        verified->tenant_id.empty()) {
         send_error(0x0401, "Authentication rejected: invalid or expired credential");
         return;
     }
     if (!req.namespace_().empty() &&
-        !verified->tenant_id.empty() &&
         req.namespace_() != verified->tenant_id) {
         send_error(0x0403, "Authentication rejected: tenant mismatch");
         return;
@@ -1199,9 +1275,7 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
         principal_ = std::move(verified);
         authenticated_ = true;
         username_ = principal_->subject;
-        namespace_ = principal_->tenant_id.empty()
-                         ? req.namespace_()
-                         : principal_->tenant_id;
+        namespace_ = principal_->tenant_id;
     }
     send_ok("AUTH_OK");
 }
@@ -1295,24 +1369,22 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
     // QUERY_AQL: execute an AQL query string.
     // MANDATORY: AqlQueryFn must be injected via setQueryAqlFn() before calling.
     // Fail-closed design: throws std::runtime_error if AQL engine is not wired.
-    if (!authorizeRequest("query_aql", namespace_)) return;
+    const auto request_context = authorizeRequest("query_aql", namespace_);
+    if (!request_context) return;
     if (req.aql().empty()) {
         send_error(400, "Missing 'aql' field in QUERY_AQL request");
         return;
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    AqlQueryFn fn = aql_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_query_aql_fn;
-    }
-    if (!fn) {
-        send_error(503, "AQL backend is not connected to the protobuf wire session");
+    AqlQueryContextFn context_fn = aql_query_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "AQL context-aware backend is not connected to the protobuf wire session");
         return;
     }
     try {
-        auto results = fn(req.aql());
+        auto results = context_fn(req.aql(), *request_context);
 
         const auto batch_sz = req.batch_size() > 0 ? req.batch_size() : 100;
         v1::QueryResult qr;
@@ -1484,24 +1556,22 @@ void WireProtocolSession::handle_geo_query(
     // GEO_QUERY: geospatial proximity / containment query.
     // MANDATORY: GeoQueryFn must be injected via setGeoQueryFn() before calling.
     // Fail-closed design: throws std::runtime_error if Geo engine is not wired.
-    if (!authorizeRequest("geo_query", req.collection())) return;
+    const auto request_context = authorizeRequest("geo_query", req.collection());
+    if (!request_context) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in GEO_QUERY request");
         return;
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    GeoQueryFn fn = geo_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_geo_query_fn;
-    }
-    if (!fn) {
-        send_error(503, "Geospatial backend is not connected to the protobuf wire session");
+    GeoQueryContextFn context_fn = geo_query_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "Geospatial context-aware backend is not connected to the protobuf wire session");
         return;
     }
     try {
-        auto response = fn(req);
+        auto response = context_fn(req, *request_context);
         async_write_response(OpCode::OP_GEO_QUERY, response);
     } catch (const std::exception& e) {
         send_error(0x0007, std::string("GEO_QUERY failed: ") + e.what());
@@ -1523,7 +1593,9 @@ void WireProtocolSession::handle_timeseries_query(
     // TIMESERIES_QUERY: time-range aggregation query against TSStore.
     // MANDATORY: TimeseriesQueryFn must be injected via setTimeseriesQueryFn() before calling.
     // Fail-closed design: throws std::runtime_error if Timeseries engine is not wired.
-    if (!authorizeRequest("timeseries_query", req.collection())) return;
+    const auto request_context =
+        authorizeRequest("timeseries_query", req.collection());
+    if (!request_context) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in TIMESERIES_QUERY request");
         return;
@@ -1536,18 +1608,14 @@ void WireProtocolSession::handle_timeseries_query(
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    TimeseriesQueryFn fn = timeseries_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_timeseries_query_fn;
-    }
-    if (!fn) {
+    TimeseriesQueryContextFn context_fn = timeseries_query_context_fn_;
+    if (!context_fn) {
         send_error(503,
-            "Time-series backend is not connected to the protobuf wire session");
+            "Time-series context-aware backend is not connected to the protobuf wire session");
         return;
     }
     try {
-        auto response = fn(req);
+        auto response = context_fn(req, *request_context);
         async_write_response(OpCode::OP_TIMESERIES_QUERY, response);
     } catch (const std::exception& e) {
         send_error(0x0007, std::string("TIMESERIES_QUERY failed: ") + e.what());
@@ -1561,33 +1629,29 @@ void WireProtocolSession::handle_timeseries_query(
 /**
  * @brief Handle bpmn start.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), process_definition_key(), empty(), sanitizeForMessage(), protoMapToJson(), variables(), startProcess(), send_ok().
+ * @note Dispatch requires a context-aware process adapter; direct identity-less
+ *       engine access is intentionally unavailable.
  */
 void WireProtocolSession::handle_bpmn_start(
     const v1::BpmnStartProcessRequest& req) {
-    // BPMN_START_PROCESS: start a BPMN process instance via injected ProcessGraphManager.
-    if (!authorizeRequest("bpmn_start_process", req.process_definition_key())) return;
+    const auto request_context =
+        authorizeRequest("bpmn_start_process", req.process_definition_key());
+    if (!request_context) return;
     if (req.process_definition_key().empty()) {
         send_error(400,
             "Missing 'process_definition_key' in BPMN_START_PROCESS request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_start_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "POST /api/v1/bpmn/process/" +
-            sanitizeForMessage(req.process_definition_key()) + "/start");
+            "Context-aware process start adapter is not connected to protobuf wire session");
         return;
     }
-    auto initial_vars = protoMapToJson(req.variables());
-    auto [status, instance_id] = engines_->process_graph->startProcess(
-        req.process_definition_key(), initial_vars);
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_START error: " + status.message);
-        return;
+    try {
+        send_ok(bpmn_start_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007, std::string("BPMN_START error: ") + e.what());
     }
-    send_ok("{\"process_instance_id\":\"" + instance_id + "\"}");
 }
 
 /**
@@ -1704,21 +1768,19 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
     // GRAPH_TRAVERSE: traverse graph edges from a start vertex.
     // MANDATORY: GraphTraverseFn must be injected via setGraphTraverseFn() before calling.
     // Fail-closed design: throws std::runtime_error if Graph engine is not wired.
-    if (!authorizeRequest("graph_traverse", namespace_)) return;
+    const auto request_context = authorizeRequest("graph_traverse", namespace_);
+    if (!request_context) return;
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    GraphTraverseFn fn = graph_traverse_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_graph_traverse_fn;
-    }
-    if (!fn) {
+    GraphTraverseContextFn context_fn = graph_traverse_context_fn_;
+    if (!context_fn) {
         send_error(503,
-            "Graph backend is not connected to the protobuf wire session");
+            "Graph context-aware backend is not connected to the protobuf wire session");
         return;
     }
     try {
-        const std::string response_bytes = fn(raw_payload);
+        const std::string response_bytes =
+            context_fn(raw_payload, *request_context);
 
         // Frame the pre-serialised response bytes directly onto the wire.
         WireFrameHeader resp_hdr{};
@@ -1755,91 +1817,56 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
 /**
  * @brief Handle bpmn task complete.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), task_id(), empty(), sanitizeForMessage(), find(), substr(), protoMapToJson(), variables().
+ * @note Dispatch requires a context-aware task adapter.
  */
 void WireProtocolSession::handle_bpmn_task_complete(
     const v1::BpmnTaskCompleteRequest& req) {
-    // BPMN_TASK_COMPLETE: complete a user task via injected ProcessGraphManager.
-    if (!authorizeRequest("bpmn_task_complete", req.task_id())) return;
+    const auto request_context =
+        authorizeRequest("bpmn_task_complete", req.task_id());
+    if (!request_context) return;
     if (req.task_id().empty()) {
         send_error(400, "Missing 'task_id' in BPMN_TASK_COMPLETE request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_task_complete_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "POST /api/v1/bpmn/task/" +
-            sanitizeForMessage(req.task_id()) + "/complete");
+            "Context-aware task adapter is not connected to protobuf wire session");
         return;
     }
-    // Resolve instance_id from task_id via the process graph manager.
-    // The task_id field may carry "instance_id/task_node" or a standalone token.
-    std::string instance_id = {};
-    std::string task_node = {};
-    const auto& full_id = req.task_id();
-    const auto slash    = full_id.find('/');
-    if (slash != std::string::npos) {
-        instance_id = full_id.substr(0, slash);
-        task_node   = full_id.substr(slash + 1);
-    } else {
-        instance_id = full_id;
-        task_node   = "";
+    try {
+        send_ok(bpmn_task_complete_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007,
+            std::string("BPMN_TASK_COMPLETE error: ") + e.what());
     }
-    auto output_vars = protoMapToJson(req.variables());
-    auto status = engines_->process_graph->completeTask(
-        instance_id, task_node, output_vars);
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_TASK_COMPLETE error: " + status.message);
-        return;
-    }
-    send_ok("{\"completed\":true,\"task_id\":\"" + sanitizeForMessage(req.task_id()) + "\"}");
 }
 
 /**
  * @brief Handle bpmn query instance.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), process_instance_id(), empty(), sanitizeForMessage(), getProcessInstance(), send_ok().
+ * @note Dispatch requires a context-aware process query adapter.
  */
 void WireProtocolSession::handle_bpmn_query_instance(
     const v1::BpmnQueryInstanceRequest& req) {
-    // BPMN_QUERY_INSTANCE: retrieve a process instance via injected ProcessGraphManager.
-    if (!authorizeRequest("bpmn_query_instance", req.process_instance_id())) return;
+    const auto request_context =
+        authorizeRequest("bpmn_query_instance", req.process_instance_id());
+    if (!request_context) return;
     if (req.process_instance_id().empty()) {
         send_error(400,
             "Missing 'process_instance_id' in BPMN_QUERY_INSTANCE request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_query_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "GET /api/v1/bpmn/instance/" +
-            sanitizeForMessage(req.process_instance_id()));
+            "Context-aware process query adapter is not connected to protobuf wire session");
         return;
     }
-    auto [status, instance] = engines_->process_graph->getProcessInstance(
-        req.process_instance_id());
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_QUERY_INSTANCE error: " + status.message);
-        return;
+    try {
+        send_ok(bpmn_query_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007,
+            std::string("BPMN_QUERY_INSTANCE error: ") + e.what());
     }
-    // Convert State enum to string for the JSON payload.
-    const char* state_str = [&]() -> const char* {
-        switch (instance.state) {
-            case ProcessInstance::State::CREATED:    return "CREATED";
-            case ProcessInstance::State::RUNNING:    return "RUNNING";
-            case ProcessInstance::State::SUSPENDED:  return "SUSPENDED";
-            case ProcessInstance::State::COMPLETED:  return "COMPLETED";
-            case ProcessInstance::State::TERMINATED: return "TERMINATED";
-            case ProcessInstance::State::FAILED:     return "FAILED";
-            default:                                 return "UNKNOWN";
-        }
-    }();
-    std::string body = "{\"process_instance_id\":\"" + instance.instance_id + "\""
-                     + ",\"process_definition_id\":\"" + instance.process_definition_id + "\""
-                     + ",\"state\":\"" + state_str + "\"}";
-    send_ok(body);
 }
 
 /**
@@ -1901,7 +1928,9 @@ void WireProtocolServer::start() {
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         const auto bootstrap_state = collectProtobufBootstrapState(
-            aql_query_fn_, geo_query_fn_, timeseries_query_fn_, graph_traverse_fn_);
+            aql_query_fn_, geo_query_fn_, timeseries_query_fn_, graph_traverse_fn_,
+            aql_query_context_fn_, geo_query_context_fn_,
+            timeseries_query_context_fn_, graph_traverse_context_fn_);
         if (!network::wire_bootstrap::validateRequiredBackends(
                 "WireV1",
                 {
@@ -2041,6 +2070,48 @@ void WireProtocolServer::setGraphTraverseFn(WireProtocolSession::GraphTraverseFn
     graph_traverse_fn_ = std::move(fn);
 }
 
+void WireProtocolServer::setAqlQueryContextFn(
+    WireProtocolSession::AqlQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    aql_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setGeoQueryContextFn(
+    WireProtocolSession::GeoQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    geo_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setTimeseriesQueryContextFn(
+    WireProtocolSession::TimeseriesQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    timeseries_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setGraphTraverseContextFn(
+    WireProtocolSession::GraphTraverseContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    graph_traverse_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnStartContextFn(
+    WireProtocolSession::BpmnStartContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_start_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnTaskCompleteContextFn(
+    WireProtocolSession::BpmnTaskCompleteContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_task_complete_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnQueryContextFn(
+    WireProtocolSession::BpmnQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_query_context_fn_ = std::move(fn);
+}
+
 void WireProtocolServer::setAuthenticationFn(WireAuthenticationFn fn) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     authentication_fn_ = std::move(fn);
@@ -2063,6 +2134,13 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
     session.geo_query_fn_ = geo_query_fn_;
     session.timeseries_query_fn_ = timeseries_query_fn_;
     session.graph_traverse_fn_ = graph_traverse_fn_;
+    session.aql_query_context_fn_ = aql_query_context_fn_;
+    session.geo_query_context_fn_ = geo_query_context_fn_;
+    session.timeseries_query_context_fn_ = timeseries_query_context_fn_;
+    session.graph_traverse_context_fn_ = graph_traverse_context_fn_;
+    session.bpmn_start_context_fn_ = bpmn_start_context_fn_;
+    session.bpmn_task_complete_context_fn_ = bpmn_task_complete_context_fn_;
+    session.bpmn_query_context_fn_ = bpmn_query_context_fn_;
     session.authentication_fn_ = authentication_fn_;
     session.authorization_fn_ = authorization_fn_;
     session.credential_transport_trusted_ = credential_transport_trusted_;

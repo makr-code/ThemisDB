@@ -730,6 +730,7 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
         });
 
     bool authorization_called = false;
+    int authorization_count = 0;
     session->setAuthorizationFn(
         [&](const WirePrincipal& principal, std::string_view action,
             std::string_view resource) {
@@ -738,13 +739,17 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
             EXPECT_EQ(principal.tenant_id, "tenant-a");
             EXPECT_EQ(action, "query_aql");
             EXPECT_EQ(resource, "tenant-a");
-            return false;
+            return authorization_count++ > 0;
         });
 
     std::atomic<int> backend_calls{0};
-    WireProtocolSession::setQueryAqlFn(
-        [&](const std::string&) {
+    session->setAqlQueryContextFn(
+        [&](const std::string&, const WireRequestContext& context) {
             ++backend_calls;
+            EXPECT_EQ(context.principal.subject, "alice");
+            EXPECT_EQ(context.principal.tenant_id, "tenant-a");
+            EXPECT_EQ(context.action, "query_aql");
+            EXPECT_EQ(context.resource, "tenant-a");
             return std::vector<std::string>{};
         });
 
@@ -808,6 +813,21 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     EXPECT_TRUE(authorization_called);
     EXPECT_EQ(backend_calls.load(), 0);
 
+    boost::asio::write(client, boost::asio::buffer(serializeHeader(query_header)));
+    boost::asio::write(client, boost::asio::buffer(query_payload));
+    std::array<uint8_t, HEADER_SIZE> allowed_header_bytes{};
+    boost::asio::read(client, boost::asio::buffer(allowed_header_bytes));
+    const auto allowed_header = deserializeHeader(allowed_header_bytes.data());
+    ASSERT_EQ(allowed_header.get_opcode(), OpCode::OP_QUERY_RESULT);
+    std::vector<uint8_t> allowed_payload(allowed_header.payload_length);
+    boost::asio::read(client, boost::asio::buffer(allowed_payload));
+    v1::QueryResult allowed_result;
+    ASSERT_TRUE(allowed_result.ParseFromArray(
+        allowed_payload.data(), static_cast<int>(allowed_payload.size())));
+    std::array<uint8_t, CHECKSUM_SIZE> allowed_checksum{};
+    boost::asio::read(client, boost::asio::buffer(allowed_checksum));
+    EXPECT_EQ(backend_calls.load(), 1);
+
     auth.set_namespace_("tenant-b");
     ASSERT_TRUE(auth.SerializeToString(&auth_payload));
     WireFrameHeader reauth_header = auth_header;
@@ -831,7 +851,6 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
         << "A tenant-mismatched reauthentication must clear the prior principal";
     EXPECT_FALSE(session->principal().has_value());
 
-    WireProtocolSession::setQueryAqlFn({});
     session->close();
     client.close();
     ioc.stop();

@@ -29,7 +29,8 @@ Human_Author: "unknown"
 
 | Target ID | Expectation | Benchmark case |
 |---|---|---|
-| THMP-1 | secure module loading and verification path remains bounded | BM_ModuleLoad_WithHashVerify |
+| THMP-1 | secure module admission denial path remains bounded before native open | BM_ModuleLoader_DenialBeforeNativeOpen |
+| THMP-1A | direct hash + OS library-open diagnostic remains measurable but non-gating | BM_ModuleLoad_WithHashVerify |
 | THMP-2 | build configuration cold/warm access paths remain bounded | BM_GetBuildConfiguration_Cold, BM_GetBuildConfiguration_Warm |
 | THMP-3 | license and edition gate hot-path behavior remains bounded | BM_LicenseValidation_Ed25519, BM_EditionManager_IsFeatureEnabled_HotPath |
 | THMP-4 | wire server concurrent-session path remains bounded | BM_WireServer_ConcurrentSessions_10k |
@@ -50,6 +51,7 @@ These gates are release blockers even when performance is within budget:
 |---|---|---|
 | THSF-1 | A legacy username-only or unsupported-version assertion never sets a principal or reaches a backend callback | focused loopback wire test for `OP_AUTH_RESPONSE`; expected authentication error and `is_authenticated() == false` |
 | THSF-2 | A valid credential yields only the provider-derived principal; tenant mismatch and authorization denial execute zero backend callbacks | real-frame loopback tests with configured authentication/authorization providers |
+| THSF-2A | An allowed authenticated request passes the exact principal, action, resource, and session identity to a context-aware backend; legacy callbacks cannot be used | real-frame loopback test plus provider-context assertions |
 | THSF-3 | A missing AQL, geo, time-series, or graph backend returns `503` and does not terminate the async dispatch path | focused handler test with no injected backend; assert bounded response and subsequent server liveness |
 | THSF-4 | Runtime configuration cannot disable module signature checks or permit unsigned modules | focused policy test; both weakening setters must throw |
 | THSF-5 | Missing, malformed, untrusted, revoked, or tampered module trust evidence activates zero modules and executes zero native constructors | signed fixture and pre-open constructor-marker matrix |
@@ -61,6 +63,8 @@ evidence for THSF or THMP production readiness. A release run must identify the
 commit, build mode, OS/CPU, trust configuration, workload, raw latency samples,
 errors, and saturation behavior. Numeric latency thresholds remain unapplied
 until a representative baseline has been retained.
+`BM_ModuleLoad_WithHashVerify` is a direct filesystem/OS diagnostic and must not
+be reported as the canonical `ModuleLoader` path.
 
 ## Validation
 

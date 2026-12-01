@@ -79,10 +79,19 @@ behavior; this summary is not a substitute for their Doxygen comments.
   Username/namespace-only assertions remain rejected. Provider output, not
   request-supplied identity fields, becomes the trusted `WirePrincipal`.
 - Every protected operation passes that principal, a stable action, and a
-  decoded resource to `WireAuthorizationFn`. Missing or throwing providers
+  decoded resource to `WireAuthorizationFn`. On allow, the server constructs an
+  immutable `WireRequestContext` containing the same principal snapshot,
+  action, resource, and session ID and passes it to the context-aware backend
+  callback. Legacy context-free backend callbacks cannot execute authenticated
+  work. Missing or throwing providers
   fail closed with `503`; an explicit denial returns `403`; no backend callback
   runs before authorization succeeds.
+- `WirePrincipal` can carry an opaque `credential_id` and fixed `expires_at`.
+  Expiry is rechecked before each protected operation, and authorization
+  providers can use the credential identifier for bounded revocation checks.
+  A missing or degraded revocation decision remains a denial.
 - A tenant requested in the wire message must match the provider-derived
+  tenant, and successful authentication requires a nonempty provider-derived
   tenant. Invalid, expired, revoked, and malformed credentials remain denied;
   the server performs no retry or fallback.
 - A missing AQL, geo, time-series, or graph backend is a degraded state: the

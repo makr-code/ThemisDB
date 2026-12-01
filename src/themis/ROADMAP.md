@@ -42,8 +42,13 @@ readiness and blockers.
   a provider-derived tenant-bound principal. Protected operations then require
   an explicit authorization decision before backend dispatch. Legacy
   username/namespace-only assertions remain rejected. Remaining work is native
-  TLS ownership, deployed rotation/revocation integration, and passing the
-  immutable trusted context directly into every backend adapter.
+  TLS ownership, deployed rotation/revocation integration, and context-aware
+  adapters for direct BPMN/engine dispatch. AQL, geo, time-series, and graph
+  now receive an immutable provider-derived request context; legacy
+  context-free callbacks cannot execute authenticated work. Provider-supplied
+  principal expiry is rechecked per operation and an opaque credential
+  identifier is available to authorization adapters for revocation decisions.
+  AQL, geo, time-series, graph, and BPMN paths require context-aware adapters.
   Test real Protobuf frames and configured backends with missing, forged,
   invalid, valid and revoked identities, denied resources and disabled or
   missing dependencies. Assert no backend callback runs on denial. Build

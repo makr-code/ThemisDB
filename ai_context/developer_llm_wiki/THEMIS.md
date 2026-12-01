@@ -34,6 +34,11 @@ readiness is authoritative in `ROADMAP.md`.
   legacy username-only assertions remain rejected.
 - Every protected operation requires `WireAuthorizationFn`; a denial,
   missing/degraded provider, or tenant mismatch prevents backend dispatch.
+- A successful authorization creates an immutable `WireRequestContext`.
+  AQL/geo/time-series/graph context-aware callbacks receive the provider
+  identity; legacy context-free callbacks cannot execute authenticated work.
+- Authentication requires a nonempty provider-derived tenant; request-provided
+  namespaces cannot fill a missing trusted tenant.
 - A missing AQL, geospatial, time-series, or graph backend is an explicit
   degraded state. The handler sends error `503`; it does not throw from the
   asynchronous dispatch path and does not silently succeed.
@@ -49,6 +54,8 @@ readiness is authoritative in `ROADMAP.md`.
   authorization denial executes zero AQL backend callbacks.
 - Native shared-library fixture tests verify trust failure before constructor
   execution and admit a signed, pinned, manifest-matched fixture.
+- `BM_ModuleLoader_DenialBeforeNativeOpen` measures the canonical loader denial
+  path. The older hash/direct-OS-open benchmark is diagnostic and non-gating.
 - Current stress and dedicated-gate benchmark sources that use substitutes are
   diagnostic evidence only; they do not prove production-path capacity.
 
@@ -58,7 +65,7 @@ readiness is authoritative in `ROADMAP.md`.
   on every supported platform.
 - Move encrypted transport ownership into the wire listener or retain an
   operator-attested trusted ingress; pass principal context directly into all
-  backend adapters.
+  remaining direct backend adapters, especially BPMN/process dispatch.
 - Replace or explicitly classify substitute-based stress/benchmark cases;
   retain repeatable p50/p95/p99, error, saturation, and environment evidence.
 

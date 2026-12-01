@@ -41,7 +41,10 @@ username/namespace authentication assertion is rejected. A separately
 versioned credential envelope is accepted only on explicitly trusted encrypted
 ingress through `WireAuthenticationFn`; a provider-derived `WirePrincipal` then
 passes every protected operation through `WireAuthorizationFn` before backend
-dispatch. Tenant mismatches, missing providers, provider exceptions and explicit
+dispatch. An allowed decision creates an immutable `WireRequestContext`; AQL,
+geo, time-series, and graph callbacks receive that exact principal snapshot and
+context-free legacy callbacks are not an authenticated fallback. Tenant
+mismatches, missing providers, provider exceptions and explicit
 policy denial fail closed.
 Missing query, geo, time-series, or graph backends return an explicit degraded
 `503` response rather than throwing from an asynchronous callback. Build
