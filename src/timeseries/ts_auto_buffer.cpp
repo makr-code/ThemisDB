@@ -317,7 +317,7 @@ size_t TSAutoBuffer::flushBuffer(const std::string& buffer_key, MetricBuffer& bu
     std::vector<TSStore::DataPoint> points(buffer.points.begin(), buffer.points.end());
     
     // Use putDataPoints for batch compression
-    auto result = tsstore_->putDataPoints(points);
+    auto result = tsstore_->putDataPointsInternal(points, false);
 
     auto t_end = std::chrono::steady_clock::now();
     double latency_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();

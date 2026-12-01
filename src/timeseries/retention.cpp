@@ -14,6 +14,7 @@
 #include <rocksdb/utilities/transaction_db.h>
 #include <rocksdb/iterator.h>
 #include <chrono>
+#include <limits>
 
 namespace themis {
 
@@ -59,9 +60,20 @@ size_t RetentionManager::apply() {
     auto now_ms = nowMs();
     size_t total_deleted = 0;
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& [metric, retention] : policy_.per_metric) {
-        int64_t cutoff = now_ms - std::chrono::duration_cast<std::chrono::milliseconds>(retention).count();
+    decltype(policy_.per_metric) policy;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        policy = policy_.per_metric;
+    }
+    for (const auto& [metric, retention] : policy) {
+        if (retention <= std::chrono::seconds::zero()) {
+            continue;
+        }
+        constexpr int64_t kMaxRetentionSeconds =
+            std::numeric_limits<int64_t>::max() / 1000;
+        const int64_t cutoff = retention.count() >= kMaxRetentionSeconds
+            ? std::numeric_limits<int64_t>::min()
+            : now_ms - retention.count() * 1000;
         size_t deleted = store_->deleteOldDataForMetric(metric, cutoff);
         total_deleted += deleted;
 
