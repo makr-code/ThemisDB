@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: plugin implementation sources present; root build integration and release validation are unverified -->
+<!-- Status: plugin implementation sources present; root opt-in build wiring exists; real-runtime release validation remains open -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 <!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/CMakeLists.txt; benchmarks/CMakeLists.txt -->
 
@@ -26,7 +26,7 @@ The current source-backed implementation focuses on:
 - Structured error results when Tesseract or ONNX Runtime is absent
 - Optional OpenCV decoding for encoded image data
 
-The focused test CMake directory is included through the tests tree's module-directory discovery and compiles the plugin sources directly into test executables. The three benchmark source files are synthetic/mock workloads; only `bench_image_analysis` and `bench_image_analysis_latency` are registered under benchmark module `image_analysis`. `benchmark_image_analysis` is registered under `benchmark_image`. None is real-backend OCR/detection performance evidence.
+The focused test CMake directory is included through the tests tree's module-directory discovery and compiles the plugin sources directly into test executables. It discovers OpenCV, ONNX Runtime, and Tesseract independently and enables the matching compile definition and link dependency when available. Native inference evidence still depends on usable model and language data. The three benchmark source files are synthetic/mock workloads; only `bench_image_analysis` and `bench_image_analysis_latency` are registered under benchmark module `image_analysis`. `benchmark_image_analysis` is registered under `benchmark_image`. None is real-backend OCR/detection performance evidence.
 
 ## Relevant Interfaces
 
@@ -60,6 +60,20 @@ Out of scope:
 - Empty or oversized encoded input, invalid confidence values, and incompatible YOLO output tensors return structured failures.
 - The plugin metadata reports batch processing and thread safety as unsupported for both backends.
 - Numeric values in `PERFORMANCE_EXPECTATIONS.md` are unverified proposals, not measured release gates. The available benchmarks use mock/synthetic plugins.
+
+## Validation
+
+The requested repository checks are:
+
+```text
+ctest --preset windows-release -R 'image_analysis' --output-on-failure
+python scripts/check_module_direct_doxygen.py --module image_analysis
+```
+
+On 2026-12-01, CTest found no registered matching tests in this checkout because
+the preset has no configured test project. The Doxygen gate could not run
+because `build/module-doxygen` contains no `image_analysis` XML artifact.
+These are environment/evidence limitations, not passing validation results.
 
 ## Sourcecode Verification (Module: image_analysis/readme)
 

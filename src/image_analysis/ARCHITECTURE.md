@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: plugin architecture | source reviewed: 2026-11-30; runtime validation not run -->
+<!-- Status: plugin architecture | source reviewed: 2026-12-01; runtime validation not run -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 <!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h,image_analysis_manager.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/{CMakeLists.txt,test_image_analysis_phase1_focused.cpp} -->
 <!-- Milestone: DOC-WEEKLY-2026-49 -->
@@ -64,7 +64,7 @@ The image-analysis source directory contains two plugin implementations against 
 
 ### Backend build targets
 
-When configured directly with its plugin options, `src/image_analysis/CMakeLists.txt` can build `themis_image_yolov8` and `themis_image_tesseract`. It also defines `themis_image_analysis_test_lib` when test builds are enabled. ONNX Runtime, Tesseract, and OpenCV are discovered independently. The root test tree separately auto-discovers `tests/image_analysis/CMakeLists.txt`; this does not add the plugin shared-library targets to the root build.
+When configured with its plugin options, `src/image_analysis/CMakeLists.txt` can build `themis_image_yolov8` and `themis_image_tesseract`. It also defines `themis_image_analysis_test_lib` when test builds are enabled. ONNX Runtime, Tesseract, and OpenCV are discovered independently. The root build adds this directory when either plugin option is enabled. The root test tree separately auto-discovers `tests/image_analysis/CMakeLists.txt`, whose executables compile the plugin sources directly and define/link a native runtime only when that dependency is found. This registration is not evidence that a real model or tessdata package was exercised.
 
 ### OCR Backend (Tesseract)
 
@@ -107,8 +107,9 @@ When configured directly with its plugin options, `src/image_analysis/CMakeLists
   these two implementations is not established by the inspected sources;
   ONNX CLIP implements the same interface and is a peer, not a consumer.
 - **Consumes:** [`CMakeLists.txt`](CMakeLists.txt) gates separate YOLO and OCR
-  targets and discovers ONNX Runtime, Tesseract and OpenCV independently; it
-  is not added by the root build. The focused fixture is not real-model evidence.
+  targets and discovers ONNX Runtime, Tesseract and OpenCV independently.
+  Root CMake adds this directory only when either plugin option is enabled.
+  The focused fixture is not real-model evidence.
 - **Contract:** Instances own their backend state; shutdown/in-flight safety
   differs between implementations as traced below.
   Initialization may succeed without a runtime while detection returns an
@@ -176,17 +177,18 @@ See [IMG-FUNC-01](ROADMAP.md#img-func-01).
    and writes float32 CHW values divided by 255. ONNX receives
    `[1,3,input_height,input_width]` in request-local host memory.
 2. The first named input/output are used without validating the model's full
-   input/output schema at activation. Output is read as float, dimension
-   products are multiplied unchecked and copied to a second vector.
-   Only `session->Run()` is inside the ONNX exception handler; decode,
-   allocation, tensor creation and output inspection are not uniformly
+   input/output schema at activation. Output must be a float rank-3 tensor
+   `[1, classes+4, anchors]`, compatible with the configured labels, with a
+   bounded element count. The checked dimension product is copied to a second
+   vector. Only `session->Run()` is inside the ONNX exception handler; decode,
+   allocation, tensor creation and other inspection work are not uniformly
    translated into structured errors.
-3. Postprocessing assumes channel-major `[1,84,8400]`, checks only a minimum
-   element count, and scans 8400 anchors and up to `min(labels.size(),80)`
-   class scores. It does not actually transpose, despite the file comment.
-   Best class score is confidence; there is no separate objectness factor.
-   A shorter custom label list drops classes from scoring; unreadable/empty
-   files silently retain COCO labels.
+3. Postprocessing consumes channel-major output directly; for the conventional
+   80-class export this is `[1,84,8400]`, but the anchor count is derived from
+   the tensor shape. Best class score is confidence; there is no separate
+   objectness factor. A custom labels file must be readable and non-empty or
+   initialization fails; incompatible class counts are rejected before
+   postprocessing.
 4. Center/pixel coordinates are divided by configured input dimensions.
    Top-left is lower-clipped and bottom-right upper-clipped; malformed,
    negative or nonfinite boxes are not fully validated. Greedy confidence-

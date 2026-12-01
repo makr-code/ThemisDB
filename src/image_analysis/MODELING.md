@@ -47,14 +47,17 @@ treated as a behavior change in evaluation.
 `YOLOv8OnnxPlugin` requires an ONNX model path in builds where ONNX Runtime is
 compiled in. Default input width and height are 640; defaults are confidence
 threshold 0.25, NMS IoU threshold 0.45, and maximum 100 returned boxes. An
-optional labels file supplies one label per line; if it is absent or unreadable,
-the implementation keeps its built-in 80 COCO labels.
+optional labels file supplies one label per line; if it is absent, the
+implementation uses its built-in 80 COCO labels. A configured file that is
+unreadable or empty fails initialization.
 
-The postprocessor expects the conventional 80-class tensor layout
-`[1, 84, 8400]` for 640×640 input: four center-format box channels followed by
-80 class scores, channel-major with 8,400 anchors. It accepts a flattened
-buffer of at least `84 * 8400` floats; it does not validate the full tensor
-shape. It chooses the best class score for each anchor, filters below the
+The postprocessor accepts a float rank-3 tensor
+`[1, classes+4, anchors]` compatible with the configured labels. The
+conventional 80-class 640×640 export is `[1, 84, 8400]`; class and anchor
+counts are derived from the actual shape. It rejects incompatible element
+types, ranks, class counts, dimensions, and outputs above its processing
+budget before postprocessing. It chooses the best class score for each anchor,
+filters below the
 effective threshold, converts and clips box coordinates to 0–1, sorts by
 confidence, suppresses overlapping boxes of the same class above the IoU
 threshold, and caps returned detections. A custom export with different

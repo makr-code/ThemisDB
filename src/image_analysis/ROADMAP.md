@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: plugin-backed implementation | source review: 2026-11-30; runtime validation not run -->
+<!-- Status: plugin-backed implementation | source review: 2026-12-01; requested focused validation attempted, evidence unavailable -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · CMakeLists.txt -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 <!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h,image_analysis_manager.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/{CMakeLists.txt,test_image_analysis_phase1_focused.cpp} -->
@@ -239,6 +239,7 @@ simulation, stub or legacy test change is made by this documentation update.
 
 - [x] Focused and stress test sources exist under `tests/image_analysis/`; [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) discovers this directory's CMake file and creates focused unit executables when tests are configured
 - [ ] Run the focused test target in the intended build profile; source presence is not a passing test result
+- [ ] Confirm registration/retirement for the root-level `tests/test_image_analysis_interface.cpp` and `tests/test_image_analysis_quality.cpp` sources; a source file is not test evidence without a CTest target
 - [ ] Extend coverage for malformed inputs, optional dependency combinations, and manager routing (the current stress file uses local stubs)
 
 ### Phase 5: Performance / Hardening
@@ -258,6 +259,15 @@ registered under benchmark module `image_analysis` are
 - [x] Keep governance docs (`AUDIT.md`, `CHANGELOG.md`, `FUTURE_ENHANCEMENTS.md`, `MODULE_GAPS.md`, `PERFORMANCE_EXPECTATIONS.md`, `PRODUCTION_REQUIREMENTS.md`, `SECURITY.md`) present and reconcile their claims with source evidence
 - [x] Align module README/architecture and roadmap to the actual plugin builds, optional dependencies, and evidence scope
 - [ ] Run the final module acceptance gate once the benchmark and fallback evidence is captured in the current build environment
+
+### Validation evidence (2026-12-01)
+
+- `ctest --preset windows-release -R 'image_analysis' --output-on-failure`
+  completed with "No tests were found" because this checkout has no configured
+  `windows-release` test project. No pass is claimed.
+- `python scripts/check_module_direct_doxygen.py --module image_analysis`
+  could not run because `build/module-doxygen` has no `image_analysis` XML
+  artifact. CI-generated Doxygen evidence remains required.
 
 ## Production Readiness Checklist
 
