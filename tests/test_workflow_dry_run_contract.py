@@ -288,6 +288,51 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             {"contents": "write"},
         )
 
+    def test_developer_diary_workflow_is_preview_first_and_splits_write_permissions(self) -> None:
+        workflow = load_workflow("maintenance-developer-diaries.yml")
+        triggers = workflow.get(True, workflow.get("on", {}))
+        manual = triggers["workflow_dispatch"]["inputs"]
+        self.assertIs(manual["create_docs_pr"]["default"], False)
+        self.assertIs(manual["sync_issues"]["default"], False)
+        self.assertEqual(manual["max_new_issues"]["default"], "3")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(workflow["concurrency"]["cancel-in-progress"], False)
+
+        jobs = workflow["jobs"]
+        self.assertEqual(jobs["scan"]["steps"][0]["with"]["ref"], "develop")
+        self.assertEqual(
+            jobs["copilot-summary"]["permissions"],
+            {"actions": "read", "copilot-requests": "write"},
+        )
+        self.assertEqual(jobs["copilot-summary"]["needs"], ["scan"])
+        copilot_command = "\n".join(step.get("run", "") for step in jobs["copilot-summary"]["steps"])
+        self.assertIn("--disable-builtin-mcps", copilot_command)
+        self.assertIn("--available-tools=", copilot_command)
+        self.assertNotIn("--allow-all-tools", copilot_command)
+        self.assertEqual(
+            jobs["issue-preview"]["permissions"],
+            {"actions": "read", "contents": "read", "issues": "read"},
+        )
+        self.assertEqual(
+            jobs["issue-sync"]["permissions"],
+            {"actions": "read", "contents": "read", "issues": "write"},
+        )
+        self.assertIn("DEVELOPER_DIARY_ISSUE_SYNC_ENABLED", jobs["issue-sync"]["if"])
+        self.assertEqual(
+            jobs["documentation-pr"]["permissions"],
+            {"actions": "read", "contents": "read"},
+        )
+        pr_step = next(
+            step for step in jobs["documentation-pr"]["steps"]
+            if step.get("uses") == "peter-evans/create-pull-request@v8.1.1"
+        )
+        self.assertEqual(pr_step["with"]["base"], "develop")
+        self.assertIn(
+            "actions/create-github-app-token@v3",
+            {step.get("uses") for step in jobs["documentation-pr"]["steps"]},
+        )
+        self.assertEqual(jobs["run-summary"]["if"], "always()")
+
     def test_mainline_and_llm_manual_dry_runs_preserve_validation_and_suppress_tracker_writes(self) -> None:
         mainline = load_workflow("build-mainline.yml")
         mainline_triggers = mainline.get(True, mainline.get("on"))

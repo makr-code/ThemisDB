@@ -97,6 +97,20 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(report["inventory"]["uncertain_count"], 1)
         self.assertEqual(report["inventory"]["linked_count"], 2)
 
+    def test_short_fence_does_not_close_a_longer_code_fence(self):
+        source = write(
+            self.tmp_path / "src" / "alpha" / "ROADMAP.md",
+            "````markdown\n"
+            "```\n"
+            "- [ ] Checkbox inside the longer code block\n"
+            "````\n"
+            "- [ ] Real task after the code block\n",
+        )
+
+        tasks = diary._scan_markdown(source, "alpha", self.tmp_path)
+
+        self.assertEqual([task["text"] for task in tasks], ["Real task after the code block"])
+
     def test_root_and_module_roadmap_duplicates_merge_without_duplicate_task(self):
         report = sample_tree(self.tmp_path)
         matching = [task for task in report["tasks"] if task["text"] == "alpha: reduce cache memory use"]
@@ -112,7 +126,47 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         linked = next(task for task in report["tasks"] if task["text"].startswith("Mention issue"))
 
         self.assertEqual(critical["priority"], "critical")
+        self.assertEqual(critical["context"], "Other Work")
         self.assertEqual(linked["issue_refs"], [73])
+
+    def test_pull_request_url_is_recognized_as_existing_reference(self):
+        write(
+            self.tmp_path / "src" / "alpha" / "TASKS.md",
+            "- [ ] Existing work https://github.com/acme/project/pull/42\n",
+        )
+        report = diary.scan_sources(self.tmp_path)
+
+        self.assertEqual(report["tasks"][0]["issue_refs"], [42])
+
+    def test_scanner_does_not_follow_symlinked_modules_or_source_files(self):
+        source = write(self.tmp_path / "outside" / "ROADMAP.md", "- [ ] Do not scan outside files\n")
+        module = self.tmp_path / "src" / "alpha"
+        module.mkdir(parents=True)
+        try:
+            (module / "ROADMAP.md").symlink_to(source)
+            (self.tmp_path / "src" / "outside-link").symlink_to(source.parent, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlink creation is unavailable")
+
+        report = diary.scan_sources(self.tmp_path)
+
+        self.assertEqual(report["tasks"], [])
+        self.assertNotIn("src/alpha/ROADMAP.md", report["inventory"]["supported_sources"])
+
+    def test_untrusted_markdown_cannot_create_links_and_issue_packet_names_missing_validation(self):
+        unsafe_text = diary._safe_markdown("[click](javascript:alert(1))")
+        self.assertNotIn("[click](", unsafe_text)
+
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open")
+        body = diary._managed_block(task)
+        self.assertIn("## Scope", body)
+        self.assertIn("## Source Evidence", body)
+        self.assertIn("## What needs to be done", body)
+        self.assertIn("## Validation", body)
+        self.assertIn("maintainers must define these", body)
+        self.assertIn("## Acceptance criteria", body)
+        self.assertIn(diary._safe_markdown(task["source"]), body)
 
     def test_copilot_prompt_treats_sources_as_untrusted_data_and_limits_input(self):
         report = sample_tree(self.tmp_path)
@@ -123,6 +177,25 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn("DATA_BEGIN", prompt)
         self.assertIn("DATA_END", prompt)
         self.assertIn("source_key", prompt)
+
+    def test_copilot_prompt_is_byte_bounded_and_reports_unprovided_tasks(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open")
+        report["tasks"] = [
+            {
+                **task,
+                "source_key": f"diary:alpha:{number}",
+                "text": "é" * 300,
+                "context": "界" * 500,
+            }
+            for number in range(500)
+        ]
+
+        prompt, source_keys = diary._copilot_input(report)
+
+        self.assertLessEqual(len(prompt.encode("utf-8")), diary.MAX_COPILOT_PROMPT_BYTES)
+        self.assertLess(len(source_keys), len(report["tasks"]))
+        self.assertIn(f"omitted task count is {len(report['tasks']) - len(source_keys)}", prompt)
 
     def test_copilot_response_is_validated_and_rendered_as_escaped_draft(self):
         report = sample_tree(self.tmp_path)
@@ -162,6 +235,48 @@ class DeveloperDiarySyncTests(unittest.TestCase):
 
         self.assertEqual(diary.read_copilot_summaries(output, report), ({}, "invalid"))
 
+    def test_copilot_cannot_cite_a_task_omitted_from_its_prompt(self):
+        report = sample_tree(self.tmp_path)
+        tasks = [task for task in report["tasks"] if task["module"] == "alpha" and task["status"] == "open"]
+        report["copilot_input_keys"] = [tasks[0]["source_key"]]
+        output = write(
+            self.tmp_path / "copilot.json",
+            json.dumps(
+                {
+                    "summaries": [
+                        {
+                            "module": "alpha",
+                            "summary": "summary",
+                            "source_keys": [tasks[1]["source_key"]],
+                        }
+                    ]
+                }
+            ),
+        )
+
+        self.assertEqual(diary.read_copilot_summaries(output, report), ({}, "invalid"))
+
+    def test_empty_copilot_input_rejects_any_task_citation(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open")
+        report["copilot_input_keys"] = []
+        output = write(
+            self.tmp_path / "copilot.json",
+            json.dumps(
+                {
+                    "summaries": [
+                        {
+                            "module": "alpha",
+                            "summary": "summary",
+                            "source_keys": [task["source_key"]],
+                        }
+                    ]
+                }
+            ),
+        )
+
+        self.assertEqual(diary.read_copilot_summaries(output, report), ({}, "invalid"))
+
     def test_diary_refresh_preserves_manual_text_and_is_idempotent(self):
         report = sample_tree(self.tmp_path)
         target = self.tmp_path / "src" / "DEVELOPER_DIARIES.md"
@@ -196,15 +311,113 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             }
             for number in range(1, 5)
         ]
-        with patch.object(diary, "_managed_matches", return_value=[]), patch.object(diary, "_exact_title_matches", return_value=[]):
+        with patch.object(diary, "_issue_index", return_value=[]):
             result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=2, max_candidates=3)
 
         self.assertEqual(result["candidate_count"], 4)
-        self.assertEqual(result["created_count"], 2)
+        self.assertEqual(result["created_count"], 0)
+        self.assertEqual(result["would_create_count"], 2)
         self.assertEqual(
             [entry["status"] for entry in result["results"]],
             ["preview_create", "preview_create", "skipped_run_limit", "skipped_candidate_limit"],
         )
+
+    def test_issue_sync_rejects_untrusted_repository_path_before_api_calls(self):
+        report = sample_tree(self.tmp_path)
+
+        with self.assertRaisesRegex(ValueError, "invalid GitHub repository identifier"):
+            diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo/issues/1")
+
+    def test_issue_sync_cli_defaults_to_read_only_preview(self):
+        report = sample_tree(self.tmp_path)
+        input_path = write(self.tmp_path / "report.json", json.dumps(report))
+
+        with patch.object(diary, "sync_issues", return_value={"results": []}) as sync:
+            result = diary.main(
+                [
+                    "--repo-root",
+                    str(self.tmp_path),
+                    "--render-report",
+                    str(input_path),
+                    "--report",
+                    str(self.tmp_path / "output.json"),
+                    "--sync-issues",
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertIs(sync.call_args.kwargs["apply"], False)
+
+    def test_rendered_report_does_not_claim_invalid_copilot_output_succeeded(self):
+        report = sample_tree(self.tmp_path)
+        input_path = write(self.tmp_path / "report.json", json.dumps(report))
+        invalid_output = write(self.tmp_path / "copilot.json", "not-json")
+
+        result = diary.main(
+            [
+                "--repo-root",
+                str(self.tmp_path),
+                "--render-report",
+                str(input_path),
+                "--report",
+                str(self.tmp_path / "rendered-report.json"),
+                "--output-doc",
+                "src/DEVELOPER_DIARIES.md",
+                "--copilot-output",
+                str(invalid_output),
+                "--copilot-status",
+                "available",
+            ]
+        )
+
+        self.assertEqual(result, 0)
+        rendered = json.loads((self.tmp_path / "rendered-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(rendered["copilot_status"], "invalid_output")
+
+    def test_issue_preview_evidence_is_attached_to_generated_diary(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open")
+        input_path = write(self.tmp_path / "report.json", json.dumps(report))
+        issue_preview = write(
+            self.tmp_path / "issues.json",
+            json.dumps(
+                {
+                    "scan_complete": True,
+                    "candidate_count": 1,
+                    "processed_count": 1,
+                    "would_create_count": 1,
+                    "results": [
+                        {
+                            "source_key": task["source_key"],
+                            "status": "preview_create",
+                            "title": "[alpha] sample",
+                        }
+                    ],
+                }
+            ),
+        )
+
+        result = diary.main(
+            [
+                "--repo-root",
+                str(self.tmp_path),
+                "--render-report",
+                str(input_path),
+                "--report",
+                str(self.tmp_path / "rendered-report.json"),
+                "--output-doc",
+                "src/DEVELOPER_DIARIES.md",
+                "--issue-preview",
+                str(issue_preview),
+            ]
+        )
+
+        self.assertEqual(result, 0)
+        content = (self.tmp_path / "src" / "DEVELOPER_DIARIES.md").read_text(encoding="utf-8")
+        self.assertIn("Read-only GitHub issue preview: 1 of 1 candidates checked", content)
+        self.assertIn("Issue preview: preview_create", content)
+        rendered = json.loads((self.tmp_path / "rendered-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(rendered["issue_sync_preview"]["would_create_count"], 1)
 
     def test_existing_managed_issue_is_updated_only_inside_markers(self):
         report = sample_tree(self.tmp_path)
@@ -217,9 +430,9 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         )
         report["tasks"] = [task]
         issue = {"number": 88, "state": "open", "body": body, "html_url": "https://example.test/88"}
-        with patch.object(diary, "_managed_matches", return_value=[issue]), patch.object(
-            diary, "_exact_title_matches", return_value=[]
-        ), patch.object(diary, "_run_issue_mutation", return_value={"number": 88}) as mutation:
+        with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
+            diary, "_run_issue_mutation", return_value={"number": 88}
+        ) as mutation:
             result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=3, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "updated")
@@ -228,12 +441,23 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertTrue(updated_body.endswith("Human-maintained acceptance criteria.\n"))
         self.assertIn(task["text"], updated_body)
 
+    def test_managed_issue_uses_searchable_stable_source_identifier(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
+        marker = diary.SOURCE_MARKER.format(key=task["source_key"])
+        issue = {"number": 88, "body": f"{diary._managed_block(task)}"}
+
+        matches = diary._managed_matches([issue], task["source_key"])
+
+        self.assertEqual(matches, [issue])
+        self.assertIn(marker, issue["body"])
+
     def test_unmarked_exact_title_is_conflict_not_modified_or_duplicated(self):
         report = sample_tree(self.tmp_path)
         task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
         report["tasks"] = [task]
         issue = {"number": 35, "title": f"[{task['module']}] {task['text']}", "body": "Human content"}
-        with patch.object(diary, "_managed_matches", return_value=[]), patch.object(diary, "_exact_title_matches", return_value=[issue]):
+        with patch.object(diary, "_issue_index", return_value=[issue]):
             result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", max_new_issues=1, apply=True)
 
         self.assertEqual(result["results"][0]["status"], "conflict_unmanaged_title_match")
@@ -250,11 +474,31 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual(mutation.call_count, 1)
         self.assertEqual(mutation.call_args.args[2], "GET")
 
+    def test_managed_marker_on_pull_request_is_linked_without_update(self):
+        report = sample_tree(self.tmp_path)
+        task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
+        report["tasks"] = [task]
+        marker = diary.SOURCE_MARKER.format(key=task["source_key"])
+        issue = {
+            "number": 88,
+            "state": "open",
+            "body": marker,
+            "pull_request": {"url": "https://api.example/pulls/88"},
+        }
+
+        with patch.object(diary, "_issue_index", return_value=[issue]), patch.object(
+            diary, "_run_issue_mutation"
+        ) as mutation:
+            result = diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", apply=True)
+
+        self.assertEqual(result["results"][0]["status"], "linked_pull_request")
+        mutation.assert_not_called()
+
     def test_api_failure_is_visible_and_incomplete_scan_cannot_sync(self):
         report = sample_tree(self.tmp_path)
         task = next(item for item in report["tasks"] if item["status"] == "open" and not item["issue_refs"])
         report["tasks"] = [task]
-        with patch.object(diary, "_managed_matches", side_effect=RuntimeError("GitHub API forbidden")):
+        with patch.object(diary, "_issue_index", side_effect=RuntimeError("GitHub API forbidden")):
             with self.assertRaisesRegex(RuntimeError, "forbidden"):
                 diary.sync_issues(report, repo_root=self.tmp_path, repo="owner/repo", apply=True)
 
@@ -278,3 +522,17 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             write_command = run.call_args.args[0]
             self.assertNotIn("--paginate", write_command)
             self.assertNotIn("--slurp", write_command)
+
+    def test_issue_index_paginates_once_and_rejects_oversized_inventory(self):
+        pages = [[{"number": 1}], [{"number": 2}]]
+        with patch.object(diary, "_gh_api", return_value=pages) as api:
+            issues = diary._issue_index(self.tmp_path, "owner/repo")
+
+        self.assertEqual([issue["number"] for issue in issues], [1, 2])
+        self.assertEqual(api.call_args.args[1], "repos/owner/repo/issues")
+        self.assertEqual(api.call_args.kwargs["fields"], {"state": "all", "per_page": 100})
+
+        too_many = [{"number": number} for number in range(diary.MAX_ISSUE_INDEX_ITEMS + 1)]
+        with patch.object(diary, "_gh_api", return_value=[too_many]):
+            with self.assertRaisesRegex(RuntimeError, "safe limit"):
+                diary._issue_index(self.tmp_path, "owner/repo")

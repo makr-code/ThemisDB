@@ -7,3 +7,9 @@ self-hosted-runner:
   labels:
     - gpu-cuda
     - gpu-hip
+
+paths:
+  .github/workflows/maintenance-developer-diaries.yml:
+    ignore:
+      # GitHub documents copilot-requests: write for Copilot CLI in Actions; actionlint's scope list may lag.
+      - 'unknown permission scope "copilot-requests".+'
