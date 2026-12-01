@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -25,11 +25,11 @@ This module accepts image bytes and configurable model/label paths. The source r
 
 | Threat | Current Mitigation Surface |
 |---|---|
-| Malformed or oversized image input | OpenCV decode failure is checked when the OpenCV path is compiled. No explicit input-size limit was found. Without OpenCV, OCR interprets bytes as raw grayscale data and YOLO creates a zero tensor; these are not equivalent encoded-image safety paths. |
+| Malformed or oversized image input | Encoded input is bounded to 64 MiB by default (hard maximum 256 MiB); decode failure and decoder absence return structured errors. |
 | Missing Tesseract / ONNX Runtime | Compile-time guards produce structured inference errors when the respective runtime is absent. This does not validate real-runtime input handling. |
 | Untrusted model or label paths | YOLO passes `model_path` to ONNX Runtime and opens `labels_path` as a file. No path allowlist or model-integrity check is present in the inspected implementation. |
 | OCR text used in queries or UI | The plugin returns recognized text; consumers must treat it as untrusted data and apply context-appropriate escaping/parameterization. |
-| Resource exhaustion / inference hangs | No explicit input-byte limit, request timeout, or cancellation control was found in the inspected plugin code. |
+| Resource exhaustion / inference hangs | Input bytes and model dimensions are bounded. Request timeout/cancellation is still absent and remains a blocker for untrusted workloads. |
 | Plugin loading / signature verification | The manager header declares verification APIs, but this module build does not compile a manager implementation; no active image-plugin verification control is claimed here. |
 
 ## Controls Observed in Source

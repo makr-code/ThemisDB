@@ -1744,7 +1744,7 @@ Plan: `src/MODULE_GAP_ANALYSIS_WAVE2.md` (Wave 2 + Wave 3 konsolidiert).
 | **governance** | HARDENING | LOC=16142, Stub/KLOC=7,19, Tests=75, TestRefs=71 |
 | **gpu** | HARDENING | LOC=7747, Stub/KLOC=8,13, Tests=975, TestRefs=0 |
 | **graph** | PRODUCTION_CANDIDATE | LOC=14828, Stub/KLOC=3,51, Tests=682, TestRefs=29 |
-| **image_analysis** | PRODUCTION_CANDIDATE | Phase 1-6 complete (2026-08-10), OCR + YOLOv8 ONNX integration delivered (`src/image_analysis/ROADMAP.md`) |
+| **image_analysis** | HARDENING | OCR + YOLOv8 source delivery exists; fail-safe validation is source-backed, while real-runtime and release-profile performance evidence remain open (`src/image_analysis/ROADMAP.md`) |
 | **importers** | HARDENING | LOC=22576, Stub/KLOC=6,07, Tests=0, TestRefs=40 |
 | **index** | PRODUCTION_CANDIDATE | LOC=42914, Stub/KLOC=4,94, Tests=343, TestRefs=419 |
 | **ingestion** | HARDENING | LOC=22666, Stub/KLOC=6,13, Tests=752, TestRefs=75 |
