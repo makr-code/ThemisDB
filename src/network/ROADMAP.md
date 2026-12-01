@@ -1,6 +1,6 @@
 ---
 Author: "ThemisDB Contributors"
-Created: "unknown (pre-existing document; creation date not recorded)"
+Created: "2026-11-30"
 Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
@@ -11,6 +11,12 @@ Human_Author: "ThemisDB Contributors"
 ---
 
 > Exact model backend not verifiable from final document text alone.
+>
+> Created records establishment of this metadata baseline; the pre-existing
+> roadmap's original creation date is unknown, not inferred.
+> Source level: level1; SOT: module-behavior / build-test.
+> Canonical references: [source-traced architecture](ARCHITECTURE.md#source-traced-functional-contracts--2026-11-30).
+> Documentation milestone: `DOC-WEEKLY-2026-49`.
 >
 > Statuses below describe tracked work; benchmark gates and contract tests do
 > not establish live transport performance or production deployment readiness.
@@ -24,6 +30,10 @@ Human_Author: "ThemisDB Contributors"
 ## Current Status
 Transport and protocol implementation surfaces include TCP wire protocol, WebSocket, UDP, optional QUIC/HTTP3, and gRPC. The public contract and focused tests cover frame/session guards, bounded lifecycle behavior, retries, and routing. However, optional build flags and runtime wiring vary by transport, most resilience tests use deterministic stand-ins, and the protocol-path benchmarks are stubs; these do not establish live-network capacity or production tail latency. Current maturity is therefore **feature-rich, contract-tested, but not yet performance- or deployment-validated across transports**.
 
+The 2026-11-30 source traces additionally leave actual worker-input isolation,
+response representation and in-flight lifetime safety open (NET-FLOW-01–04);
+“contract-tested” does not mean these listener contracts have been demonstrated.
+
 ## In Progress
 - [ ] **P1: Integrate wire ingress into provider/consumer composition**
   (Target: v3.0.0, proposed). Inventory enabled opcodes and their real domain
@@ -33,7 +43,9 @@ Transport and protocol implementation surfaces include TCP wire protocol, WebSoc
   proves the domain contract; preserve native wire framing and existing
   permissions. Validate real authenticated sessions, cross-tenant denials,
   backend errors, cancellation, disabled dependencies and shutdown on the
-  supported build/profile, not helper-only tests.
+  supported build/profile, not helper-only tests. The bounded delivery and
+  lifecycle acceptance below refines this task; no new generic provider layer
+  is required.
 - [ ] **P0: Bind JSON wire operations to trusted identity and resources**
   (Target: v2.5.0). When required, the JSON server validates a shared token,
   while the username is client-supplied; the inspected GET path checks session
@@ -44,11 +56,115 @@ Transport and protocol implementation surfaces include TCP wire protocol, WebSoc
   missing/invalid credentials, spoofed names, allowed/denied collections and
   cross-tenant access, including reconnect and revocation. Coordinate the
   separate Protobuf server's P0 task in [themis](../themis/ROADMAP.md); do not
-  infer actual listener exposure or policy from build inclusion.
+  infer actual listener exposure or policy from build inclusion. Include the
+  WS socket handoff: current text/binary dispatch does not receive authenticated
+  or tenant state and has no corresponding guard. Test pre-auth upgrade and
+  denied operations before backend invocation; do not equate handshake success
+  with application authentication.
 - [~] Network hardening wave for protocol safety, transport resilience, and predictable latency behavior (Target: Q3 2026)
   - [x] Complete remaining failure-injection coverage for multi-transport edge cases (Target: Q3 2026) — NMT-01..NMT-08 in tests/network/test_network_hardening_phase2_focused.cpp
   - [x] Tighten auth/rate-limit/session guard behavior under sustained adversarial traffic (Target: Q3 2026) — NAG-01..NAG-08 in tests/network/test_network_hardening_phase2_focused.cpp
 - [x] approved next implementation block: mixed-transport failure injection and adversarial guard hardening delivered (Q3 2026)
+
+### Bounded functional contract review
+
+Four source-derived packets refine the existing composition/hardening work.
+Status: open; review date 2026-11-30; implementation and runtime proof pending.
+Scope excludes `rpc_grpc`, raw entity keyspace changes and conditional writes.
+Source graph/Doxygen evidence is not current/available for this slice; use the
+[three source traces and build/test evidence](ARCHITECTURE.md#source-traced-functional-contracts--2026-11-30).
+Commands below are **future acceptance**, not results of this docs-only review.
+
+#### NET-FLOW-01 — P0: isolate admitted worker input and session transitions
+
+**Files / source evidence:** [`wire_protocol_server.cpp`](wire_protocol_server.cpp#L1361)
+(read re-arm, dispatch at L1445, BATCH_GET at L2105),
+[`wire_protocol_server.h`](../../include/network/wire_protocol_server.h#L638);
+extend `tests/network/test_wire_protocol_dataflow.cpp`.
+**Observed → TARGET:** a single `dispatch_payload_` is overwritten before each
+post; lambdas capture Session, not the payload, and the next read starts before
+worker completion. Replace the historical “one in flight” assumption with
+owning immutable job input and explicit ordering of session/auth state.
+
+- [ ] Pass distinct admitted payload/context ownership to each job, or enforce one in-flight job per session with an actual read/admission gate; serialize session transitions without blocking all clients (Target: v2.5.0).
+- [ ] Add actual listener tests that hold worker A, pipeline distinguishable A/B requests plus AUTH/CLOSE, then release/reverse completion; prove exactly the admitted keys/values/context reach the dependency once, with no cross-request overwrite (Target: v2.5.0).
+- [ ] Run those focused cases with multiple I/O/worker threads and a race-enabled supported build; record executed test counts, not compile-only assertions (Target: v2.5.0).
+
+**Validation:** extend registered `WireProtocolDataflowFocusedTests`, then run
+`ctest --test-dir <configured-build> -R '^WireProtocolDataflowFocusedTests$' --output-on-failure`.
+Success: immutable per-job inputs and deterministic documented ordering;
+response correlation is owned by NET-FLOW-02, admission bounds by NET-FLOW-03.
+
+#### NET-FLOW-02 — P0: specify and prove actual wire response representation
+
+**Files / source evidence:** [`TCP parser/send`](wire_protocol_server.cpp#L1137)
+(second header path L1238, send L1601/L1681),
+[`WS codec/dispatch`](wire_protocol_server_ws.cpp#L286)
+(binary builder L435, GET L489),
+[`WS public contract`](../../include/network/wire_protocol_websocket.h#L75),
+[`network_api_contract.h`](../../include/network/network_api_contract.h#L79).
+Extend `tests/network/test_wire_protocol_dataflow.cpp` and
+`tests/network/test_wire_protocol_websocket.cpp`.
+**Observed → TARGET:** TCP accepts `TMDB` framing but emits undelimited JSON
+without response opcode/request ID; WS text echoes `id`, while WS binary takes
+JSON and emits Protobuf success payloads/JSON errors in typed frames.
+The frozen header's magic and WS “same encoding” statement do not match these
+paths. Oversized TCP frames resume header parsing without draining the body.
+
+- [ ] Decide/document the supported client codec and ordering contract for TCP, WS text and WS binary; reconcile headers/spec/client fixtures before any incompatible format change, with migration/version review where needed (Target: v2.5.0).
+- [ ] Ensure every accepted request has one distinguishable success/error outcome under split/coalesced writes and reversed worker completion; either preserve ordered v1 responses or approve explicit versioned correlation (Target: v2.5.0).
+- [ ] Fail closed on oversized TCP input (or implement an explicitly bounded drain), cover both header paths, and define unsupported version/flags and exact length/trailing-byte policy (Target: v2.5.0).
+- [ ] Add real client decode assertions for empty/error/binary values, two coalesced responses, fragmented headers/payload/CRC, malformed/oversized frames and peer disconnect mid-send; do not claim remote delivery from queue insertion or successful local write alone (Target: v2.5.0).
+
+**Validation:** focused `WireProtocolDataflowFocusedTests` and WS-enabled
+`WireProtocolWebSocketFocusedTests`, using independent client decoding.
+The existing identity task owns WS authentication/context remediation; this
+packet owns representation, ordering and complete/partial send semantics.
+
+#### NET-FLOW-03 — P0: bounded admission and lifetime-safe drain
+
+**Files / source evidence:** [`wire_protocol_server.cpp`](wire_protocol_server.cpp#L707)
+(IP registry L1025/L1084, timer L1068/L1656, queues L1681),
+[`wire_protocol_server_ws.cpp`](wire_protocol_server_ws.cpp#L636);
+extend `tests/network/test_wire_protocol_backpressure.cpp` and the dataflow/WS suites.
+**Observed → TARGET:** one accept-relative request timer, no per-job cancellation,
+unbounded worker/send admission, one binary registry entry per IP, I/O stop
+before worker wait, and an unbounded worker wait. WS write failure merely marks
+inactive. A timed join watcher does not extend raw-server-pointer lifetime.
+
+- [ ] Track each session by stable session ID, preserve separate per-IP counts, and test two same-IP sockets closing in either order with exact registry/counter recovery (Target: v2.5.0).
+- [ ] Define/enforce separate authentication, idle and operation deadlines; reject new work after draining, cancel or complete admitted work once, and close/remove TCP/WS sessions before owner destruction (Target: v2.5.0).
+- [ ] Add configured job-count and queued-byte limits (including the active send buffer); reject/pause before exceeding them, release reservations on success/error/timeout, and record peak counts/bytes under a blocked worker and slow reader (Target: v2.5.0).
+- [ ] Prove stop with blocked backend, pending writes, idle client and WS write failure: no callback accesses a destroyed owner, no post-close send, all connections/reservations return to zero. A bounded stop must retain live dependencies until completion rather than detach unsafe work (Target: v2.5.0).
+
+**Validation:** listener-based cases in registered backpressure/dataflow/WS
+focused targets with explicit worker barriers and leak/race checks. Success:
+peak admitted jobs/bytes never exceed chosen configured limits; maintainers
+must choose and record a drain deadline and cancellation policy before claiming
+bounded shutdown. No measured latency/capacity is supplied by this review.
+
+#### NET-FLOW-04 — P1: UDP acceptance, identity and callback completion
+
+**Files / source evidence:** [`udp_server.h`](../../include/network/udp_server.h#L116)
+(`UdpPacket`, void callback and limits),
+[`udp_server.cpp`](udp_server.cpp#L260)
+(dedup L395, ACK L426, dispatch L452, drain L492/L548, stop L160);
+extend `tests/network/test_udp_server.cpp`.
+**Observed → TARGET:** optional OK ACK precedes enqueue/handler, absent/throwing
+handlers still produce ingestion counters, dedup is IP+sequence rather than
+endpoint+sequence, batches have no byte/count cap, and receive may enqueue after
+the stop-time final swap. `OK` is not a storage acknowledgement.
+
+- [ ] Specify ACK as accepted/queued only (never durable completion), report no-handler and callback-failure/drop counts separately, and make callback borrowing/retained-payload ownership explicit; if delivery completion is needed, select an explicit typed callback outcome without inventing persistence guarantees (Target: v2.5.0).
+- [ ] Decide sender/session dedup identity and restart/window policy; test two source ports behind one IP with equal sequence, retries, handler failure and window eviction (Target: v2.5.0).
+- [ ] Bound queued packets/bytes and total sender bookkeeping; send the documented rejection/receipt status only after admission, with tests for absent/blocked/throwing handlers, ACK send failure and full queue (Target: v2.5.0).
+- [ ] Quiesce receive producers before final drain; test a held callback plus late receive/stop so every admitted packet is delivered or explicitly counted dropped, with no callback after owner destruction (Target: v2.5.0).
+
+**Validation:** extend registered `UDPServerFocusedTests` with real loopback
+datagrams and callback barriers; assert ACK sequence/status, exact callback/drop
+counts and peak bytes/packets within configured limits. Its test target adds
+`udp_server.cpp` explicitly; production source inclusion and host callback wiring
+remain unresolved and must be recorded before claiming a deployed ingestion path.
 
 ## Planned Features
 
@@ -176,7 +292,7 @@ TailBench's peer-reviewed latency-critical workload methodology demonstrates why
 - Effort estimates are engineering-week ranges for planning, not committed schedules; they assume an available representative multi-node test environment and transport-specific maintainers.
 - Absolute throughput and latency SLOs remain open until Wave 1 records representative workloads and baselines. Existing NRG thresholds are helper-level regression gates, not service SLOs.
 - Root `ROADMAP.md` §3.5 currently marks HTTP/3 QUIC production enablement complete, while this module roadmap and in-scope evidence describe optional QUIC surfaces and modeled readiness tests without live deployment/performance validation. Documentation precedence makes root governance authoritative; reconcile that status and obtain maintainer sign-off before treating QUIC as a release-ready production capability.
-- The developer wiki health snapshot (`ai_context/developer_llm_wiki/WIKI_STATUS.json`) was generated 2026-11-02 and reports a 1,450-source removal delta. It is context only; the current code, tests, and canonical module/root roadmaps above take precedence.
+- The developer wiki snapshot was generated `2026-11-30T19:03:26+00:00` with 8126 sources and incremental delta 1 (`STORAGE.md`), not a verification of this shared dirty worktree. Module-specific `modules/network/` artifacts are absent; compiled issue summaries are historical context, not current test or behavior evidence.
 - No module-specific compliance certification, fleet capacity result, or universal transport availability is assumed. Release/edition support must be verified against actual build options, deployment configuration, and `release_critical` evidence.
 
 ## Breaking Changes
@@ -192,7 +308,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 
 ### Wave D Contribution for `network`
 - [x] Deliver or validate distributed tracing, high-cardinality stress coverage, exporter reliability, and operator remediation hints as applicable to this module (Target: Q1 2027) — delivered 2026-09-16: high-cardinality stress in tests/network/test_network_highcardinality_stress.cpp; runbook in docs/operability/RUNBOOK_NETWORK_TRANSPORT.md; D1 trace span cross-links documented
-- [x] **Wire-Protocol Session-State Strand Safety**: Replace shared `payload_buffer_` / `header_buffer_` members with per-dispatch copies or a `net::strand` to eliminate I/O-thread / worker-thread race under pipelining (`wire_protocol_server.cpp`). (Target: Q1 2027) — fixed 2026-09-16: per-dispatch capture-by-value + RAII scope-swap pattern in `dispatchToWorkerPool()`; THREAD SAFETY comments added at all changed sites
+- [~] **Wire-Protocol Session-State Strand Safety**: historical 2026-09-16 delivery does not establish per-job isolation: current dispatch uses one mutable `dispatch_payload_` and immediately re-arms reads. Reopened with concrete input/context/ordering acceptance in **NET-FLOW-01** (Target: v2.5.0).
 - [x] Contribute to or validate long-duration soak test coverage for this module's primary paths (Target: Q1 2027) — delivered 2026-09-16: tests/integration/test_network_protocol_soak.cpp (TCP dispatch throughput, WS frame RTT, connection lifecycle stability)
 - [x] Ensure runbook coverage for operator-critical scenarios in this module (Target: Q1 2027) — delivered 2026-09-16: docs/operability/RUNBOOK_NETWORK_TRANSPORT.md (6 scenarios: TCP/WS/QUIC connection failure, frame validation errors, rate-limit/backpressure, circuit breaker, WS auth, gRPC fallback)
 
@@ -212,11 +328,12 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 
 ## Wave D Closure Batch (2026-09-16)
 
-All four Wave D open items for the `network` module were closed in this batch:
+Historical record: four Wave D items were marked closed in this batch; the
+strand-safety conclusion is superseded by NET-FLOW-01, not current proof.
 
 | Item | Type | Evidence |
 |------|------|----------|
-| Wire-protocol strand safety fix | `[I]` → `[x]` | `dispatchToWorkerPool()` in `src/network/wire_protocol_server.cpp` — per-dispatch RAII scope-swap; THREAD SAFETY comments added |
+| Wire-protocol strand safety fix | Historical `[I]` → `[x]`; reopened `[~]` | Current single dispatch buffer does not establish safe pipelining; see NET-FLOW-01 |
 | High-cardinality stress coverage | `[ ]` → `[x]` | `tests/network/test_network_highcardinality_stress.cpp` — HighConcurrencyConnectionStress (500 conns), MixedFrameTypeHighCardinality (500 frames), CircuitBreakerUnderHighErrorRate |
 | Long-duration soak test | `[ ]` → `[x]` | `tests/integration/test_network_protocol_soak.cpp` — TCP dispatch throughput (≥ 1000 ops/sec), WS frame RTT (p99 ≤ 200 µs), connection lifecycle stability |
 | Operator runbook | `[ ]` → `[x]` | `docs/operability/RUNBOOK_NETWORK_TRANSPORT.md` — 6 scenarios + D1 trace span cross-links |

@@ -319,6 +319,112 @@ Open assumptions and knowledge gaps:
 
 None currently tracked.
 
+## Open functional packets
+
+These packets refine existing waves. They are source-traced implementation
+work, not completed behavior or benchmark approval.
+
+### LLAMACPP-FUNC-01 — registrar propagation and ready-state truth
+
+- [ ] Close configured-path load, ready-state and registrar propagation gaps.
+- **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:46-129`,
+  `src/llama_cpp/llama_cpp_registrar.cpp:16-60,91-105`,
+  `src/llama_cpp/CMakeLists.txt:16-64`,
+  `src/llama_cpp/tests/test_llama_cpp_registrar_integration_focused.cpp:45-108`.
+- **Actual:** non-empty load failures return false in non-stub builds, but
+  `createPlugin()` discards that result and `registerWithLLMManager()` registers
+  the instance and always reports success unless an exception occurs. Empty/no
+  config and stub modes are no-op/synthetic states, not live-runtime readiness.
+  A server startup caller for `initFromServerConfig()` was not found.
+- **Target:** propagate load outcome through direct plugin/registrar composition
+  without a universal result wrapper: reject configured-path registration on
+  load failure; preserve explicit no-model/stub behavior; reconcile
+  `initFromServerConfig()` documentation and host wiring.
+- **Edge cases:** missing/corrupt/unreadable path, wrapper construction exception,
+  digest mismatch, absent `THEMIS_LLM_ENABLED`, no `llm` block, empty
+  `model_path`, repeated registration.
+- **Acceptance:** deterministic unit tests cover all branches; a live-wrapper
+  missing/corrupt-path probe never reaches the manager; real runtime success
+  requires `hasRealRuntimeLoaded()` true; host startup call evidence is
+  documented separately before release claims.
+- **Validation:** focused registrar/plugin targets plus a real-wrapper probe;
+  no model-quality or throughput claim is implied.
+
+### LLAMACPP-FUNC-02 — pinned wrapper lifetime and truthful generation status
+
+- [ ] Pin wrapper lifetime and expose truthful generation status.
+- **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:298-491,928-935`,
+  `include/llama_cpp/llama_cpp_plugin.h:30-180`,
+  `src/llama_cpp/tests/test_llama_cpp_plugin.cpp:816-876,1111-1164`.
+- **Actual:** `generate()` snapshots a raw `LlamaWrapper*` under mutex and
+  releases the lock before backend call; unload/reset can invalidate in-flight
+  wrapper use. `generateBatch()` is sequential, and every request repeats policy
+  and deadline/cancellation checks. Policy callback result is model dispatch
+  policy only. Live-wrapper success is forced true, while callback exceptions,
+  pre-dispatch cancellation and unavailable backend have distinct messages.
+- **Target:** choose direct pin/shared ownership or an explicit call guard,
+  preserve request/model identity in response fields, and bound batch/stream
+  work through existing typed plugin APIs.
+- **Edge cases:** unload/reload during blocked inference; backend exception;
+  callback bad allocation/repeated stream exception; cancelled or expired
+  request; mixed success/failure in a batch; shutdown.
+- **Acceptance:** TSan/ASan or the strongest available supported sanitizer
+  reports no wrapper lifetime race; blocked generate completes or rejects
+  before unload completes; reload invalidates only scoped old-generation work;
+  batch preserves input order and exposes per-request terminal status.
+- **Validation:** cancellation/deadline, callback, stream retry and batch
+  focused tests; real-backend integration and sanitizer run before completion.
+
+### LLAMACPP-FUNC-03 — RAG partial/failure and resource contract
+
+- [ ] Define typed RAG partial/failure and resource outcomes.
+- **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:504-530`,
+  `src/llm/rag_helpers.cpp:12-138`,
+  `src/rag/rag_context_assembler.cpp:79-190`,
+  `include/rag/rag_context_assembler.h:128-220`,
+  `src/llama_cpp/tests/test_llama_cpp_plugin.cpp:122-169,958-977`.
+- **Actual:** RAG sanitizes/evaluates candidates, supports text plus bounded
+  `tensor_hybrid`/`tensor_prefix` slots, and dispatches the assembled prompt
+  through `generate()`. Invalid/no-fit budget cases throw from
+  `prepareRAGRequest()` instead of returning `InferenceResponse`; assembly
+  metadata reports counts/truncation/blocking. Retrieval and authorization are
+  separate providers.
+- **Target:** choose and test the typed plugin outcome for each RAG failure
+  (invalid budget/template, blocked/empty evidence, no evidence fits,
+  reservation/window overflow), preserving metadata and no partial text.
+- **Edge cases:** zero/oversized model window, response budget > window,
+  non-finite relevance, blocked prompt/document/source, UTF-8 truncation,
+  tensor slot/char bounds, candidate count and assembly cost.
+- **Acceptance:** deterministic tests distinguish zero-document success,
+  truncation, blocked evidence, invalid input and exception/terminal failure;
+  no evidence fit is never silently sent as an ordinary model result.
+- **Validation:** focused RAG/assembler tests, CTest registration, bounded
+  candidate-count checks; do not cite assembler unit tests as retrieval or
+  model quality evidence.
+
+### LLAMACPP-FUNC-04 — embedding and LoRA real-backend residency
+
+- [ ] Separate backend/embedding/LoRA residency and real-backend acceptance.
+- **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:546-590,207-268,696-736`,
+  `include/llama_cpp/llama_cpp_plugin.h:52-128`,
+  `src/llama_cpp/tests/test_llama_cpp_plugin.cpp:188-208,647-712,1007-1028`.
+- **Actual:** ordinary embedding may use wrapper or injected callback and rejects
+  empty/zero/non-finite results; identified embedding is wrapper-only.
+  Non-stub LoRA load/unload requires wrapper operation, while stub LoRA registry
+  is metadata only. `importLoRA()` can return true after payload validation
+  without loading a wrapper, and `exportLoRA()` is empty without one.
+- **Target:** maintain direct typed composition but separate
+  `model_loaded`, `backend_available`, `embedding_identity_available`,
+  and adapter residency. Define real and stub/import/export outcomes.
+- **Edge cases:** wrapper absent; callback exception; NaN/Inf/zero vector;
+  unload/reload during import/export/list; invalid size/magic; duplicate
+  adapter ID; real adapter load failure.
+- **Acceptance:** live-wrapper tests prove loaded resident adapters and
+  valid finite embeddings/identities; stub-only tests cannot pass as real
+  residency; import/export/list remain consistent across unload/reload.
+- **Validation:** existing embed/LoRA/import focused tests plus real-wrapper
+  acceptance tests; no benchmark or model-quality result is claimed.
+
 ## Planned Features
 
 None currently approved. Record new implementation work only after its interfaces,

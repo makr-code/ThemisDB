@@ -175,10 +175,16 @@ public:
      * @param dim Number of input elements; must be non-zero.
      * @param mode_sizes At least two positive tensor dimensions whose product must equal dim.
      * @param config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1.
-     * @return Compression metrics including the measured relative error. success is false
-     *         for invalid input or when the error is non-finite or exceeds tt_epsilon.
+     * @return Compression metrics, measured relative error, and serialized TTTrain bytes
+     *         in compressed_data. original_size and compressed_size count the dense
+     *         input and complete serialized representation, respectively. success is
+     *         false for invalid input or when the error is non-finite or exceeds
+     *         tt_epsilon; measured payload and metrics are retained on tolerance failure.
      * @note A tolerance violation retains measured metrics and sets error_message; it is
-     *       never hidden by clamping the reported error.
+     *       never hidden by clamping the reported error. The compression ratio includes
+     *       TT serialization metadata rather than estimating core storage alone.
+     * @throws std::bad_alloc if allocating the dense work buffer, TT cores, or
+     *         serialized result fails.
      */
     CompressionResult compress(
         const float*              data,
@@ -313,24 +319,35 @@ private:
 // ============================================================================
 
 /**
- * @brief Factory for creating compression strategy instances.
+ * @brief Factory for built-in and registered compression strategies.
+ * @note Registry lookup and replacement are thread-safe. Each registered
+ *       result is an independently owned forwarding handle that keeps its
+ *       implementation alive; handles created before replacement remain valid.
+ *       Calls through different handles share the registered implementation,
+ *       so call concurrency follows that implementation's thread-safety contract.
  */
 class CompressionFactory {
 public:
     /**
      * @brief Create a compression strategy by name.
-     * 
-     * @param strategy_name Strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
-     * @return Pointer to strategy, or nullptr if name not recognized.
+     * @param strategy_name Built-in or registered strategy name.
+     * @return An owned strategy instance/handle, or nullptr if the name is
+     *         unknown. Registered handles retain the implementation even if it
+     *         is later replaced in the registry.
+     * @note Registry access is synchronized; invoking a returned registered
+     *       strategy is not serialized by the factory.
      */
     [[nodiscard]] static std::unique_ptr<ICompressionStrategy> create(
         const std::string& strategy_name);
 
     /**
-     * @brief Register a custom compression strategy.
-     * 
-     * @param name     Strategy name for lookup.
-     * @param strategy Strategy implementation (ownership transferred).
+     * @brief Register or replace a custom compression strategy.
+     * @param name Strategy name for lookup; an empty name is permitted.
+     * @param strategy Strategy implementation whose ownership is transferred;
+     *        a null strategy is ignored.
+     * @note Existing handles remain valid after replacement. New handles share
+     *       the registered implementation through an owned forwarding object.
+     *       Concurrent registration and lookup are synchronized.
      */
     static void registerStrategy(
         const std::string& name,

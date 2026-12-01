@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Fixed - Tensor TT compression payload metrics
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Successful dense TT-SVD compression now returns the serialized TTTrain bytes
+  in `CompressionResult::compressed_data`. `compressed_size` and
+  `compression_ratio` include the complete serialized payload; measured payload
+  and metrics are also preserved when the requested error tolerance is exceeded.
+
+### Changed - Tensor adaptive routing exception contract
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `AdaptiveRouting::recordOutcome()` is no longer `noexcept`: allocation and
+  synchronization failures now propagate instead of terminating the process.
+  Direct calls remain source-compatible; callers storing a pointer to a
+  `noexcept` member function must update that pointer type.
+
 ### Added - DevDB VS Code publishing preparation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

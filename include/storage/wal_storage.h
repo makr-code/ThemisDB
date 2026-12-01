@@ -147,6 +147,10 @@ public:
         /** Reject an incomplete tail without modifying or quarantining it,
          *  including on subsequent opens and in SkipCorrupted mode. */
         bool reject_incomplete_tail = false;
+        /** Reject oversized keys before allocating replay memory. */
+        uint32_t max_key_bytes = 0xFFFFFFFFu;
+        /** Reject oversized values before allocating replay memory. */
+        uint32_t max_value_bytes = 0xFFFFFFFFu;
     };
 
     /**

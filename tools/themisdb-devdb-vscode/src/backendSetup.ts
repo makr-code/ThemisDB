@@ -1,0 +1,335 @@
+import { createHash } from "node:crypto";
+import { createReadStream, promises as fs } from "node:fs";
+import * as https from "node:https";
+import * as http from "node:http";
+import { createServer } from "node:net";
+import { cpus } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
+import { ChildProcess, spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { extractBackend, findBackend } from "./backendArchive";
+import { downloadModel, downloadRelease } from "./modelDownload";
+import { DevDbClient } from "./devdbClient";
+
+const REPOSITORY = "https://api.github.com/repos/makr-code/ThemisDB/releases";
+export const SMOKE_MODEL = {
+  name: "TinyLlama 1.1B Chat Q4_K_M",
+  filename: "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+  source: "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/c1d7cb837a660d93ba28f936efb148591bfba3e9/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+  sha256: "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0",
+  maxBytes: 700 * 1024 ** 2,
+  license: "Apache-2.0 (review the model card and upstream terms)",
+  licenseUrl: "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF"
+} as const;
+
+export interface ReleaseAsset { name: string; source: string; sha256: string; size: number }
+export interface BackendRelease { tag: string; preview: boolean; assets: ReleaseAsset[] }
+export interface Installation {
+  directory: string;
+  executable: string;
+  executableSha256: string;
+  config: string;
+  configSha256: string;
+  model: boolean;
+  tag: string;
+  port: number;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function parseRelease(value: unknown): BackendRelease {
+  if (!record(value) || typeof value.tag_name !== "string" ||
+      !/^v[0-9][A-Za-z0-9._-]{0,100}$/.test(value.tag_name) ||
+      value.draft !== false || typeof value.prerelease !== "boolean" || !Array.isArray(value.assets)) {
+    throw new Error("Invalid published GitHub release.");
+  }
+  const tag = value.tag_name;
+  const assets: ReleaseAsset[] = [];
+  for (const asset of value.assets) {
+    if (!record(asset) || typeof asset.name !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(zip|tar\.gz)$/.test(asset.name)) continue;
+    if (asset.state !== "uploaded" || typeof asset.digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(asset.digest) ||
+        typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) || asset.size < 4 || asset.size > 2 * 1024 ** 3 ||
+        asset.browser_download_url !== `https://github.com/makr-code/ThemisDB/releases/download/${tag}/${asset.name}`) {
+      continue; // An unverified package is never an installation candidate.
+    }
+    assets.push({ name: asset.name, source: asset.browser_download_url, sha256: asset.digest.slice(7), size: asset.size });
+  }
+  return { tag, preview: value.prerelease || !/^v\d+\.\d+\.\d+$/.test(tag), assets };
+}
+
+export function platformAsset(release: BackendRelease, platform: string, arch: string): ReleaseAsset {
+  const lane = `${platform}-${arch}`;
+  const version = "\\d+\\.\\d+\\.\\d+(?:-(?:alpha|beta|rc|nightly)(?:[.-]\\d+)*)?";
+  const patterns: Record<string, RegExp> = {
+    "win32-x64": new RegExp(`^ThemisDB-(?:COMMUNITY-)?${version}-windows-x64\\.zip$`, "i"),
+    "linux-x64": new RegExp(`^themisdb-${version}-Linux-x86_64\\.tar\\.gz$`, "i"),
+    "linux-arm64": new RegExp(`^themisdb-${version}-Linux-aarch64\\.tar\\.gz$`, "i"),
+    "darwin-arm64": new RegExp(`^themisdb-${version}-(?:Darwin|macos)-arm64\\.tar\\.gz$`, "i"),
+    "darwin-x64": new RegExp(`^themisdb-${version}-(?:Darwin|macos)-x86_64\\.tar\\.gz$`, "i")
+  };
+  const matches = release.assets.filter(asset => patterns[lane]?.test(asset.name));
+  if (matches.length !== 1) throw new Error(
+    `${release.tag} has no unique SHA-256-verified portable Community package for ${lane}. Choose another published release or connect an existing backend. No fallback or installer was executed.`
+  );
+  return matches[0];
+}
+
+export async function publishedReleases(signal: AbortSignal): Promise<BackendRelease[]> {
+  const read = (url: string) => new Promise<unknown>((done, reject) => {
+    const req = https.get(url, {
+      signal, headers: { "User-Agent": "ThemisDB-DevDB-VSCode-Setup", Accept: "application/vnd.github+json" }
+    }, response => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on("error", reject);
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`GitHub release lookup failed (HTTP ${response.statusCode}); no credentials or redirects are used.`));
+        return;
+      }
+      response.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 4 * 1024 ** 2) response.destroy(new Error("GitHub release response exceeds limit."));
+        else chunks.push(chunk);
+      });
+      response.on("end", () => {
+        try { done(JSON.parse(Buffer.concat(chunks).toString("utf8"))); }
+        catch { reject(new Error("Invalid GitHub release JSON.")); }
+      });
+    });
+    req.setTimeout(30_000, () => req.destroy(new Error("GitHub release lookup timed out.")));
+    req.on("error", reject);
+  });
+  const [latest, recent] = await Promise.all([read(`${REPOSITORY}/latest`), read(`${REPOSITORY}?per_page=10`)]);
+  if (!Array.isArray(recent)) throw new Error("Invalid GitHub release list.");
+  const releases = [parseRelease(latest), ...recent.filter(value => record(value) && value.draft === false).map(parseRelease)];
+  return [...new Map(releases.map(release => [release.tag, release])).values()];
+}
+
+export function backendConfig(directory: string, port: number, model: boolean): object {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Choose a port from 1024 to 65535.");
+  return {
+    host: "127.0.0.1", port, worker_threads: Math.max(1, Math.min(4, cpus().length)),
+    storage: { rocksdb_path: join(directory, "data"), memtable_size_mb: 64, block_cache_size_mb: 128 },
+    llm: {
+      enabled: model, required: model, auto_download: false,
+      model_path: join(directory, "models", SMOKE_MODEL.filename), model_id: "tinyllama",
+      gpu_layers: 0, context_size: 2048, threads: Math.max(1, Math.min(4, cpus().length))
+    },
+    tracing: { enabled: false }, sharding: { enabled: false }
+  };
+}
+
+export async function ensurePortFree(port: number): Promise<void> {
+  await new Promise<void>((done, reject) => {
+    const server = createServer();
+    server.once("error", () => reject(new Error(`127.0.0.1:${port} is already in use or unavailable; the existing listener was not touched.`)));
+    server.listen({ host: "127.0.0.1", port, exclusive: true }, () => server.close(error => error ? reject(error) : done()));
+  });
+}
+
+export async function hashFile(path: string, signal: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+export async function installBackend(
+  root: string, release: BackendRelease, asset: ReleaseAsset, port: number, model: boolean,
+  signal: AbortSignal, progress: (message: string) => void
+): Promise<Installation> {
+  if (!release.assets.some(item => item.source === asset.source && item.sha256 === asset.sha256 && item.size === asset.size)) {
+    throw new Error("Package does not belong to selected release.");
+  }
+  backendConfig(root, port, model);
+  await ensurePortFree(port);
+  await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  const realRoot = await fs.realpath(root);
+  const disk = await fs.statfs(realRoot);
+  if (disk.bavail * disk.bsize < asset.size + 6 * 1024 ** 3 + (model ? SMOKE_MODEL.maxBytes : 0)) {
+    throw new Error("Insufficient free disk space: reserve package size plus 6 GiB extraction budget and the optional model.");
+  }
+  const directory = await fs.mkdtemp(join(realRoot, "instance-"));
+  let retained = false;
+  try {
+    progress(`Downloading ${asset.name}`);
+    const archive = await downloadRelease({
+      source: asset.source, sha256: asset.sha256, directory, filename: asset.name,
+      maxBytes: asset.size, signal, onProgress: bytes => progress(`Backend ${(bytes / 1048576).toFixed(0)} / ${(asset.size / 1048576).toFixed(0)} MiB`)
+    });
+    progress("Verifying and extracting backend (no installer scripts)");
+    const bin = join(directory, "backend");
+    await extractBackend(archive, bin, signal);
+    const executable = await findBackend(bin, process.platform === "win32");
+    await fs.unlink(archive);
+    if (model) {
+      const models = join(directory, "models");
+      await fs.mkdir(models, { mode: 0o700 });
+      progress("Downloading pinned TinyLlama smoke model");
+      await downloadModel({
+        ...SMOKE_MODEL, directory: models, signal,
+        onProgress: bytes => progress(`Model ${(bytes / 1048576).toFixed(0)} MiB / at most 700 MiB`)
+      });
+    }
+    const config = join(directory, "server.json");
+    await fs.writeFile(config, JSON.stringify(backendConfig(directory, port, model), null, 2), { flag: "wx", mode: 0o600 });
+    const installation: Installation = {
+      directory, executable, config, model, tag: release.tag, port,
+      executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal)
+    };
+    await fs.writeFile(join(directory, "receipt.json"), JSON.stringify({
+      ...installation, asset: asset.name, source: asset.source, sha256: asset.sha256, modelSha256: model ? SMOKE_MODEL.sha256 : null
+    }, null, 2), { flag: "wx", mode: 0o600 });
+    signal.throwIfAborted();
+    retained = true;
+    return installation;
+  } finally {
+    if (!retained) await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+export async function loadInstallation(root: string, directory: string, signal: AbortSignal): Promise<Installation> {
+  const actualRoot = await fs.realpath(root);
+  const actual = await fs.realpath(directory);
+  const local = relative(actualRoot, actual);
+  if (!/^instance-[A-Za-z0-9]+$/.test(local)) throw new Error("Installation is not inside this extension's setup storage.");
+  const receiptPath = join(actual, "receipt.json");
+  if ((await fs.lstat(receiptPath)).isSymbolicLink() ||
+      !(await fs.lstat(join(actual, "backend"))).isDirectory() ||
+      (await fs.lstat(join(actual, "backend"))).isSymbolicLink()) throw new Error("Installation contains unexpected links.");
+  if ((await fs.stat(receiptPath)).size > 16_384) throw new Error("Invalid backend receipt.");
+  const bytes = await fs.readFile(receiptPath);
+  if (bytes.length > 16_384) throw new Error("Invalid backend receipt.");
+  const value: unknown = JSON.parse(bytes.toString("utf8"));
+  if (!record(value) || value.directory !== actual || typeof value.executable !== "string" ||
+      typeof value.config !== "string" || value.config !== join(actual, "server.json") ||
+      typeof value.tag !== "string" || !/^v[0-9][A-Za-z0-9._-]{0,100}$/.test(value.tag) ||
+      typeof value.model !== "boolean" || typeof value.port !== "number" ||
+      typeof value.executableSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.executableSha256) ||
+      typeof value.configSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.configSha256)) throw new Error("Invalid backend receipt.");
+  const executable = await findBackend(join(actual, "backend"), process.platform === "win32");
+  if (executable !== value.executable || await fs.realpath(executable) !== executable ||
+      await fs.realpath(value.config) !== value.config ||
+      await hashFile(executable, signal) !== value.executableSha256 ||
+      await hashFile(value.config, signal) !== value.configSha256 ||
+      (value.model && await hashFile(join(actual, "models", SMOKE_MODEL.filename), signal) !== SMOKE_MODEL.sha256)) {
+    throw new Error("Installed backend, configuration or model changed. Review it before a new installation.");
+  }
+  backendConfig(actual, value.port, value.model);
+  return {
+    directory: actual, executable, config: value.config, tag: value.tag, model: value.model, port: value.port,
+    executableSha256: value.executableSha256, configSha256: value.configSha256
+  };
+}
+
+export function backendEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  // Do not forward workspace secrets, NODE_OPTIONS, loader overrides or THEMIS_* overrides.
+  for (const key of ["SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  env.THEMIS_DISABLE_AUTO_DOWNLOAD = "1";
+  env.THEMIS_WAL_GRPC_HOST = "127.0.0.1";
+  env.THEMIS_WAL_GRPC_ALLOW_INSECURE = "false";
+  return env;
+}
+
+export class BackendProcess {
+  private child: ChildProcess | undefined;
+  private closed: Promise<void> | undefined;
+  get running(): boolean { return this.child !== undefined; }
+
+  async stop(): Promise<void> {
+    const child = this.child;
+    if (!child) return;
+    if (!child.kill()) throw new Error("Could not signal the owned backend; check its process status.");
+    const stopped = await Promise.race([this.closed!.then(() => true), delay(5000, false, { ref: false })]);
+    if (!stopped) {
+      if (!child.kill("SIGKILL") || !await Promise.race([this.closed!.then(() => true), delay(5000, false, { ref: false })])) {
+        throw new Error("Owned backend did not stop within 10 seconds. Data was retained; check its process status.");
+      }
+    }
+  }
+
+  dispose(): void { this.child?.kill(); }
+
+  async start(installation: Installation, signal: AbortSignal, log: (message: string) => void): Promise<void> {
+    if (this.child) throw new Error("This window already owns a backend. Stop it before starting another.");
+    await ensurePortFree(installation.port);
+    signal.throwIfAborted();
+    const binaryDirectory = dirname(installation.executable);
+    // Portable packages keep resource/config files next to their bin/ directory.
+    const workingDirectory = basename(binaryDirectory).toLowerCase() === "bin" ? dirname(binaryDirectory) : binaryDirectory;
+    const child = spawn(installation.executable, [
+      "--config", installation.config, "--host", "127.0.0.1",
+      "--port", String(installation.port), "--data-dir", join(installation.directory, "data")
+    ], { cwd: workingDirectory, env: backendEnvironment(), windowsHide: true, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    this.child = child;
+    let failure: Error | undefined;
+    child.on("error", error => { failure = error; });
+    this.closed = new Promise(done => child.once("close", (code, sig) => {
+      const windowsPolicyBlocked = code !== null && (code >>> 0) === 0xC0E90002;
+      failure ??= new Error(windowsPolicyBlocked
+        ? "Windows application control refused a native image (0xC0E90002). Inspect Windows Code Integrity events and use a corrected official release or an existing backend. Do not disable Windows protections. Installed files and data were retained."
+        : `Backend exited (${sig ?? code}). See setup output; installed files and data were retained.`);
+      log(failure.message);
+      this.child = undefined;
+      done();
+    }));
+    child.stdout?.on("data", (data: Buffer) => log(data.toString("utf8")));
+    child.stderr?.on("data", (data: Buffer) => log(data.toString("utf8")));
+    try {
+      const origin = `http://127.0.0.1:${installation.port}`;
+      const deadline = Date.now() + 120_000;
+      while (Date.now() < deadline) {
+        signal.throwIfAborted();
+        if (failure) throw failure;
+        const health = await new DevDbClient(origin, undefined, 1000).checkHealth();
+        if (health.status === "reachable") {
+          if (installation.model) await smokeInference(installation.port, signal);
+          signal.throwIfAborted();
+          if (failure) throw failure;
+          return;
+        }
+        await delay(500, undefined, { signal });
+      }
+      throw new Error("Backend health/version did not become reachable within 120 seconds. Check setup output.");
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+}
+
+async function smokeInference(port: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((done, reject) => {
+    const body = JSON.stringify({ prompt: "Complete with one word: The sky is", max_tokens: 8, temperature: 0, model: "tinyllama" });
+    const req = http.request({
+      hostname: "127.0.0.1", port, path: "/api/v1/llm/inference", method: "POST",
+      agent: false, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+    }, response => {
+      let text = "";
+      response.on("error", reject);
+      response.on("data", (chunk: Buffer) => {
+        if (Buffer.byteLength(text) + chunk.length > 65_536) response.destroy(new Error("Inference response exceeds limit."));
+        else text += chunk.toString("utf8");
+      });
+      response.on("end", () => {
+        try {
+          const value: unknown = JSON.parse(text);
+          if (response.statusCode !== 200 || !record(value) || typeof value.text !== "string" || !value.text.trim() ||
+              typeof value.tokens_generated !== "number" || !Number.isInteger(value.tokens_generated) ||
+              value.tokens_generated < 1 || value.tokens_generated > 8) throw new Error();
+          done();
+        } catch { reject(new Error("TinyLlama test inference failed or returned no generated tokens. Health alone is not model readiness.")); }
+      });
+    });
+    req.setTimeout(120_000, () => req.destroy(new Error("Test inference timed out.")));
+    req.on("error", reject);
+    req.end(body);
+  });
+}

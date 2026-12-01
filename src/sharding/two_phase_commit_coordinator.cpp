@@ -287,6 +287,7 @@ TwoPhaseCommitCoordinator::TwoPhaseCommitCoordinator(
         WALManagerConfig wal_cfg;
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
+        wal_cfg.reject_incomplete_tail = true;
         wal_cfg.recovery_callback = [this](const WALEntry& entry) {
             switch (entry.type) {
             case WALEntryType::BEGIN_TX:
@@ -323,6 +324,10 @@ TwoPhaseCommitCoordinator::TwoPhaseCommitCoordinator(
             transactions_.begin(), transactions_.end(), [](const auto& item) {
                 return item.second.state != CoordinatorTxnState::COMPLETED;
             }) ? "blocked" : "complete";
+        if (!wal_->hasCompleteRecoveryReplay()) {
+            recovery_failed_ = true;
+            recovery_status_ = "failed";
+        }
         THEMIS_INFO("2PC coordinator [{}] WAL initialised at {}",
                     coordinator_id_, config_.wal_directory);
     }
@@ -1394,6 +1399,14 @@ size_t TwoPhaseCommitCoordinator::recoverInDoubtTransactions() {
     size_t resolved = 0;
 
     try {
+        if (!wal_->hasCompleteRecoveryReplay()) {
+            throw std::runtime_error(
+                "coordinator WAL physical replay is incomplete; reconciliation required");
+        }
+        if (!wal_->flushDurable()) {
+            throw std::runtime_error(
+                "cannot confirm coordinator WAL durability before recovery");
+        }
         themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions recovered_wal;
         {
             std::lock_guard<std::mutex> recovery_lock(recovery_history_mutex_);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-06"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,7 +25,7 @@ Human_Author: "ThemisDB Team"
 
 **Phase 1 Complete:** Unified architecture documented, core interfaces defined.<br>
 **Phase 2 Runtime Hardening:** Tier validation, real adapter transfers, bounded queue admission, completion ownership, metrics, and bounded transition history are implemented. Focused test/build verification remains pending.
-**Phases 3-4 Integration:** Cache eviction and storage hot-access listeners are present; backend-level integration evidence remains deployment-specific.
+**Phases 3-4 Integration:** Cache eviction and storage hot-access hooks are present; no production coordinator composition was found in the inspected source. Backend-level integration evidence remains deployment-specific.
 **Phases 5-6 Observability & Hardening:** Structured logs, trace context, metrics, and focused regression coverage are present. Representative hardware, sanitizer, and release-gate evidence remains pending.
   - Release readiness is canonical in the repository [`ROADMAP.md`](../../ROADMAP.md). The current benchmark source does not substantiate the module's historical gate-pass claims; see [`MODULE_GAPS.md`](./MODULE_GAPS.md) for the documentation/source discrepancy.
 
@@ -34,6 +34,91 @@ Human_Author: "ThemisDB Team"
 ## In Progress
 
 - [~] keep module-level roadmap/checklist claims synchronized with source-verified wave gates and representative-hardware evidence updates (Target: Q4 2026)
+
+### Source-contract follow-ups — placement rules, not authorization
+
+These refine B1/B2 and C1 below; they do not assert that a production host
+currently composes this coordinator or that any gate passed. Source evidence and
+the current data contracts are in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#source-verified-placement-rules-and-decision-ownership-2026-11-30).
+Owners below are component responsibilities, not named assignees.
+
+- [ ] **ACM-FUNC-01 — Establish an actual placement host and result ownership** (Target: Q4 2026)
+  - **Owner/files:** access-model and embedding-host owners;
+    [`access_coordinator.h`](../../include/access_model/access_coordinator.h),
+    [`adaptive_query_cache.cpp`](../cache/adaptive_query_cache.cpp),
+    [`tiered_storage.cpp`](../storage/tiered_storage.cpp), host composition and
+    [`test_cache_storage_integration.cpp`](../../tests/access_model/test_cache_storage_integration.cpp).
+  - **Invariant:** enabled integration must name the actual host, tier providers,
+    listener lifetimes, namespace ownership and decision/result consumer; source
+    inclusion and test mocks are not runtime composition. Input is exact key,
+    tier and event fields; output is an owned completion or explicitly observed
+    rejection/failure, not a fictional authorization decision.
+  - **Minimal change/acceptance:** select an actual opt-in host and directly
+    compose its existing tier/listener contracts with real providers; otherwise
+    explicitly retain an unintegrated library. Do not introduce a generic bus
+    or pass-through wrapper. Verify real producer → decision → provider outcome,
+    disabled/unwired behavior, missing/unhealthy tier and full/stopped queue,
+    listener unregister racing an in-flight callback, shutdown and process
+    restart/re-registration. Specify who waits for callbacks and reconciles
+    partial results; replace simulated/skipped integration evidence with a real
+    focused integration test before changing its status.
+- [ ] **ACM-FUNC-02 — Preserve the eviction value across asynchronous decisions** (Target: Q4 2026)
+  - **Owner/files:** cache and access-model owners;
+    [`adaptive_query_cache.cpp`](../cache/adaptive_query_cache.cpp),
+    [`access_coordinator.cpp`](access_coordinator.cpp),
+    [`access_tier_interface.h`](../../include/access_model/access_tier_interface.h)
+    and focused integration tests.
+  - **Invariant:** an accepted eviction must not claim transfer of a different
+    key version or lose the evicted value because callback return precedes
+    asynchronous source `get`. Today the event carries key/size/count/age but
+    no value or version; the producer erases after callback return. The result is
+    not synchronously returned to that producer.
+  - **Minimal change/acceptance:** jointly define producer-owned value lifetime
+    or version-conditional transfer with existing providers; make input
+    `(exact key, tier, value/version, age/count)` and output admission/completion
+    and ownership explicit, without assuming all adapters support CAS. Test
+    eviction before worker read, concurrent replace/delete, duplicate events,
+    failed get/put/invalidation, queue rejection, shutdown and restart; assert
+    no stale overwrite or invalidation of a newer value and an actionable outcome.
+- [ ] **ACM-FUNC-03 — Align storage event identity and count/window rules** (Target: Q4 2026)
+  - **Owner/files:** storage and access-model owners;
+    [`tiered_storage.cpp`](../storage/tiered_storage.cpp),
+    [`age_based_policy.cpp`](age_based_policy.cpp),
+    [`access_coordinator.cpp`](access_coordinator.cpp) and storage/coordinator
+    tests. **Invariant:** `(key, source tier, count, elapsed window)` must mean
+    the same thing on each producer path and in the consuming policy. Today the
+    fast-path count is pre-read, fallback is post-read, migration labels warm as
+    L2 and supplies a different elapsed-time origin; coordinator ignores the
+    configured promotion window. The storage migration policy is separate.
+  - **Minimal change/acceptance:** agree one typed source tier and count/window
+    definition, or explicitly document and reject unsupported observations;
+    specify which policy owns conflicting moves. Assert exact threshold and age
+    boundaries, negative/backward wall-clock time, warm/cold and missing-tier
+    routing, fast/fallback/cycle equivalence, concurrent reads/migrations,
+    policy reload and restart. Compare resulting target and completion, not just
+    callback occurrence; retain source when a promotion fails.
+- [ ] **ACM-FUNC-04 — Make policy/plan freshness and move conflicts explicit** (Target: Q4 2026)
+  - **Owner/files:** access-model and tier-adapter owners;
+    [`access_coordinator.cpp`](access_coordinator.cpp),
+    [`promotion_demotion.h`](../../include/access_model/promotion_demotion.h),
+    [`promotion_demotion.cpp`](promotion_demotion.cpp),
+    [`age_based_policy.cpp`](age_based_policy.cpp) and focused concurrency tests.
+  - **Invariant:** a move's policy, source version, plan lifetime and observable
+    completion must be unambiguous. Policy replacement is mutex-atomic, but
+    queued moves carry no policy generation or key version; one-shot plans are
+    erased before I/O, and their declared grace is not enforced. Independent
+    get/put/invalidate calls have no cross-tier atomicity.
+  - **Minimal change/acceptance:** decide and document whether accepted work is
+    pinned to its decision or revalidated; bind any required version/grace to
+    the existing plan/task and expose stale/partial outcomes for reconciliation,
+    without claiming a cross-adapter transaction. Test concurrent policy update,
+    threshold-only update before initial policy, zero-age disable versus strict
+    or inclusive age-boundary semantics, conflicting same-key moves and
+    writes, plan execute before/at/after deadline, consumed/unknown IDs, adapter
+    exceptions and invalidation failure, restart/lost plans, and clock changes.
+    Record decision and completion correlation consistently if they are intended
+    to be joined; measure contention against B1 rather than inventing a target.
 
 ## Implementation Phases
 
@@ -59,7 +144,7 @@ Human_Author: "ThemisDB Team"
 - [x] CMakeLists.txt module registration (2026-08-09: src/access_model/CMakeLists.txt created; sources added to cmake/CMakeLists.txt THEMIS_CORE_SOURCES)
 - [x] Unit tests ACM-01..ACM-08 (tests/access_model/test_access_coordinator_focused.cpp)
 
-### Phase 3: Cache Module Integration 🟢 (COMPLETE — BLOCK 2)
+### Phase 3: Cache Module Integration 🟡 (hooks present; host composition unverified)
 - [x] Refactor cache_eviction_policy.cpp (Target: Q4 2026)
   - [x] Thresholds already named: `l1_promotion_threshold`, `l2_promotion_threshold`
   - [x] Added EvictionListener support to adaptive_query_cache.h/cpp
@@ -71,11 +156,11 @@ Human_Author: "ThemisDB Team"
     - [x] L1 tier eviction callbacks (expired, lru_selection, lru_fallback)
     - [x] L2 tier eviction callbacks (lru_selection, lru_fallback)
     - [x] Full event payload: key, tier, size_bytes, access_count, age_secs, reason
-- [x] Integration tests: cache→coordinator→storage (Target: Q4 2026)
-  - [x] test_cache_storage_integration.cpp created (CAI-01..CAI-10)
-  - [x] Mock implementations and test fixtures ready for Phase 3
+- [~] Integration tests: cache→coordinator→storage (Target: Q4 2026)
+  - [x] test_cache_storage_integration.cpp contains listener/mock fixtures
+  - [ ] Demonstrate a composed producer→coordinator→provider path (ACM-FUNC-01/02)
 
-### Phase 4: Storage Module Integration 🟢 (COMPLETE — BLOCK 3, parallel with BLOCK 2)
+### Phase 4: Storage Module Integration 🟡 (hooks present; host composition unverified)
 - [x] Extend TieredStorageManager with coordinator callbacks (Target: Q4 2026)
   - [x] Added `setPromotionListener()` method
   - [x] Emit onStorageAccess() when detecting hot tiers
@@ -83,13 +168,13 @@ Human_Author: "ThemisDB Team"
   - [x] emitPromotionEvent() helper method implemented
   - [x] Hot pattern detection in get() for WARM/COLD tiers
   - [x] Hot pattern detection in runMigrationCycle() for WARM tier
-  - [x] Access window calculation (write_time → now)
+  - [x] Access window is supplied (write_time → now for reads; last_read_at → now for migration cycle)
   - [x] Full event payload: key, tier, access_count, access_window
-- [x] Implement predictive promotion path (cold→warm→L3) (Target: Q4 2026)
-  - [x] Detection logic implemented in get() and runMigrationCycle()
-  - [x] Coordinator can now make promotion decisions based on events
-- [x] Integration tests: storage→coordinator→cache (Target: Q4 2026)
-  - [x] CAI-07,08,09,10 test cases ready in test_cache_storage_integration.cpp
+- [~] Implement and verify a composed promotion path (cold→warm→L3) (Target: Q4 2026)
+  - [x] Detection logic exists in get() and runMigrationCycle()
+  - [ ] Establish host wiring and correct event semantics (ACM-FUNC-01/03)
+- [~] Integration tests: storage→coordinator→cache (Target: Q4 2026)
+  - [ ] Replace direct mock invocation and skipped CAI-08 with provider-backed evidence
 
 ### Phase 5: Observability & Diagnostics 🟡 (implementation present; validation pending)
 - [x] Structured logging for queued transition attempts and policy-enabled event decisions
@@ -135,8 +220,8 @@ Human_Author: "ThemisDB Team"
 - [x] Interfaces frozen (access_tier_interface.h, access_coordinator.h, etc.)
 - [x] Coordinator transfer, queue, lifecycle, metrics, and history logic implemented
 - [~] Focused tests cover transfer behavior and failure paths; execute them in a configured build
-- [x] Cache integration (CAI-01..CAI-10 in `test_cache_storage_integration.cpp`) ✅ **Done 2026-08-09**
-- [x] Storage integration (CAI-07..10 via TieredStorageManager + PromotionListener) ✅ **Done 2026-08-09**
+- [~] Cache listener hooks and test fixtures exist; composed integration remains unverified (ACM-FUNC-01/02)
+- [~] Storage listener hooks exist; composed integration and event semantics remain unverified (ACM-FUNC-01/03)
 - [~] Observability counters and histograms validated after build
 - [~] Integration tests: full-stack e2e
 - [ ] Release benchmarks: GATE-ACM-01..06 with valid end-to-end coverage on representative hardware

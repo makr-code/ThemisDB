@@ -10,6 +10,7 @@ import { mcpOrigin } from "./mcpSecurity";
 import { openSecurityDashboard } from "./securityDashboard";
 import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
+import { registerSetup } from "./setupWizard";
 
 const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
 const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
@@ -19,6 +20,7 @@ const CODEQL_BOOTSTRAP =
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   context.subscriptions.push(output);
+  registerSetup(context, output);
   context.subscriptions.push(vscode.commands.registerCommand(
     "themisdbDevdb.openSecurityDashboard", openSecurityDashboard
   ));

@@ -99,8 +99,11 @@ call graph.
 
 ## Failure and storage boundaries
 
-- YAML load failures return `false`; inspect the active configuration path and
-  do not infer that a failed reload replaced policy state.
+- `PolicyEngine::loadFromYAML` stages before publication, and
+  `PolicyManager::reloadPolicies` stages in another manager; a failed staged
+  reload retains the published state. Direct `PolicyManager::loadRules` and
+  `importRules` instead clear and populate the management map during parsing:
+  a later conversion failure can leave a partial map.
 - OPA REST failures can fall back to native evaluation. This is not equivalent
   to evaluating the external policy.
 - Without an injected WASM evaluator, explicit WASM mode returns an enforced
@@ -111,6 +114,124 @@ call graph.
 - Compliance and audit result types depend on caller-provided evidence, keys,
   and storage/configuration. Durable retention, key lifecycle, and deployment
   controls must be verified outside these module declarations.
+
+## Source-observed runtime data contracts
+
+These are three separate compositions, not a RocksDB-wide governance pipeline.
+Source inspection establishes possible calls and effects, not deployed wiring,
+successful tests, or measured performance. The developer wiki is a historical
+incremental snapshot, not proof of the current worktree.
+
+### Rule management → evaluation → report
+
+[`PolicyRule`](../../include/governance/policy_manager.h) identifies a rule by
+string ID, resources/prefix patterns, actions, roles, classification string,
+effects, priority, and per-rule version. There is no tenant in this rule key.
+[`PolicyManager`](policy_manager.cpp) loads YAML or JSON into an in-memory
+ID-keyed map; duplicate IDs replace earlier entries. YAML does not load the
+per-rule `version` fields that JSON reads. `saveRules` writes JSON rather than
+RocksDB, and its result is not a storage transaction. `listRules` reads the
+management map; [`ComplianceReporter::generatePolicySummary`](compliance_reporting.cpp)
+counts that map's enabled flags and configured effects, not actual data actions.
+[`PolicyManagerApiHandler`](../server/policy_manager_api_handler.cpp) accepts a
+shared manager and returns rule/evaluation JSON; its declaration and methods
+alone do not establish an HTTP host route.
+
+`findApplicableRules` matches enabled rules on exact or trailing-star resource
+prefix and exact or `*` action; empty resource/action lists match all. A role
+mismatch removes a rule rather than yielding denial. Results are priority-sorted
+but all matching effects aggregate: requirements/audit flags OR, export/cache
+AND, minimum retention against the 365-day default, strictest recognized
+redaction against `standard`, and **lexicographic** classification maximum.
+No match returns `allowed=true`; the aggregation never changes that field.
+[`CrossTenantPolicyInheritance`](cross_tenant_policy_inheritance.cpp) snapshots
+shared manager pointers for the ancestor chain and merges their decisions; it
+uses a different explicit classification ranking, skips absent managers, and
+does not pin one generation across managers. These are decision metadata, not
+retention deletion, field transformation, or evidence that an action occurred.
+
+`reloadPolicies` stages and validates, publishes an immutable shared snapshot,
+then separately replaces the management map. Readers holding the old snapshot
+remain alive, but concurrent reload/management operations can see or produce
+different generations. After the first reload evaluation uses the snapshot,
+while add/update/remove and reporting use the management map. Its version tag
+hashes only sorted IDs, not effects or per-rule versions, and is not an
+integrity digest. Direct load/import failures can leave partial management
+state. See [GOV-DATA-01 and GOV-DATA-02](ROADMAP.md#governance-data-contract-follow-ups).
+
+### Classification and masking policy → JSON helper
+
+[`PolicyEngine::loadFromYAML`](policy_engine.cpp) stages classification
+profiles, resource mappings, mode and `data_masking` rules and swaps them
+under its mutex. A masking rule holds only a leaf field name, strategy,
+truncate length and collection secret: no tenant, resource, path, scalar type,
+or policy generation. Unknown strategy becomes REDACT. `checkQueryPermission`
+evaluates first and copies the masking policy under a separate lock, so a reload
+can mix decision and masking generations. The returned policy is descriptive
+until a consumer applies it.
+
+[`DataMasker`](data_masker.cpp) creates a copied JSON tree, indexes rules by
+field name (first duplicate wins), and traverses objects and arrays; matching
+**string** leaves are transformed at any nesting depth. Non-string scalars
+pass through, as do all fields when disabled or without rules. REDACT emits
+`[REDACTED]`; TRUNCATE preserves short values and otherwise a byte prefix;
+HASH emits `sha_` plus SHA-256, TOKENIZE `tkn_` plus HMAC-SHA256, falling back
+to unkeyed SHA-256 on missing secret/HMAC failure. The temporary rule index
+borrows pointers only for the synchronous call. A scoped search found helper
+calls in tests, not a production `maskFields`/`maskFieldsArray` caller. Thus
+neither a redaction level nor the helper's existence proves a masked response
+or write. See [GOV-DATA-03](ROADMAP.md#governance-data-contract-follow-ups).
+
+### Model decision → optional export and lineage effects
+
+[`ExportApiHandler`](../server/export_api_handler.cpp) owns a shared
+`RocksDBWrapper`, scans it into `BaseEntity` values and passes the vector to
+an exporter plugin; the shown scan stops after 100,000 accepted records, skips
+decode/filter failures and has no cancellation/restart cursor in this path.
+[`JSONLLLMExporter`](../exporters/jsonl_llm_exporter.cpp) calls
+`enforceExportPolicy` before its own writer; this happens **after** the HTTP
+handler's scan. Its request carries job ID, optional collection, user and
+field selectors, with empty classification unless separately populated;
+the helper is bypassed when its non-owning engine pointer is null.
+[`HttpServer`](../server/http_server.cpp) documents that its distinct server
+policy engine is not injected into this governance-engine slot. Other export
+entrypoints and their propagation are tracked in the exporter/server plans;
+this example is not evidence that every export is governed.
+
+With an attached [`ModelGovernancePolicy`](model_governance.cpp), the engine
+delegates to a shared pointer snapshot. The policy snapshots its restricted
+collection set and optional shared audit/lineage pointers; it denies the two
+named classifications or any restricted collection, otherwise permits. Field
+selectors and purpose are recorded metadata, not per-field decisions or JSON
+transforms. Without that policy, the engine's existing classification-only
+fallback has no restricted-collection or lineage decision.
+
+On permit, the policy records a `MODEL_TRAINING` lineage event **before** the
+consumer completes export/training, ignores `recordEvent`'s outcome, then reads
+the last chronologically sorted event for the job ID as its correlation ID.
+Concurrent same-job events or a failed insert can therefore select another
+event; audit failure/circuit-open can coexist with a local insert. The lineage
+tracker owns bounded in-process data; its event IDs are process-local sequences,
+and optional audit forwarding is not proof of durable retention. Its upstream
+walk has a depth bound; downstream traversal repeatedly scans the event index
+and has no visited set/cancellation, so cyclic relationships can fail to
+terminate. These are source-based costs/risks, not benchmark results. See
+[GOV-DATA-04](ROADMAP.md#governance-data-contract-follow-ups).
+
+The separate [`GdprSubjectRightsManager`](gdpr_subject_rights.cpp) snapshots
+caller-registered shared targets, serializes erasure per subject, and returns
+per-store results; zero targets currently reports fully erased. Portability
+concatenates target bytes, suppresses target exceptions and may return/sign a
+partial or empty-looking package. Scoped source search found no production
+registration or call, only test fixtures: it is not evidence of a RocksDB
+erasure/export implementation. Its source appears in test build lists, unlike
+the cited core governance lists.
+
+Build scope: [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) includes the
+policy, masking, model and lineage sources in its core list;
+[`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake) includes them in
+the modular security source list under modular build configuration. Inclusion
+is not proof of runtime construction, configured features or successful build.
 
 ## References
 

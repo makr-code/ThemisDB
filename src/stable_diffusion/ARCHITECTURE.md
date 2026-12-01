@@ -17,7 +17,7 @@ Human_Author: "ThemisDB Team"
 
 # Stable Diffusion Plugin — Architecture Guide
 
-<!-- Status: current | validated: 2026-10-31 | Primary: src/stable_diffusion/ -->
+<!-- Status: current | source-reviewed: 2026-11-30 | Primary: src/stable_diffusion/ -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 **Version:** 1.0
@@ -46,7 +46,8 @@ The plugin separates three orthogonal concerns:
 
 - **Policy-first** — prompts are screened before reaching the generator; blocked prompts
   never touch the model.
-- **Stub-first** — `SDStubGenerator` is always available; stable-diffusion.cpp is optional.
+- **Build-selected strategy** — the default build selects `SDStubGenerator`;
+  stable-diffusion.cpp is optional. Stub success is not inference qualification.
 - **Injection-friendly** — `SDPlugin(std::unique_ptr<ISDGenerator>, SDPromptSanitizer)`
   constructor enables full unit testing.
 - **Provenance owned by the plugin** — `SDPlugin`, not the generator, populates provenance
@@ -135,6 +136,104 @@ SDPlugin::generate(prompt, cfg)
 | Other early error | `success=false`; hash may be set after policy checks, no timestamp |
 | Successful generation | `success=true`; hash uses sanitised prompt and timestamp is set |
 
+### 4.3 Source-traced functional review (2026-11-30)
+
+**Scope / authority:** level1, module-behavior and API-contract; the linked repository-owned
+headers, implementation and test registrations are canonical for these observations.
+This is source inspection, not an executed build, inference or performance result.
+The [wiki inventory](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) records
+`2026-11-30T19:03:26+00:00`, 8,126 sources and one changed `STORAGE.md`; that snapshot
+does not prove worktree coverage. No dedicated diffusion wiki/API-contract page was found
+in the inspected wiki and `ai_context/api_contracts` context. The
+[root maturity aggregate](../../ROADMAP.md) remains EXPERIMENTAL.
+
+#### Flow A — configuration / factory → initialization → text-to-image
+
+- [`SDConfig::fromJson`](sd_config.cpp) uses typed JSON extraction (wrong types can throw),
+  resets non-positive width/height to **512** and steps to **1**, and has no upper-dimension
+  clamp. [`SDPlugin::initialize`](sd_plugin.cpp) overrides JSON `model_path` with its explicit
+  argument; it does not retain JSON width/height/steps/seed/sampler/negative prompt as
+  defaults for subsequent calls. A supplied `SDGenerationConfig` is the effective request.
+  Initialization mutates the saved path before parsing and resets the sanitizer before
+  generator initialization; there is no atomic configuration-publication contract.
+- Direct initialization accepts whatever the injected generator accepts, including empty
+  paths for the stub. [`createPlugin`](sd_plugin_registrar.cpp) skips initialization for
+  absent/empty/non-string paths and ignores the initialization boolean; adapter initialization
+  instead rejects those paths and catches parse/initialization exceptions. These are not
+  equivalent readiness signals.
+- `generateLocked` screens both prompts, validates output dimensions/control buffer/strength
+  and non-empty-path LoRA scale, then calls `applyLoRA` and `generate`. It does **not** validate
+  positive steps, finite CFG scale or a recognized sampler. The native
+  [`SDCppGenerator`](../../include/stable_diffusion/sd_generator.h) forwards the negative prompt,
+  steps, CFG scale and requested dimensions to `txt2img`; any negative seed becomes a
+  clock-derived value (stub: zero). Unknown sampler names execute as `EULER_A`, while
+  `GeneratedImage::sampler` echoes the supplied name.
+- Native context construction fixes F32, automatic thread count and CPU-placement flags;
+  no request device selector or effective-device result exists. `applyLoRA` uses path/scale
+  changes to trigger context recreation, but `recreateContext` only validates the scale and
+  passes the path as `lora_model_dir`; it makes no native call carrying that scale.
+  Neither field-forwarding fixtures nor the adapter's fixed GPU capability flag prove
+  effective device selection, LoRA scaling or successful model execution.
+
+**Target:** make effective defaults/options explicit or reject unsupported settings at the
+existing typed boundary; do not add another fallback. See [SD-FUNC-01](ROADMAP.md#sd-func-01).
+
+#### Flow B — img2img input → native bytes → PNG result
+
+- [`generateImg2ImgLocked`](sd_plugin.cpp) validates source/control buffers and chooses each
+  target dimension from the request when positive, otherwise from the source. Thus inherited
+  `512×512` defaults are not automatic source-size preservation. Buffer validation requires
+  **at least** `width * height * 3`, not exact shape. `strength` is not checked for finiteness
+  or `[0,1]`; `mask_rgb` is neither validated nor consumed.
+- The native wrapper copies source and optional control bytes for synchronous `img2img`,
+  forwarding negative prompt and strength but no mask. The stub returns source pixels and
+  source dimensions unchanged; the strategy's default img2img delegates to text-to-image.
+  Those existing behaviors must not be advertised as denoising/masking support.
+- Both native paths copy `width * height * images[0].channel` bytes before plugin-side
+  dimension validation, with no explicit native channel check. The plugin then treats the
+  buffer as packed RGB: undersized data fails, trailing data is accepted, and four-channel
+  data would not be converted to RGB before encoding.
+- `encodeMinimalPng` emits 8-bit RGB PNG (IHDR/IDAT/IEND, stored deflate), using returned
+  dimensions, not necessarily requested dimensions. The
+  [`GeneratedImage`](../../include/plugins/image_generation_interface.h) contract has
+  `png_data`, status and metadata, **no selectable format or MIME field**. A transport
+  consumer must not infer JPEG/other formats or an existing HTTP content-type contract.
+
+**Target:** explicit supported capabilities, validated source/strength/mask behavior and
+channel-correct output at the existing generator/encoder seam; see
+[SD-FUNC-02](ROADMAP.md#sd-func-02).
+
+#### Flow C — ordered batch / result accounting → reload / shutdown
+
+- [`generateBatch`](sd_plugin.cpp) holds one mutex for the whole loop and returns an ordered,
+  fully materialized vector. Ordinary blocked/validation/`std::exception` generation failures
+  are per-item and later items continue. Allocation/reserve/policy work outside the inner
+  try and non-standard exceptions do not have a guaranteed per-item completion result.
+  There is no batch-count, aggregate-output, prompt-size or step-work limit, deadline,
+  cancellation token or bounded mutex wait in this contract.
+- Successful PNG completion increments `generation_count`; policy rejection increments
+  `blocked_count` only; other handled failures increment `error_count`. Plain integer counters
+  persist across direct reinitialization. `getStatistics`, model/readiness getters and policy
+  reads do not acquire the generation mutex; concurrent snapshots/lifecycle are not proven safe.
+- Success identifies model **path**, requested sampler, actual seed and completion timestamp.
+  Failure metadata is path-dependent; no result binds request ID, model/context generation,
+  source-image identity, negative prompt or complete effective options. Prompt hash alone cannot
+  distinguish two img2img requests with the same prompt and different source images. Context
+  recreation for LoRA/ControlNet is not represented in result identity.
+- Native reinitialization frees the old context first; on failure it restores saved configuration
+  labels, **not the old live context**. By contrast, request-time context recreation constructs
+  the replacement before freeing the previous context. Those different failure effects are not
+  rollback equivalence. Adapter `shutdown` replaces its owned plugin with a fresh, uninitialized
+  build-selected instance (not necessarily a stub); borrowed `getInstance`/`getSDPlugin` pointers
+  become invalid and counters reset. No drain or concurrent pointer-lifetime protocol is present.
+
+**Target:** direct `SDPlugin` + sanitizer + `ISDGenerator` composition, with the existing adapter
+only at the host ownership boundary. Keep result identity and limits on these typed contracts;
+no universal facade/result wrapper/locator. Track completion/accounting in
+[SD-FUNC-03](ROADMAP.md#sd-func-03), publication/lifetime in
+[SD-FUNC-04](ROADMAP.md#sd-func-04). Cancellation remains unsupported today; any later contract
+must distinguish not-started work from completed/partially completed batch work.
+
 ---
 
 ## 5. Configuration (`SDConfig`)
@@ -142,9 +241,9 @@ SDPlugin::generate(prompt, cfg)
 | Field | Default | Constraint |
 |---|---|---|
 | `model_path` | `""` | path to model file |
-| `width` | `512` | clamped to `[1, ∞)` |
-| `height` | `512` | clamped to `[1, ∞)` |
-| `steps` | `20` | clamped to `[1, ∞)` |
+| `width` | `512` | values below 1 reset to 512; request dimensions separately limited to 8192 |
+| `height` | `512` | values below 1 reset to 512; request dimensions separately limited to 8192 |
+| `steps` | `20` | JSON values below 1 reset to 1; per-request steps not validated |
 | `cfg_scale` | `7.0` | classifier-free guidance |
 | `sampler` | `"euler_a"` | sampler name |
 | `seed` | `-1` | `-1` = random |
@@ -177,6 +276,9 @@ v2.2.0 includes a real PNG encoder that writes IHDR + IDAT + IEND using stored-d
 An opt-in real-backend parallel-generation test exists in
 `src/stable_diffusion/tests/test_sd_plugin_real_backend_e2e.cpp`; execution against a
 configured model/runtime is not established by the presence of that test.
+The counters are plain `uint64_t`, not atomics; the public header's atomic-update wording
+does not establish synchronized reads. Initialization and adapter destruction/replacement
+are outside this generation lock.
 
 ## 9. Request Validation Gates
 
@@ -215,6 +317,32 @@ configured model/runtime is not established by the presence of that test.
 The plugin exposes `IImageGenerationBackend` and a `PluginManager` adapter. The scoped source
 does not establish a direct Stable Diffusion server registration or request path.
 **TODO:** verify server integration before documenting a server-facing contract.
+
+### Actual build, loader and test boundary
+
+[`plugins/CMakeLists.txt`](../../plugins/CMakeLists.txt) conditionally adds the module;
+the module [CMake file](CMakeLists.txt) builds a **STATIC** library and configures a manifest.
+Its native option defaults OFF; ON with no found library warns and retains stub compilation.
+Finding a library adds a link and macro but no explicit native-header include directory or
+ABI/version probe in this file. The generic
+[`PluginManager`](../plugins/plugin_manager.cpp) loader resolves `createPlugin` returning
+`IThemisPlugin*`; the module's conditional exports are `themis_imggen_create/destroy` returning
+`IImageGenerationBackend*`. These are different contracts, not proof of a loadable manager plugin.
+The registrar only enables generic directory monitoring; it does not install its reload callback
+or publish a generation route. The scoped server match is only the image-generation type mapping.
+
+[`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) registers focused/registrar tests with
+OpenSSL and a separate native E2E target gated on the feature and found library. The E2E target
+sets the native macro, but its local definitions do not set `THEMIS_SD_ENABLE_SHA256`; linking
+OpenSSL alone is not proof its named digest gate is exercised. Its
+[source](tests/test_sd_plugin_real_backend_e2e.cpp) requires `THEMIS_SD_E2E_MODEL_PATH`,
+checks PNG signatures/positive dimensions and runs concurrent callers; it does not establish
+full PNG decode, option parity, model-generation identity, cancellation, reload or resource bounds.
+Its non-void `requireEnv` uses `GTEST_SKIP()`; build compatibility of that helper is unverified.
+The [modular tests](../../tests/stable_diffusion/CMakeLists.txt) compile module sources directly
+and optionally link the static target; fixtures and simulation are not native/host acceptance.
+No configured build, ABI compatibility, deployed route, real-model run or benchmark is claimed.
+Resolve these boundaries in [SD-FUNC-04](ROADMAP.md#sd-func-04) before native qualification.
 
 ### Critical Integration: stable-diffusion.cpp Plugin Binding
 **Files:** `src/stable_diffusion/` ↔ stable-diffusion.cpp (external)

@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-19"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
 # ThemisDB Project Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
@@ -36,6 +48,25 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 
 **Overall Timeline:** Q1 2026 – Q4 2027  
 **Current Release:** v2.4.0-alpha
+
+### Developer tooling setup
+
+- [~] VSIX guided isolated backend and optional GGUF setup (Target: Q4 2026).
+  Acceptance: explicit per-stage approval, official host-matched digest-verified
+  packages, confined extraction, separate persistent data/config, loopback
+  runtime ownership, pinned optional model, failure/cancellation cleanup and
+  focused tests. See [VSIX setup boundaries](tools/themisdb-devdb-vscode/README.md#guided-local-setup-preview-0118).
+  Source and focused verification cover the setup mechanism. An unmodified
+  published Windows `v2.4.0-alpha` package failed two isolated native startup
+  attempts with `0xC0E90002`; Code Integrity identified its bundled `bcrypt.dll`.
+  VSIX 0.1.19 reuses the canonical packaging OS-DLL policy to reject affected
+  packages before native start/model download; the Windows release runtime
+  gate also applies that policy to extracted packages before executing them.
+  The corrected-source Windows lane in run `46497902684` failed its packaging
+  fixture (`Runtime sync lost the source symlink`) before producing an
+  artifact; the skipped Windows runtime gate is not startup evidence.
+  Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
+  Chat E2E evidence remain open. No GA/readiness gate is closed.
 
 ## Canonical Status Authority
 

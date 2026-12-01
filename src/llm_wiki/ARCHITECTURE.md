@@ -1,6 +1,6 @@
 ---
 Author: "ThemisDB Team"
-Created: "2026-10-31"
+Created: "2026-11-30"
 Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
@@ -109,6 +109,64 @@ The paths below are a source snapshot, not configured execution evidence.
 The C++ reference service was still parsing; external consumers and production
 registration have not been established. The Developer Wiki inventory is a
 historical snapshot rather than verification of this worktree.
+
+### Source identity and lifecycle contracts
+
+The three runtime observations below are tied to declarations and direct
+implementations rather than a universal module facade:
+
+1. **SDK ingest/glob:** `ILLMWikiPlugin::ingest()` receives
+   `source_path` plus `WikiIngestOptions`, and the core implementation first
+   checks initialization and policy reload before `matchGlob()` selects a
+   source [`llm_wiki_plugin_impl.cpp`, lines 271-316;
+   `llm_wiki_plugin_interface.h`, lines 93-111]. It creates only a fixed-text
+   `WikiChunk` (`"Ingested via ThemisDB core LLM Wiki integration."`) and does
+   not read or split the file [`llm_wiki_plugin_impl.cpp`, lines 286-302].
+   The copy key is `source.basename` under `raw_sources/`; the page title is
+   `opts.page_title` or `source.stem`, and the state/page key is
+   `slugify(title)` [`wiki_workspace_orchestrator.cpp`, lines 466-482,
+   158-169]. Slugs are lowercase, separators are hyphenated, punctuation is
+   removed, and `"page"` is the fallback [`wiki_workspace_orchestrator.cpp`,
+   lines 158-169]. Therefore distinct basenames or titles can collide.
+2. **Re-ingest/reload/shutdown:** each page update uses
+   `meta.created` for the existing slug and a timestamped `meta.updated`;
+   provenance and revisions use `slug@timestamp` and `slug:timestamp`
+   [`wiki_workspace_orchestrator.cpp`, lines 97-130, 510-525]. Repeated
+   timestamps or slugs do not define a unique source or revision contract.
+   The plugin appends supplied chunks to `chunks_` after workspace ingest,
+   even when the workspace result contains errors [`llm_wiki_plugin_impl.cpp`,
+   lines 271-318]. Successful reload replaces process policy only after
+   validation and a failed reload restores the previous in-memory policy
+   [`llm_wiki_plugin_impl.cpp`, lines 370-399]. `shutdown()` clears the
+   workspace and in-memory chunks; initialization does not restore that
+   vector [`llm_wiki_plugin_impl.cpp`, lines 159-188, 204-245].
+3. **Plugin query versus direct reader query:** `LLMWikiPluginImpl::query()`
+   under its mutex screens the query and `chunks_` and ignores
+   `top_k`, `min_score`, `save_as_page` and `workspace_root`
+   [`llm_wiki_plugin_impl.cpp`, lines 321-361]. A separate orchestrator
+   overload takes a borrowed `IWikiIndexReader`, applies top-k/min-score, and
+   can write a query page/log [`wiki_workspace_orchestrator.cpp`, lines
+   593-700; `wiki_index_store.h`, lines 136-151]. That overload is not called
+   by core plugin `query()`. It holds the orchestrator mutex across reader
+   and filesystem I/O, and the reader must outlive the synchronous call.
+
+**Observed write and acknowledgement boundary.** Ingest copy, Markdown page,
+state, index and log are separate operations. Copy errors are warnings,
+page opening and state/index/log writes are not checked as one commit, and
+`files_processed`/`chunks_written` are set after attempted workspace work
+[`wiki_workspace_orchestrator.cpp`, lines 472-590]. This is not a durable
+copy/page/state acknowledgement. Direct `save_as_page` also sets
+`saved_page_path` after an `ofstream` that may have failed
+[`wiki_workspace_orchestrator.cpp`, lines 623-650].
+
+**Four source-supported findings**
+
+| Finding | Observed contract | Target direction |
+|---|---|---|
+| Identity collision | Raw key is source basename and page/state key is title slug; no tenant, source revision or chunk identity authorizes or distinguishes records. | Add explicit source/revision and scope keys; collision detection must occur before partial writes. |
+| Partial commit and memory | Workspace counts do not prove copy/page/state/index/log success; plugin memory is appended regardless of workspace result and re-ingest can duplicate entries. | Define a commit boundary and durable result with per-source/per-artifact status and idempotency; retain memory only after the accepted revision. |
+| Query shape and lifetime | Core plugin query is an unranked in-memory scan; direct reader query has a vector-only result and still persists query text/page effects. | Return status-bearing candidates, preserve attribution, separate read/save effects, and define reader/scoped lifetime/cancellation. |
+| Authority bounds | Edition/policy are not caller authorization or artifact admission. `fail_open` permits heuristic screening and RocksDB is only a separate wrapper/build gate. | Name the trusted host and policy/identity seam; keep policy authority distinct from screening and RocksDB/provider wiring. |
 
 ### Core plugin ingestion to workspace
 

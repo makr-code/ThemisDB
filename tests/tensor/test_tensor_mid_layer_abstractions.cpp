@@ -10,8 +10,17 @@
  */
 
 #include <gtest/gtest.h>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
 #include <limits>
+#include <memory>
+#include <sstream>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "tensor/compression_strategy.h"
 #include "tensor/tensor_routing_strategy.h"
@@ -21,6 +30,69 @@
 namespace themis {
 namespace tensor {
 namespace test {
+
+static std::string utcTimestamp(
+    std::chrono::seconds offset = std::chrono::seconds{0}) {
+    using namespace std::chrono;
+    const auto now = floor<seconds>(system_clock::now()) + offset;
+    const auto day = floor<days>(now);
+    const year_month_day date{day};
+    const hh_mm_ss time{now - day};
+
+    std::ostringstream timestamp;
+    timestamp << std::setfill('0')
+              << std::setw(4) << static_cast<int>(date.year()) << '-'
+              << std::setw(2) << static_cast<unsigned>(date.month()) << '-'
+              << std::setw(2) << static_cast<unsigned>(date.day()) << 'T'
+              << std::setw(2) << time.hours().count() << ':'
+              << std::setw(2) << time.minutes().count() << ':'
+              << std::setw(2) << time.seconds().count() << 'Z';
+    return timestamp.str();
+}
+
+class RegistryTestCompressionStrategy final : public ICompressionStrategy {
+public:
+    RegistryTestCompressionStrategy(
+        std::string strategy_name,
+        std::shared_ptr<std::atomic<std::size_t>> call_count)
+        : strategy_name_(std::move(strategy_name)),
+          call_count_(std::move(call_count)) {}
+
+    [[nodiscard]] std::string name() const noexcept override {
+        return strategy_name_;
+    }
+
+    [[nodiscard]] CompressionResult compress(
+        const float*,
+        std::size_t,
+        const std::vector<size_t>&,
+        const CompressionConfig&) const override {
+        ++(*call_count_);
+        CompressionResult result;
+        result.success = true;
+        return result;
+    }
+
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain&,
+        const CompressionConfig&) const override {
+        ++(*call_count_);
+        CompressionResult result;
+        result.success = true;
+        return result;
+    }
+
+    [[nodiscard]] float estimateRatio(
+        const float*,
+        std::size_t,
+        const CompressionConfig&) const override {
+        return 1.0f;
+    }
+
+private:
+    std::string strategy_name_;
+    std::shared_ptr<std::atomic<std::size_t>> call_count_;
+};
 
 // ============================================================================
 // CompressionStrategy Tests
@@ -39,6 +111,19 @@ TEST(CompressionStrategyTest, TTDecompositionBasic) {
     EXPECT_TRUE(result.success);
     EXPECT_GT(result.compression_ratio, 0.0f);
     EXPECT_LE(result.achieved_error, config.tt_epsilon);
+    ASSERT_FALSE(result.compressed_data.empty());
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
+    EXPECT_NEAR(result.compression_ratio,
+                static_cast<float>(result.original_size) /
+                    static_cast<float>(result.compressed_size),
+                1e-6f);
+
+    const std::vector<std::uint8_t> serialized_train(
+        result.compressed_data.begin(), result.compressed_data.end());
+    const auto restored = storage::TTTrain::deserialize(serialized_train);
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_EQ(restored->mode_sizes, (std::vector<std::size_t>{2, 5}));
+    EXPECT_EQ(restored->maxRank(), result.achieved_rank);
 }
 
 TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation) {
@@ -54,6 +139,8 @@ TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation
     EXPECT_GT(result.achieved_error, config.tt_epsilon);
     EXPECT_NE(result.error_message.find("exceeds configured tolerance"),
               std::string::npos);
+    ASSERT_FALSE(result.compressed_data.empty());
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
 
     storage::TensorTrainConfig reference_config;
     reference_config.eps = config.tt_epsilon;
@@ -212,6 +299,78 @@ TEST(CompressionFactoryTest, CreateInvalidStrategy) {
     EXPECT_EQ(invalid, nullptr);
 }
 
+TEST(CompressionFactoryTest, RegisteredHandlesRetainSafeSharedOwnershipOnReplacement) {
+    constexpr char kStrategyName[] = "TEST_REGISTERED_SHARED_OWNERSHIP";
+    const auto first_calls = std::make_shared<std::atomic<std::size_t>>(0);
+    const auto second_calls = std::make_shared<std::atomic<std::size_t>>(0);
+
+    CompressionFactory::registerStrategy(
+        kStrategyName,
+        std::make_unique<RegistryTestCompressionStrategy>(
+            "CUSTOM_V1", first_calls));
+    auto first = CompressionFactory::create(kStrategyName);
+    ASSERT_NE(first, nullptr);
+
+    CompressionFactory::registerStrategy(
+        kStrategyName,
+        std::make_unique<RegistryTestCompressionStrategy>(
+            "CUSTOM_V2", second_calls));
+    auto second = CompressionFactory::create(kStrategyName);
+    ASSERT_NE(second, nullptr);
+
+    EXPECT_NE(first.get(), second.get());
+    EXPECT_EQ(first->name(), "CUSTOM_V1");
+    EXPECT_EQ(second->name(), "CUSTOM_V2");
+
+    const float data[] = {1.0f};
+    const std::vector<std::size_t> mode_sizes{1};
+    CompressionConfig config;
+    EXPECT_TRUE(first->compress(data, 1, mode_sizes, config).success);
+    EXPECT_TRUE(second->compress(data, 1, mode_sizes, config).success);
+    EXPECT_EQ(first_calls->load(), 1u);
+    EXPECT_EQ(second_calls->load(), 1u);
+}
+
+TEST(CompressionFactoryTest, ConcurrentCreateAndReplacementRemainValid) {
+    constexpr char kStrategyName[] = "TEST_REGISTERED_CONCURRENT_ACCESS";
+    constexpr std::size_t kWorkerCount = 4;
+    constexpr std::size_t kCallsPerWorker = 200;
+    const auto call_count = std::make_shared<std::atomic<std::size_t>>(0);
+    std::atomic<std::size_t> failures{0};
+    const auto make_strategy = [call_count]() {
+        return std::make_unique<RegistryTestCompressionStrategy>(
+            "CONCURRENT_CUSTOM", call_count);
+    };
+
+    CompressionFactory::registerStrategy(kStrategyName, make_strategy());
+    std::vector<std::thread> workers;
+    workers.reserve(kWorkerCount);
+    for (std::size_t worker = 0; worker < kWorkerCount; ++worker) {
+        workers.emplace_back([&]() {
+            const float data[] = {1.0f};
+            const std::vector<std::size_t> mode_sizes{1};
+            CompressionConfig config;
+            for (std::size_t i = 0; i < kCallsPerWorker; ++i) {
+                auto strategy = CompressionFactory::create(kStrategyName);
+                if (!strategy || strategy->name() != "CONCURRENT_CUSTOM" ||
+                    !strategy->compress(data, 1, mode_sizes, config).success) {
+                    ++failures;
+                }
+            }
+        });
+    }
+
+    for (std::size_t i = 0; i < kCallsPerWorker; ++i) {
+        CompressionFactory::registerStrategy(kStrategyName, make_strategy());
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+
+    EXPECT_EQ(failures.load(), 0u);
+    EXPECT_EQ(call_count->load(), kWorkerCount * kCallsPerWorker);
+}
+
 // ============================================================================
 // TensorSummaryTypes Tests
 // ============================================================================
@@ -310,6 +469,36 @@ TEST(PrioritizationTest, RankBased) {
     EXPECT_TRUE(strategy.sort(summaries));
 }
 
+TEST(PrioritizationTest, RankBasedParsesStrictUtcTimestamps) {
+    RankBasedPrioritization strategy;
+    strategy.rank_weight = 0.0f;
+    strategy.freshness_weight = 1.0f;
+
+    BaseTensorSummary fresh;
+    fresh.created_at = utcTimestamp();
+    BaseTensorSummary fractional;
+    fractional.created_at = utcTimestamp(std::chrono::seconds{-1});
+    fractional.created_at.insert(fractional.created_at.size() - 1, ".5");
+    BaseTensorSummary invalid_date;
+    invalid_date.created_at = "2026-02-30T25:61:61Z";
+    BaseTensorSummary unsupported_offset;
+    unsupported_offset.created_at = "2026-11-30T21:00:00+00:00";
+    BaseTensorSummary future;
+    future.created_at = utcTimestamp(std::chrono::hours{2});
+
+    const std::vector<const BaseTensorSummary*> summaries{
+        &fresh, &fractional, &invalid_date, &unsupported_offset, &future
+    };
+    const auto priorities = strategy.prioritize(summaries);
+
+    ASSERT_EQ(priorities.size(), summaries.size());
+    EXPECT_FLOAT_EQ(priorities[0], 1.0f);
+    EXPECT_FLOAT_EQ(priorities[1], 1.0f);
+    EXPECT_EQ(priorities[2], 0.0f);
+    EXPECT_EQ(priorities[3], 0.0f);
+    EXPECT_EQ(priorities[4], 0.0f);
+}
+
 TEST(PrioritizationTest, CostBased) {
     CostBasedPrioritization strategy;
     EXPECT_EQ(strategy.name(), "COST_BASED");
@@ -369,8 +558,111 @@ TEST(AdaptiveRoutingTest, RecordOutcome) {
     strategy.recordOutcome(decision, true, 45.0f);
     strategy.recordOutcome(decision, false, 100.0f);
 
-    // Should have recorded 3 outcomes without crashing
-    // In production, we'd check internal metrics
+    index::AnnQueryContext context;
+    const auto learned = strategy.route({}, 0, 1.0f, context);
+    EXPECT_EQ(learned.primary_target, "GRAPH_VALIDATION");
+    EXPECT_NEAR(learned.expected_latency_ms, 65.0f, 1e-5f);
+    EXPECT_NE(learned.reason.find("3 learned observations"), std::string::npos);
+}
+
+TEST(AdaptiveRoutingTest, UsesFiniteBaselineAndDeterministicScoring) {
+    AdaptiveRouting strategy;
+    index::AnnQueryContext context;
+
+    const auto baseline = strategy.route({}, 0, 1.0f, context);
+    EXPECT_EQ(baseline.primary_target, "GRAPH_VALIDATION");
+    EXPECT_FLOAT_EQ(baseline.expected_latency_ms, 0.0f);
+    EXPECT_TRUE(std::isfinite(baseline.expected_latency_ms));
+
+    RoutingDecision target_z;
+    target_z.primary_target = "Z_TARGET";
+    RoutingDecision target_a;
+    target_a.primary_target = "A_TARGET";
+    RoutingDecision slow_target;
+    slow_target.primary_target = "SLOW_TARGET";
+    RoutingDecision failed_target;
+    failed_target.primary_target = "FAILED_TARGET";
+    RoutingDecision invalid_target;
+    invalid_target.primary_target = "INVALID_TARGET";
+    RoutingDecision negative_target;
+    negative_target.primary_target = "NEGATIVE_TARGET";
+    RoutingDecision empty_target;
+
+    strategy.recordOutcome(target_z, true, 100.0f);
+    strategy.recordOutcome(target_a, true, 100.0f);
+    strategy.recordOutcome(slow_target, true, 1000.0f);
+    strategy.recordOutcome(failed_target, false, 0.0f);
+    strategy.recordOutcome(invalid_target, true,
+                           std::numeric_limits<float>::quiet_NaN());
+    strategy.recordOutcome(negative_target, true, -1.0f);
+    strategy.recordOutcome(empty_target, true, 1.0f);
+
+    const auto first = strategy.route(
+        {}, 0, std::numeric_limits<float>::quiet_NaN(), context);
+    const auto second = strategy.route({}, 0, 1.0f, context);
+    EXPECT_EQ(first.primary_target, "A_TARGET");
+    EXPECT_EQ(second.primary_target, "A_TARGET");
+    EXPECT_FLOAT_EQ(first.expected_latency_ms, 100.0f);
+    EXPECT_NE(first.reason.find("1 learned observations"), std::string::npos);
+    EXPECT_LE(static_cast<unsigned>(first.priority), 100u);
+}
+
+TEST(AdaptiveRoutingTest, CopiesKeepIndependentMetricSnapshots) {
+    AdaptiveRouting original;
+    RoutingDecision path_a;
+    path_a.primary_target = "PATH_A";
+    original.recordOutcome(path_a, true, 10.0f);
+
+    AdaptiveRouting copied(original);
+    RoutingDecision path_b;
+    path_b.primary_target = "PATH_B";
+    original.recordOutcome(path_b, true, 0.0f);
+
+    index::AnnQueryContext context;
+    EXPECT_EQ(original.route({}, 0, 1.0f, context).primary_target, "PATH_B");
+    EXPECT_EQ(copied.route({}, 0, 1.0f, context).primary_target, "PATH_A");
+
+    AdaptiveRouting assigned;
+    assigned = original;
+    EXPECT_EQ(assigned.route({}, 0, 1.0f, context).primary_target, "PATH_B");
+}
+
+TEST(AdaptiveRoutingTest, ConcurrentOutcomesAndRoutingAreSafe) {
+    constexpr std::size_t kThreadCount = 6;
+    constexpr std::size_t kIterations = 300;
+    AdaptiveRouting strategy;
+    std::atomic<std::size_t> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreadCount);
+
+    for (std::size_t thread_index = 0;
+         thread_index < kThreadCount;
+         ++thread_index) {
+        threads.emplace_back([&, thread_index]() {
+            RoutingDecision outcome;
+            outcome.primary_target =
+                "TARGET_" + std::to_string(thread_index % 3);
+            index::AnnQueryContext context;
+            for (std::size_t i = 0; i < kIterations; ++i) {
+                strategy.recordOutcome(
+                    outcome, (i % 4) != 0, static_cast<float>(i % 40));
+                const auto decision = strategy.route({}, 0, 2.0f, context);
+                if (decision.primary_target.empty() ||
+                    !std::isfinite(decision.confidence) ||
+                    !std::isfinite(decision.expected_latency_ms) ||
+                    decision.expected_latency_ms < 0.0f ||
+                    decision.priority > 100) {
+                    ++failures;
+                }
+            }
+        });
+    }
+
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(failures.load(), 0u);
 }
 
 TEST(RoutingFactoryTest, CreateValidRoutingStrategies) {

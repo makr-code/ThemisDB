@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-05"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,143 @@ These references are guidance, not proof that the module meets their recommendat
 - [ ] Add a versioned, reproducible prompt-quality and adversarial evaluation suite with disclosed datasets/configuration (Target: v2.5.0).
 - [ ] Design an explicitly owned, opt-in rewrite integration contract; do not imply automatic rewriting until a caller and downstream validation boundary are approved (Target: v3.0.0 planning).
 - [ ] Evaluate bounded scale, privacy, and operational requirements for any integrated pipeline before enabling it by default (Target: v3.0.0 planning).
+
+## Bounded functional-contract packets (2026-11-30)
+
+Level1 / SOT: module-behavior; docs synchronization: `DOC-WEEKLY-2026-49`.
+These four **open** packets refine existing v2.5.0 Waves 1–2 publication,
+persistence, failure and performance work and the existing explicit-integration
+planning lane; they do not close historical gates or schedule a new pipeline.
+Canonical evidence and three bounded flows:
+[source-traced architecture](./ARCHITECTURE.md#source-traced-functional-contracts-2026-11-30).
+No production implementation, runtime build, benchmark or broad security audit
+was performed in this review.
+
+### PRM-FUNC-01 — Coherent template publication (P0)
+
+- **Scope / affected source:** `prompt_manager.cpp` / `prompt_manager.h`,
+  `prompt_version_control.cpp`, `self_improvement_orchestrator.cpp::deployOptimizedVersion`,
+  `src/server/prompt_api_handler.cpp`; module owner with server adapter owner.
+- **Observed → target:** duplicate-ID insertion preserves old RAM but writes
+  new DB content and reports the new template; DB-only records cannot be
+  updated after restart. Define create-versus-replace semantics and an explicit
+  publish operation using existing manager/version types; publish one selected
+  revision consistently to readers, history and the deployment caller.
+  Borrowed CF handles currently do not select manager wrapper operations.
+- **Errors / edges:** invalid empty-ID sentinel becomes HTTP 201; failed writes
+  are logged after RAM mutation; corrupt list records are skipped without a
+  completeness signal; version/head writes are separate.
+- **Validation:** extend current manager/server tests using an in-memory
+  manager and a real temporary RocksDB store, controlled failed writes and
+  corrupt records; add restart and coordinated concurrent read/publish cases.
+  Run the resolved manager/server CTest registrations; retain exact profile,
+  command and result rather than infer a run from source presence.
+- [ ] Choose and test duplicate conflict or explicit replacement; same-ID
+  optimizer deployment must expose exactly the acknowledged content in RAM,
+  DB-backed GET/list and reopened storage.
+- [ ] Specify durability and partial-list outcomes on existing operations;
+  distinguish missing, corrupt and unavailable storage, and never acknowledge
+  durable publication after an injected write failure.
+- [ ] DB-readable templates remain updatable after reopen; verify actual CF
+  selection/key scope without silently migrating existing records. HTTP maps
+  invalid creation and conflicts to documented non-201 outcomes.
+- [ ] A barrier-controlled reader sees a complete old or new published revision,
+  never a mixed template/history pair; document any intentionally weaker list
+  snapshot guarantee. Review API/persisted-format compatibility before changes.
+
+### PRM-FUNC-02 — Effective prompt and revision binding (P0)
+
+- **Scope / affected source:** `prompt_engineering_integration.{cpp,h}`,
+  `prompt_manager.cpp`, `prompt_template_compiler.{cpp,h}`; module owner.
+- **Observed → target:** hooks re-read the manager, ignore `active` and latest
+  version content, record the previous head ID and discard the new snapshot ID.
+  Bind original/rendered text and exact selected revision once per execution;
+  distinguish template revision from execution snapshot and host model/tokenizer
+  identity using existing typed composition, not another façade.
+- **Errors / edges:** define absent/inactive/empty-template outcomes, null and
+  non-object JSON context, missing keys and renderer grammar compatibility.
+  Manager multi-key substitution can expand inserted placeholders in unordered
+  order; RAG's original-template-only renderer behaves differently. Images are
+  text, and DOCUMENT_CHUNK default serialization drops sources.
+- **Validation:** deterministic tests with two revisions and first execution,
+  concurrent publication barriers, inactive templates, scalar/null contexts,
+  cross-key placeholder literals, UTF-8, image text and typed chunk sources;
+  compare exact bytes captured by a controlled host adapter.
+- [ ] A returned execution revision identifies the exact effective bytes, even
+  on first execution and concurrent publish; selecting template versus history
+  is explicit and unresolved placeholders/type errors have documented outcomes.
+- [ ] Reuse `IPromptTemplate`/typed slots where chosen with explicit legacy
+  compatibility; do not treat STRING/LIST/DOCUMENT_CHUNK as system/user roles.
+  Preserve source associations outside lossy text serialization.
+- [ ] Host handoff preserves separate system/user/context intent and records
+  selected model/tokenizer identity (or explicitly unavailable identity);
+  test identity/digest changes when revision, render inputs or host selection
+  changes. No token-precise claim without the selected tokenizer evidence.
+
+### PRM-FUNC-03 — Bounded context and reservation lifetime (P1)
+
+- **Scope / affected source:** `rag_prompt_builder.{cpp,h}`,
+  `rag_context_budget_manager.{cpp,h}` and their current tests; coordinate only
+  the formatter boundary with existing `src/llm/rag_helpers.cpp` consumers.
+- **Observed → target:** standalone selection admits an oversized first chunk
+  and excludes framing overhead; byte counts are not tokenizer counts.
+  Reservation handles retain raw manager callbacks and reset does not invalidate
+  them. Make builder bounds and reservation ownership/generation semantics
+  enforceable without reimplementing retrieval or the host's RAG assembler.
+- **Errors / edges:** choose explicit reject/drop/partial behavior for zero
+  budget and oversized first evidence; include separators/header/footer and
+  repeated placeholders in final-size accounting. Preserve chunk/source IDs
+  and truncation reason, not only a boolean. Decide reset with live handles:
+  reject it or isolate old generations; old releases must not debit new work.
+- **Validation:** extend builder tests and `RCB-01..08` in
+  `tests/test_prompt_engineering_v190.cpp`; controlled sequence:
+  allocate old → reset → allocate new → release old, plus move/double release,
+  concurrent allocate/release/snapshot and supported manager/handle shutdown.
+- [ ] For every accepted standalone result the documented final byte bound
+  holds, including zero/one-byte, UTF-8 and framing cases; any partial evidence
+  is marked with a stable source mapping. Host token limits remain separate.
+- [ ] Allocation never exceeds total budget; stale-handle release leaves the
+  new generation unchanged and snapshot consistency is specified/tested.
+  Enforce manager-outlives-handle or owned reservation state; no dangling callback.
+- [ ] Measure actual builder/render and reservation paths at disclosed prompt
+  sizes/chunk counts and concurrency; record latency/allocation/retained-byte
+  baseline before setting budgets. The header's 100 µs target is not a result.
+
+### PRM-FUNC-04 — Host completion and evidence (P1)
+
+- **Scope / affected source:** `prompt_engineering_integration.{cpp,h}`,
+  `tests/test_prompt_engineering_integration.cpp`,
+  `tests/llm/test_llm_inference_roles.cpp`, `tests/CMakeLists.txt`,
+  `tests/prompt_engineering/CMakeLists.txt`; module/test owners with one named host.
+- **Observed → target:** no production hook pair caller was found in the bounded
+  source search; actual RAG hosts call prepare/generate separately. `afterExecution`
+  counts unknown/duplicate IDs, infers timeout versus parse failure from text,
+  cannot return reflected output, and leaves abandoned contexts indefinitely.
+  Define explicit host-owned terminal/error/partial/cancel handling at the
+  existing typed boundary before proposing production hook wiring.
+- **Errors / edges:** specify exactly-once completion or explicit retry attempts,
+  provider exception/empty success/partial text/cancellation and abandonment.
+  Snapshot config consistently across hooks and reconfiguration. Worker stop
+  joins an in-flight optimization; a polling interval is not a deadline.
+- **Validation:** fix registration/profile mapping first: root CMake names the
+  absent `prompt/test_prompt_engineering_integration.cpp`, while the root source
+  has skipped legacy lifecycle tests. Current role test only calls the pre-hook;
+  its real-model test is separate and skippable. Run the resolved focused targets
+  and label; record test names, executed/skipped counts and backend availability.
+- [ ] A controlled adapter captures the exact effective request and completes
+  success, provider failure, partial/cancel and thrown-call cases with preserved
+  reason; duplicate/unknown completion causes zero extra performance/feedback
+  records. Reflection is explicitly advisory or has a reviewed output contract.
+- [ ] Define configured active-count/retained-byte and abandonment limits; test
+  that outstanding state returns to zero after all terminal paths. Use controlled
+  callbacks to test config replacement and shutdown during work; document
+  blocking behavior rather than invent a hard cancellation deadline.
+- [ ] Demonstrate one named host handoff with registration and captured request/
+  terminal evidence; keep controlled tests separate from an optional real-model
+  run. Missing model or skipped inference is not E2E acceptance.
+- [ ] Record direct-path read/commit counts and synchronous completion cost
+  with optimization/reflection on/off against the same-environment baseline;
+  no new latency guarantee or historical gate closure without measurements.
 
 ## Implementation Phases
 

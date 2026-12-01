@@ -40,6 +40,8 @@ struct SkillDescriptor {
     std::string name;
     std::string description;
     std::filesystem::path package_root;
+    /// SHA-256 of the bounded SKILL.md bytes selected at discovery/load.
+    std::string revision_sha256;
 };
 
 /**
@@ -48,6 +50,13 @@ struct SkillDescriptor {
 struct SkillDocument {
     SkillDescriptor descriptor;
     std::string instructions;
+};
+
+/** @brief A resource read with explicit manifest and file identities. */
+struct SkillResource {
+    std::string content;
+    std::string manifest_sha256;
+    std::string resource_sha256;
 };
 
 /**
@@ -108,6 +117,18 @@ public:
      *         missing files, encoding errors, or size-limit violations.
      */
     [[nodiscard]] ::themis::Result<std::string> readResource(
+        std::string_view name,
+        std::string_view relative_path) const;
+
+    /**
+     * @brief Read a resource and return its manifest/file SHA-256 identities.
+     * @param name Exact discovered skill name.
+     * @param relative_path Bounded package-relative resource path.
+     * @return Resource bytes and identities, or a typed path/content/size error.
+     * @note The returned values describe the bytes opened by this call. They
+     *       do not create an atomic package revision across separate calls.
+     */
+    [[nodiscard]] ::themis::Result<SkillResource> readResourceWithRevision(
         std::string_view name,
         std::string_view relative_path) const;
 

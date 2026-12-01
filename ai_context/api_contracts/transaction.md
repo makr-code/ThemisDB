@@ -75,6 +75,15 @@ until the decision's WAL flush is confirmed or its record is reconstructed
 from WAL. `decision_recorded=false` means unconfirmed, not proof of absence;
 recovery without a decision remains unresolved. The new durable-decision
 field changes the C++ record layout, so consumers must rebuild.
+WAL managers bound the raw serving cache by configured entry and serialized-byte
+limits (defaults: 10,000 entries, 64 MiB). Startup replay is separately capped
+at 100,000 records and 256 MiB of value bytes, and one logical entry is capped
+at 16 MiB by default. Exceeding these limits fails startup rather than accepting
+a partial history. Cache eviction alone does not invalidate callback-built
+transaction replay state, but explicit truncation, incomplete or non-contiguous
+physical replay, or an ambiguous write does. Strict incomplete-tail rejection
+is enabled for the global and distributed transaction managers and the sharding
+2PC coordinators.
 An in-process GlobalTransactionManager ABORT reserves the transaction before
 WAL I/O. A concurrent lifecycle owner is rejected, and an unconfirmed ABORT
 blocks COMMIT while remaining UNKNOWN in the recovery report. An ABORT retry
@@ -92,6 +101,10 @@ records require a non-empty identifier. Duplicate BEGIN records for the same
 ID are rejected. Historical conflicting or incomplete WALs require
 operator-controlled reconciliation; callers must block readiness when replay
 throws.
+The replay limits cap accepted WAL input; they do not establish a fixed heap
+budget for callback-maintained maps, whose overhead also depends on distinct
+transaction and participant identifiers. Loss of the entire WAL directory or
+transaction-aware retention remains outside this detection contract.
 The HTTP
 `/dtxn/*` runtime persists its `DistributedTransactionCoordinator` WAL below the
 configured storage WAL directory (or database directory), replays it before

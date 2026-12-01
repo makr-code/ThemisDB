@@ -8,6 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
     find_package(spdlog CONFIG REQUIRED)
     find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(OpenSSL REQUIRED)
     include(CTest)
     if(BUILD_TESTING)
         find_package(GTest CONFIG REQUIRED)
@@ -22,7 +23,7 @@ target_include_directories(themis_agent_skills PUBLIC
 )
 target_compile_features(themis_agent_skills PUBLIC cxx_std_20)
 target_link_libraries(themis_agent_skills PUBLIC
-    yaml-cpp::yaml-cpp spdlog::spdlog nlohmann_json::nlohmann_json
+    yaml-cpp::yaml-cpp spdlog::spdlog nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
 install(TARGETS themis_agent_skills ARCHIVE DESTINATION lib COMPONENT development)
 

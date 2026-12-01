@@ -83,11 +83,188 @@ Upstream whisper.cpp documents quantization and hardware-specific execution opti
 options and their trade-offs must be verified against the actual dependency revision and target
 hardware before adoption [R5].
 
-**Overall finding:** suitable as an optional transcription plugin and development integration;
-not yet evidenced for production accuracy, real-time streaming, diarisation, concurrent throughput,
+**Overall finding:** optional plugin/API integration exists; the functional contracts below remain
+open, with no established production accuracy, real-time streaming, diarisation, concurrent throughput,
 or bounded resource consumption. Benchmarks using synthetic PCM or the stub establish dispatch
-cost only. The generated developer wiki was last refreshed 2026-11-02 and has no whisper-specific
-curated page; source code and this module's active documentation take precedence.
+cost only. The developer wiki inventory snapshot is `2026-11-30T19:03:26+00:00`
+(`source_count=8126`, one changed source: `STORAGE.md`); it is not proof of the current
+worktree or native execution. No dedicated Whisper wiki/API-contract page was found in the
+bounded lookup; source code and this module's active documentation take precedence.
+
+## Source-traced functional packets
+
+Review: 2026-11-30; level1, SOT `module-behavior` / `api-contract`;
+documentation milestone `DOC-WEEKLY-2026-49`. All four packets are **open**.
+They refine existing Waves 1–2 and 4–6, not new release commitments or closure of
+historical milestones. See the three
+[source-traced flows](ARCHITECTURE.md#43-source-traced-functional-contracts-2026-11-30).
+Targets below remain proposals, subject to the existing model/corpus/host gates.
+Stub, preset or simulated fixtures are unit-contract evidence only, never
+production inference proof.
+
+### WHISPER-FUNC-01 — Decoded audio and native time-base agreement (P0)
+
+- [ ] Establish validated, bounded WAV/direct-PCM input and an explicit native-rate
+  policy in the existing reader/transcriber/plugin path (Target: proposed
+  v2.5.0-beta1 / rc1; Waves 1–2).
+
+**Scope / source evidence:** `include/whisper/audio_chunk_reader.h:25–47`,
+`include/plugins/audio_backend_interface.h:53–62,95–100`,
+`src/whisper/audio_chunk_reader.cpp:92–210`,
+`src/whisper/whisper_plugin.cpp:187–207` and
+`src/whisper/whisper_transcriber.cpp:251–293`.
+WAV returns the declared rate; native inference uses it only for duration, never
+normalization/admission. Data-length clipping, frame flooring, unchecked short
+reads and short declared `fmt` chunks can admit incomplete data. Full WAV bytes
+plus decoded PCM coexist without a configured limit.
+
+**Target / work:** Reject malformed encodings/rates/non-finite PCM before
+inference; define resample-or-reject behavior for non-native rates and preserve
+original versus effective units. Validate RIFF/chunk/frame lengths, byte rate and
+block alignment; cap encoded bytes and decoded samples/duration before excess
+allocation. Preserve caller association with the source recording and normalized
+sample ranges through the existing typed boundary; do not infer storage persistence.
+
+**Validation / acceptance** (extend
+`src/whisper/tests/test_whisper_plugin.cpp`, especially N4/S1–S3; reuse Wave 1's
+approved native-provider job):
+- [ ] Assert exact nonzero decoded samples: PCM16 stereo frames `(16384,-16384)`
+  and `(32767,0)` yield `0` and `32767/65536`; float32 frames have explicit expected
+  means within a declared tolerance. Include unknown/padded chunks and supported
+  versus rejected encoding cases, not only frame counts.
+- [ ] Zero/NaN/infinite/unsupported rates, NaN/infinite PCM, short `fmt`, truncated
+  data, incomplete frames and byte/block inconsistencies have deterministic errors.
+  Limit−1/limit/limit+1 inputs prove bounds before inference and excess allocation.
+- [ ] Licensed known speech at 8/16/48 kHz has either documented rejection or
+  equivalent normalized samples/duration and pinned-provider transcript results
+  under fixed tolerances. Record model digest, dependency/build/device and audio
+  identity; a preset transcript or successful empty result cannot pass this gate.
+
+### WHISPER-FUNC-02 — Input-derived native results and effective model generation (P0)
+
+- [ ] Bind language/results/options to the actual input and initialized native
+  generation, including reload and adapter drain semantics (Target: proposed
+  v2.5.0-rc1; Waves 1–3; coordinate lifecycle with the host).
+
+**Scope / source evidence:** `src/whisper/whisper_transcriber.cpp:207–243,271–317`,
+`include/whisper/whisper_transcriber.h:225–297`,
+`src/whisper/whisper_config.cpp:21–77`,
+`src/whisper/whisper_plugin.cpp:100–119,228–244` and
+`src/whisper/whisper_plugin_registrar.cpp:40–73,110–120`.
+Detection never processes supplied PCM, uses a prior context language ID and ignores
+the detection return status. Reinitialization short-circuits before new model,
+digest or options; requested plugin config may differ from effective native config.
+Greedy sampling plus a beam-size assignment does not establish beam search;
+quality threshold is unused and confidence `1.0` is not calibrated.
+
+**Target / work:** Compute/validate language features for each admitted input;
+use checked native return values and valid probability indices. Explicitly apply
+or reject unsupported settings and reload, report effective model/digest/backend/
+device/options rather than request labels, and synchronize initialization with
+in-flight calls and borrowed adapter instances. Keep direct provider ownership;
+do not route real inference through the stub/factory bridge.
+
+**Validation / acceptance** (extend
+`src/whisper/tests/test_whisper_plugin.cpp` J/M/U and
+`src/whisper/tests/test_whisper_plugin_registrar.cpp`; check
+`src/whisper/CMakeLists.txt`, `tests/CMakeLists.txt`,
+`tests/whisper/CMakeLists.txt` and `benchmarks/CMakeLists.txt`):
+- [ ] An approved real provider detects two fixed, distinct-language recordings
+  before any transcription and in reversed/interleaved order; each result follows
+  current input, not prior context. Detection failure, silence and invalid language
+  results have explicit outcomes without reading uninitialized probabilities.
+- [ ] Model A → B, changed digest/options, failed reload and concurrent
+  initialize/transcribe/shutdown either publish one verified generation atomically
+  or reject explicitly. No old borrowed instance is used after replacement.
+  Check under a supported sanitizer; retain existing tests as fixtures only.
+- [ ] Assert effective greedy/beam strategy and supported thread/language/translate
+  settings; unsupported thresholds/devices are rejected or reported unavailable.
+  Capture native build/link and provider identity, CTest discovery, nonzero executed
+  test counts and known-audio transcript evidence. Register missing registrar/native
+  coverage and correct benchmark discovery; the conditional digest-rejection test
+  is not model-load or inference proof. Verify native header/deleter declaration
+  visibility and include paths; source presence/library discovery alone is not
+  proof that the enabled native branch compiles.
+
+### WHISPER-FUNC-03 — Original offsets, VAD edges and stream completion (P0)
+
+- [ ] Make VAD selection and synchronous callback/final-result semantics faithful
+  to original audio and explicit on partial failure (Target: proposed
+  v2.5.0-rc1 for correctness; v3.0.0-alpha1/alpha2 for genuine incremental
+  inference; Waves 2 and 4–5).
+
+**Scope / source evidence:** `include/whisper/voice_activity_detector.h:109–139`,
+`include/whisper/whisper_transcriber.h:131–144,480–494`,
+`include/plugins/audio_backend_interface.h:33–48,113–143`,
+`src/whisper/whisper_plugin.cpp:319–414` and
+`src/whisper/whisper_transcriber.cpp:285–290,354–361`.
+VAD closes at the end of the first silent frame, counting it toward minimum speech.
+Range concatenation loses offsets and trusts injected bounds; silence still reaches
+the provider as empty PCM. Calls have no shared utterance state or final flush.
+Native callbacks contain completed text with zero default times; diarisation wraps
+the whole duration, not native speaker/segment timing. Callbacks run synchronously
+under the request mutex; standard exceptions lose final text in a fresh error,
+non-standard exceptions escape, and re-entry can deadlock. Returned failures count
+as transcriptions, not errors.
+
+**Target / work:** Validate ranges/configuration and preserve source-to-selected
+sample mapping, distinguish source versus retained duration, define no-speech and
+empty-input behavior, and document stateless boundaries or add explicit bounded
+utterance/final-flush semantics only if required. Specify callback thread/re-entry,
+partial retention, cancellation and exactly one final outcome using existing types.
+Do not fabricate token times/speakers; report unavailable capability until measured.
+
+**Validation / acceptance** (extend
+`src/whisper/tests/test_whisper_plugin.cpp` O/P/Q/R/T):
+- [ ] Assert exact VAD ranges: at 16 kHz / 10 ms, speech `[160,320)` in a 480-sample
+  input excludes `[320,480)` under the corrected declared policy. A 40 ms burst
+  followed by silence must not pass a 50 ms minimum merely due to the closing
+  frame. Cover tail-frame/final close, split calls, all-silence, missing/empty audio
+  and reversed/overlapping/out-of-bounds injected ranges without invalid iteration.
+- [ ] Two separated speech spans preserve original source offsets and durations;
+  known-audio native segments/tokens have monotonic millisecond times, checked
+  values/tolerances and a final transcript matching the declared batch policy.
+  Preset O2 token times do not establish native timing or incremental delivery.
+- [ ] Throw both `std::runtime_error` and a non-standard exception after delivery,
+  attempt same-plugin re-entry, and cancel at declared boundaries: no deadlock,
+  explicit retained/lost partial text policy, one final outcome and consistent
+  attempt/success/error counters. Real incremental acceptance requires callbacks
+  before completion on the approved provider, not the current one-token fallback.
+
+### WHISPER-FUNC-04 — Complete binary decoder output with bounded completion (P0)
+
+- [ ] Make the existing FFmpeg reader distinguish complete decode from partial/
+  failed output and bound process completion (Target: proposed v2.5.0-beta1 / rc1;
+  Wave 2).
+
+**Scope / source evidence:** `include/whisper/audio_chunk_reader.h:112–139`,
+`src/whisper/audio_chunk_reader.cpp:279–355` and
+`src/whisper/whisper_plugin.cpp:187–222`.
+The 500 MiB cap limits accepted stdout bytes, not deadline or total memory.
+Per-read byte tails are discarded, character storage is cast to native floats,
+nonzero exit with any samples is accepted, and empty exit-zero output is returned.
+Blocking pipe close also runs on exception; Windows uses `_popen` text mode with
+POSIX command syntax. No cancellation/deadline is present.
+
+**Target / work:** Within the reader, use host-appropriate binary process/argument
+handling, retain byte fragments and decode little-endian float32 safely, check
+read/exit status and reject incomplete output or explicitly signal partial failure.
+Bound probe/decode/read/terminate/reap and decoded allocation; cleanup must honor
+the deadline even after the output cap. Preserve errors through `transcribeFile`.
+
+**Validation / acceptance** (extend
+`src/whisper/tests/test_whisper_plugin.cpp` L2/L3 and file error cases):
+- [ ] Controlled subprocess reads split known float encodings at every byte
+  boundary; assert exact decoded values/counts. Reject trailing incomplete floats,
+  read failure, nonzero exit after valid audio and empty successful output according
+  to the declared policy; never silently transcribe a failed decoder's prefix.
+- [ ] Missing/hanging probe, stalled decode, cancellation and output-cap failure
+  terminate/reap within a configured deadline plus fixed test tolerance; measure peak
+  allocation, not just accepted bytes. Exercise the binary Windows and POSIX paths.
+- [ ] A real supported FFmpeg build decodes licensed known audio to the declared
+  16 kHz mono values/count/duration within fixed tolerance, followed by approved
+  native-provider transcript acceptance from WHISPER-FUNC-01. Process doubles alone
+  prove error handling, not codec or ASR correctness.
 
 ## Release Roadmap: v2.5.0 and v3.0.0
 
@@ -119,6 +296,10 @@ measured, reported as pass/fail, and revised only with recorded evidence. **Vali
 unit tests, CTest discovery, optional model-backed integration test, and benchmark artifact review.
 
 #### Wave 2 — Input/resource and inference hardening (P0; 2–4 engineer-weeks)
+
+The functional packets above refine these tasks: WHISPER-FUNC-01 (input/rate),
+WHISPER-FUNC-02 (effective initialization/language), WHISPER-FUNC-03
+(VAD/completion) and WHISPER-FUNC-04 (decoder outcome/bounds).
 
 - [ ] Define and enforce initialization/reload versus in-flight transcription
   and adapter shutdown lifetime semantics. `WhisperPlugin::initialize` calls

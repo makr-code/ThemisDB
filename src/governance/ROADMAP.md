@@ -84,6 +84,88 @@ assignments require maintainer confirmation.
   host wiring, denials, fallback and disabled-auth behavior. Coordinate with
   the [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 
+### Governance data contract follow-ups
+
+These refine Waves 1, 3 and 6; the
+[source-observed chains](ARCHITECTURE.md#source-observed-runtime-data-contracts)
+distinguish present behavior from the proposed changes below. Targets remain
+proposed and compatibility-sensitive changes require maintainer approval.
+
+- [ ] **GOV-DATA-01 — Coherent policy publication and identity** (P1;
+  Target: v2.5.0, Wave 1). Owner: governance policy lifecycle;
+  [`policy_manager.cpp`](policy_manager.cpp),
+  [`policy_manager.h`](../../include/governance/policy_manager.h),
+  [`policy_engine.cpp`](policy_engine.cpp), their callers and focused tests.
+  Invariant: management/reporting and evaluation must identify the same
+  published rule generation; a failed load must not silently publish a partial
+  replacement. Stage direct YAML/JSON import before replacement; define a
+  single explicit publication path for edits, rollback and reload, preserving
+  immutable reader lifetime. Identify a generation by its full canonical
+  effective content, not only rule IDs; return the generation with decisions
+  and masking policy from one snapshot. Input: complete rules/profiles/masking
+  configuration and explicit publish request; output: success plus generation,
+  or structured failure and unchanged prior generation. Test malformed later
+  rules, duplicate IDs, same-ID changed effects, sequential edits after reload,
+  concurrent readers/edit/reloads and rollback, decision/mask generation match,
+  persisted reload/restart and failure between publication steps. Define
+  compatibility for current management callers before changing public results.
+
+- [ ] **GOV-DATA-02 — Defined decision and classification precedence** (P1;
+  Target: v3.0.0, Wave 6). Owner: governance policy evaluation and tenant
+  inheritance; [`policy_manager.cpp`](policy_manager.cpp),
+  [`cross_tenant_policy_inheritance.cpp`](cross_tenant_policy_inheritance.cpp),
+  [`policy_coordinator.cpp`](policy_coordinator.cpp), their headers, report
+  consumers and tests. Invariant: the same classification has one declared
+  ordering and role/default outcomes are distinguishable from matched permits.
+  Specify a validated classification order, unknown-value and no-match
+  semantics, role mismatch, retention/redaction defaults, duplicate and equal
+  priority conflicts, and parent/child aggregation before implementation.
+  Input: tenant hierarchy, resource, action, roles and pinned generations;
+  output: effective effects, matched tenant/rule/version and explicit decision
+  reason. Test classification pairs including `geheim`/`vs-nfd`, all-role
+  mismatch, missing tenant manager, overlapping rules, retention above/below
+  default, equal priorities, concurrent parent/child changes and restart;
+  compare reports to the same committed generation. Retain descriptive versus
+  enforced distinction and document any approved semantic migration.
+
+- [ ] **GOV-DATA-03 — Field-accurate masking at an owned consumer** (P1;
+  Target: v2.5.0, Wave 3). Owner: governance masking plus the selected data
+  consumer; [`data_masker.cpp`](data_masker.cpp),
+  [`data_masker.h`](../../include/governance/data_masker.h),
+  [`policy_engine.cpp`](policy_engine.cpp) and that consumer's tests.
+  Invariant: an explicitly governed field is transformed or the operation
+  reports a policy/type failure, rather than describing masking as applied.
+  Select one real response/export boundary with its owner; define inputs
+  `(tenant, resource, field path, JSON type, pinned policy generation)` and
+  output transformed JSON plus explicit per-operation success/failure, without
+  introducing a global wrapper. Decide duplicate rule, arrays, nested
+  same-name fields, unsupported scalar and tokenization failure semantics.
+  Test enabled/disabled rules, string/numeric/null/object/array values, short
+  truncation, duplicate/path collisions, unavailable secret, reload during
+  transformation and consumer-visible output; restart with the same configured
+  generation and distinguish no matching field from failed transformation.
+  Measure traversal/copy cost on a documented workload before any optimization.
+
+- [ ] **GOV-DATA-04 — Correlated lineage outcomes and bounded traversal** (P1;
+  Target: v2.5.0, Wave 3; durable evidence remains Wave 4). Owner:
+  governance model/lineage and participating consumer;
+  [`model_governance.cpp`](model_governance.cpp),
+  [`data_lineage.cpp`](data_lineage.cpp),
+  [`data_lineage.h`](../../include/governance/data_lineage.h) and tests.
+  Invariant: a decision must not claim another event's ID or conflate a
+  pre-operation permission record with completed export/training. Return the
+  ID assigned to the exact append together with local-record and audit-forward
+  outcomes; have the owning consumer explicitly record completion/failure
+  under the same operation identity where supported. Input: job/dataset,
+  operation identity, policy generation and event; output: exact correlation
+  and explicit inserted/forwarded/partial status. Test concurrent same-job
+  appends, empty ID, eviction, audit exception/open circuit, rejected insert,
+  operation failure after permit and restart/ID reuse. Make graph traversal
+  cycle-safe, interruptible and explicit about incomplete results, using
+  caller-owned work bounds rather than an arbitrary global cap; test cycles,
+  cancellation and large fan-out. Do not claim durability until Wave 4's
+  selected sink and restart evidence exist.
+
 ### v2.5.0 — compatibility-preserving hardening
 
 1. **P0 — close executable contract gaps (Wave 1):** resolve dependencies and

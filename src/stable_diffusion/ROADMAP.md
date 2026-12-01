@@ -18,13 +18,14 @@ Human_Author: "ThemisDB Team"
 # Stable Diffusion Plugin Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Roadmap-Status: current | validated: 2026-10-31 | Primary: src/stable_diffusion/ -->
+<!-- Roadmap-Status: current | source-reviewed: 2026-11-30 | Primary: src/stable_diffusion/ -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Current Status
 
-Core pipeline is operational in stub mode and optional real-backend mode when the
-stable-diffusion.cpp library is found and linked.
+Core pipeline source provides stub mode and an optional native path when the
+stable-diffusion.cpp library is found and linked; this source review does not establish
+an executed native build or inference. Root maturity remains EXPERIMENTAL.
 ControlNet request fields, LoRA request handling, perceptual hash metadata,
 request dimension guards, and the optional model SHA-256 gate are implemented
 in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the build gate.
@@ -68,22 +69,149 @@ in `SDPlugin` and covered by focused tests; SHA-256 enforcement depends on the b
 - [ ] Publish a representative real-model benchmark baseline and environment manifest (Target: v2.5.0)
 - [ ] Execute the opt-in real-backend E2E suite against a pinned model/runtime and publish evidence (Target: v2.5.0)
 - [ ] Verify `SDCppGenerator` concurrency, lifecycle, and resource behavior on the configured backend (Target: v2.5.0)
-- [ ] Make `SDPluginRegistrar::defaultReloadCallback` report failure for absent,
-  empty or invalid model paths instead of its current success on missing/empty
-  paths; extend and run [`test_plugin_registrar_fail_closed.cpp`](../../tests/plugins/test_plugin_registrar_fail_closed.cpp)
-  for those cases and initialization failure, preserving the previous active
-  instance on rejected reload where the owning integration supports it.
-  Reconcile the conflicting success expectations in
-  [`test_sd_plugin_registrar.cpp`](tests/test_sd_plugin_registrar.cpp) with the
-  chosen contract; neither test source establishes an executed result.
-  Source: [`sd_plugin_registrar.cpp`](sd_plugin_registrar.cpp). Target: proposed
-  v2.5.0; confirm lifecycle/rollback semantics with the PluginManager owner.
-- [ ] Define and implement an explicit failure policy for an unreadable
-  configured `blocked_keywords_file`: `SDPlugin::initialize` currently catches
-  the load error and continues with the baseline sanitizer
-  ([source](sd_plugin.cpp), [loader](sd_prompt_sanitizer.cpp)). Test missing and
-  unreadable files, configured fallback and reinitialization; assert no
-  generation under a required-but-unavailable policy. Target: proposed v2.5.0.
+
+### Priority functional packets — source review 2026-11-30
+
+Level1 module-behavior / API-contract; canonical evidence is linked per packet and in the
+[three traced flows](ARCHITECTURE.md#43-source-traced-functional-review-2026-11-30).
+These refine existing configuration/blocklist, provenance, native E2E and reload/lifecycle
+work (Waves 1–4), not four new serving abstractions. Targets remain **proposed v2.5.0**,
+subject to owner confirmation; `DOC-WEEKLY-2026-49` tracks this documentation review only.
+Keep the existing v2.5.0/v3.0.0 and Q1 2027 milestone proposals below.
+All packets are OPEN; fixture acceptance proves only glue semantics. Run native acceptance
+only with an approved/available pinned model, compatible library/header and licensed runner;
+otherwise record BLOCKED/unverified, never a fixture-as-inference pass.
+
+<a id="sd-func-01"></a>
+#### SD-FUNC-01 — effective configuration and options
+
+- [ ] **OPEN — SD-FUNC-01:** make supplied versus effective model/options and initialization
+  policy explicit using the existing config, sanitizer and generator (Target: proposed v2.5.0).
+- **Affected files / evidence:** [`sd_config.cpp`](sd_config.cpp),
+  [`sd_plugin.cpp`](sd_plugin.cpp), [`sd_prompt_sanitizer.cpp`](sd_prompt_sanitizer.cpp),
+  [`sd_config.h`](../../include/stable_diffusion/sd_config.h),
+  [`sd_generator.h`](../../include/stable_diffusion/sd_generator.h),
+  [`image_generation_interface.h`](../../include/plugins/image_generation_interface.h),
+  [`test_sd_plugin.cpp`](tests/test_sd_plugin.cpp).
+- **Current → target:** JSON generation fields do not become request defaults; explicit model
+  argument wins, unknown sampler silently becomes Euler A but is echoed unchanged, steps/CFG
+  scale lack request validation, and native LoRA scale is not forwarded. Define precedence and
+  supported settings, validate before mutation/inference and report effective settings truthfully.
+  Do not invent device selection or LoRA support; implement against a pinned native API only
+  when supported, otherwise reject unsupported requests. Retain the existing unreadable-blocklist
+  task: required policy must not silently proceed with the baseline sanitizer.
+- **Error cases:** wrong JSON types, conflicting model paths, non-positive/excessive steps,
+  non-finite CFG scale, unknown sampler, unavailable backend, missing/unreadable policy and
+  failed reinitialization. Define whether optional policy fallback is allowed explicitly.
+- **Deterministic consumer acceptance:**
+  - [ ] A recording generator asserts the exact model and request fields for differing init/request
+    widths, steps, seed, sampler and negative prompt; invalid inputs cause zero generator calls.
+  - [ ] Missing/unreadable required blocklists prevent generation; explicit optional-policy and
+    repeated-init cases preserve the documented baseline/configuration publication behavior.
+  - [ ] On an approved native build, verify sampler mapping, fixed/random seed reporting and
+    supported LoRA path/scale handling at the ABI seam; unsupported settings return failure,
+    not success with echoed-but-ineffective settings. Device labels require execution evidence.
+
+<a id="sd-func-02"></a>
+#### SD-FUNC-02 — img2img capability and pixel/result shape
+
+- [ ] **OPEN — SD-FUNC-02:** preserve source-image semantics and channel-correct PNG results,
+  rejecting unsupported masking rather than silently ignoring it (Target: proposed v2.5.0).
+- **Affected files / evidence:** [`sd_plugin.cpp`](sd_plugin.cpp),
+  [`sd_generator.h`](../../include/stable_diffusion/sd_generator.h),
+  [`image_generation_interface.h`](../../include/plugins/image_generation_interface.h),
+  [`sd_plugin.h`](../../include/stable_diffusion/sd_plugin.h),
+  [`test_sd_plugin.cpp`](tests/test_sd_plugin.cpp),
+  [`test_sd_plugin_real_backend_e2e.cpp`](tests/test_sd_plugin_real_backend_e2e.cpp).
+- **Current → target:** img2img strength is unchecked, masks ignored, inherited dimensions
+  default to 512, and native channel-count copies become assumed RGB. Define exact input/output
+  shape, source-versus-target sizing and supported capabilities; validate native shape/channels
+  before copying/encoding and convert supported layouts or reject them. PNG remains the typed
+  output; no new format/MIME surface or text2img fallback is authorized.
+- **Error cases:** NaN/out-of-range strength, malformed/non-empty masks, truncated/trailing
+  source/control/output bytes, zero/oversized native dimensions, non-RGB channels and null output.
+- **Deterministic consumer acceptance:**
+  - [ ] Recording-generator tests use distinct source/control pixels, explicit and source-sized
+    targets, negative prompt and seed; unsupported mask/strength cases never invoke inference.
+  - [ ] Decode resulting PNGs and compare dimensions and pixels with known RGB; test non-RGB and
+    oversized/truncated output rejection before unsafe native copying. Do not equate stub
+    pass-through or strategy default text2img with img2img capability.
+  - [ ] With an approved native fixture, verify source/target dimensions and option forwarding,
+    decode real PNG output and record supported channels/capabilities; no image-quality or
+    denoising-equivalence claim follows from a PNG signature.
+
+<a id="sd-func-03"></a>
+#### SD-FUNC-03 — attributable bounded completion and counters
+
+- [ ] **OPEN — SD-FUNC-03:** bind outcomes to request, model/context generation and source image,
+  with bounded serial batch work and synchronized accounting (Target: proposed v2.5.0;
+  cancellation/deadline API design remains the existing v3.0.0 proposal).
+- **Affected files / evidence:** [`sd_plugin.cpp`](sd_plugin.cpp),
+  [`sd_plugin.h`](../../include/stable_diffusion/sd_plugin.h),
+  [`image_generation_interface.h`](../../include/plugins/image_generation_interface.h),
+  [`test_sd_plugin.cpp`](tests/test_sd_plugin.cpp).
+- **Current → target:** whole-batch locking/materialization has no count/aggregate-work bound;
+  ordinary item failures continue, but not every exception has completion status. Success-only
+  timestamps/path labels and prompt-only hashes cannot identify source/config/context revision.
+  Counters are plain integers read without the write lock and survive direct reinitialization.
+  Reconcile mandatory-provenance comments with actual outcomes through these existing typed
+  contracts, with compatibility review and privacy-safe identity (no raw-prompt persistence).
+- **Error cases:** uninitialized/blocked requests, LoRA failure, generator exception, malformed
+  RGB, encoding failure, mixed/empty/rejected batches and context reset between requests.
+  Define any exceptional whole-call exit separately from returned per-item failures.
+- **Deterministic consumer acceptance:**
+  - [ ] A mixed success/blocked/throw/invalid-output batch preserves order and exact completed
+    statuses; generation/blocked/error counters change once per documented category.
+  - [ ] Same prompt with distinct source bytes/options/model generation is distinguishable;
+    every returned failure has the agreed request/model-generation identity and provenance
+    availability semantics. Define reinit/adapter-replacement counter reset and snapshot behavior.
+  - [ ] Tests reject configured count, aggregate-byte and step-work excess before inference;
+    verify concurrent statistics snapshots and serialized completion without timing-based speed
+    claims. Cancellation is explicitly unsupported until approved; later acceptance must retain
+    identity and distinguish completed, failed and not-started items, not fabricate success.
+
+<a id="sd-func-04"></a>
+#### SD-FUNC-04 — host publication, reload and borrowed lifetime
+
+- [ ] **OPEN — SD-FUNC-04:** reconcile initialization/reload status and prove the selected host
+  binding plus safe adapter replacement (Target: proposed v2.5.0; confirm with PluginManager owner).
+- **Affected files / evidence:** [`sd_plugin_registrar.cpp`](sd_plugin_registrar.cpp),
+  [`sd_plugin_registrar.h`](../../include/stable_diffusion/sd_plugin_registrar.h),
+  [`sd_generator.h`](../../include/stable_diffusion/sd_generator.h),
+  [module CMake](CMakeLists.txt), [`plugins/CMakeLists.txt`](../../plugins/CMakeLists.txt),
+  [`plugin_manager.cpp`](../plugins/plugin_manager.cpp), [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt),
+  [`test_sd_plugin_registrar.cpp`](tests/test_sd_plugin_registrar.cpp),
+  [`test_plugin_registrar_fail_closed.cpp`](../../tests/plugins/test_plugin_registrar_fail_closed.cpp)
+  and [`test_sd_plugin_real_backend_e2e.cpp`](tests/test_sd_plugin_real_backend_e2e.cpp).
+- **Current → target:** factory ignores init failure; reload returns true without a valid model
+  path; native reinit loses the previous context on failure. Shutdown replaces the plugin and
+  invalidates borrowed pointers without draining. Static target/manifest and image-generation
+  exports do not match the manager's `createPlugin` ABI. Confirm direct/static versus dynamic host
+  ownership first; do not invent a server route or add a facade. Publish only initialized replacements,
+  retain the previous active instance on rejection where the owner supports it, and specify
+  quiesce/borrow lifetime around shutdown and reload.
+- **Error cases:** missing/empty/wrong-type/invalid paths, parse or native-init failure, failed
+  LoRA/ControlNet context recreation, reload during generation and stale borrowed handles.
+- **Deterministic consumer acceptance:**
+  - [ ] Extend the existing fail-closed test for invalid paths/init failure; reconcile conflicting
+    registrar success expectations. Verify rejected replacement leaves the old owned instance
+    usable, or explicitly document unavailable state if rollback is unsupported.
+  - [ ] Barrier-controlled tests establish no destruction while a permitted borrower is active,
+    shutdown admission/drain rules, post-shutdown uninitialized state and generation/counter reset.
+  - [ ] Record the selected host caller or explicitly retain plugin-only/unwired status. Verify
+    native header include path, library/header ABI revision and required export contract in an
+    approved build; absent native dependencies must not qualify as native success.
+  - [ ] Repair/verify E2E helper buildability and digest compile gate (OpenSSL linkage is not that
+    macro), then record actual non-skipped text2img/img2img/concurrent-call results only when
+    approved/available. Existing fixtures, source registration and CTest timeout are not lifecycle,
+    shutdown-time, resource-envelope or performance evidence.
+
+**Validation plan (not executed here):** in a configured fixture build run
+`ctest --test-dir <build> -R "SDPlugin(Focused|Registrar)Tests|PluginRegistrarFailClosed" --output-on-failure`;
+confirm discovered test names/counts first. With approved native prerequisites run
+`ctest --test-dir <native-build> -R SDPluginRealBackendE2ETests --output-on-failure`
+with `THEMIS_SD_E2E_MODEL_PATH` set and verify no skips. Source/shape/identity assertions above
+must be added before these commands constitute packet acceptance.
 
 ## Research-Based Roadmap: v2.5.0 and v3.0.0
 
@@ -211,7 +339,10 @@ Scope: only proceed after v2.5.0 provides real-backend evidence and the intended
 
 - Effort estimates assume one engineer-week equals focused implementation/test time; they exclude external model licensing, runner provisioning, review queues, and blocked dependency/build remediation. Re-estimate after Wave 1.
 - The default benchmark fixture, target hardware, server consumer, model license, and required content policy are **open assumptions**, not established repository facts. Wave 1/4 must resolve them before release commitments.
-- The Developer LLM Wiki status snapshot was generated 2026-11-02 and reports 1,450 removed sources with 26 changed; it is treated as secondary context. Module code, tests, benchmark files, and this module roadmap remain the evidence sources.
+- The inspected Developer LLM Wiki snapshot is `2026-11-30T19:03:26+00:00`, with 8,126
+  sources and one changed `STORAGE.md`; it is secondary inventory, not worktree proof.
+  No dedicated diffusion wiki was found. Module code, headers, tests and build definitions
+  remain the behavioral evidence sources.
 - A release gate cannot be called complete solely because a test or benchmark target exists: publish command, configuration, environment, and run result. No real-backend or performance pass is claimed by this plan.
 - If real-model or representative-hardware evidence is unavailable, retain `[~]`/`[!]` status and do not claim production readiness. Preserve stub mode for ordinary CI without treating it as inference validation.
 
@@ -252,7 +383,7 @@ Scope: only proceed after v2.5.0 provides real-backend evidence and the intended
 - [x] Stub mode for CI without model file
 - [x] Injection constructor for test doubles
 - [x] Content-policy sanitizer before every generate call
-- [x] Provenance stamps on every result
+- [ ] Complete the agreed provenance contract for every outcome (SD-FUNC-03; Target: proposed v2.5.0)
 - [x] Thread-safe generate/generateBatch/generateImg2Img
 - [x] `negative_prompt` content-policy enforcement
 - [x] Batch generation API

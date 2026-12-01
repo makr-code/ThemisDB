@@ -18,11 +18,11 @@ Explore stored issue and pull request relationships from a local ThemisDB
 developer database in VS Code. Use the read-only commands directly, or
 explicitly enable the MCP tools for a compatible Copilot session.
 
-**Preview requirements:** VS Code 1.148 or later and a separately installed,
-running, compatible ThemisDB instance with imported DevDB snapshots. The
-extension does not install or start the server or import GitHub history. Its
-default `127.0.0.1:28091` points to a local pilot, not a server supplied with
-the extension; configure your own compatible instance at user level.
+**Preview requirements:** VS Code 1.148 or later and a running, compatible
+ThemisDB instance with imported DevDB snapshots for traceability. Use an existing
+backend or explicitly run **Set Up Local Backend and Model** to install a separate
+portable backend. Setup does not import GitHub history. The default
+`127.0.0.1:28091` points to a local pilot, not a server bundled with the extension.
 
 Trace results cover stored snapshots and explicit parsed references only.
 They are not an exhaustive audit, and their freshness against GitHub is not
@@ -34,7 +34,8 @@ The Marketplace icon was generated with AI for this preview; exact model
 backend is not verifiable from final document text alone.
 
 DevDB health and traceability operations are **read-only**. Separately
-confirmed model commands write to a selected directory or the Ollama store.
+confirmed setup can download/install/start native code and create a database;
+model commands write to a selected directory or the Ollama store.
 This preview is not
 production-ready, a production-readiness assessment, a complete E2E plan, or a
 source of truth. The local DevDB and GitHub remain authoritative only within
@@ -42,6 +43,8 @@ their documented scopes.
 
 ## Current capabilities
 
+- **Set Up Local Backend and Model** provides the guided setup below. It runs
+  only on explicit invocation, never on extension activation or workspace open.
 - **Download a Hugging Face GGUF File** is an explicit Command Palette action;
   no download happens automatically. Enter a public `https://huggingface.co/`
   repository `resolve` URL ending in `.gguf`, a local directory, a new simple
@@ -82,6 +85,143 @@ their documented scopes.
   data in Ollama, not a directly usable ThemisDB GGUF. A separate verified
   export or copy, mount and ThemisDB configuration are required; these may
   cross container or host boundaries; this extension performs none of them.
+  This limitation applies to the two standalone model commands above; the
+  guided native setup separately configures its pinned optional model.
+
+## Guided local setup (preview 0.1.18)
+
+**Known release blocker (verified 2026-11-30):** the published Windows
+`v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
+Windows Sandbox startup failed with `0xC0E90002`; Code Integrity event 3077
+identified the bundled `bin/bcrypt.dll`, with event 3004 reporting that its
+image integrity could not be verified. **VSIX 0.1.19 rejects these packages
+before native start or GGUF download.** Use an existing compatible backend
+or a corrected official package. Do not remove DLLs, disable application
+control, or interpret a matching download checksum as runtime compatibility.
+
+Open the extension's **Get started** walkthrough or run
+**ThemisDB DevDB Preview: Set Up Local Backend and Model** from the Command
+Palette. It is also available from **Open Security and Capabilities**.
+
+1. Prefer **Connect an existing local backend** if one is already running.
+   Setup requests only `/health` and `/version`, after approval and without
+   credentials. For protected servers, use the existing token/health commands.
+   Saving the new loopback URL is a separate choice and changes user settings
+   only; a failed check leaves the previous URL unchanged.
+2. Otherwise choose **Install a separate local backend** in a trusted, local
+   desktop window. Remote SSH, WSL and development-container windows cannot
+   provision or start backends. GitHub lookup requires approval. Select the
+   GitHub latest release or one of ten recent published releases explicitly;
+   alpha/nightly tags remain marked preview even if GitHub's prerelease flag
+   is false. No silently selected older release or platform fallback is used.
+3. Select **Backend only** or the optional **TinyLlama smoke-test model (CPU)**,
+   then an unused unprivileged HTTP port (default `28092`, not the pilot port).
+   Review the exact release URL, size, GitHub asset SHA-256, destination,
+   optional pinned Hugging Face URL/digest and license before installation.
+4. Approve **Start and verify** separately if you want to run the installed
+   executable. The window waits up to 120 seconds for health/version.
+   With the optional model it additionally sends one fixed, non-sensitive
+   eight-token inference request, with a 120-second request timeout.
+   A failed start/check stops that window's process and retains installed
+   files/data for diagnosis. Only after successful checks can you apply the
+   new URL. MCP is not enabled and no issue/PR/chat corpus is imported.
+
+### Installation, model and lifecycle boundaries
+
+- The installer selects exactly one digest-bearing portable Community ZIP
+  (`win32/x64`) or tar.gz (`linux/x64`, `linux/arm64`, `darwin/x64`,
+  `darwin/arm64`) matching the selected host. Availability depends on release
+  assets; unsupported platforms, missing digests and ambiguous matches fail
+  explicitly. This is not a promise that all release/platform pairs work.
+  Current live metadata inspection found a Windows-only package in GitHub's
+  latest `v2.4.0-alpha`; a recent nightly also has Linux x64/arm64 tarballs.
+- Packages are limited to 2 GiB and stream through HTTPS allowlisted GitHub
+  asset hosts with a SHA-256 check. The digest is obtained from the same
+  official GitHub release channel, **not an independent signature**.
+  No GitHub/Hugging Face token, proxy credentials or workspace secrets are
+  sent. Downloads do not invoke a system installer or install dependencies.
+- Each attempt uses a new `backends/instance-*` directory in the extension's
+  VS Code global storage, outside the workspace: `backend/`, `models/`,
+  `server.json`, `receipt.json`, and runtime `data/`. The parent path is shown
+  before approval; the exact installation path is written to the output
+  channel. Existing services, containers, installations and datasets are not
+  replaced. A pre-install free-space check reserves the package size plus
+  6 GiB extraction budget plus the optional 700 MiB model download budget.
+- Extraction accepts regular files/directories only, with bounded expanded
+  size (6 GiB) and count (50,000 entries). Traversal, Windows streams/device
+  names, case-insensitive duplicate entries and links are rejected. A release
+  requiring symlinks or extra platform libraries can therefore fail rather
+  than being silently modified or installed system-wide. Archive dependencies
+  are bundled in the VSIX with third-party license notices.
+- Since 0.1.19 the archive bundle consumes the canonical
+  `cmake/packaging/WindowsRuntimePolicy.cmake` OS-DLL list at build time.
+  Windows ZIP admission and existing-installation discovery reject those
+  names case-insensitively, including copies nested below `bin/`, while
+  preserving legitimate VC and third-party runtimes. No independent broad
+  DLL denylist or runtime policy fallback is maintained. An affected new
+  attempt is cleaned up before the optional model download; an old completed
+  installation is left intact but cannot be resumed through setup.
+  A native exit of `0xC0E90002` also reports an actionable application-control
+  error rather than only a decimal exit number.
+- The optional model is the repository's CI-pinned TinyLlama 1.1B Chat Q4_K_M
+  at Hugging Face revision `c1d7cb837a660d93ba28f936efb148591bfba3e9`,
+  SHA-256 `9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0`.
+  The preset requires at least 4 GiB total and 2 GiB currently free RAM,
+  uses CPU only and a 2048-token context, and disables backend auto-downloads.
+  These are conservative admission checks, not a performance or memory-use
+  guarantee. Review the linked model card/upstream license terms.
+  TinyLlama is a basic smoke-test choice, **not** a coding-quality, Gemma,
+  GPU/VRAM auto-selection or useful embedding recommendation.
+- The config binds HTTP to `127.0.0.1`; the child environment excludes
+  workspace credentials and `THEMIS_*` overrides, sets the gRPC host to
+  loopback, and does not permit insecure gRPC. No degraded-build or insecure
+  HSM override is added. A release missing required runtime features may
+  refuse startup; setup reports this instead of weakening those checks.
+  Native code runs as the user, **not in a sandbox**. Loopback HTTP is
+  unauthenticated and reachable by other local users/processes. The backend
+  may perform its own external I/O; no OS-level egress isolation is claimed.
+- **Stop Backend Started by This Window** signals only that window's owned
+  child process, never an existing listener or a process recovered by PID.
+  Normal deactivation sends a stop signal; host crashes or forced termination
+  may leave a process behind. There is no system service or auto-start task.
+  **Start the last setup installation** explicitly rechecks the executable,
+  config and optional model hashes, reuses that instance's data, and asks for
+  start approval again. No automatic update/migration is performed.
+- Cancel/failure before installation completes removes only the newly
+  allocated attempt directory; cleanup failures are surfaced. After a
+  completed installation, files/data remain on start failure or cancellation.
+  A host crash can leave an unfinished directory; it is not automatically
+  treated as an installed backend or removed on the next launch.
+  To remove them, stop the owned backend, review the exact output path and
+  delete only that specific instance directory manually. No uninstall action
+  silently deletes user data. The installer does not manage Docker or Ollama.
+
+**Evidence boundary:** focused tests exercise the real archive readers,
+download integrity/redirect/cancellation rules, configuration, receipt
+verification, occupied-port refusal, spawn failure and wizard approval gates.
+An additional 2026-11-30 probe used the compiled release lookup, downloader and
+archive reader against the actual official
+`ThemisDB-COMMUNITY-2.4.0-alpha-windows-x64.zip` (109,992,129 bytes),
+verified GitHub's SHA-256
+`dea91ea4b4956f1bb8583e4d92abeb80dc184393ce6398f79c2b684f7e7af3d0`,
+and found exactly one `bin/themis_server.exe`. The temporary extraction was
+removed without launching the executable or touching any existing DevDB.
+Two subsequent fresh, network-disabled Windows Sandbox attempts did launch
+that unmodified official package using the compiled 0.1.18 runtime, new
+guest-only data/config and loopback ports. Both terminated before health
+became reachable with `0xC0E90002`; guest Code Integrity events 3077/3004
+identified the packaged `bcrypt.dll`. The owned process was no longer
+running and only each probe's own Sandbox session was stopped. No protection
+was disabled and no existing host backend/data was changed.
+The compiled 0.1.19 admission check was then exercised against the actual
+affected package and rejected its OS DLLs without starting native code.
+No full GGUF was downloaded or loaded because the backend prerequisite failed.
+Health/version and a successful token-generating inference, if obtained
+by the user, still do not establish complete traceability API compatibility,
+model identity attestation, semantic-retrieval quality or Copilot Chat E2E.
+The packaged-host and live-pilot evidence below predates this setup feature.
+
+## Additional traceability and Copilot capabilities
 
 - **Open Security and Capabilities** opens a VS Code webview with the current
   preview's safety limits and buttons for existing commands. Opening the panel
@@ -576,10 +716,26 @@ start. Before another host test, prevent their startup before launching VS Code
 and verify that prevention in an isolated environment with OS-enforced
 loopback-only networking, access only to its own synthetic service, and no
 personal profiles or credentials. Proxy settings alone are not a network
-sandbox. These prerequisites have not yet been verified for this host test.
+sandbox. These prerequisites were not verified for the 2026-11-28 attempts
+above.
 
 The current Extension Host test source additionally checks discovery of
 `themis_get_entities`, ordered selected reads and failure without partial
 success against its synthetic service. The customization host test expects all
 three packaged skills. Compiling these tests is not evidence that the host
-scenarios ran; they remain separate from a Copilot Chat-to-real-DevDB test.
+scenarios ran.
+
+On 2026-11-30, packaged VSIX 0.1.17 (31 files) was extracted and
+run in VS Code 1.148.0's Extension Development Host inside Windows Sandbox.
+Networking was disabled, the profile and extension directory were fresh, and
+`chat.mcp.autostart` was set to `never`. All nine `HOST PASS` assertions passed
+against the test's synthetic loopback service, with zero ambient MCP provider
+start states in the host logs. This verifies the packaged runtime and VS Code
+MCP client against synthetic data, not a Copilot conversation or real DevDB
+access from the host.
+
+Separately, `npm test` with `THEMIS_DEVDB_LIVE_PILOT=1` against
+`http://127.0.0.1:28091` passed 77/77 tests, including the read-only Issue 66
+and PR 67 snapshot checks. Together, these runs validate the host/tool path and
+the live MCP protocol separately; a single natural-language Copilot Chat to
+real DevDB end-to-end conversation remains unverified.

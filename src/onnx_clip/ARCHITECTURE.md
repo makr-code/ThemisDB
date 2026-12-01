@@ -8,6 +8,13 @@ AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_Sources:
+  - "src/onnx_clip/onnx_clip_plugin.cpp"
+  - "include/plugins/image_analysis_interface.h"
+  - "tests/onnx_clip/"
+Related_Milestone: "DOC-WEEKLY-2026-49"
 ---
 
 # ONNX CLIP Plugin Architecture
@@ -56,7 +63,8 @@ or OpenCV APIs.
   vectors, not model inference. File mapping and optional hash callback are
   resource/configuration hooks, not a model-backed provider.
 - **Contract:** Shared snapshots keep old `Impl` state alive across reload;
-  requests serialize per snapshot and shutdown releases the current mapping.
+  embedding requests serialize per snapshot. Management calls do not use that
+  same pointer-snapshot discipline (see lifecycle gaps below).
   A drain timeout may return false after publication. A configured digest can
   be skipped without OpenSSL or a callback; digest checking is not signer
   trust, native DLL admission/isolation, or per-caller authorization.
@@ -71,6 +79,17 @@ version `vit-b32`, advertised formats (`jpeg`, `jpg`, `png`, `bmp`, `webp`,
 implementation paths: input bytes are not decoded according to the advertised
 formats, and non-CPU backends are neither probed nor selected for inference
 (`AUTO` resolves to CPU).
+
+The export macro supplies `themis_create_image_plugin`,
+`themis_destroy_image_plugin`, and `themis_get_image_plugin_api_version`
+([interface, lines 570–581](../../include/plugins/image_analysis_interface.h#L570-L581));
+creation returns a raw backend pointer and destruction deletes it. The
+[image manager header](../../include/plugins/image_analysis_manager.h#L32-L120)
+declares owning handles and load/lookup operations, but the bounded `src/**/*.cpp`
+search found neither its implementation nor an image-export loader call site.
+Direct `ONNXClipPlugin` construction is established in focused tests, not a
+serving host. There is no RocksDB write/read in these module flows, nor an
+established persisted-vector consumer. No index/RAG integration is inferred.
 
 ## Runtime flow
 
@@ -98,9 +117,89 @@ on whitespace and punctuation and lowercases; it is not CLIP BPE. The two
 outputs are not learned or semantically aligned. Details are in
 [`MODELING.md`](./MODELING.md) and [`EMBEDDING.md`](./EMBEDDING.md).
 
+## Source-traced request and result contracts
+
+These are real method paths in the current source, not real model inference.
+The [shared types](../../include/plugins/image_analysis_interface.h#L79-L105)
+define `EmbeddingResult` as `bool success`, string error/model labels,
+`std::vector<float> embedding`, `int dimension`, and `int64_t inference_time_ms`.
+There is no tensor batch axis, dtype descriptor, artifact digest, model revision,
+effective device/provider, preprocessing/tokenizer identity or snapshot generation.
+Vectors are dimensionless reference coordinates, not probabilities or calibrated
+similarities. `getInfo()`'s fixed model/version labels do not fill those omissions.
+
+### Flow 1 — image and text calls to snapshot-bound results
+
+- `generateEmbedding(bytes, metadata)` snapshots `Impl`, registers a guard and
+  locks that snapshot; ready nonempty input produces exactly `D` floats with
+  `dimension=D` and `model_name=config.model.name`
+  ([compute](onnx_clip_plugin.cpp#L438-L472),
+  [entry/counters](onnx_clip_plugin.cpp#L705-L746)).
+  The seed uses all raw `uint8_t` bytes and, if supplied, metadata `int`
+  width/height (nominal pixels), channels and bits/channel. `format`, EXIF and
+  color space are ignored. Null metadata and a default metadata object need
+  not agree. Values are not validated; signed-int arithmetic in the metadata
+  mix can overflow before conversion to `uint64_t`
+  ([mix](onnx_clip_plugin.cpp#L172-L180)).
+- `generateTextEmbedding(std::string)` uses the raw string hash as well as
+  lowercased whitespace/punctuation-delimited token hashes, with no BPE, UTF-8
+  validation or 77-token enforcement. Case/punctuation can therefore change
+  results despite token lowercasing. In particular, a single lowercase token
+  such as `"dog"` hashes identically to the raw string: XOR makes the seed zero,
+  xorshift stays zero, and every coordinate becomes `-1/sqrt(D)`. `"cat"` has
+  the same vector at the same `D`; this is not semantic similarity
+  ([tokenizer](onnx_clip_plugin.cpp#L204-L224),
+  [text compute](onnx_clip_plugin.cpp#L474-L512)).
+  Whitespace-only and punctuation-only nonempty strings succeed.
+  The result model label is `model.name + "_text"`.
+- Neither seed includes model name, model file bytes/digest, backend or mmap.
+  Relabelling the same configuration dimension changes metadata, not values.
+  Equal dimensions/labels cannot establish one compatible learned embedding
+  space; text's suffix is not a revision or space identifier.
+- Both helpers sum squared coordinates in `double`, normalize only when
+  `l2 > 0`, then mark success. A zero PRNG seed yields nonzero `-1` coordinates,
+  not a zero vector. There is no explicit zero-norm/nonfinite output rejection;
+  ordinary finite PRNG arithmetic is not future ONNX output validation.
+  Empty input returns failure with empty vector/model, dimension/time zero
+  before the outer ready-call timer is assigned. Allocation exceptions are not
+  converted to `EmbeddingResult` failures.
+
+### Flow 2 — mixed image batch to ordered partial outcomes and accounting
+
+`generateEmbeddingBatch(vector<vector<uint8_t>>)` captures one snapshot and holds
+one mutex for the entire batch. It reserves all `N` results, sequentially calls
+the image helper with **null metadata**, and returns one result per input in
+order. For `[bytes, empty, bytes]`, the middle item fails without suppressing its
+neighbors; batch-of-one equals a single call only with the same null metadata.
+No native tensor batch or parallel provider execution occurs
+([batch implementation](onnx_clip_plugin.cpp#L749-L809)).
+
+Timing starts before snapshot/lock acquisition, truncates elapsed steady-clock
+time to integral milliseconds, and includes contention. Each batch item,
+including failed ones, receives the same whole-batch time, not per-item latency.
+Ready calls count attempts: image/text singles increment `total_inferences` and
+their modality counters even on empty-input failure; a batch adds `N` to
+`total_images`, `total_inferences` and `clip_batch_embeddings_total`, but not
+`clip_embeddings_total`. Errors add once per failed item. An empty ready batch
+increments `total_batches` once; a not-ready batch adds only `N` errors.
+Not-ready singles add only one error and return zero time. Successful warmup
+is uncounted. `avg_latency_ms` divides the sum of single-call and whole-batch
+durations by attempted items, so it is neither mean request latency nor isolated
+provider time
+([text/stats/warmup](onnx_clip_plugin.cpp#L822-L904)).
+
+Chunk size does not release results or the lock: output storage is
+`O(N*D*sizeof(float))` plus result/string overhead, while input bytes remain
+caller-owned. Image work is proportional to bytes plus `D`; text token storage
+scales with input length. There is no byte/RSS/VRAM quota or memory-usage statistic;
+advertised memory requirements are not measured residency. See
+[CLIP-FUNC-02](ROADMAP.md#clip-func-02--shape-batch-and-resource-accounting).
+
 ## State and concurrency
 
-The plugin stores `std::shared_ptr<Impl>`. Request methods briefly take
+### Flow 3 — verification, publication, drain and caller interpretation
+
+The plugin stores `std::shared_ptr<Impl>`. Embedding methods briefly take
 `impl_swap_mtx_` to snapshot that pointer, then increment an in-flight counter
 through `RequestGuard` and serialize work on the snapshot's mutex. The shared
 snapshot keeps old state alive if a concurrent reload replaces `impl_`.
@@ -113,13 +212,44 @@ not restore the old implementation. Hash/config failure before publication
 leaves the old implementation in place. See
 [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) for the operator-visible distinction.
 
-`shutdown()` serializes on the current implementation mutex, releases any
-mapping, and clears readiness. The public methods do not provide caller-level
-authorization or admission control.
+This does not establish lifecycle-wide thread safety:
+
+- `initialize`, `shutdown`, `isReady`, `getBackend`, `healthCheck`,
+  `getStatistics` and `warmup` access `impl_` without `impl_swap_mtx_`.
+  Their concurrent access against pointer replacement is unsynchronized;
+  the `thread_safe` capability does not prove these combinations safe.
+- Reinitialization changes current name/dimension/backend/chunk settings
+  **before** verification, without clearing existing readiness. A verifier
+  rejection can return false with changed settings and `ready` still true.
+  Unlike reload's unpublished candidate, this is not rollback-safe.
+- Counter copying precedes drain. An old-snapshot request still queued for
+  its mutex can complete after the copy; those increments are not merged into
+  the published statistics. Pointer capture also precedes guard registration,
+  so observing zero guards is not proof that no captured request can start.
+- The 30-second deadline covers the condition-variable wait, not candidate
+  hashing, waiting to copy counters under the old mutex, or acquiring the drain
+  mutex. It is not a total reload latency bound. Reload does not call
+  `loadModelMmap`; mapping configuration is not reapplied to the replacement.
+
+These follow from [management](onnx_clip_plugin.cpp#L588-L699),
+[guard registration](onnx_clip_plugin.cpp#L519-L544) and
+[reload](onnx_clip_plugin.cpp#L912-L1045). Shutdown cleans the directly accessed
+state under its mutex, not all retired snapshots. The host must coordinate
+management and object lifetime; no plugin-local cancellation/admission protocol
+is established. Callers cannot identify the generation of an already-returned
+vector using a subsequent stats read. Resolve this in
+[CLIP-FUNC-03](ROADMAP.md#clip-func-03--atomic-lifecycle-integrity-and-drain).
 
 ## Configuration and resources
 
 - `model.embedding_dim` defaults to 512; non-positive values reset to 512.
+  `PluginConfig::get<T>` suppresses lookup/conversion exceptions and returns its
+  default; this is not schema validation. Positive dimensions are not tied to
+  model shape and have no upper cap. `model.variant` is not read. Initialization
+  uses its backend enum argument, not the JSON `backend`; reload instead reads a
+  lowercase JSON string, defaults to CPU and maps unknown strings to CPU.
+  See [config getter](../../include/plugins/image_analysis_interface.h#L248-L268)
+  and [initialization/reload](onnx_clip_plugin.cpp#L588-L615).
 - `max_batch_size` defaults to 16 for CPU or 64 for other backend values and
   clamps to a minimum of 1. It controls sequential chunk size only; no maximum
   configured value or total request size is enforced.
@@ -151,6 +281,34 @@ authorization or admission control.
 - No dynamic provider detection, per-caller quotas, model provenance policy,
   vector storage, external metrics exporter, or plugin-local audit logging.
 - No claim that a file mapping loads or accelerates a model.
+
+## Direct-composition target and evidence limits
+
+The four [functional packets](ROADMAP.md#bounded-functional-contract-packets)
+refine the existing waves, not an additional architecture or reference-serving
+mode. Keep `IImageAnalysisBackend` and the concrete `ONNXClipPlugin`, with approved
+ONNX image/text sessions and model-matched preprocessing/tokenizer owned directly
+by immutable `Impl` snapshots. Bind actual result identity to that snapshot,
+coordinate management publication/lifetime, and keep persistence, transport,
+authorization and admission in the real host. Do not introduce a universal
+facade, service locator, generic result wrapper or per-operation pass-through.
+
+[Focused registration](../../tests/onnx_clip/CMakeLists.txt#L11-L61) is optional
+and may compile plugin source directly without an ONNX package. The
+[golden fixture](../../tests/onnx_clip/test_onnx_clip_golden_embeddings_focused.cpp#L48-L72)
+uses generated bytes, while the
+[timeout case](../../tests/onnx_clip/test_onnx_clip_hot_swap_focused.cpp#L243-L260)
+does not force publication followed by a drain timeout. Existing
+[CPU](../../benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp#L58-L66) and
+[backend](../../benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp#L76-L91)
+benchmarks instantiate mocks. No build/test execution, provider placement,
+semantic quality, speedup or measured SLO is asserted by this docs-only review.
+
+Wiki context was consulted: [module overview](../../ai_context/developer_llm_wiki/MODULES_AND_APIS.md)
+and [status](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) report snapshot
+`2026-11-30T19:03:26+00:00`, 8126 sources, one changed `STORAGE.md`; no dedicated
+CLIP context/contract was found in the bounded lookup. That inventory is not live
+worktree or execution proof. Canonical evidence here is the source linked above.
 
 ## Source references
 

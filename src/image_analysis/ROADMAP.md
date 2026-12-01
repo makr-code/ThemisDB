@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-06
+**Last Updated:** 2026-11-30
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,9 +12,11 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: plugin-backed implementation | source review: 2026-10-31; validation not run -->
+<!-- Status: plugin-backed implementation | source review: 2026-11-30; runtime validation not run -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · CMakeLists.txt -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
+<!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h,image_analysis_manager.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/{CMakeLists.txt,test_image_analysis_phase1_focused.cpp} -->
+<!-- Milestone: DOC-WEEKLY-2026-49 -->
 
 ## Current Status
 
@@ -35,6 +37,175 @@ The source-tracked Phase 1–6 delivery is recorded complete in the root `ROADMA
 - [~] validate optional-dependency fallback paths under the real build configuration used by tests and CI (Target: Q4 2026)
 - [ ] add focused regression coverage for Tesseract and YOLOv8 graceful-failure paths (Target: Q4 2026)
 - [ ] refresh representative benchmark evidence for OCR and detection latency against release profile (Target: Q4 2026)
+
+## Source-traced functional action packets
+
+All four packets are **OPEN**, scoped refinements of the existing input,
+configuration, model-shape, lifecycle and real-runtime validation tasks below;
+they do not reset Phase 1–6 history or close any release gate. No existing
+same-scope packet IDs were found to retain. Tracking milestone:
+`DOC-WEEKLY-2026-49`; the v2.5.0/v3.0.0 waves remain scheduling proposals.
+See [functional paths](ARCHITECTURE.md#source-traced-functional-paths) for
+provider/consumer and evidence limits. Work here targets existing typed
+backends, not a new wrapper/provider/facade/service locator. No implementation,
+simulation, stub or legacy test change is made by this documentation update.
+
+### IMG-FUNC-01
+
+- [ ] **OPEN · P0 — Make OCR input geometry, confidence and transcript/box outcomes explicit.**
+  - **Observed → target:** OCR ignores metadata, decodes grayscale only with
+    OpenCV, otherwise invents square dimensions from byte length; configured
+    0–100 confidence is used as though 0–1. Define encoded input versus an
+    explicitly supported raw geometry/stride contract (or reject raw mode),
+    checked dimensions/byte products and one documented threshold conversion.
+    Preserve the distinction between unfiltered page text and filtered words.
+  - **Affected files / evidence:** `src/image_analysis/tesseract_ocr_plugin.cpp`
+    lines 97–200, 295–356;
+    `include/plugins/tesseract_ocr_plugin.h` lines 15–38, 64–86, 128–146;
+    `include/plugins/image_analysis_interface.h` (`ImageMetadata`,
+    `DetectionResult`); `tests/image_analysis/test_image_analysis_phase1_focused.cpp`;
+    `tests/image_analysis/CMakeLists.txt`.
+  - **Errors / edges:** empty and corrupt encodings, mismatched metadata,
+    rectangular/non-square raw bytes, invalid stride/channels, zero/negative/
+    oversized dimensions, overflow, threshold NaN/out-of-range, missing
+    tessdata, failed word-box extraction and blank recognized pages. Selected
+    decoder/allocation/recognition failures must be distinguishable from a
+    successful page with no retained words; do not fabricate text/boxes.
+  - **Focused validation / acceptance:**
+    - [ ] Run native Tesseract plus OpenCV on known decoded rectangular text
+      images and a blank image; assert transcript, word labels, normalized
+      confidence and boxes against the decoded image geometry, not only
+      nonnegative fields. Record tessdata/language/PSM/DPI identities.
+    - [ ] Compare configured 50% and per-call 0.5 behavior under the chosen
+      scale contract, including equality at the boundary. Verify filtering
+      words does not silently imply a filtered full transcript.
+    - [ ] Test explicit raw dimensions/stride if supported; otherwise reject
+      raw/encoded unsupported modes before OCR. Invalid and over-budget
+      fixtures return failures without unchecked products or native access.
+      Record decoded-byte and retained text/word memory at approved limits;
+      no invented native-OCR latency bound.
+  - **Existing work refined:** v2.5.0 Wave 2 input handling; Phase 3 edge cases
+    and Phase 4 real-image tests.
+
+### IMG-FUNC-02
+
+- [ ] **OPEN · P0 — Validate YOLO tensor schema and coordinate/NMS completeness.**
+  - **Observed → target:** configurable input dimensions and label counts feed
+    a fixed 84-channel/8400-anchor parser with only a minimum-size check.
+    Validate float dtype/rank/batch/channel/anchor dimensions before access;
+    support a declared shape set or reject incompatible models at activation.
+    Bind label mapping and stretch/inverse geometry to that model contract.
+  - **Affected files / evidence:** `src/image_analysis/yolov8_onnx_plugin.cpp`
+    lines 177–237, 244–397, 408–456;
+    `include/plugins/yolov8_onnx_plugin.h`;
+    `include/plugins/image_analysis_interface.h` (`DetectionResult`);
+    `tests/image_analysis/test_image_analysis_phase1_focused.cpp`;
+    `tests/image_analysis/CMakeLists.txt`.
+  - **Errors / edges:** non-640 exports, transposed/short/oversized/non-float
+    outputs, invalid dimension products, short/extra/unreadable label files,
+    NaN/Inf/negative/off-image boxes, degenerate IoU, invalid NMS thresholds,
+    zero/negative caps and confidence ties. Reject incompatible outputs rather
+    than treating an arbitrary float buffer as detections; translate supported
+    runtime/inspection/allocation failures consistently.
+  - **Focused validation / acceptance:**
+    - [ ] On real ONNX Runtime, use an identified compatible model and a known
+      decoded non-square image; assert RGB CHW `[1,3,H,W]` values and stretch
+      geometry. Verify normalized boxes map back to original decoded pixels.
+      A controlled tensor test alone is not model/accuracy evidence.
+    - [ ] Feed known output tensors with class scores and overlapping boxes:
+      assert labels/confidence, same-class suppression only at IoU `>`
+      threshold, cross-class retention, positive finite clipped extents,
+      ordering/tie policy, valid cap and documented truncation semantics.
+    - [ ] Activation/inference tests reject unsupported shapes/dtypes and label
+      mismatches without unchecked reads/products. Measure decoded buffers,
+      `3HW` float input and output-copy memory; document `O(A×C)` scoring,
+      `O(K log K)` sorting and worst-case `O(K²)` NMS. The detection cap is
+      not a bound on candidate allocation; choose input/candidate budgets
+      from workload evidence, not synthetic benchmark claims.
+  - **Existing work refined:** v2.5.0 Waves 2–3 and v3.0.0 Wave 3 model-shape
+    validation; Phase 2 configuration validation.
+
+### IMG-FUNC-03
+
+- [ ] **OPEN · P1 — Align effective options, device and capabilities with execution.**
+  - **Observed → target:** readiness/health and static detection flags can be
+    true without native inference; typed config errors silently default.
+    YOLO advertises an unread mmap option and can echo a non-CPU/CUDA backend
+    without installing that provider. Report only supported/effective
+    capabilities/options and requested-versus-selected provider accurately.
+    Explicitly separate runtime/decoder/model availability from initialization.
+  - **Affected files / evidence:** `include/plugins/image_analysis_interface.h`
+    lines 217–266, 389–412; `include/plugins/tesseract_ocr_plugin.h`;
+    `include/plugins/yolov8_onnx_plugin.h`;
+    `src/image_analysis/tesseract_ocr_plugin.cpp` lines 97–124, 233–249;
+    `src/image_analysis/yolov8_onnx_plugin.cpp` lines 177–237, 482–500, 549–583;
+    `src/image_analysis/CMakeLists.txt`; `tests/image_analysis/CMakeLists.txt`;
+    `tests/image_analysis/test_image_analysis_phase1_focused.cpp`.
+  - **Errors / edges:** wrong-typed config, invalid PSM/DPI/confidence,
+    unsupported provider requests, missing model, failed CUDA attach/session
+    creation, decoder absent and ignored options. Base-interface default
+    threshold is 0.5 while concrete overrides default to configured behavior
+    via 0; make this static-call-type difference explicit or deliberately
+    align the existing declarations with a compatibility decision.
+  - **Focused validation / acceptance:**
+    - [ ] Test chosen native-runtime/decoder present/absent combinations:
+      compare ready/healthy, capability flags and actual known-image inference
+      outcomes. Missing-runtime tests remain separate from native success.
+    - [ ] Compare calls through concrete and `IImageAnalysisBackend` references
+      with omitted and explicit thresholds and non-default config. Assert
+      effective language/PSM/DPI/whitelist and threshold behavior on known
+      OCR images; unknown/unsupported options fail or are explicitly reported.
+    - [ ] Assert selected provider using actual session/provider evidence,
+      not an enum alone. Unsupported backend requests must not be reported
+      as executed; identify the model/labels and decoder used. Record
+      initialization/provider overhead separately; no GPU speedup claim
+      follows from provider registration.
+  - **Existing work refined:** v2.5.0 Wave 1 dependency matrix and v3.0.0 Wave 1
+    capability contract, without requiring a new operational manager.
+
+### IMG-FUNC-04
+
+- [ ] **OPEN · P1 — Bind owned results and session lifetime to a real direct caller.**
+  - **Observed → target:** OCR's cached transcript is not call-correlated and
+    survives not-ready returns/shutdown; YOLO snapshots shared state but
+    shutdown resets its in-flight session. Define one supported concurrency/
+    shutdown policy, preserve active session lifetime and correlate generic
+    boxes, full text, source dimensions and failure/completeness with the
+    caller's image identity. Prefer a host owning an existing typed backend.
+  - **Affected files / evidence:** `src/image_analysis/tesseract_ocr_plugin.cpp`
+    lines 268–276, 295–356, 404–407;
+    `src/image_analysis/yolov8_onnx_plugin.cpp` lines 509–532, 562–605, 668–675;
+    `include/plugins/tesseract_ocr_plugin.h`;
+    `include/plugins/yolov8_onnx_plugin.h`;
+    `include/plugins/image_analysis_interface.h` (`DetectionResult`, batch
+    defaults); `include/plugins/image_analysis_manager.h` (declarations only);
+    `tests/image_analysis/test_image_analysis_phase1_focused.cpp`;
+    `tests/image_analysis/CMakeLists.txt`.
+  - **Errors / edges:** failed initialization/reload, success then corrupt/
+    not-ready OCR call, cache reads after shutdown, borrowed-byte mutation,
+    concurrent detection/health, model swap and shutdown during inference.
+    Reload reads backend outside the swap lock; header concurrency promises
+    and `thread_safe=false` metadata need one tested policy. No detection
+    batch API exists: do not infer batch partial-success/retry behavior from
+    the sequential unsupported embedding batch default.
+  - **Focused validation / acceptance:**
+    - [ ] With native backends, sequence two distinct known images and failures;
+      assert that returned/cached text and boxes cannot be mistaken for another
+      image or prior successful call. Caller-owned bytes remain valid and
+      immutable until synchronous completion; returned snapshots remain owned.
+    - [ ] Exercise supported detect/health concurrency and reload with known
+      models, failed replacement preserving the old model, and a defined
+      shutdown/drain barrier. Verify no session is destroyed under an active
+      call; use race/address checks where supported. Record temporary old/new
+      session residency and separate per-generation counters.
+    - [ ] Identify and test a production host's direct backend construction,
+      explicit threshold and result/error handoff before claiming runtime
+      wiring or persistence. Host file is unresolved, not fabricated here.
+      Record a supported root or standalone build path; current focused
+      fixture, empty-banner example, mocks and stubs cannot close this gate.
+  - **Existing work refined:** Phase 1 routing/build availability, Phase 4
+    consumer evidence and v3.0.0 Waves 1–2 lifecycle/concurrency. Manager
+    implementation remains separately proposed, not required indirection.
 
 ## Implementation Phases
 

@@ -23,6 +23,11 @@ Human_Author: "ThemisDB Contributors"
 **Last Updated:** 2026-11-30
 **Module Path:** `src/network/`
 
+**Review provenance:** level1; SOT: module-behavior (build-test for registration);
+milestone `DOC-WEEKLY-2026-49`. Bounded source inspection on 2026-11-30, not
+runtime validation. Canonical references are the linked headers, implementations
+and test registrations below; no production code was changed.
+
 ## 1. Overview
 
 The network module provides the wire-protocol server runtime, transport adapters, connection lifecycle helpers, and network-side reliability/security guards.
@@ -68,25 +73,118 @@ and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 ## 3. Runtime Control Flow
 
 1. Accept connection and parse frames in wire session context.
-2. Enforce auth/session checks and request guards before operation execution.
-3. Dispatch supported opcodes to configured storage/query/index integration hooks; unavailable integrations return structured errors.
-4. Emit framed responses and maintain connection stats/error counters.
-5. Apply timeout/rate/backpressure/circuit-breaker behavior on overload/failure paths.
+2. Apply handler-specific session checks; the WS handoff does not establish equivalent authenticated context.
+3. Dispatch supported opcodes inline or to the worker pool; dependency-specific errors vary by handler.
+4. Queue responses; TCP currently writes bare JSON bytes, while WebSocket binary replies build a wire header.
+5. Distinguish accept-time limits, the accept-relative timer and helper definitions from actual per-request admission/completion (see below).
+
+### Source-traced functional contracts — 2026-11-30
+
+These are three real implementation paths, not proof of deployed listeners.
+Storage's [`get`](../../include/storage/rocksdb_wrapper.h#L338) returns
+`optional<vector<uint8_t>>`; [`multiGet`](../../include/storage/rocksdb_wrapper.h#L409)
+returns a vector of those optionals. This review follows their consumers and
+does not reopen entity keyspace or conditional-write work owned elsewhere.
+
+| Flow | Producer → consumer and representation | Ownership, outcome and gap |
+|---|---|---|
+| TCP GET / worker BATCH_GET | [`handleAccept/start`](wire_protocol_server.cpp#L968) → [`asyncReadHeader`](wire_protocol_server.cpp#L1137) → payload/optional CRC → [`handleMessage`](wire_protocol_server.cpp#L1499). Header is 12 bytes: `TMDB`, version byte, opcode byte, BE flags/u32 payload length; bit `0x0004` skips CRC. [`GET`](wire_protocol_server.cpp#L1886) checks session auth then calls injected storage inline; [`BATCH_GET`](wire_protocol_server.cpp#L2105) uses `multiGet` after worker dispatch. Values become parsed JSON or strings; batch replies carry keys and found/not-found counts. | Receive buffers belong to Session. [`dispatchToWorkerPool`](wire_protocol_server.cpp#L1445) overwrites the single `dispatch_payload_`, posts a lambda capturing Session, then returns; [`read completion`](wire_protocol_server.cpp#L1361) immediately re-arms reads. The next frame can overwrite a pending job's input; concurrent jobs are not serialized. [`asyncWriteResponse/doWrite`](wire_protocol_server.cpp#L1681) copy bytes and retain a shared active buffer through completion, but send only JSON, with no wire length/opcode/request ID. Concurrent responses can complete out of request order. **NET-FLOW-01/02**. |
+| TCP → WebSocket GET (text and binary) | With compile/runtime upgrade gates, [`asyncUpgradeToWebSocket`](wire_protocol_server.cpp#L1285) moves the accepted socket into a new WS Session. [`text dispatch`](wire_protocol_server_ws.cpp#L286) consumes JSON `id/type/payload`; GET returns correlated `get_response` with a string value. [`binary dispatch`](wire_protocol_server_ws.cpp#L596) consumes a parsed `TMDB` frame with JSON GET input; [`binary GET`](wire_protocol_server_ws.cpp#L489) returns Protobuf status/bytes in a `0x90` frame. Errors instead contain JSON in a `0x80` frame. | Binary payload pointers borrow the copied input vector only for synchronous dispatch. [`response builder`](wire_protocol_server_ws.cpp#L435) adds a header, unlike TCP; the public header's “same encoding” claim is not demonstrated. Upgrade transfers IP/audit/socket state, not TCP authenticated/tenant state; the inspected WS dispatch has no auth handshake/guard. [`send/onWrite`](wire_protocol_server_ws.cpp#L636) retain queued strings until completion, without a queue cap; write error marks inactive but does not itself close/remove tracking. **NET-FLOW-02/03**, plus the existing identity task. |
+| UDP ingestion → injected callback → ACK | [`doReceive`](udp_server.cpp#L213) copies bytes and sender before re-arming. [`handleDatagram`](udp_server.cpp#L260) consumes `TM`, version/opcode, BE u32 sequence, flags and BE u16 length (11-byte header), builds owning [`UdpPacket`](../../include/network/udp_server.h#L130), then optionally sends an 8-byte `TA/status/sequence` ACK. [`dispatchPacket`](udp_server.cpp#L452) invokes `PacketHandler = function<void(const UdpPacket&)>` directly or copies into the timed batch; no storage consumer is wired here. | `OK` means receipt/acceptance, not durable effect: ACK precedes queue insertion/callback; absent handlers discard and exceptions only log. Counters called `*_ingested` advance before handler success. Callback references are borrowed for the invocation; retaining bytes requires a copy. Dedup keys use IP+sequence, not source port, despite recording the port; unrelated same-IP senders can collide. Batch storage has no count/byte cap. **NET-FLOW-04**. |
+
+#### Framing, deadline, pressure and shutdown edges
+
+- Both TCP header paths resume at the next header after an oversized declared
+  payload without consuming that body
+  ([native](wire_protocol_server.cpp#L1175),
+  [upgrade-detection path](wire_protocol_server.cpp#L1270)); stream alignment is
+  then unknown. Version/flag compatibility and response delimiting require an
+  explicit client contract, not an inferred match to
+  [`network_api_contract.h`](../../include/network/network_api_contract.h#L79),
+  whose `0xDB/0x01` constants differ from this server's `TMDB`.
+- [`Session::start`](wire_protocol_server.cpp#L1068) arms
+  `request_timeout_sec` once from accept; [`startTimeout`](wire_protocol_server.cpp#L1656)
+  closes on expiry without per-request renewal or worker cancellation.
+  `auth_timeout_sec`/`connection_timeout_sec` are declared configuration, not
+  active timers in this traced path. Accept checks rate/connection limits;
+  response completion records QoS bytes, but does not consult quota admission.
+  No count/byte bound is enforced on worker submissions or the TCP/WS send queues.
+- [`active_sessions_`](../../include/network/wire_protocol_server.h#L541)
+  is keyed by IP; [`try_emplace`](wire_protocol_server.cpp#L1025) retains only
+  one binary session per IP and [`close`](wire_protocol_server.cpp#L1084)
+  erases by IP. Multiple accepted sockets therefore do not correspond to all
+  registry entries/counts. [`stop`](wire_protocol_server.cpp#L707) stops I/O
+  before stopping/waiting workers, without an explicit session drain/close pass.
+  `worker_pool_->wait()` has no deadline; the I/O
+  [`timedJoin`](wire_protocol_server.cpp#L105) leaves a detached join watcher
+  on timeout. Session captures keep Session alive, not its raw `server_`.
+  This does not establish safe server destruction while work is in flight.
+- UDP [`stop`](udp_server.cpp#L160) signals/drains the batch before stopping
+  receive I/O, so a late receive can enqueue after the final swap. Its timed
+  joins likewise do not prove callback termination or owner lifetime.
+  These are source-derived risks; no timing, throughput or race was measured.
+
+#### Composition, build and test evidence
+
+[`WireProtocolServer`'s constructor](wire_protocol_server.cpp#L382) retains typed
+shared storage/index/transaction/query dependencies; Session retains a raw server
+pointer. The inspected `src/main_server.cpp`, `src/main.cpp` and
+`src/server/*.cpp` contain no `WireProtocolServer`/`UDPServer` construction
+reference. Production composition remains **unresolved**, not proven absent
+repository-wide. The production lists in
+[`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake#L2061) and
+[`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt#L3082) include JSON TCP
+and separately the Protobuf wire server; WS source/parser require
+`THEMIS_ENABLE_WEBSOCKET`, and upgrade also requires
+`Config::enable_websocket_upgrade` (default false). Those lists do not include
+`udp_server.cpp`; the focused test explicitly adds it.
+
+[`tests/CMakeLists.txt`](../../tests/CMakeLists.txt#L15782) registers
+`WireProtocolV1HandlersFocusedTests`, `WireProtocolBackpressureFocusedTests`,
+[`UDPServerFocusedTests`/`WireProtocolDataflowFocusedTests`](../../tests/CMakeLists.txt#L15945)
+and, behind WS enablement,
+[`WireProtocolWebSocketFocusedTests`](../../tests/CMakeLists.txt#L16077).
+The helper reuses module targets when present, otherwise links `themis_core`;
+registration is not evidence that a configured target ran.
+The inspected [dataflow](../../tests/network/test_wire_protocol_dataflow.cpp#L1),
+[backpressure](../../tests/network/test_wire_protocol_backpressure.cpp#L1),
+[UDP](../../tests/network/test_udp_server.cpp#L1) and
+[WS](../../tests/network/test_wire_protocol_websocket.cpp#L1) tests exercise API
+shapes, helper/mirrored logic or construction, not these full listener flows.
+
+**Direct-composition target:** retain typed constructor injection and transport
+ownership of codecs/session/queues. Give each admitted job immutable owning input
+and an explicit session-context snapshot; serialize session transitions and
+socket operations, and make bounded completion/cancellation precede owner
+destruction. Connect only selected domain operations after their existing
+contracts are established; do not introduce a universal provider/result/service
+locator or per-operation pass-through wrapper. Acceptance is in
+[NET-FLOW-01–04](ROADMAP.md#bounded-functional-contract-review).
+
+**Context limitations:** `WIKI_STATUS.json` records generation
+`2026-11-30T19:03:26+00:00`, 8126 sources, incremental delta 1 (`STORAGE.md`);
+it is not evidence of this dirty shared worktree. The expected
+`ai_context/developer_llm_wiki/modules/network/` artifact set is missing.
+Existing compiled `.tmp_issue_*network.md` summaries repeat historical QoS
+findings and claim no failing tests without current execution evidence; they
+were not used as current behavior truth. No semantic C++ tool/search interface
+was exposed in this session; symbol relationships above use bounded source,
+header and build searches. No code/build/runtime tests were run.
 
 ## 4. Integration Boundaries
 
 | Direction | Integration |
 |---|---|
 | Delegates to | storage/query/index/process/time-series integration pointers configured in `WireProtocolServer` |
-| Used by | native clients and internal node-to-node transport paths |
+| Intended callers | native clients; actual listener construction and node-to-node consumers are not established by this bounded review |
 | Complements | HTTP/REST and higher-level gRPC service layers outside this module |
 
 ## 5. Concurrency Model
 
 - Each session uses asynchronous socket operations on the server's shared Asio I/O context; it does not own a dedicated connection thread.
-- Heavy handlers are posted to the server worker pool with per-dispatch payload storage so the I/O thread can continue reading safely.
+- Heavy handlers are posted to the server worker pool, but the single shared dispatch payload does not establish per-job isolation under pipelining (NET-FLOW-01).
 - Shared counters/registries and connection maps use explicit synchronization and atomic state in hot paths.
-- Timeout and breaker helpers run independently and feed rejection/close decisions back into connection/session flow.
+- Timeout/breaker helper existence does not establish per-operation wiring; the traced timer, admission and completion limitations are recorded above.
 
 ## 6. Known Limits (Source-Visible)
 
@@ -96,6 +194,10 @@ and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 - `WireProtocolServer` owns a `NetworkAuditLog`, records connection lifecycle, authentication outcomes, and rate-limit rejections, and exposes it through `getAuditLog()`. The event buffer is bounded and in-memory; external persistence/export requires a callback sink.
 
 ## 7. Sourcecode Verification (Module: network/architecture)
+
+The inventory below is inherited documentation coverage, not a claim that this
+bounded review revalidated every transport. Current inspection evidence and
+limitations are confined to the three flows in §3.
 
 - Verified files:
   - `src/network/wire_protocol_server.cpp`
@@ -156,18 +258,20 @@ stream-level ACK/NACK.
 | Module | Interface / File | Purpose |
 |--------|-----------------|---------|
 | utils | `include/utils/` | Logging, audit, and thread-pool helpers for connection and session management |
+| storage | `RocksDBWrapper::get/multiGet` | Constructor-injected byte-value provider consumed by GET/BATCH_GET and WS GET |
+| index / transaction / query | `WireProtocolServer` constructor parameters | Explicit typed shared collaborators; individual opcode wiring must be verified, not inferred from retained pointers |
 
-### Direct Downstream Consumers (modules that use this module)
+### Potential Downstream Consumers (production wiring unresolved)
 | Module | Via | Notes |
 |--------|-----|-------|
-| server | `include/network/wire_protocol_server.h` (`WireProtocolServer`) | Server layer binds the wire-protocol runtime for native client connections |
-| (node-to-node) | internal transport APIs | Internal replication and distributed coordination paths use network transport adapters |
+| server / native clients | `include/network/wire_protocol_server.h` (`WireProtocolServer`) | Typed serving surface exists; inspected host sites do not establish listener construction |
+| (node-to-node) | internal transport APIs | Outside the three traced flows; no additional production-consumer claim is established here |
 
 ## Integration Points
 
 ### Critical Integration: Wire Protocol Server ↔ Server Layer
 **Files:** `src/network/wire_protocol_server.cpp` ↔ `server/`
-**Contract:** `WireProtocolServer` dispatches opcodes to storage/query/index integration hooks configured at server startup; handler pointers must remain valid for the server lifetime.
+**Contract:** `WireProtocolServer` retains constructor-injected storage/query/index collaborators and exposes optional integration setters. Actual host construction is unresolved in the inspected sites; do not infer startup wiring. Session's raw server pointer requires the server to outlive every callback/job.
 **Thread Safety:** Sessions use the server's shared Asio I/O context and may dispatch heavy handlers to its worker pool. Shared application dependencies must remain valid and synchronized for concurrent handler access.
 
 ### Envoy xDS / Service Mesh

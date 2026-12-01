@@ -340,6 +340,12 @@ DistributedTransactionManager::DistributedTransactionManager(
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
         wal_cfg.reject_incomplete_tail = true;
+        wal_cfg.recovery_callback = [this](
+            const themis::sharding::WALEntry& entry) {
+            std::lock_guard<std::recursive_mutex> lock(wal_replay_mutex_);
+            applyRecoveryEntry(entry);
+            return true;
+        };
         wal_ = std::make_unique<themis::sharding::WALManager>(wal_cfg);
         THEMIS_INFO("DistributedTransactionManager [{}] WAL initialised at {}",
                     coordinator_id_, config_.wal_directory);
@@ -944,8 +950,8 @@ DistributedTxnStatus DistributedTransactionManager::applyAbort(const Transaction
 /**
  * @brief Recover In Doubt Transactions.
  * @return Return value.
- * @details With WAL enabled, requires a complete cache snapshot and confirmed
- *          durable tail before delivering any replayed decision.
+ * @details With WAL enabled, requires complete physical replay and a confirmed
+ *          durable tail. Compact callback state is independent of cache eviction.
  */
 size_t DistributedTransactionManager::recoverInDoubtTransactions() {
     struct PendingRecovery {
@@ -1068,62 +1074,26 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
 
     THEMIS_INFO("DistributedTransactionManager [{}] starting in-doubt recovery", coordinator_id_);
 
-    const auto entries = wal_->readCompleteHistory();
-    if (!wal_->flushDurable()) {
-        throw std::runtime_error("cannot confirm WAL durability before recovery");
-    }
-
-    // Build a map of txn_id → last WAL decision.
     std::map<std::string, themis::sharding::WALEntryType> last_decision;
-    std::map<std::string, std::vector<Participant>>       participant_descriptors;
-    std::set<std::string>                                 invalid_participant_descriptors;
-    std::set<std::string>                                 completed_txns;
-
-    for (const auto& entry : entries) {
-        const std::string& tid = entry.transaction_id;
-        if (tid.empty()) {
-          continue;
+    std::map<std::string, std::vector<Participant>> participant_descriptors;
+    std::set<std::string> invalid_participant_descriptors;
+    std::set<std::string> completed_txns;
+    {
+        std::lock_guard<std::recursive_mutex> replay_lock(wal_replay_mutex_);
+        if (!wal_replay_error_.empty()) {
+            throw std::runtime_error(wal_replay_error_);
         }
-
-        if (entry.data.is_object() && entry.data.contains("participants")) {
-            const auto participants = deserializeParticipants(entry.data);
-            if (participants) {
-                participant_descriptors[tid] = *participants;
-            } else {
-                invalid_participant_descriptors.insert(tid);
-            }
+        if (!wal_->hasCompleteRecoveryReplay()) {
+            throw std::runtime_error(
+                "physical WAL replay is incomplete; reconciliation required");
         }
-
-        switch (entry.type) {
-        case themis::sharding::WALEntryType::BEGIN_TX:
-            last_decision[tid]     = entry.type;
-            completed_txns.erase(tid);
-            break;
-        case themis::sharding::WALEntryType::PREPARE_TX:
-            last_decision[tid]     = entry.type;
-            completed_txns.erase(tid);
-            break;
-        case themis::sharding::WALEntryType::COMMIT_TX:
-            last_decision[tid]     = entry.type;
-            if (entry.data.is_object() &&
-                entry.data.value("detail", std::string{}) == "phase2_complete") {
-                completed_txns.insert(tid);
-            } else {
-                completed_txns.erase(tid);
-            }
-            break;
-        case themis::sharding::WALEntryType::ABORT_TX:
-            last_decision[tid]     = entry.type;
-            if (entry.data.is_object() &&
-                entry.data.value("detail", std::string{}) == "phase2_complete") {
-                completed_txns.insert(tid);
-            } else {
-                completed_txns.erase(tid);
-            }
-            break;
-        default:
-            break;
+        if (!wal_->flushDurable()) {
+            throw std::runtime_error("cannot confirm WAL durability before recovery");
         }
+        last_decision = recovery_last_decision_;
+        participant_descriptors = recovery_participants_;
+        invalid_participant_descriptors = recovery_invalid_participants_;
+        completed_txns = recovery_completed_txns_;
     }
 
     size_t resolved = 0;
@@ -1646,10 +1616,14 @@ bool DistributedTransactionManager::logToWAL(
         }
     }
 
+    std::lock_guard<std::recursive_mutex> replay_lock(wal_replay_mutex_);
     try {
         wal_->append(entry);
+        applyRecoveryEntry(entry);
         return true;
     } catch (const std::exception& ex) {
+        wal_replay_error_ = std::string("live WAL replay reconstruction failed: ") +
+                            ex.what();
         // CC-1 fix: WAL write failure is a hard error.  Silently continuing
         // after a failed WAL append would allow Phase-2 broadcasts without a
         // durable record of the decision, breaking crash-recovery guarantees.
@@ -1657,6 +1631,44 @@ bool DistributedTransactionManager::logToWAL(
         THEMIS_ERROR("DistributedTransactionManager [{}] WAL write failed for txn={}: {}",
                      coordinator_id_, txn_id, ex.what());
         throw;
+    }
+}
+
+void DistributedTransactionManager::applyRecoveryEntry(
+    const themis::sharding::WALEntry& entry
+) {
+    const auto& tid = entry.transaction_id;
+    if (tid.empty()) {
+        return;
+    }
+
+    if (entry.data.is_object() && entry.data.contains("participants")) {
+        const auto participants = deserializeParticipants(entry.data);
+        if (participants) {
+            recovery_participants_[tid] = *participants;
+        } else {
+            recovery_invalid_participants_.insert(tid);
+        }
+    }
+
+    switch (entry.type) {
+    case themis::sharding::WALEntryType::BEGIN_TX:
+    case themis::sharding::WALEntryType::PREPARE_TX:
+        recovery_last_decision_[tid] = entry.type;
+        recovery_completed_txns_.erase(tid);
+        break;
+    case themis::sharding::WALEntryType::COMMIT_TX:
+    case themis::sharding::WALEntryType::ABORT_TX:
+        recovery_last_decision_[tid] = entry.type;
+        if (entry.data.is_object() &&
+            entry.data.value("detail", std::string{}) == "phase2_complete") {
+            recovery_completed_txns_.insert(tid);
+        } else {
+            recovery_completed_txns_.erase(tid);
+        }
+        break;
+    default:
+        break;
     }
 }
 

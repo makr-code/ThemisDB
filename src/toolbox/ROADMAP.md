@@ -40,14 +40,121 @@ Human_Author: "ThemisDB Team"
 
 ## Planned Features
 
+### Functional contract follow-up (2026-11-30)
+
+Level1 module-behavior/API-contract, milestone `DOC-WEEKLY-2026-49`.
+These packets refine existing priorities and Waves 3-5, not a second
+implementation plan. The [source-traced architecture](ARCHITECTURE.md#source-traced-functional-cases)
+owns the actual flows and evidence limits. Toolbox is ingestion/extraction
+composition, not LLM function-tool dispatch. Release targets, readiness
+checklists and gates remain unchanged.
+
+- [ ] **TBX-FUNC-01 — Make effective workflow/backend configuration testable.**
+  Refines backend propagation and effective configuration.
+  **Files:** `src/toolbox/ingestion_toolbox.cpp`,
+  `src/toolbox/toolbox_builder.cpp`, `include/toolbox/ingestion_toolbox.h`,
+  `tests/toolbox/test_toolbox_ingestion.cpp`,
+  `tests/content/test_content_toolbox_bridge.cpp`.
+  **Actual / target:** defaults capture the null backend; setter changes only
+  the member; replacing the engine replaces its registry. Profile failures
+  warn/continue and format duplicate-registration errors are ignored.
+  Establish coherent step/profile/backend configuration through existing
+  typed components, with explicit replacement/failure semantics.
+  **Acceptance:** run registered NER/LLM steps with distinguishable injected
+  providers before/after replacement and through the builder; assert provider
+  calls and consumer entities, not accessor identity. Cover null backend,
+  custom-engine missing/duplicate steps, failed profile load, first-MIME
+  format selection and single-use builder after failure.
+
+- [ ] **TBX-FUNC-02 — Preserve source/document/chunk/edge identity at handoff.**
+  Refines real-path integration and retry/idempotency work.
+  **Files:** `src/toolbox/ingestion_toolbox.cpp`,
+  `include/toolbox/ingestion_toolbox.h`,
+  `src/toolbox/content_toolbox_bridge.cpp`,
+  `include/toolbox/content_toolbox_bridge.h`,
+  `src/ingestion/steps/chunk_embed_step.cpp`,
+  `src/ingestion/entity_assembler.cpp`, `include/ingestion/base_entity.h`,
+  `tests/content/test_content_toolbox_bridge.cpp`.
+  **Actual / target:** minimal contexts omit source ID; raw ingest forwards
+  original rather than detected MIME, ignores collection and does not map
+  ContentManager IDs/hashes/children into enrichment. Vector `file_id:seq`
+  and normalized CHUNK `chunk:file_id:seq` mappings differ; bridge drops edges.
+  Define mappings using existing contracts, support or reject collection
+  explicitly, and preserve intended relations through typed writers.
+  **Acceptance:** two documents with the same local chunk sequence, repeated
+  ingest and `enrichExisting` retain correct source and node/vector joins;
+  assert edge endpoints/effects and vector readback with configured providers.
+  Cover detected MIME with empty override, missing source identity, archive
+  primary/child scope and duplicate keys. Fixture-only IDs are not durable
+  provider evidence.
+
+- [ ] **TBX-FUNC-03 — Distinguish extraction and independent persisted effects.**
+  Refines partial-outcome, sink-failure and v3 result work.
+  **Files:** `src/toolbox/content_toolbox_bridge.cpp`,
+  `include/toolbox/content_toolbox_bridge.h`,
+  `include/toolbox/toolbox_api_contract.h`,
+  `src/toolbox/ingestion_toolbox.cpp`, `src/aql/aql_ingestion_bridge.cpp`,
+  `tests/toolbox/test_toolbox_phase5.cpp`,
+  `tests/content/test_content_toolbox_bridge.cpp`,
+  `tests/toolbox/test_toolbox_ingestion.cpp`.
+  **Actual / target:** bridge `ok` includes stored-but-unassembled,
+  empty/failed enrichment and failed optional writes; `sinks_written` is
+  any-success, not completeness. AQL mutates `_entities` and returns context
+  while ignoring graph-write failure. The frozen header's `process()` chain
+  does not describe this API. Specify outcomes within existing typed
+  contracts, preserving compatibility until reviewed; no universal wrapper.
+  **Acceptance:** real ContentManager/workflow/writer integration and injected
+  faults distinguish empty/no-match, hard/soft workflow failure, missing
+  assembly, graph-only/vector-only/both/no writer success and exceptions.
+  Assert stored content, graph nodes/relations and vector effects separately,
+  including AQL payload versus sink failure. Retry after graph-success/vector-
+  failure and duplicate content must have declared reconciliation behavior;
+  no implicit rollback or exactly-once claim. Prove remaining persisted effects.
+
+- [ ] **TBX-FUNC-04 — Pin operation ownership and bound callback work.**
+  Refines engine/registry lifetime and streaming/resource contracts.
+  **Files:** `src/toolbox/ingestion_toolbox.cpp`,
+  `include/toolbox/ingestion_toolbox.h`,
+  `src/toolbox/toolbox_streaming.cpp`, `include/toolbox/toolbox_streaming.h`,
+  `src/toolbox/toolbox_registry.cpp`,
+  `tests/toolbox/test_toolbox_primitives.cpp`,
+  `tests/toolbox/test_toolbox_highcardinality_stress.cpp`.
+  **Actual / target:** per-extraction engine ownership does not protect escaped
+  `stepRegistry()` references or freeze every streamed chunk. Streaming
+  materializes chunks, reuses filenames with fresh contexts and emits borrowed
+  nodes synchronously, without cancellation/stop signaling. Define operation-
+  scoped ownership, output-copy lifetime, input/work limits and cancellation
+  using existing components; registry reset is not operation cancellation.
+  **Acceptance:** concurrent engine replacement/registry reset during extraction
+  and streaming preserve supported ownership and results. Test callback copy,
+  throw, re-entry and slow execution after partial delivery, repeated entities,
+  chunk identity/offset policy and cancellation/limit outcomes. Preserve prior
+  delivered/persisted effects explicitly. Record input/chunk/output sizes and
+  peak allocations before proposing budgets; use supported lifetime/sanitizer
+  checks, not invented numerical resource envelopes.
+
+**Validation plan, not execution evidence:** existing
+`module_toolbox_test_toolbox_ingestion_focused`,
+`module_toolbox_test_toolbox_phase5_focused`,
+`module_toolbox_test_toolbox_primitives_focused`,
+`module_toolbox_test_toolbox_highcardinality_stress_focused` and
+`module_content_test_content_toolbox_bridge_focused`; then
+`ctest --test-dir <configured-build> -R 'toolbox_FocusedTests|ToolboxPhase5Tests|ContentToolboxBridgeTests' --output-on-failure`.
+Build gates and skipped Windows fixtures are retained in the
+[architecture evidence limits](ARCHITECTURE.md#direct-composition-target-and-evidence-limits).
+The inspected tensor-config host branch initializes a global tensor-backed
+toolbox but loads no profiles or content/AQL bridges. Registration/tensor
+storage is not serving-path graph/vector evidence; no runtime build, test or
+measured performance result accompanies this documentation review.
+
 ### Priorities by Release
 
 ### v2.5.0 — compatible evidence and hardening
 
 Prioritize explicit helper contracts, bounded deterministic behavior, real-path validation, and trustworthy measurements. Preserve current public behavior by default; add APIs only where needed and keep any stricter behavior opt-in until compatibility is assessed.
 
-- [ ] Resolve text-backend propagation: [`ingestion_toolbox.cpp`](ingestion_toolbox.cpp) registers steps with the current backend but `setTextBackend()` only replaces the member, contrary to the public header. Test real registered NER/LLM steps with distinguishable injected backends before and after replacement, including builder construction. (Proposed target: v2.5.0)
-- [ ] Define `stepRegistry()` reference ownership across `setWorkflowEngine()` replacement; validate concurrent replacement/access and shutdown with focused lifetime tests and a supported sanitizer. (Proposed target: v2.5.0)
+Backend propagation and `stepRegistry()` ownership are expanded as
+**TBX-FUNC-01/04** above (Proposed target: v2.5.0); they are not separate tasks.
 - [ ] Establish reproducible helper and integration baselines, including real bridge and extraction paths; replace stub-derived claims with source-backed results. (Target: v2.5.0)
 - [ ] Define and test supported UTF-8, normalization, language-detection, and empty-fingerprint behavior against labeled/adversarial inputs. (Target: v2.5.0)
 - [ ] Bound and test large-input, streaming, workflow, and optional-sink failure behavior; make partial outcomes observable. (Target: v2.5.0)
@@ -147,7 +254,7 @@ Effort estimates are engineering effort, not calendar commitments. Dependencies 
 - SHA-256 identifies input bytes; it does not authenticate provenance or provide fuzzy/semantic deduplication.
 - Empty results may be ambiguous across orchestration; optional sink failure may not make the overall bridge result fail.
 - Current benchmark sources include simulations and a non-bridge proxy; historical thresholds and certification statements are not supported by current raw-run artifacts.
-- The wiki snapshot is generated at `2026-11-02` (`source_count: 8066`, 1450 removed and 26 changed sources). It is operational context, not a status source; re-sync before future work if module-source coverage or freshness matters.
+- The wiki snapshot was generated at `2026-11-30T19:03:26+00:00` (`source_count: 8126`, incremental delta only `STORAGE.md`). It does not attest the shared worktree or these functional cases; module sources remain authoritative.
 
 ## Breaking Changes
 

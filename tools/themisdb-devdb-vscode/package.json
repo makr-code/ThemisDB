@@ -3,7 +3,7 @@
   "displayName": "ThemisDB DevDB Traceability (Preview)",
   "description": "Explore local ThemisDB issue and pull request snapshots with read-only Copilot MCP tools.",
   "icon": "icon.png",
-  "version": "0.1.17",
+  "version": "0.1.19",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -23,6 +23,8 @@
     "read-only"
   ],
   "activationEvents": [
+    "onCommand:themisdbDevdb.setup",
+    "onCommand:themisdbDevdb.stopBackend",
     "onCommand:themisdbDevdb.pullOllamaModel",
     "onCommand:themisdbDevdb.downloadModel",
     "onCommand:themisdbDevdb.openSecurityDashboard",
@@ -42,6 +44,39 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "walkthroughs": [
+      {
+        "id": "themisdbDevdb.getStarted",
+        "title": "Get started with a local ThemisDB DevDB",
+        "description": "Connect an existing backend or explicitly install a separate backend and optional GGUF.",
+        "steps": [
+          {
+            "id": "openSetup",
+            "title": "Choose your local backend",
+            "description": "Nothing downloads or starts on activation. Review the host, release, disk usage and license before approving installation.\n[Open guided setup](command:themisdbDevdb.setup)",
+            "media": {
+              "image": "icon.png",
+              "altText": "ThemisDB local developer database setup"
+            },
+            "completionEvents": [
+              "onCommand:themisdbDevdb.setup"
+            ]
+          },
+          {
+            "id": "reviewMcp",
+            "title": "Review Copilot access separately",
+            "description": "Setup does not enable MCP or import history. Health is not traceability compatibility or Copilot Chat E2E.\n[Review security and capabilities](command:themisdbDevdb.openSecurityDashboard)",
+            "media": {
+              "image": "icon.png",
+              "altText": "ThemisDB developer database capabilities"
+            },
+            "completionEvents": [
+              "onCommand:themisdbDevdb.openSecurityDashboard"
+            ]
+          }
+        ]
+      }
+    ],
     "chatPlugins": [
       {
         "path": "./copilot-plugin",
@@ -82,6 +117,16 @@
       }
     ],
     "commands": [
+      {
+        "command": "themisdbDevdb.setup",
+        "title": "Set Up Local Backend and Model",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.stopBackend",
+        "title": "Stop Backend Started by This Window",
+        "category": "ThemisDB DevDB Preview"
+      },
       {
         "command": "themisdbDevdb.pullOllamaModel",
         "title": "Pull a Model into the Local Ollama Store",
@@ -181,14 +226,20 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./ && node scripts/bundle-codeql.cjs",
+    "compile": "tsc -p ./ && node scripts/bundle-backend.cjs && node scripts/bundle-codeql.cjs",
     "test": "npm run compile && node --test dist/test/*.test.js copilot-plugin/extensions/themisdb-evidence/board.test.mjs",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
+    "@types/yauzl": "3.4.0",
     "@types/node": "20.17.10",
     "@types/vscode": "1.120.0",
     "@vscode/vsce": "3.6.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "tar": "8.0.4",
+    "yauzl": "3.4.0"
   }
 }

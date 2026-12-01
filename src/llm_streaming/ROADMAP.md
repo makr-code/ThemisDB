@@ -101,6 +101,179 @@ baseline before adopting numeric SLOs.
 - [ ] Treat v3.0.0 serving scale-out and any incompatible contract as strategic,
       contingent work; it is not approved by this roadmap.
 
+## Bounded functional contract packets
+
+Source review: **2026-11-30**; level1, SOT **module-behavior / api-contract**
+(build-test for registration). Milestone: `DOC-WEEKLY-2026-49`, not a release
+commitment. These four **OPEN** packets refine existing Waves 1–2 callback,
+terminal/error and real-route tasks below; they do not add another buffering,
+route, security or benchmark program. Historical waves, phases and gates remain
+open. See [the three traced flows](ARCHITECTURE.md#source-traced-event-contracts-2026-11-30).
+No runtime source belongs in this documentation-only directory.
+
+### STREAM-FUNC-01 — Truthful provider outcome and terminal contract
+
+**Priority / status:** P0 / OPEN. **Owner:** server response handling with llm
+provider-outcome ownership; retain the existing Wave 2 GET dispatch prerequisite.
+
+**Observed vs target:** GET loses status through a `.text`-only API; OpenAI
+discards the plugin response entirely. Nonthrowing `success=false` can become
+done/`"stop"` plus HTTP 200. GET retains partial buffered events on a thrown
+standard exception; OpenAI discards them for JSON 500 (429 for admission).
+Target: inspect the existing typed result and distinguish failed, partial and
+successful completion, without promising that buffered partials were delivered.
+Native return-status correction is shared with `llm` INF-C2, not duplicated.
+
+**Exact affected files / evidence:**
+[`src/server/llm_api_handler.cpp:921–963,2443–2489`](../server/llm_api_handler.cpp#L2443-L2489),
+[`src/llm/embedded_llm.cpp:301–324,360–438`](../llm/embedded_llm.cpp#L301-L438),
+[`include/llm/embedded_llm.h`](../../include/llm/embedded_llm.h),
+[`src/llm/embedded_llm_stub.cpp:266–277`](../llm/embedded_llm_stub.cpp#L266-L277),
+[`src/llama_cpp/llama_cpp_plugin.cpp:347–398`](../llama_cpp/llama_cpp_plugin.cpp#L347-L398),
+[`src/llm/llama_wrapper.cpp:3339–3393`](../llm/llama_wrapper.cpp#L3339-L3393);
+tests: `tests/llm/test_llm_aql_explain_stream_api.cpp`,
+`tests/llm/test_openai_compat_adapter.cpp`.
+
+**What / validation:** extend the existing route tests through `handleRequest`
+and the selected real provider seam; parse the returned SSE body as a consumer,
+not substring/log matching. Do not add a local replacement streaming runtime.
+
+- [ ] Assert status/content type and one terminal outcome for empty success,
+      nonempty success, returned failure, provider throw, admission rejection,
+      and failure after callbacks `"A"`, `"B"`. No failed case may be labelled
+      successful `"stop"`/done; assert retained versus discarded partials exactly.
+- [ ] For buffered output distinguish accumulated from consumer-delivered
+      bytes. If partials are returned, parsed text is exactly `"AB"` followed
+      by one failure outcome, never success; if discarded, assert JSON error
+      and zero SSE delivery. Preserve provider error/partial status either way.
+- [ ] Parse event order and reject data after the terminal outcome. For OpenAI,
+      one terminal outcome means one final status chunk plus exactly one
+      `[DONE]` framing sentinel, not two completion outcomes.
+- [ ] Exercise authenticated query dispatch using the existing Wave 2 task;
+      prove actual host delegation/publication before claiming network coverage.
+      Keep nonnative duplicate-done behavior as a regression case, not a
+      legitimized fallback. Run the existing focused route/adapter targets in
+      the selected build and record backend and evidence separately.
+
+### STREAM-FUNC-02 — Exactly-once text and correlated completion fields
+
+**Priority / status:** P0 / OPEN. **Owner:** llm bridge callbacks and server's
+OpenAI adapter. Refines Wave 1 wire fields and Wave 2 backend-difference tests.
+
+**Observed vs target:** native regular callbacks are pieces; both EmbeddedLLM
+and LlamaCppPlugin bridges can emit the whole returned text after the bridge
+has already streamed. OpenAI relabels every string as `delta.content`, retains
+the requested model, hardcodes final `"stop"` and emits no usage. Target:
+explicit delta-only callback semantics with one emission owner and truthful
+effective model/finish/usage status; unavailable fields stay explicitly
+unavailable, not invented or inferred from strings.
+
+**Exact affected files / evidence:**
+[`src/llm/embedded_llm.cpp:383–400`](../llm/embedded_llm.cpp#L383-L400),
+[`src/llm/embedded_llm_stub.cpp:338–363`](../llm/embedded_llm_stub.cpp#L338-L363),
+[`src/llama_cpp/llama_cpp_plugin.cpp:402–439`](../llama_cpp/llama_cpp_plugin.cpp#L402-L439),
+[`include/llm/llm_plugin_interface.h:195–196,269–309`](../../include/llm/llm_plugin_interface.h#L269-L309),
+[`src/server/llm_api_handler.cpp:2411–2489`](../server/llm_api_handler.cpp#L2411-L2489),
+[`include/llm/openai_compat_adapter.h`](../../include/llm/openai_compat_adapter.h),
+[`src/llm/openai_compat_adapter.cpp:285–355`](../llm/openai_compat_adapter.cpp#L285-L355);
+tests: `tests/llm/test_openai_compat_adapter.cpp`.
+
+- [ ] Through actual bridge/handler code, emit `"A"`, `"B"` then return `"AB"`;
+      parse SSE and reconstruct exactly `"AB"`, never `"ABAB"`. Test zero
+      callbacks with full result, empty pieces, partial failure and explicit
+      unsupported cumulative-output behavior. Do not silently guess text mode.
+- [ ] Assert stable completion ID/timestamp, effective versus requested model,
+      correct schema and JSON escaping. Treat OpenAI choice index 0 as a choice,
+      not token order; helper JSON `id` is not an SSE replay ID.
+- [ ] Assert exactly one terminal outcome in consumer order, truthful
+      stop/limit/failure distinction when provided, and reported usage or
+      explicitly unsupported usage. Coordinate provider finish information
+      with existing INF-C2 rather than fabricate it in the server formatter.
+
+**Validation:** extend `LlmOpenAICompatAdapterFocusedTests` to parse complete
+`handleRequest()` responses from the production bridge path; direct formatter
+unit assertions alone do not close this packet. Record selected backend.
+
+### STREAM-FUNC-03 — UTF-8 and parseable event payloads
+
+**Priority / status:** P1 / OPEN. **Owner:** llm text-piece boundary plus existing
+formatters. Refines Wave 1 encoding and Wave 2 SSE framing/error cases.
+
+**Observed vs target:** single-token detokenization copies bytes from a fixed
+256-byte buffer only for lengths 1..255; no UTF-8 carry exists. Strict JSON
+`dump()` can throw on a split character and the native callback catch continues,
+losing the event. The helper escapes controls but passes non-control bytes;
+nonnative done formatting interpolates request IDs without JSON escaping.
+Target: lossless valid UTF-8 text across pieces, or an explicit failed outcome,
+never silent loss or malformed SSE/JSON. Do not rewrite the entire tokenizer.
+
+**Exact affected files / evidence:**
+[`src/llm/llama_wrapper.cpp:2458–2489,2700–2712,3359–3366`](../llm/llama_wrapper.cpp#L2458-L2489),
+[`src/llm/streaming_handler.cpp:31–89`](../llm/streaming_handler.cpp#L31-L89),
+[`src/llm/openai_compat_adapter.cpp:285–345`](../llm/openai_compat_adapter.cpp#L285-L345),
+[`src/llm/embedded_llm_stub.cpp:266–277`](../llm/embedded_llm_stub.cpp#L266-L277);
+tests: `tests/llm/test_streaming_handler.cpp`,
+`tests/llm/test_openai_compat_adapter.cpp`.
+
+- [ ] Feed split UTF-8 (including a four-byte character), quote/backslash,
+      newline/NUL/control bytes and escaped request IDs through actual
+      callback/formatter consumers; parse SSE and then JSON, reconstructing
+      original valid text with no injected events.
+- [ ] Test malformed/truncated UTF-8 and token-piece lengths at 255/256/257
+      through the owning conversion seam; require explicit failure or lossless
+      resizing, not silently empty/truncated pieces. Bound any UTF-8 carry to
+      an incomplete code point and handle it at finalization.
+- [ ] Verify deterministic event order and one terminal outcome on encoding
+      failure after valid partial text; do not close from ASCII substring tests.
+
+**Validation:** extend `LlmStreamingHandlerFocusedTests` and
+`LlmOpenAICompatAdapterFocusedTests`; model-backed split-piece behavior remains
+separate evidence, not supplied by a new stub implementation.
+
+### STREAM-FUNC-04 — Sink failure, callback lifetime and bounded accumulation
+
+**Priority / status:** P1 / OPEN. **Owner:** llm callback invocation and server
+consumer lifetime. Refines existing callback/slow-consumer tests, not a new
+queue, facade, scheduler or broad transport redesign.
+
+**Observed vs target:** helper sink exceptions propagate after allocating an
+index; bridge retries up to three times can duplicate an accepted event;
+native standard callback exceptions are logged and generation continues.
+EmbeddedLLM calls its bridge and sink while holding `callback_mutex_`; reentry
+to lock-taking APIs can deadlock. Server lambdas borrow stack body/IDs, with no
+established asynchronous drain contract. Body `reserve(64 KiB)` is not a cap.
+Target: explicit synchronous callback quiescence or owned drain, consumer-order
+semantics, non-replayed failure, and a server-owned response-byte ceiling
+because arbitrary bridge callbacks can outgrow token-count limits.
+
+**Exact affected files / evidence:**
+[`include/llm/streaming_handler.h`](../../include/llm/streaming_handler.h),
+[`src/llm/streaming_handler.cpp:121–138`](../llm/streaming_handler.cpp#L121-L138),
+[`src/llm/embedded_llm.cpp:383–407`](../llm/embedded_llm.cpp#L383-L407),
+[`src/llm/embedded_llm_stub.cpp:338–377`](../llm/embedded_llm_stub.cpp#L338-L377),
+[`src/llama_cpp/llama_cpp_plugin.cpp:301–322`](../llama_cpp/llama_cpp_plugin.cpp#L301-L322),
+[`src/llm/llama_wrapper.cpp:3359–3366`](../llm/llama_wrapper.cpp#L3359-L3366),
+[`src/server/llm_api_handler.cpp:921–937,2443–2472`](../server/llm_api_handler.cpp#L921-L937);
+tests: `tests/llm/test_streaming_handler.cpp`,
+`tests/llm/test_openai_compat_adapter.cpp`.
+
+- [ ] Deterministically test throw-before-accept, accept-then-throw,
+      `bad_alloc`, callback copies, concurrent calls and reentrant sink.
+      Parse actual received events; no replay/duplicate, hidden success or
+      indefinite lock wait. State whether concurrent/reentrant invocation is
+      supported or explicitly rejected; atomics alone are not serialization.
+- [ ] Test sink-owner abandonment and provider return/throw with callbacks
+      drained; no callback may access destroyed response state or emit after
+      the sole terminal outcome. Use barriers, not sleep-based order assertions.
+- [ ] Test response byte ceiling at limit-1/limit/limit+1 with repeated and
+      oversized callback values, including escaping expansion; terminate with
+      explicit failed/partial status and bounded retained bytes. Do not infer
+      backpressure or disconnect cancellation from this buffered-mode bound.
+
+**Validation:** extend the existing focused helper/adapter consumer tests with
+bounded completion and sanitizer checks where available; record actual provider
+behavior, separate from the local stress/soak fixtures.
+
 ## Versioned Wave Plan
 
 Effort estimates are planning ranges in person-weeks for implementation and
@@ -425,10 +598,12 @@ are not carried forward as production targets.
   `AsyncInferenceEngine` cancellation/deadline APIs.
 - No successful authenticated route test, route-level performance result, or
   actual streaming-runtime benchmark was found in the reviewed paths.
-- `ai_context/developer_llm_wiki/WIKI_STATUS.json` was generated 2026-11-02 and
-  reports a large source delta; it has no curated llm_streaming page.
-  Repository source and module-local canonical docs take precedence pending
-  wiki refresh.
+- `ai_context/developer_llm_wiki/WIKI_STATUS.json` records
+  `2026-11-30T19:03:26+00:00`, source count 8126 and one changed source,
+  `STORAGE.md`. This is a historical inventory snapshot, not worktree proof.
+  No dedicated streaming wiki page was found; `MODULES_AND_APIS.md` links this
+  module's boundary work. Repository source takes precedence; no wiki refresh
+  is made here.
 - The referenced 2026 measurement-bias work is an arXiv preprint. Reassess
   external research and standards at design approval; avoid treating it as a
   normative specification.
@@ -454,6 +629,11 @@ are not carried forward as production targets.
    cancellation, backpressure, or concurrent delivery guarantees.
 5. No production streaming SLO, deployment limit, stream-specific metrics,
    operational procedure, or v3.0.0 product requirement is established.
+6. [STREAM-FUNC-01–04](#bounded-functional-contract-packets) remain OPEN:
+   discarded failure status, possible bridge full-text duplication, UTF-8
+   event loss and inconsistent sink failure/lifetime behavior require actual
+   consumer assertions. Existing OpenAI lifecycle/admission tests do not prove
+   successful SSE delivery; host publication of these handlers is unestablished.
 
 ## Breaking Changes
 

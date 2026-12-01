@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -99,6 +99,9 @@ Related milestone: DOC-WEEKLY-2026-W49
 - Replication recovery returns false from its WAL callback when `WALEntry::deserialize` fails, so invalid serialized replication entries fail startup rather than being silently skipped.
 - Batch admission is all-or-nothing. During flush, each RocksDB WriteBatch chunk is atomic, not the entire ingested batch: earlier successful chunks remain committed. On write failure, the failed chunk and remaining suffix are requeued before newer events; the error identifies `failed_offset` and `total`. Retry preserves order and is PUT-idempotent.
 - Snapshot reads are timestamp-relative; do not substitute a latest-value read when the caller supplied a snapshot timestamp.
+- MVCC per-key reads, version scans, and GC match the complete encoded-key
+  length as well as the prefix; a logical key containing a NUL and extending
+  another key must not be interpreted as a version of that shorter key.
 - `MVCCSnapshotPinRegistry` construction fails if persisted pins cannot be
   scanned completely; an empty or partial registry must not be used for GC.
   Persistent lease acquisition and release use synchronous WAL transactions,

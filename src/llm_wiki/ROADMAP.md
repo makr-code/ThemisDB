@@ -1,6 +1,6 @@
 ---
 Author: "ThemisDB Team"
-Created: "2026-10-31"
+Created: "2026-11-30"
 Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
@@ -193,6 +193,138 @@ mask a failed earlier acceptance criterion.
 
 - [ ] Publish v2.5.0 evidence for configured tests, representative benchmarks, security review, and known exceptions (Wave 5). (Target: v2.5.0)
 - [ ] Document v3.0.0 lifecycle, governance, operator procedures, and compatibility decisions and obtain maintainer sign-off (Wave 8). (Target: v3.0.0)
+
+## Open functional packets
+
+These packets refine existing Waves 1-4; they are implementation tasks, not
+closure claims. The suite below intentionally stops at four open packets.
+
+### LLMWIKI-FUNC-01 — Commit identity and bounded ingest
+
+- [ ] Define source/revision identity separately from basename/title slug.
+- [ ] Add collision detection and a per-artifact/per-source acknowledgement contract.
+- [ ] Replace fixed placeholder chunking or explicitly disable unsupported ingest behavior.
+- [ ] Implement retry idempotency and interrupted-commit/restart outcomes.
+
+**Scope:** `include/llm_wiki/llm_wiki_plugin_interface.h` and
+`src/llm_wiki/wikipedia/{llm_wiki_plugin_impl.cpp,wiki_workspace_orchestrator.cpp}`.
+
+**Source evidence:** ingest creates a fixed chunk and match-glob keys
+[`LLMWikiPluginImpl::ingest()`, lines 271-318]. Raw copies use basename and
+pages/state use title slug [`wiki_workspace_orchestrator.cpp`, lines
+466-525]. Counts and memory updates do not share the copy/page/state/index/log
+commit [`wiki_workspace_orchestrator.cpp`, lines 472-590].
+
+**Validation:** Add core tests for duplicate revision, same slug/different
+basename, same basename/different source, copy/page/state failure,
+restart/reopen and lost acknowledgement. Reproduce through configured CMake,
+then run only the relevant CTest names; no mock-only result is release evidence.
+
+**Acceptance:** [ ] every accepted file has a content-derived or explicitly
+disabled outcome; [ ] counts are durable accepted revisions only; [ ] retries
+do not duplicate memory/page/revision records; [ ] partial failures name each
+successful and failed artifact and contain no tenant/authorization claim.
+
+### LLMWIKI-FUNC-02 — Option-aware retrieval and truthful result status
+
+- [ ] Connect plugin query to one named index-reader/provider contract and stop
+  conflating core memory scan with direct orchestrator reader retrieval.
+- [ ] Honor top-k, minimum score, workspace selection and save-page only where
+  supported; preserve source/chunk attribution.
+- [ ] Add unavailable/backend-failure/empty-result distinctions and cancellation
+  or deadline propagation where the owner contract supports it.
+
+**Scope:** `include/llm_wiki/llm_wiki_plugin_interface.h`,
+`include/llm/wiki_index_store.h`,
+`src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`,
+`src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp`, and the direct reader
+owner in `src/llm/wiki_index_store.cpp`.
+
+**Source evidence:** core query filters `chunks_` and does not use options
+[`LLMWikiPluginImpl::query()`, lines 321-361]. The direct reader overload
+calls `IWikiIndexReader::query()` but can save/write without a status-bearing
+backend result [`wiki_workspace_orchestrator.cpp`, lines 593-700;
+`wiki_index_store.h`, lines 136-151]. The separate `llm` reader logs failed
+lookup work and continues fusion [`src/llm/wiki_index_store.cpp`, lines
+368-444].
+
+**Validation:** Test ready/empty/unavailable/exception/partial reader outcomes,
+top-k/min-score boundaries, restart, reader lifetime and save-only success
+after commit. Add configured plugin and direct-reader suites rather than
+counting the focused fake-reader test as production binding.
+
+**Acceptance:** [ ] no silent backend-empty-as-no-match conversion; [ ] public
+options have implemented or documented-disabled semantics; [ ] result
+attribution names source/revision; [ ] save/log effects are reported
+separately and survive only the defined commit.
+
+### LLMWIKI-FUNC-03 — Reload, shutdown and lock lifetime
+
+- [ ] Define reinitialize-after-shutdown and policy reload behavior, including
+  prior memory/pages and process-policy state.
+- [ ] Ensure plugin, workspace and state-manager locking has one documented
+  ownership boundary; cover concurrent ingest/query/lint/stats.
+- [ ] Bound resource growth for repeated ingest and in-memory query materialization.
+
+**Scope:** `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`,
+`src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp`,
+`src/llm_wiki/workspace_state_manager.cpp`, and
+`include/llm_wiki/llm_wiki_plugin_interface.h`.
+
+**Source evidence:** shutdown clears workspace and `chunks_`, while initialize
+returns without restoring memory [`llm_wiki_plugin_impl.cpp`, lines 159-188,
+204-245]. Reload retains prior policy after validation failure
+[`llm_wiki_plugin_impl.cpp`, lines 370-399]. Plugin, orchestrator and state
+manager use separate mutexes [`llm_wiki_plugin_impl.cpp`, lines 271-361;
+`wiki_workspace_orchestrator.cpp`, lines 593-613].
+
+**Validation:** crash/reopen, initialize/shutdown/reinitialize,
+invalid/valid reload, concurrent ingest/query/lint/stats and memory/disk growth
+under the supported build and sanitizers where available. Retain CTest
+results and exact configuration.
+
+**Acceptance:** [ ] shutdown/reinitialize has deterministic memory and policy
+state; [ ] concurrent calls have no deadlock/race in the chosen test matrix;
+[ ] reload and memory limits are enforced or assigned to a named integration
+boundary; [ ] no read occurs after a destroyed borrowed reader.
+
+### LLMWIKI-FUNC-04 — Authority, policy and provider separation
+
+- [ ] Define caller identity/tenant/workspace authorization at the integration
+  seam; edition gating is compile-time policy, not caller authorization.
+- [ ] Separate process-policy authority from fixed-pattern prompt/content
+  screening and decide fail-open/fail-closed outcomes explicitly.
+- [ ] Treat RocksDB and an index provider as separate optional implementations,
+  with no claim from CMake target or wrapper presence alone.
+- [ ] Attach actual build/test/host evidence to provider activation and shutdown.
+
+**Scope:** `src/llm_wiki/edition_gate.cpp`,
+`src/llm_wiki/process_policy_manager.cpp`,
+`src/llm_wiki/guardrail_patterns.h`,
+`src/llm_wiki/rocksdb_wiki_store.cpp`,
+`src/llm_wiki/CMakeLists.txt`, and
+`tests/llm/CMakeLists.txt`.
+
+**Source evidence:** edition denial is initialization-only
+[`llm_wiki_plugin_impl.cpp`, lines 204-213]; reload is in-memory process
+policy [`llm_wiki_plugin_impl.cpp`, lines 370-399]; the core target includes
+RocksDB wrapper but ingest/query do not call it
+[`src/llm_wiki/CMakeLists.txt`, lines 8-43].
+The provenance test supplies a fake reader and CMake can mix core/private
+sources [`tests/llm/test_llm_wiki_provenance_focused.cpp`, lines 20-82;
+`tests/llm/CMakeLists.txt`, lines 485-512].
+
+**Validation:** Core-only, enterprise/community, and private-plugin-enabled
+CMake configurations; edition/policy/screening negative cases; cross-workspace
+negative cases; wrapper activation and shutdown where the provider is
+configured. Discover and run the relevant CTests and retain exact build/link
+maps.
+
+**Acceptance:** [ ] edition, process policy, screening and caller authority
+have separate documented outcomes; [ ] no cross-workspace result is
+demonstrably allowed; [ ] no wrapper/build presence is described as plugin
+persistence; [ ] host binding and test implementation are explicit for each
+accepted result.
 
 ## Wave Plan
 

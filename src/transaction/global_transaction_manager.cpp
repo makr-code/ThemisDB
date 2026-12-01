@@ -74,6 +74,19 @@ GlobalTransactionManager::GlobalTransactionManager(
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
         wal_cfg.reject_incomplete_tail = true;
+        wal_cfg.recovery_callback = [this](
+            const themis::sharding::WALEntry& entry) {
+            std::lock_guard<std::recursive_mutex> lock(wal_replay_mutex_);
+            if (!wal_replay_error_.empty()) {
+                return true;
+            }
+            try {
+                applyRecoveryEntry(entry);
+            } catch (const std::exception& ex) {
+                wal_replay_error_ = ex.what();
+            }
+            return true;
+        };
         wal_ = std::make_unique<themis::sharding::WALManager>(wal_cfg);
         THEMIS_INFO("GlobalTransactionManager [{}] WAL initialised at {}",
                     coordinator_id_, config_.wal_directory);
@@ -520,8 +533,8 @@ bool GlobalTransactionManager::abort(const std::string& txn_id) {
 /**
  * @brief Recover In Doubt Transactions.
  * @return Return value.
- * @details Requires a complete WAL cache snapshot and a confirmed durable tail
- *          before validating records or delivering Phase 2.
+ * @details Requires complete physical replay and a confirmed durable tail.
+ *          Compact callback state remains usable after serving-cache eviction.
  */
 size_t GlobalTransactionManager::recoverInDoubtTransactions() {
     if (!wal_) {
@@ -533,132 +546,22 @@ size_t GlobalTransactionManager::recoverInDoubtTransactions() {
     size_t resolved = 0;
 
     try {
-        auto entries = wal_->readCompleteHistory();
-        if (!wal_->flushDurable()) {
-            throw std::runtime_error("cannot confirm WAL durability before recovery");
-        }
-
         std::map<std::string, GlobalTxnRecord> recovered;
-        std::map<std::string, bool>            decisions;
-
-        for (const auto& entry : entries) {
-            const std::string& tid = entry.transaction_id;
-            if (tid.empty()) {
-                if (entry.type == themis::sharding::WALEntryType::BEGIN_TX ||
-                    entry.type == themis::sharding::WALEntryType::COMMIT_TX ||
-                    entry.type == themis::sharding::WALEntryType::ABORT_TX) {
-                    throw std::runtime_error("transaction WAL record has no transaction ID");
-                }
-                continue;
+        std::map<std::string, bool> decisions;
+        {
+            std::lock_guard<std::recursive_mutex> replay_lock(wal_replay_mutex_);
+            if (!wal_replay_error_.empty()) {
+                throw std::runtime_error(wal_replay_error_);
             }
-
-            if (entry.type == themis::sharding::WALEntryType::BEGIN_TX) {
-                if (recovered.count(tid)) {
-                    throw std::runtime_error(
-                        "duplicate BEGIN for transaction " + tid);
-                }
-                if (!entry.data.contains("regions") || !entry.data.at("regions").is_array() ||
-                    entry.data.at("regions").empty()) {
-                    throw std::runtime_error(
-                        "BEGIN record missing region participants for transaction " + tid);
-                }
-                GlobalTxnRecord& r  = recovered[tid];
-                r.transaction_id    = tid;
-                r.state             = GlobalTxnState::ACTIVE;
-                r.started_at        = std::chrono::steady_clock::now();
-
-                for (const auto& rid : entry.data.at("regions")) {
-                    const std::string s = rid.get<std::string>();
-                    r.region_ops[s]     = nlohmann::json::array();
-                    RegionTxnRecord rr;
-                    rr.region_id        = s;
-                    r.region_records[s] = rr;
-                }
-            } else if (entry.type == themis::sharding::WALEntryType::COMMIT_TX) {
-                if (!recovered.count(tid)) {
-                    throw std::runtime_error(
-                        "COMMIT record without BEGIN for transaction " + tid);
-                }
-                const auto phase = entry.data.value("phase", "");
-                if (!phase.empty() && phase != "complete") {
-                    throw std::runtime_error(
-                        "invalid COMMIT phase for transaction " + tid);
-                }
-                if (phase == "complete") {
-                    if (entry.data.contains("decision") &&
-                        entry.data.at("decision") != "commit") {
-                        throw std::runtime_error(
-                            "conflicting COMMIT completion for transaction " + tid);
-                    }
-                    const auto decision = decisions.find(tid);
-                    if (decision == decisions.end() || !decision->second) {
-                        throw std::runtime_error(
-                            "COMMIT completion without matching decision for transaction " + tid);
-                    }
-                    if (recovered.count(tid))
-                        recovered[tid].state = GlobalTxnState::COMPLETED;
-                } else {
-                    const auto decision = entry.data.value("decision", "");
-                    if (decision != "commit") {
-                        throw std::runtime_error(
-                            "invalid COMMIT decision for transaction " + tid);
-                    }
-                    if (!entry.data.contains("commit_timestamp_ns")) {
-                        throw std::runtime_error(
-                            "COMMIT decision missing commit_timestamp_ns for transaction " + tid);
-                    }
-                    const auto timestamp =
-                        themis::transaction::detail::positive2PCCommitTimestamp(
-                            entry.data.at("commit_timestamp_ns"));
-                    const auto previous = decisions.find(tid);
-                    if (previous != decisions.end() &&
-                        (!previous->second ||
-                         recovered[tid].commit_timestamp_ns != timestamp)) {
-                        throw std::runtime_error(
-                            "conflicting COMMIT decision for transaction " + tid);
-                    }
-                    recovered[tid].commit_timestamp_ns = timestamp;
-                    decisions[tid] = true;
-                    recovered[tid].state = GlobalTxnState::COMMIT_DECIDED;
-                }
-            } else if (entry.type == themis::sharding::WALEntryType::ABORT_TX) {
-                if (!recovered.count(tid)) {
-                    throw std::runtime_error(
-                        "ABORT record without BEGIN for transaction " + tid);
-                }
-                const auto phase = entry.data.value("phase", "");
-                if (!phase.empty() && phase != "complete") {
-                    throw std::runtime_error(
-                        "invalid ABORT phase for transaction " + tid);
-                }
-                if (phase == "complete") {
-                    if (entry.data.contains("decision") &&
-                        entry.data.at("decision") != "abort") {
-                        throw std::runtime_error(
-                            "conflicting ABORT completion for transaction " + tid);
-                    }
-                    const auto decision = decisions.find(tid);
-                    if (decision == decisions.end() || decision->second) {
-                        throw std::runtime_error(
-                            "ABORT completion without matching decision for transaction " + tid);
-                    }
-                    if (recovered.count(tid))
-                        recovered[tid].state = GlobalTxnState::COMPLETED;
-                } else {
-                    if (entry.data.value("decision", "") != "abort") {
-                        throw std::runtime_error(
-                            "invalid ABORT decision for transaction " + tid);
-                    }
-                    const auto previous = decisions.find(tid);
-                    if (previous != decisions.end() && previous->second) {
-                        throw std::runtime_error(
-                            "conflicting ABORT decision for transaction " + tid);
-                    }
-                    decisions[tid] = false;
-                    if (recovered.count(tid))
-                        recovered[tid].state = GlobalTxnState::ABORT_DECIDED;
-                }
+            if (!wal_->hasCompleteRecoveryReplay()) {
+                throw std::runtime_error(
+                    "physical WAL replay is incomplete; reconciliation required");
             }
+            if (!wal_->flushDurable()) {
+                throw std::runtime_error("cannot confirm WAL durability before recovery");
+            }
+            recovered = recovery_transactions_;
+            decisions = recovery_decisions_;
         }
 
         // Wave 4C T3: Process each transaction's Phase-2 outside the global mutex.
@@ -998,6 +901,7 @@ bool GlobalTransactionManager::logToWAL(
       return false;
     }
 
+    std::lock_guard<std::recursive_mutex> replay_lock(wal_replay_mutex_);
     try {
         themis::sharding::WALEntry entry;
         entry.type           = type;
@@ -1013,11 +917,129 @@ bool GlobalTransactionManager::logToWAL(
         if ((config_.sync_wal_writes || force_sync) && !wal_->flushDurable()) {
             return false;
         }
+        applyRecoveryEntry(entry);
         return true;
     } catch (const std::exception& e) {
+        wal_replay_error_ = std::string("live WAL replay reconstruction failed: ") +
+                            e.what();
         THEMIS_ERROR("GlobalTransactionManager [{}] WAL write failed for txn {}: {}",
                      coordinator_id_, txn_id, e.what());
         return false;
+    }
+}
+
+void GlobalTransactionManager::applyRecoveryEntry(
+    const themis::sharding::WALEntry& entry
+) {
+    const std::string& tid = entry.transaction_id;
+    if (tid.empty()) {
+        if (entry.type == themis::sharding::WALEntryType::BEGIN_TX ||
+            entry.type == themis::sharding::WALEntryType::COMMIT_TX ||
+            entry.type == themis::sharding::WALEntryType::ABORT_TX) {
+            throw std::runtime_error("transaction WAL record has no transaction ID");
+        }
+        return;
+    }
+
+    if (entry.type == themis::sharding::WALEntryType::BEGIN_TX) {
+        if (recovery_transactions_.contains(tid)) {
+            throw std::runtime_error("duplicate BEGIN for transaction " + tid);
+        }
+        if (!entry.data.contains("regions") || !entry.data.at("regions").is_array() ||
+            entry.data.at("regions").empty()) {
+            throw std::runtime_error(
+                "BEGIN record missing region participants for transaction " + tid);
+        }
+        auto& record = recovery_transactions_[tid];
+        record.transaction_id = tid;
+        record.state = GlobalTxnState::ACTIVE;
+        record.started_at = std::chrono::steady_clock::now();
+        for (const auto& region : entry.data.at("regions")) {
+            const auto region_id = region.get<std::string>();
+            record.region_ops[region_id] = nlohmann::json::array();
+            RegionTxnRecord region_record;
+            region_record.region_id = region_id;
+            record.region_records[region_id] = region_record;
+        }
+        return;
+    }
+
+    if (entry.type == themis::sharding::WALEntryType::COMMIT_TX) {
+        if (!recovery_transactions_.contains(tid)) {
+            throw std::runtime_error("COMMIT record without BEGIN for transaction " + tid);
+        }
+        const auto phase = entry.data.value("phase", "");
+        if (!phase.empty() && phase != "complete") {
+            throw std::runtime_error("invalid COMMIT phase for transaction " + tid);
+        }
+        if (phase == "complete") {
+            if (entry.data.contains("decision") &&
+                entry.data.at("decision") != "commit") {
+                throw std::runtime_error(
+                    "conflicting COMMIT completion for transaction " + tid);
+            }
+            const auto decision = recovery_decisions_.find(tid);
+            if (decision == recovery_decisions_.end() || !decision->second) {
+                throw std::runtime_error(
+                    "COMMIT completion without matching decision for transaction " + tid);
+            }
+            recovery_transactions_.at(tid).state = GlobalTxnState::COMPLETED;
+            return;
+        }
+        if (entry.data.value("decision", "") != "commit") {
+            throw std::runtime_error("invalid COMMIT decision for transaction " + tid);
+        }
+        if (!entry.data.contains("commit_timestamp_ns")) {
+            throw std::runtime_error(
+                "COMMIT decision missing commit_timestamp_ns for transaction " + tid);
+        }
+        const auto timestamp =
+            themis::transaction::detail::positive2PCCommitTimestamp(
+                entry.data.at("commit_timestamp_ns"));
+        const auto previous = recovery_decisions_.find(tid);
+        if (previous != recovery_decisions_.end() &&
+            (!previous->second ||
+             recovery_transactions_.at(tid).commit_timestamp_ns != timestamp)) {
+            throw std::runtime_error(
+                "conflicting COMMIT decision for transaction " + tid);
+        }
+        recovery_transactions_.at(tid).commit_timestamp_ns = timestamp;
+        recovery_decisions_[tid] = true;
+        recovery_transactions_.at(tid).state = GlobalTxnState::COMMIT_DECIDED;
+        return;
+    }
+
+    if (entry.type == themis::sharding::WALEntryType::ABORT_TX) {
+        if (!recovery_transactions_.contains(tid)) {
+            throw std::runtime_error("ABORT record without BEGIN for transaction " + tid);
+        }
+        const auto phase = entry.data.value("phase", "");
+        if (!phase.empty() && phase != "complete") {
+            throw std::runtime_error("invalid ABORT phase for transaction " + tid);
+        }
+        if (phase == "complete") {
+            if (entry.data.contains("decision") &&
+                entry.data.at("decision") != "abort") {
+                throw std::runtime_error(
+                    "conflicting ABORT completion for transaction " + tid);
+            }
+            const auto decision = recovery_decisions_.find(tid);
+            if (decision == recovery_decisions_.end() || decision->second) {
+                throw std::runtime_error(
+                    "ABORT completion without matching decision for transaction " + tid);
+            }
+            recovery_transactions_.at(tid).state = GlobalTxnState::COMPLETED;
+            return;
+        }
+        if (entry.data.value("decision", "") != "abort") {
+            throw std::runtime_error("invalid ABORT decision for transaction " + tid);
+        }
+        const auto previous = recovery_decisions_.find(tid);
+        if (previous != recovery_decisions_.end() && previous->second) {
+            throw std::runtime_error("conflicting ABORT decision for transaction " + tid);
+        }
+        recovery_decisions_[tid] = false;
+        recovery_transactions_.at(tid).state = GlobalTxnState::ABORT_DECIDED;
     }
 }
 
