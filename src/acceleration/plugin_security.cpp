@@ -1306,6 +1306,8 @@ bool PluginSecurityVerifier::checkOCSP(const std::string &certificate) {
  */
 void PluginSecurityVerifier::updatePolicy(const PluginSecurityPolicy &policy) {
     policy_ = policy;
+    policy_.trustedSignerFingerprints =
+        normalizePluginSignerFingerprints(std::move(policy_.trustedSignerFingerprints));
 }
 
 // ============================================================================

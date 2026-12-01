@@ -68,8 +68,9 @@ updates:
     # Use "." for current directory
     install_directory: .
     
-    # Always verify digital signatures
-    # NEVER disable this in production!
+    # Always verify digital signatures. false is rejected by the update engine.
+    # The verifier must additionally use an approved issuer list and pinned
+    # SHA-256 signer-certificate fingerprints.
     verify_signatures: true
     
     # Always create backup before applying updates
