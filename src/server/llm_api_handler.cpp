@@ -237,53 +237,53 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
         }
 
         // Route to appropriate handler based on path and method
-        if (target == "/api/v1/llm/inference" && method == http::verb::post) {
+        if (target_path == "/api/v1/llm/inference" && method == http::verb::post) {
             return handleInference(req);
-        } else if (target == "/api/v1/llm/rag" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/rag" && method == http::verb::post) {
             return handleRAG(req);
-        } else if (target == "/api/v1/llm/embed" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/embed" && method == http::verb::post) {
             return handleEmbed(req);
         } else if (target_path == "/api/v1/llm/stream" && method == http::verb::get) {
             return handleStreamInference(req);
-        } else if (target == "/api/v1/llm/models" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/models" && method == http::verb::get) {
             return handleListModels(req);
-        } else if (target == "/api/v1/llm/models/load" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/models/load" && method == http::verb::post) {
             return handleLoadModel(req);
-        } else if (target == "/api/v1/llm/models/unload" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/models/unload" && method == http::verb::post) {
             return handleUnloadModel(req);
-        } else if (target.starts_with("/api/v1/llm/models/") && method == http::verb::get) {
+        } else if (target_path.starts_with("/api/v1/llm/models/") && method == http::verb::get) {
             return handleModelInfo(req);
-        } else if (target == "/api/v1/llm/models/ingest" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/models/ingest" && method == http::verb::post) {
             return handleIngestModel(req);
-        } else if (target == "/api/v1/llm/loras" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/loras" && method == http::verb::get) {
             return handleListLoRAs(req);
-        } else if (target == "/api/v1/llm/loras/load" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/loras/load" && method == http::verb::post) {
             return handleLoadLoRA(req);
-        } else if (target == "/api/v1/llm/loras/unload" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/loras/unload" && method == http::verb::post) {
             return handleUnloadLoRA(req);
-        } else if (target == "/api/v1/llm/stats" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/stats" && method == http::verb::get) {
             return handleStats(req);
-        } else if (target == "/api/v1/llm/cache/stats" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/cache/stats" && method == http::verb::get) {
             return handleCacheStats(req);
-        } else if (target == "/api/v1/llm/cache" && method == http::verb::delete_) {
+        } else if (target_path == "/api/v1/llm/cache" && method == http::verb::delete_) {
             return handleClearCache(req);
-        } else if (target == "/api/v1/llm/health" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/health" && method == http::verb::get) {
             return handleHealth(req);
-        } else if (target == "/api/v1/llm/docs/query" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/docs/query" && method == http::verb::post) {
             return handleDocsQuery(req);
-        } else if (target == "/api/v1/llm/docs/config" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/docs/config" && method == http::verb::post) {
             return handleDocsConfig(req);
-        } else if (target == "/api/v1/llm/docs/troubleshoot" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/docs/troubleshoot" && method == http::verb::post) {
             return handleDocsTroubleshoot(req);
-        } else if (target == "/api/v1/llm/feedback" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/feedback" && method == http::verb::post) {
             return handleCreateFeedback(req);
-        } else if (target == "/api/v1/llm/feedback" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/feedback" && method == http::verb::get) {
             return handleListFeedback(req);
-        } else if (target == "/api/v1/llm/feedback/stats" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/feedback/stats" && method == http::verb::get) {
             return handleFeedbackStats(req);
-        } else if (target.starts_with("/api/v1/llm/feedback/") && method == http::verb::get) {
+        } else if (target_path.starts_with("/api/v1/llm/feedback/") && method == http::verb::get) {
             return handleGetFeedback(req);
-        } else if (target == "/api/v1/llm/aql/explain/stream" && method == http::verb::post) {
+        } else if (target_path == "/api/v1/llm/aql/explain/stream" && method == http::verb::post) {
             return handleStreamExplainAql(req);
         }
 
@@ -1058,7 +1058,8 @@ http::response<http::string_body> LLMApiHandler::handleStreamExplainAql(
 
     // Collect SSE events from AQL explanation streaming
     std::string sse_body = {};
-    sse_body += "retry: 3000\n\n";
+    sse_body.reserve(64 * 1024);
+    bool output_limit_exceeded = false;
 
     spdlog::info(
         "LLMApiHandler::handleStreamExplainAql start: request_id='{}' query_len={} schema_ctx_len={}",
@@ -1070,14 +1071,31 @@ http::response<http::string_body> LLMApiHandler::handleStreamExplainAql(
         aql::LLMAQLHandler aql_handler;
         aql_handler.streamExplainAQLAsSSE(
             aql_query,
-            [&sse_body](const std::string& sse_event) {
+            [&sse_body, &output_limit_exceeded](const std::string& sse_event) {
+                if (output_limit_exceeded ||
+                    sse_event.size() >
+                        kMaxBufferedStreamBytes - sse_body.size()) {
+                    output_limit_exceeded = true;
+                    throw std::length_error(
+                        "buffered streaming response exceeds 1048576 bytes");
+                }
                 sse_body += sse_event;
             },
             request_id,
             schema_context
         );
-        // Emit terminal done event
-        sse_body += "event: done\ndata: {\"done\":true}\n\n";
+        if (output_limit_exceeded) {
+            throw std::length_error(
+                "buffered streaming response exceeds 1048576 bytes");
+        }
+        constexpr std::string_view kDoneEvent =
+            "event: done\ndata: {\"done\":true}\n\n";
+        if (kDoneEvent.size() >
+            kMaxBufferedStreamBytes - sse_body.size()) {
+            throw std::length_error(
+                "buffered streaming response exceeds 1048576 bytes");
+        }
+        sse_body.append(kDoneEvent);
         spdlog::info(
             "LLMApiHandler::handleStreamExplainAql complete: request_id='{}' sse_bytes={}",
             request_id,
@@ -1088,16 +1106,19 @@ http::response<http::string_body> LLMApiHandler::handleStreamExplainAql(
             request_id,
             static_cast<int>(e.getErrorCode()),
             e.what());
-        json err_event = {{"error", true}, {"message", std::string(e.what())},
-                          {"code", static_cast<int>(e.getErrorCode())}};
-        sse_body += "event: error\ndata: " + err_event.dump() + "\n\n";
+        return createErrorResponse(
+            http::status::bad_gateway,
+            "AQL streaming explanation failed",
+            e.what());
     } catch (const std::exception& e) {
         spdlog::warn(
             "LLMApiHandler::handleStreamExplainAql failed: request_id='{}' error='{}'",
             request_id,
             e.what());
-        json err_event = {{"error", true}, {"message", std::string(e.what())}};
-        sse_body += "event: error\ndata: " + err_event.dump() + "\n\n";
+        return createErrorResponse(
+            http::status::bad_gateway,
+            "AQL streaming explanation failed",
+            e.what());
     }
 
     http::response<http::string_body> res{http::status::ok, req.version()};
@@ -2614,6 +2635,19 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
                 logCurrentException("LLMApiHandler::handleOpenAIChatCompletions non-streaming");
                 auto err = llm::OpenAICompatAdapter::buildError("Inference failed", "server_error");
                 return createJsonResponse(err, http::status::internal_server_error);
+            }
+
+            if (!llm_response.success) {
+                spdlog::warn(
+                    "LLMApiHandler::handleOpenAIChatCompletions non-stream provider failed: model='{}' error='{}'",
+                    model_id.empty() ? std::string{"default"} : model_id,
+                    llm_response.error_message);
+                auto err = llm::OpenAICompatAdapter::buildError(
+                    llm_response.error_message.empty()
+                        ? "Inference failed"
+                        : "Inference failed: " + llm_response.error_message,
+                    "server_error");
+                return createJsonResponse(err, http::status::bad_gateway);
             }
 
             json response_json = llm::OpenAICompatAdapter::buildResponse(

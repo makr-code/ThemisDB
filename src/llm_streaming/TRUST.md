@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,12 +25,15 @@ not itself the server's streaming path.
 The server implements `GET /api/v1/llm/stream` through
 `LLMApiHandler::handleStreamInference` and `EmbeddedLLM::generateStreamingSSE`.
 Bearer-token validation occurs before route dispatch. SSE events are buffered
-into one response body and returned after generation; the source does not prove
-incremental network delivery or client-disconnect cancellation.
+into one response body capped at 1 MiB and returned after generation. Invalid
+recognized query fields and provider-declared failures are rejected rather than
+silently completed. The source does not prove incremental network delivery or
+client-disconnect cancellation.
 
 The OpenAI-compatible `POST /v1/chat/completions` streaming mode uses a
-separate API-key validation path through `PolicyEngine`, and likewise buffers
-the complete response.
+separate API-key validation path through `PolicyEngine`, and likewise uses the
+1 MiB buffer. A failed provider result or output overflow cannot publish
+success completion framing.
 
 ## What remains unverified
 
@@ -56,5 +59,5 @@ No wider production trust or security posture can be inferred from this
 directory's design documentation or stub-based validation.
 
 **TODO:** add route-level security/integration tests and verify request-ID
-handling, buffering limits, and disconnect behavior before claiming a wider
+handling and disconnect behavior before claiming a wider
 production trust boundary.

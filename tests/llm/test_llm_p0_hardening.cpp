@@ -122,8 +122,27 @@ TEST(P0HardeningSHI, StreamingRejectsProviderDeclaredFailure) {
         return resp;
     });
 
+    bool callback_invoked = false;
     EXPECT_THROW(
-        (void)llm.generateStreaming("Normal question", [](const std::string&) {}),
+        (void)llm.generateStreaming(
+            "Normal question",
+            [&callback_invoked](const std::string&) {
+                callback_invoked = true;
+            }),
+        std::runtime_error);
+    EXPECT_FALSE(callback_invoked);
+}
+
+TEST(P0HardeningSHI, StreamingProviderExceptionDoesNotFallBack) {
+    EmbeddedLLM llm;
+    llm.setGenerateFullFn([](const InferenceRequest&) -> InferenceResponse {
+        throw std::runtime_error("provider unavailable");
+    });
+
+    EXPECT_THROW(
+        (void)llm.generateStreaming(
+            "Normal question",
+            [](const std::string&) {}),
         std::runtime_error);
 }
 

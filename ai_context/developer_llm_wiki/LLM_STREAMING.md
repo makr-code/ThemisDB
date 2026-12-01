@@ -26,7 +26,7 @@ delivery.
 
 - GET streaming recognizes query-bearing targets and rejects duplicate,
   malformed, or out-of-range `max_tokens` values instead of silently defaulting.
-- GET and OpenAI-compatible streaming buffer at most 1 MiB. Overflow returns
+- GET, AQL-explain, and OpenAI-compatible streaming buffer at most 1 MiB. Overflow returns
   HTTP 502 and never publishes the accumulated partial output.
 - Provider failure is fail-safe: `EmbeddedLLM::generateStreaming` throws when
   the typed response has `success=false`, and the OpenAI route inspects the

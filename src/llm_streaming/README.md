@@ -36,8 +36,9 @@ rejected instead of silently using the default. The complete SSE body is
 bounded at 1 MiB. Provider failure or output overflow discards buffered partial
 output and returns HTTP 502 JSON; no automatic retry is attempted and no
 `retry:` reconnect directive is advertised. The OpenAI-compatible route applies
-the same buffered-output bound and publishes terminal success framing only after
-a successful provider response.
+the same buffered-output bound and publishes terminal success framing only
+after a successful provider response. The AQL explain streaming route uses the
+same bounded/fail-safe terminal contract.
 
 These routes still have no incremental delivery, cancellation/disconnect
 propagation, network backpressure controller, or streaming latency metrics. The

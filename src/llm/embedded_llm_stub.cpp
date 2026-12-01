@@ -359,7 +359,7 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
                         };
                 }
                 auto response = generate_full_fn_(safe_req);
-                if (safe_req.stream_callback && !callback_invoked &&
+                if (response.success && safe_req.stream_callback && !callback_invoked &&
                     !response.text.empty()) {
                     try {
                         safe_req.stream_callback(response.text);
@@ -379,6 +379,17 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
                 return response;
             } catch (const std::exception& e) {
                 spdlog::warn("EmbeddedLLM generate bridge callback failed: {}", e.what());
+                InferenceResponse resp;
+                resp.request_id = safe_req.request_id;
+                resp.model_id = safe_req.model_id;
+                resp.model_used = safe_req.model_id;
+                resp.trace_id = safe_req.trace_id;
+                resp.span_id = safe_req.span_id;
+                resp.success = false;
+                resp.error_message = e.what();
+                resp.metadata = json{{"llm_enabled", false},
+                                     {"backend", "provider-error"}};
+                return resp;
             } catch (...) {
                 // Structured identification: rethrow inside the catch-all to
                 // recover the dynamic type and log a meaningful message before
@@ -386,12 +397,23 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
                 try { throw; }
                 catch (const std::exception& nested) {
                     spdlog::warn("EmbeddedLLM generate bridge callback threw (nested): {}; "
-                                 "falling back to no-backend path",
+                                 "returning fail-closed response",
                                  nested.what());
                 } catch (...) {
                     spdlog::warn("EmbeddedLLM generate bridge callback threw a non-std exception; "
-                                 "falling back to no-backend path");
+                                 "returning fail-closed response");
                 }
+                InferenceResponse resp;
+                resp.request_id = safe_req.request_id;
+                resp.model_id = safe_req.model_id;
+                resp.model_used = safe_req.model_id;
+                resp.trace_id = safe_req.trace_id;
+                resp.span_id = safe_req.span_id;
+                resp.success = false;
+                resp.error_message = "Embedded LLM provider failed with an unknown exception";
+                resp.metadata = json{{"llm_enabled", false},
+                                     {"backend", "provider-error"}};
+                return resp;
             }
         }
     }

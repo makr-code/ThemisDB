@@ -96,6 +96,10 @@ rejection, or a buffer-limit failure cannot publish that success framing:
 provider failure is HTTP 502, admission is HTTP 429, and the output limit is
 HTTP 502. It does not expose stream cancellation or network backpressure.
 
+`POST /api/v1/llm/aql/explain/stream` uses the same buffered contract: at most
+1 MiB, exactly one done event after success, and HTTP 502 JSON without partial
+SSE on provider or buffer failure. It does not advertise automatic retry.
+
 `AsyncInferenceEngine` has separate cancellation/deadline support, but these
 HTTP handlers do not submit their streaming requests through it; those controls
 are not part of either route's contract.

@@ -116,6 +116,9 @@ public:
     /// @return The complete generated text.
     /// @throws std::runtime_error when generation fails or returns success=false.
     /// @note The call is synchronous and provides no transport cancellation.
+    ///       A provider that emits deltas before later returning success=false can
+    ///       already have invoked the callback; transport owners must buffer or
+    ///       otherwise suppress partial publication on failure.
     std::string generateStreaming(
         const std::string& prompt,
         std::function<void(const std::string& token)> callback,

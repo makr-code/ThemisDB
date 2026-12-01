@@ -1113,3 +1113,38 @@ TEST_F(LLMApiHandlerPolicyTest, StreamingBufferedOutputIsBounded) {
     EXPECT_LT(response.body().size(), 1024u * 1024u);
     EXPECT_EQ(response.body().find("[DONE]"), std::string::npos);
 }
+
+TEST_F(LLMApiHandlerPolicyTest, NonStreamingProviderFailureDoesNotReturnCompletion) {
+    auto& manager = themis::llm::LLMPluginManager::instance();
+    std::string previous_default_name;
+    if (auto* previous = manager.getDefaultPlugin()) {
+        for (const auto& name : manager.listPlugins()) {
+            if (manager.getPlugin(name) == previous) {
+                previous_default_name = name;
+                break;
+            }
+        }
+    }
+    constexpr char kPluginName[] = "openai-nonstreaming-failure-test";
+    manager.unregisterPlugin(kPluginName);
+    manager.registerPlugin(
+        kPluginName,
+        std::make_unique<StreamingOutcomeTestPlugin>(
+            "partial", false, "provider degraded"));
+    manager.setDefaultPlugin(kPluginName);
+
+    auto response = handler_->handleRequest(makeChatRequest(
+        "", R"({"model":"default","stream":false,"messages":[{"role":"user","content":"hi"}]})"));
+
+    manager.unregisterPlugin(kPluginName);
+    if (!previous_default_name.empty() && manager.hasPlugin(previous_default_name)) {
+        manager.setDefaultPlugin(previous_default_name);
+    }
+
+    EXPECT_EQ(response.result_int(), 502);
+    EXPECT_EQ(response[http::field::content_type], "application/json");
+    const auto body = json::parse(response.body());
+    ASSERT_TRUE(body.contains("error"));
+    EXPECT_EQ(body["error"]["type"], "server_error");
+    EXPECT_EQ(response.body().find("partial"), std::string::npos);
+}
