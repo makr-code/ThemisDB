@@ -39,7 +39,7 @@ protected:
 
 BENCHMARK_F(OnnxClipPluginFixture, ReferenceSingleImage)(benchmark::State& state) {
     for (auto _ : state) {
-        const auto result = plugin_.generateEmbedding(image_);
+        auto result = plugin_.generateEmbedding(image_);
         benchmark::DoNotOptimize(result);
         if (!result.success || !result.degraded) {
             state.SkipWithError("expected a successful degraded reference result");
@@ -52,7 +52,7 @@ BENCHMARK_DEFINE_F(OnnxClipPluginFixture, ReferenceBatch)(benchmark::State& stat
     std::vector<std::vector<uint8_t>> images(
         static_cast<std::size_t>(state.range(0)), image_);
     for (auto _ : state) {
-        const auto results = plugin_.generateEmbeddingBatch(images);
+        auto results = plugin_.generateEmbeddingBatch(images);
         benchmark::DoNotOptimize(results);
         if (results.size() != images.size()) {
             state.SkipWithError("batch result count changed");
@@ -70,7 +70,7 @@ BENCHMARK_REGISTER_F(OnnxClipPluginFixture, ReferenceBatch)
 BENCHMARK_F(OnnxClipPluginFixture, ReferenceText)(benchmark::State& state) {
     const std::string text = "a reproducible reference prompt";
     for (auto _ : state) {
-        const auto result = plugin_.generateTextEmbedding(text);
+        auto result = plugin_.generateTextEmbedding(text);
         benchmark::DoNotOptimize(result);
         if (!result.success || !result.degraded) {
             state.SkipWithError("expected a successful degraded reference result");
@@ -79,10 +79,10 @@ BENCHMARK_F(OnnxClipPluginFixture, ReferenceText)(benchmark::State& state) {
     }
 }
 
-BENCHMARK(ReferenceInitialization)(benchmark::State& state) {
+static void ReferenceInitialization(benchmark::State& state) {
     for (auto _ : state) {
         ONNXClipPlugin plugin;
-        const bool initialized = plugin.initialize(PluginConfig{}, BackendType::CPU);
+        bool initialized = plugin.initialize(PluginConfig{}, BackendType::CPU);
         benchmark::DoNotOptimize(initialized);
         if (!initialized) {
             state.SkipWithError("ONNX CLIP reference plugin initialization failed");
@@ -90,5 +90,6 @@ BENCHMARK(ReferenceInitialization)(benchmark::State& state) {
         }
     }
 }
+BENCHMARK(ReferenceInitialization);
 
 } // namespace
