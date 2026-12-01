@@ -28,6 +28,7 @@ TEST(FieldEncryptionBatch, RoundtripEncryptDecrypt) {
         auto decrypted = enc.decryptToString(out[i]);
         EXPECT_EQ(decrypted, items[i].second);
     }
+
 }
 
 // ============================================================================
@@ -47,7 +48,7 @@ TEST(FieldEncryptionBatch, NeedsReEncryptionFalseForLatestVersion) {
         EXPECT_FALSE(enc.needsReEncryption(blob, "re_enc_key"));
     } catch (const std::runtime_error& error) {
         if (std::string(error.what()).find("Field encryption unavailable") != std::string::npos) {
-            GTEST_SKIP() << error.what();
+            GTEST_SKIP() << "Field encryption unavailable: " << error.what();
         }
         throw;
     }
@@ -72,7 +73,7 @@ TEST(FieldEncryptionBatch, NeedsReEncryptionTrueAfterRotation) {
         EXPECT_TRUE(enc.needsReEncryption(blob, "rotate_key"));
     } catch (const std::runtime_error& error) {
         if (std::string(error.what()).find("Field encryption unavailable") != std::string::npos) {
-            GTEST_SKIP() << error.what();
+            GTEST_SKIP() << "Field encryption unavailable: " << error.what();
         }
         throw;
     }
@@ -87,4 +88,3 @@ TEST(FieldEncryptionBatch, GetCurrentVersionReturnsProbeResult) {
     // Default probe implementation must find version 2.
     EXPECT_EQ(provider->getCurrentVersion("ver_key"), static_cast<uint32_t>(2));
 }
-

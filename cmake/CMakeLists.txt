@@ -2639,6 +2639,7 @@ set(THEMIS_CORE_SOURCES
 
     # LLM core components
     # ../src/llm/inference_admission.cpp is added conditionally below
+    ../src/llm/inference_admission.cpp
     ../src/cdc/changefeed.cpp
     ../src/cdc/changefeed_buffer.cpp
     ../src/cdc/consumer_group.cpp

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -363,4 +365,489 @@ TEST(DreamOrchestratorLifecycle, DOR12_AbortAndFailureInvalidateStoredGateReport
     EXPECT_TRUE(report->invalidated_by_reset);
     EXPECT_FALSE(report->permitsPromotionCandidate());
     expectReportConformsToSchema(report->toJson());
+}
+
+namespace {
+
+using Json = nlohmann::json;
+using themis::tensor::DreamGateReport;
+
+Json manifestFor(const DreamRunDescriptor& run, const DreamGateReport& report = {}) {
+    return {
+        {"manifest_version", "1.0"}, {"run_id", run.run_id},
+        {"timestamp_utc", "2026-12-01T14:35:34Z"}, {"commit_sha", "abcdef0"},
+        {"build_profile", "linux-release"}, {"mode", run.mode},
+        {"dataset", {{"name", run.dataset_ref}, {"snapshot_hash", std::string(64, 'a')},
+                     {"split_hash", std::string(64, 'B')}}},
+        {"seeds", run.seed_set},
+        {"feature_flags", {{"dream_mode", true}, {"synthetic_candidates", true},
+                           {"ethics_veto_enabled", true}, {"production_truth_path_write", false}}},
+        {"safety", {{"truth_path_firewall_passed", report.isolation.status == DreamGateStatus::pass},
+                    {"label_integrity_passed", report.label_integrity.status == DreamGateStatus::pass},
+                    {"ethics_veto_trigger_count", report.ethics_veto_triggered ? 1 : 0},
+                    {"security_policy_passed", report.security_leakage.status == DreamGateStatus::pass}}},
+        {"gates", report.toJson().at("gates")},
+        {"results", {{"utility_delta_recall_at_10", report.utility_delta_recall_at_10.value_or(0.0)},
+                     {"utility_delta_ndcg_at_10", report.utility_delta_ndcg_at_10.value_or(0.0)},
+                     {"online_hallucination_delta", report.online_hallucination_delta.value_or(0.0)},
+                     {"latency_delta_p95", 0.0}}},
+        {"decision", {{"recommendation", "no_go"}, {"rationale", "Reviewed evidence"},
+                      {"approved_by", "review://maintainer/42"}}}
+    };
+}
+
+class DreamManifestFinalization : public ::testing::Test {
+protected:
+    DreamOrchestrator orchestrator;
+    DreamRunDescriptor run;
+    Json packet;
+    unsigned emitted = 0;
+
+    void SetUp() override {
+        const auto started = orchestrator.StartDreamRun("dream_research", "v1", "alpha", {7, 9});
+        ASSERT_TRUE(started);
+        run = *started;
+        const auto report = orchestrator.validateRun(run.run_id, passingEvidence());
+        ASSERT_TRUE(report);
+        packet = manifestFor(run, *report);
+        packet["decision"]["recommendation"] = "promotion_candidate";
+    }
+
+    void expectRejected(const Json& candidate) {
+        const auto count = orchestrator.auditLog().size();
+        EXPECT_FALSE(orchestrator.finalizeManifest(run.run_id, candidate));
+        EXPECT_FALSE(orchestrator.getFinalizedManifestByRunId(run.run_id));
+        const auto audit = orchestrator.auditLog();
+        ASSERT_EQ(audit.size(), count + 1);
+        EXPECT_EQ(audit.back().phase, "manifest");
+        EXPECT_EQ(audit.back().reason_class, DreamRunAuditReasonClass::manifest_rejected);
+        EXPECT_EQ(audit.back().run_id, run.run_id);
+        EXPECT_FALSE(audit.back().reason.empty());
+    }
+
+    void expectFinalized(const Json& candidate) {
+        const auto result = orchestrator.finalizeManifest(run.run_id, candidate);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(*result, candidate);
+        EXPECT_EQ(orchestrator.getFinalizedManifestByRunId(run.run_id), result);
+        EXPECT_EQ(Json::parse(result->dump()), *result);
+        // The XML artifact permits independent validation using the actual schema.
+        RecordProperty("manifest_" + std::to_string(emitted++), result->dump());
+    }
+};
+
+} // namespace
+
+TEST_F(DreamManifestFinalization, EveryRequiredFieldAndPropertyTypeIsEnforced) {
+    std::ifstream file(THEMIS_TENSOR_DREAM_MANIFEST_SCHEMA_PATH);
+    ASSERT_TRUE(file.good());
+    const auto root = Json::parse(file);
+    std::function<void(const Json&, const std::string&)> visit;
+    visit = [&](const Json& schema, const std::string& path) {
+        SCOPED_TRACE(path);
+        auto wrong = packet;
+        wrong[Json::json_pointer(path)] = nullptr;
+        expectRejected(wrong);
+        if (schema.contains("$ref")) {
+            visit(root.at(Json::json_pointer(schema.at("$ref").get<std::string>().substr(1))), path);
+        }
+        if (schema.contains("required")) {
+            for (const auto& name : schema.at("required")) {
+                SCOPED_TRACE(name.dump());
+                auto missing = packet;
+                missing[Json::json_pointer(path)].erase(name.get<std::string>());
+                expectRejected(missing);
+            }
+        }
+        if (schema.contains("properties")) {
+            for (auto it = schema.at("properties").begin(); it != schema.at("properties").end(); ++it) {
+                visit(it.value(), path + "/" + it.key());
+            }
+        }
+        if (schema.contains("items")) {
+            visit(schema.at("items"), path + "/0");
+        }
+    };
+    visit(root, "");
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, RejectsMalformedTypesNotCoercedToCanonicalTypes) {
+    const std::vector<std::pair<std::string, Json>> mutations{
+        {"/dataset", "alpha"}, {"/seeds", "7"}, {"/feature_flags", true},
+        {"/safety", Json::array()}, {"/gates", Json::array()}, {"/results", 1},
+        {"/decision", "no_go"}, {"/manifest_version", 1}, {"/run_id", 1},
+        {"/timestamp_utc", 1}, {"/commit_sha", 1}, {"/build_profile", false},
+        {"/dataset/name", 1}, {"/dataset/snapshot_hash", 1}, {"/dataset/split_hash", false},
+        {"/feature_flags/synthetic_candidates", 1}, {"/feature_flags/ethics_veto_enabled", "true"},
+        {"/safety/truth_path_firewall_passed", "true"}, {"/safety/label_integrity_passed", 1},
+        {"/safety/security_policy_passed", 1}, {"/safety/ethics_veto_trigger_count", 0.5},
+        {"/results/utility_delta_recall_at_10", "0.02"},
+        {"/results/utility_delta_ndcg_at_10", false},
+        {"/results/online_hallucination_delta", Json::object()},
+        {"/results/latency_delta_p95", Json::array()},
+        {"/decision/recommendation", 1}, {"/decision/rationale", Json::array()},
+        {"/decision/approved_by", true}, {"/seeds/0", true}, {"/seeds/0", "7"},
+        {"/seeds/0", 7.5}
+    };
+    for (const auto& [path, value] : mutations) {
+        SCOPED_TRACE(path);
+        auto invalid = packet;
+        invalid[Json::json_pointer(path)] = value;
+        expectRejected(invalid);
+    }
+}
+
+TEST_F(DreamManifestFinalization, EnforcesAdditionalPropertiesConstraintsEnumsAndConstants) {
+    for (const auto* path : {"", "/dataset", "/gates", "/decision"}) {
+        auto invalid = packet;
+        invalid[Json::json_pointer(path)]["unexpected"] = true;
+        expectRejected(invalid);
+    }
+    const std::vector<std::pair<std::string, Json>> mutations{
+        {"/manifest_version", ""}, {"/build_profile", ""}, {"/dataset/name", ""},
+        {"/run_id", ""}, {"/commit_sha", "ABCDEF0"}, {"/commit_sha", "abcdef"},
+        {"/commit_sha", std::string(41, 'a')}, {"/commit_sha", "abcdefg"},
+        {"/dataset/snapshot_hash", std::string(63, 'a')},
+        {"/dataset/split_hash", std::string(65, 'a')},
+        {"/dataset/split_hash", std::string(64, 'g')},
+        {"/seeds", Json::array()}, {"/seeds/0", -1},
+        {"/safety/ethics_veto_trigger_count", -1}, {"/mode", "production"},
+        {"/feature_flags/dream_mode", false}, {"/feature_flags/production_truth_path_write", true}
+    };
+    for (const auto& [path, value] : mutations) {
+        SCOPED_TRACE(path);
+        auto invalid = packet;
+        invalid[Json::json_pointer(path)] = value;
+        expectRejected(invalid);
+    }
+    for (const auto& key : packet.at("gates").items()) {
+        for (const Json& bad : {Json("PASS"), Json(""), Json(true), Json(0)}) {
+            auto invalid = packet;
+            invalid["gates"][key.key()] = bad;
+            expectRejected(invalid);
+        }
+    }
+    packet["feature_flags"]["extension"] = Json::array({"retained", 1, true});
+    packet["safety"]["extension"] = {{"source", "operator"}};
+    packet["results"]["extension"] = 1.5;
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, EveryDecisionRequiresExplicitClassRationaleAndApprover) {
+    for (const auto* recommendation : {"no_go", "research_only", "promotion_candidate"}) {
+        for (const auto* field : {"rationale", "approved_by"}) {
+            for (const auto* value : {"", " ", "\t\r\n\f\v"}) {
+                auto invalid = packet;
+                invalid["decision"]["recommendation"] = recommendation;
+                invalid["decision"][field] = value;
+                expectRejected(invalid);
+            }
+            auto invalid = packet;
+            invalid["decision"]["recommendation"] = recommendation;
+            invalid["decision"].erase(field);
+            expectRejected(invalid);
+        }
+    }
+    for (const auto* value : {"", " ", "NoGo", "candidate", "PROMOTION_CANDIDATE"}) {
+        auto invalid = packet;
+        invalid["decision"]["recommendation"] = value;
+        expectRejected(invalid);
+    }
+}
+
+TEST_F(DreamManifestFinalization, PromotionSucceedsWithOnlyCanonicalFieldsAndFreshPassingReport) {
+    EXPECT_EQ(packet.size(), 13);
+    EXPECT_FALSE(packet.at("results").contains("gate_report_ref"));
+    expectFinalized(packet);
+    EXPECT_EQ(orchestrator.getRunById(run.run_id)->state, DreamRunState::R0);
+    EXPECT_EQ(orchestrator.auditLog().back().reason_class, DreamRunAuditReasonClass::none);
+}
+
+TEST_F(DreamManifestFinalization, ResearchOnlyMayConservativelyDeclinePromotion) {
+    packet["decision"]["recommendation"] = "research_only";
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, NoGoMayConservativelyDeclinePromotion) {
+    packet["decision"]["recommendation"] = "no_go";
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, NoReportCannotBeReplacedByFabricatedPassingClaims) {
+    const auto other = orchestrator.StartDreamRun("dream_research", "v1", "alpha", {7, 9});
+    ASSERT_TRUE(other);
+    run = *other;
+    packet["run_id"] = run.run_id;
+    expectRejected(packet);
+    packet = manifestFor(run);
+    packet["decision"]["recommendation"] = "promotion_candidate";
+    expectRejected(packet);
+    packet["decision"]["recommendation"] = "research_only";
+    packet["feature_flags"]["synthetic_candidates"] = false;
+    packet["feature_flags"]["ethics_veto_enabled"] = false;
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, NoGoCanFinalizeWithoutValidation) {
+    const auto other = orchestrator.StartDreamRun("dream_research", "v1", "alpha", {7, 9});
+    ASSERT_TRUE(other);
+    run = *other;
+    packet = manifestFor(run);
+    packet["feature_flags"]["synthetic_candidates"] = false;
+    packet["feature_flags"]["ethics_veto_enabled"] = false;
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, FailedAndHeldGatesCannotBeOverstatedOrPromoted) {
+    const std::vector<std::function<void(DreamValidationEvidence&)>> changes{
+        [](auto& e) { e.truth_path_firewall_passed = false; },
+        [](auto& e) { e.provenance_labels_valid = false; },
+        [](auto& e) { e.utility_delta_recall_at_10 = -0.1; },
+        [](auto& e) { e.online_hallucination_delta = 0.1; },
+        [](auto& e) { e.online_error_delta = 0.1; },
+        [](auto& e) { e.ethics_veto = true; },
+        [](auto& e) { e.security_leakage_detected = true; },
+        [](auto& e) { e.security_veto = true; },
+        [](auto& e) { e.isolation_check_completed = false; },
+        [](auto& e) { e.label_integrity_check_completed = false; },
+        [](auto& e) { e.utility_delta_recall_at_10.reset(); },
+        [](auto& e) { e.online_error_delta.reset(); },
+        [](auto& e) { e.ethics_check_completed = false; },
+        [](auto& e) { e.security_check_completed = false; }
+    };
+    for (const auto& change : changes) {
+        auto evidence = passingEvidence();
+        change(evidence);
+        const auto report = orchestrator.validateRun(run.run_id, evidence);
+        ASSERT_TRUE(report);
+        expectRejected(packet); // Caller cannot forge an all-pass report.
+        auto matching = manifestFor(run, *report);
+        matching["decision"]["recommendation"] = "promotion_candidate";
+        expectRejected(matching);
+        if (report->status == DreamGateStatus::fail) {
+            matching["decision"]["recommendation"] = "research_only";
+            expectRejected(matching);
+        }
+    }
+    const auto report = orchestrator.validateRun(run.run_id, passingEvidence());
+    ASSERT_TRUE(report);
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, MatchingFailedEvidenceCanFinalizeNoGo) {
+    auto evidence = passingEvidence();
+    evidence.ethics_veto = true;
+    evidence.online_hallucination_delta = 0.1;
+    const auto report = orchestrator.validateRun(run.run_id, evidence);
+    ASSERT_TRUE(report);
+    expectFinalized(manifestFor(run, *report));
+}
+
+TEST_F(DreamManifestFinalization, MatchingHeldEvidenceCanFinalizeResearchOnly) {
+    const auto report = orchestrator.validateRun(run.run_id, DreamValidationEvidence{});
+    ASSERT_TRUE(report);
+    packet = manifestFor(run, *report);
+    packet["decision"]["recommendation"] = "research_only";
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, IdentitySeedsSafetyMetricsAndOptionalReferenceAreBound) {
+    for (const auto& entry : packet.at("safety").items()) {
+        auto invalid = packet;
+        invalid["safety"][entry.key()] =
+            entry.value().is_boolean() ? Json(!entry.value().get<bool>()) : Json(1);
+        expectRejected(invalid);
+    }
+    for (const auto* key : {"utility_delta_recall_at_10", "utility_delta_ndcg_at_10",
+                            "online_hallucination_delta", "online_error_delta"}) {
+        auto invalid = packet;
+        invalid["results"][key] = 123.0;
+        expectRejected(invalid);
+    }
+    for (const auto& value : {Json("other-run"), Json(""), Json(true), Json::object()}) {
+        auto invalid = packet;
+        invalid["results"]["gate_report_ref"] = value;
+        expectRejected(invalid);
+    }
+    for (const auto& value : {Json::array({7}), Json::array({9, 7}),
+                              Json::array({7, 10}), Json::array({7, 9, 10}),
+                              Json::array({std::numeric_limits<std::uint64_t>::max(), 9})}) {
+        auto invalid = packet;
+        invalid["seeds"] = value;
+        expectRejected(invalid);
+    }
+    auto invalid = packet;
+    invalid["run_id"] = "other-run";
+    expectRejected(invalid);
+    invalid = packet;
+    invalid["dataset"]["name"] = "other-dataset";
+    expectRejected(invalid);
+    const auto before = orchestrator.auditLog().size();
+    EXPECT_FALSE(orchestrator.finalizeManifest("unknown-run", packet));
+    ASSERT_EQ(orchestrator.auditLog().size(), before + 1);
+    EXPECT_EQ(orchestrator.auditLog().back().run_id, "unknown-run");
+    EXPECT_FALSE(orchestrator.getFinalizedManifestByRunId("unknown-run"));
+    packet["results"]["gate_report_ref"] = run.run_id;
+    packet["results"]["online_error_delta"] = 0.0;
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, NonfiniteAndNonJsonValuesAreRejectedIncludingExtensions) {
+    for (const auto value : {std::numeric_limits<double>::quiet_NaN(),
+                            std::numeric_limits<double>::infinity(),
+                            -std::numeric_limits<double>::infinity()}) {
+        for (const auto* path : {"/results/latency_delta_p95", "/seeds/0",
+                                 "/feature_flags/extra", "/safety/extra", "/results/extra"}) {
+            auto invalid = packet;
+            invalid[Json::json_pointer(path)] = value;
+            expectRejected(invalid);
+        }
+        auto invalid = packet;
+        invalid["results"]["extra"] = Json::array({{{"nested", value}}});
+        expectRejected(invalid);
+    }
+    for (const auto& value : {Json::binary({0, 1}), Json::parse("[", nullptr, false),
+                              Json(std::string("\xc3", 1))}) {
+        auto invalid = packet;
+        invalid["results"]["extra"] = value;
+        expectRejected(invalid);
+    }
+    for (const auto* path : {"", "/dataset", "/results"}) {
+        auto invalid = packet;
+        invalid[Json::json_pointer(path)][std::string("\xc3", 1)] = true;
+        expectRejected(invalid);
+        EXPECT_NO_THROW(static_cast<void>(orchestrator.auditLog().back().toJson().dump()));
+    }
+    auto invalid = packet;
+    auto* nested = &invalid["results"]["extra"];
+    for (int i = 0; i < 70; ++i) {
+        (*nested)["child"] = Json::object();
+        nested = &(*nested)["child"];
+    }
+    expectRejected(invalid);
+}
+
+TEST_F(DreamManifestFinalization, DateTimeRejectsInvalidCalendarTimeAndZone) {
+    for (const auto* value : {
+             "", "2026-12-01", "2026-12-01T14:35:34", "2026-12-01 14:35:34Z",
+             "2026-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+             "2026-00-01T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-00T00:00:00Z",
+             "2026-01-32T00:00:00Z", "2026-12-01T24:00:00Z", "2026-12-01T00:60:00Z",
+             "2026-12-01T00:00:61Z", "2026-12-01T00:00:00+24:00",
+             "2026-12-01T00:00:00-03:60", "2026-12-01T00:00:00.Z",
+             "2026-12-01T00:00:00+0300", "2026-12-01T00:00:00Ztrailing"}) {
+        SCOPED_TRACE(value);
+        auto invalid = packet;
+        invalid["timestamp_utc"] = value;
+        expectRejected(invalid);
+    }
+    auto invalid = packet;
+    invalid["timestamp_utc"] = "2026-12-01T00:00:00." + std::string(100000, '1') + "invalid";
+    expectRejected(invalid);
+}
+
+TEST_F(DreamManifestFinalization, DateTimeAcceptsLeapDaysOffsetsAndFractionalSeconds) {
+    for (const auto* value : {"2000-02-29T00:00:00Z", "2024-02-29t23:59:59z",
+                              "2026-12-01T23:59:59.123456789Z",
+                              "2026-12-01T14:35:34+05:30", "2026-12-01T14:35:34.5-03:45"}) {
+        const auto started = orchestrator.StartDreamRun("dream_research", "v1", "alpha", {7, 9});
+        ASSERT_TRUE(started);
+        run = *started;
+        packet = manifestFor(run);
+        packet["timestamp_utc"] = value;
+        expectFinalized(packet);
+    }
+}
+
+TEST_F(DreamManifestFinalization, FinalizedPacketsAreImmutableAndIdenticalRetriesAreIdempotent) {
+    expectFinalized(packet);
+    const auto before = orchestrator.auditLog().size();
+    EXPECT_EQ(orchestrator.finalizeManifest(run.run_id, packet), packet);
+    EXPECT_EQ(orchestrator.auditLog().size(), before);
+    auto changed = packet;
+    changed["decision"]["rationale"] = "Changed rationale";
+    EXPECT_FALSE(orchestrator.finalizeManifest(run.run_id, changed));
+    EXPECT_EQ(orchestrator.getFinalizedManifestByRunId(run.run_id), packet);
+    EXPECT_FALSE(orchestrator.auditLog().back().reason.empty());
+    EXPECT_FALSE(orchestrator.validateRun(run.run_id, DreamValidationEvidence{}));
+    EXPECT_EQ(orchestrator.auditLog().back().phase, "validation");
+    std::string detail;
+    DreamRunAuditReasonClass reason;
+    EXPECT_FALSE(orchestrator.transitionRun(run.run_id, DreamRunState::R1, &detail, &reason));
+    EXPECT_EQ(reason, DreamRunAuditReasonClass::manifest_rejected);
+    EXPECT_FALSE(detail.empty());
+    auto copy = orchestrator.getFinalizedManifestByRunId(run.run_id);
+    ASSERT_TRUE(copy);
+    (*copy)["decision"]["recommendation"] = "no_go";
+    EXPECT_EQ(orchestrator.getFinalizedManifestByRunId(run.run_id), packet);
+}
+
+TEST_F(DreamManifestFinalization, AbortAndFailureRemoveTrustedManifestAndRequireFreshEvidence) {
+    for (const bool abort : {true, false}) {
+        expectFinalized(packet);
+        ASSERT_TRUE(abort ? orchestrator.abortRun(run.run_id, "reset")
+                          : orchestrator.failRun(run.run_id, "reset"));
+        EXPECT_FALSE(orchestrator.getFinalizedManifestByRunId(run.run_id));
+        expectRejected(packet);
+        auto conservative = manifestFor(run);
+        conservative["decision"]["recommendation"] = "research_only";
+        expectRejected(conservative);
+        conservative["decision"]["recommendation"] = "no_go";
+        expectFinalized(conservative);
+        ASSERT_TRUE(orchestrator.abortRun(run.run_id, "fresh evaluation"));
+        ASSERT_TRUE(orchestrator.validateRun(run.run_id, passingEvidence()));
+    }
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, ResetBeforeAnyReportStillRequiresFreshValidation) {
+    const auto other = orchestrator.StartDreamRun("dream_research", "v1", "alpha", {7, 9});
+    ASSERT_TRUE(other);
+    run = *other;
+    ASSERT_TRUE(orchestrator.failRun(run.run_id, "failed before evaluation"));
+    packet = manifestFor(run);
+    packet["decision"]["recommendation"] = "research_only";
+    expectRejected(packet);
+    packet["decision"]["recommendation"] = "no_go";
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, NegativeReplaySeedsAreRejectedAtRunCreation) {
+    EXPECT_FALSE(orchestrator.StartDreamRun("dream_research", "v1", "alpha", {-1}));
+    EXPECT_FALSE(orchestrator.StartDreamRun("dream_research", "v1", "alpha", {0, -1}));
+    EXPECT_TRUE(orchestrator.StartDreamRun("dream_research", "v1", "alpha", {0}));
+}
+
+TEST_F(DreamManifestFinalization, LargeSeedsBindExactlyWithoutFloatingPointRounding) {
+    const auto other = orchestrator.StartDreamRun(
+        "dream_research", "v1", "alpha", {9007199254740993LL, std::numeric_limits<std::int64_t>::max()});
+    ASSERT_TRUE(other);
+    run = *other;
+    packet = manifestFor(run);
+    for (const auto& [index, value] : std::vector<std::pair<std::size_t, Json>>{
+             {0, 9007199254740992.0},
+             {1, static_cast<double>(std::numeric_limits<std::int64_t>::max())},
+             {1, std::uint64_t{9223372036854775808ULL}},
+             {1, std::numeric_limits<std::uint64_t>::max()}}) {
+        auto invalid = packet;
+        invalid["seeds"][index] = value;
+        expectRejected(invalid);
+    }
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, ExactlyRepresentableIntegralFloatSeedsRemainValid) {
+    packet["seeds"] = Json::array({7.0, 9.0});
+    expectFinalized(packet);
+}
+
+TEST_F(DreamManifestFinalization, RetryCannotHideChangedLargeExtensionNumbersThroughRounding) {
+    packet["results"]["extension"] = 9007199254740993LL;
+    expectFinalized(packet);
+    auto changed = packet;
+    changed["results"]["extension"] = 9007199254740992.0;
+    EXPECT_FALSE(orchestrator.finalizeManifest(run.run_id, changed));
+    EXPECT_EQ(orchestrator.auditLog().back().reason_class, DreamRunAuditReasonClass::manifest_rejected);
+    EXPECT_EQ(orchestrator.getFinalizedManifestByRunId(run.run_id)->dump(), packet.dump());
 }

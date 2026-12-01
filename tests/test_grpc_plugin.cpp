@@ -283,7 +283,7 @@ TEST_F(GRPCServerKeepaliveTest, KeepaliveConfigParsedAndServerStarts) {
         server->stop();
     }
     // Even if port is busy, initialize must not throw.
-    EXPECT_TRUE(true);
+    EXPECT_FALSE(server->isRunning());
 }
 
 TEST_F(GRPCServerKeepaliveTest, InvalidKeepaliveValueFallsBackToDefault) {
@@ -294,7 +294,7 @@ TEST_F(GRPCServerKeepaliveTest, InvalidKeepaliveValueFallsBackToDefault) {
     if (started) {
         server->stop();
     }
-    EXPECT_TRUE(true);
+    EXPECT_FALSE(server->isRunning());
 }
 
 TEST_F(GRPCServerKeepaliveTest, OutOfRangeKeepaliveValueFallsBackToDefault) {
@@ -321,7 +321,7 @@ TEST_F(GRPCServerKeepaliveTest, EmptyKeepaliveUsesDefaults) {
     if (started) {
         server->stop();
     }
-    EXPECT_TRUE(true);
+    EXPECT_FALSE(server->isRunning());
 }
 
 // ============================================================================

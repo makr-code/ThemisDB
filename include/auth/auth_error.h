@@ -219,7 +219,8 @@ private:
     
     /**
      * @brief Generate Request Id.
-     * @return Return value.
+     * @return An `auth-`-prefixed lowercase hexadecimal request identifier.
+     * @throws std::runtime_error if OpenSSL cannot provide cryptographic random bytes.
      */
     static std::string generateRequestId();
     /**
@@ -298,4 +299,3 @@ void registerAuthErrors();
 
 } // namespace auth
 } // namespace themis
-

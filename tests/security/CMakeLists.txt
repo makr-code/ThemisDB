@@ -205,6 +205,7 @@ foreach(_src IN LISTS SECURITY_AUTOGEN_PREFIX_TEST_SOURCES)
                 break()
             endif()
         endforeach()
+
     endforeach()
 
     get_filename_component(_stem "${_src}" NAME_WE)
@@ -256,3 +257,16 @@ foreach(_src IN LISTS SECURITY_AUTOGEN_PREFIX_TEST_SOURCES)
         LABELS security autogen
     )
 endforeach()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME AuthSecurityRandomnessLintTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${THEMIS_ROOT_DIR}/tests/security/test_auth_security_randomness_lint.py"
+    )
+    set_tests_properties(AuthSecurityRandomnessLintTests PROPERTIES
+        TIMEOUT 30
+        LABELS "auth;security;lint"
+    )
+endif()

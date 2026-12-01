@@ -16,8 +16,9 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
-#include <functional>
-#include <random>
+#include <cstdint>
+#include <stdexcept>
+#include <openssl/rand.h>
 #include <spdlog/spdlog.h>
 #include <thread>
 
@@ -39,15 +40,13 @@ namespace auth {
 namespace {
 
 int retryJitterMilliseconds() {
-    // This jitter only spreads LDAP retries; it is not used for authentication or secrets.
-    thread_local std::mt19937 generator([] {
-        const auto time_seed = static_cast<std::mt19937::result_type>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        const auto thread_seed = static_cast<std::mt19937::result_type>(
-            std::hash<std::thread::id>{}(std::this_thread::get_id()));
-        return time_seed ^ thread_seed;
-    }());
-    return std::uniform_int_distribution<int>(-20, 19)(generator);
+    std::uint8_t random_byte = 0;
+    do {
+        if (RAND_bytes(&random_byte, static_cast<int>(sizeof(random_byte))) != 1) {
+            throw std::runtime_error("LDAP connection pool: failed to generate retry jitter");
+        }
+    } while (random_byte >= 240);
+    return static_cast<int>(random_byte % 40) - 20;
 }
 
 } // namespace

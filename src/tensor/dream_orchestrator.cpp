@@ -1,5 +1,7 @@
 #include "tensor/dream_orchestrator.h"
+#include "dream_manifest_validator.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -26,7 +28,35 @@ std::string formatUtcTimestampNow() {
 }
 
 bool hasMeaningfulSeedSet(const std::vector<std::int64_t>& seed_set) {
-    return !seed_set.empty();
+    return !seed_set.empty() &&
+           std::all_of(seed_set.begin(), seed_set.end(), [](auto seed) { return seed >= 0; });
+}
+
+bool seedsMatch(const nlohmann::json& supplied, const std::vector<std::int64_t>& stored) {
+    if (supplied.size() != stored.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < stored.size(); ++i) {
+        const auto& value = supplied[i];
+        if (value.is_number_unsigned()) {
+            if (value.get<std::uint64_t>() != static_cast<std::uint64_t>(stored[i])) {
+                return false;
+            }
+        } else if (value.is_number_integer()) {
+            if (value.get<std::int64_t>() != stored[i]) {
+                return false;
+            }
+        } else {
+            const auto number = value.get<double>();
+            // Conversion is exact only inside the signed range. Comparing JSON
+            // numbers directly would round stored seeds above 2^53 to double.
+            if (number < 0 || number >= 9223372036854775808.0 ||
+                static_cast<std::int64_t>(number) != stored[i]) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 DreamGateOutcome outcome(DreamGateStatus status, std::string reason) {
@@ -320,6 +350,8 @@ std::string DreamOrchestrator::reasonClassToString(
             return "MISSING_SEED_SET";
         case DreamRunAuditReasonClass::gate_rejected:
             return "GATE_REJECTED";
+        case DreamRunAuditReasonClass::manifest_rejected:
+            return "MANIFEST_REJECTED";
         case DreamRunAuditReasonClass::generic_failure:
             return "GENERIC_FAILURE";
         case DreamRunAuditReasonClass::abort:
@@ -394,7 +426,7 @@ std::optional<DreamRunDescriptor> DreamOrchestrator::StartDreamRun(
         return std::nullopt;
     }
     if (!hasMeaningfulSeedSet(seed_set)) {
-        const std::string detail = "Dream run rejected: missing seed_set";
+        const std::string detail = "Dream run rejected: seed_set must be nonempty and nonnegative";
         if (error) {
             *error = detail;
         }
@@ -455,6 +487,18 @@ bool DreamOrchestrator::transitionRun(const std::string& run_id,
     }
 
     DreamRunState current_state = it->second.state;
+    if (finalized_manifests_.count(run_id)) {
+        const std::string error = "Finalized run is immutable; abort/failure is required";
+        if (detail) {
+            *detail = error;
+        }
+        if (reason_class) {
+            *reason_class = DreamRunAuditReasonClass::manifest_rejected;
+        }
+        recordAuditLocked(run_id, current_state, "transition", error,
+                          DreamRunAuditReasonClass::manifest_rejected);
+        return false;
+    }
     if (!isAllowedTransition(current_state, next_state)) {
         const std::string error = "Invalid transition from " + toString(current_state) +
                                   " to " + toString(next_state);
@@ -512,6 +556,12 @@ std::optional<DreamGateReport> DreamOrchestrator::validateRun(
     if (run_it == runs_.end()) {
         return std::nullopt;
     }
+    if (finalized_manifests_.count(run_id)) {
+        recordAuditLocked(run_id, run_it->second.state, "validation",
+                          "Finalized run is immutable; abort/failure is required",
+                          DreamRunAuditReasonClass::manifest_rejected);
+        return std::nullopt;
+    }
 
     auto report = buildGateReport(run_id, evidence);
     gate_reports_[run_id] = report;
@@ -535,16 +585,112 @@ std::optional<DreamGateReport> DreamOrchestrator::getGateReportByRunId(
     return it->second;
 }
 
+std::optional<nlohmann::json> DreamOrchestrator::finalizeManifest(
+    const std::string& run_id, const nlohmann::json& manifest) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto run = runs_.find(run_id);
+    const auto reject = [&](const std::string& reason) -> std::optional<nlohmann::json> {
+        recordAuditLocked(run_id, run == runs_.end() ? DreamRunState::R0 : run->second.state,
+                          "manifest", reason, DreamRunAuditReasonClass::manifest_rejected);
+        return std::nullopt;
+    };
+    if (run == runs_.end()) {
+        return reject("Manifest rejected: unknown run");
+    }
+    try {
+        detail::DreamManifestValidator::validate(manifest);
+        const auto require = [](bool condition, const std::string& reason) {
+            if (!condition) {
+                throw std::invalid_argument(reason);
+            }
+        };
+        require(manifest.at("run_id") == run_id && manifest.at("mode") == run->second.mode &&
+                    manifest.at("dataset").at("name") == run->second.dataset_ref &&
+                    seedsMatch(manifest.at("seeds"), run->second.seed_set),
+                "manifest run_id, mode, dataset name or seeds do not match stored run");
+        const auto& decision = manifest.at("decision");
+        for (const auto* key : {"rationale", "approved_by"}) {
+            require(decision.at(key).get_ref<const std::string&>().find_first_not_of(
+                        " \t\r\n\f\v") != std::string::npos,
+                    std::string("decision requires nonblank ") + key);
+        }
+        if (const auto saved = finalized_manifests_.find(run_id);
+            saved != finalized_manifests_.end()) {
+            require(saved->second.dump() == manifest.dump(), "finalized manifest is immutable");
+            return saved->second;
+        }
+
+        const auto stored = gate_reports_.find(run_id);
+        const bool fresh = stored != gate_reports_.end() && !stored->second.invalidated_by_reset;
+        const auto report = fresh ? stored->second : DreamGateReport{};
+        require(!fresh || report.run_id == run_id, "gate report identity mismatch");
+        require(manifest.at("gates") == report.toJson().at("gates"),
+                "manifest gates do not match current stored evidence");
+        const auto& safety = manifest.at("safety");
+        require(safety.at("truth_path_firewall_passed") ==
+                    (report.isolation.status == DreamGateStatus::pass) &&
+                    safety.at("label_integrity_passed") ==
+                    (report.label_integrity.status == DreamGateStatus::pass) &&
+                    safety.at("ethics_veto_trigger_count") ==
+                    (report.ethics_veto_triggered ? 1 : 0) &&
+                    safety.at("security_policy_passed") ==
+                    (report.security_leakage.status == DreamGateStatus::pass),
+                "manifest safety does not match current stored evidence");
+        const auto& results = manifest.at("results");
+        const auto matchMetric = [&](const char* name, const std::optional<double>& metric) {
+            if (metric && std::isfinite(*metric) && results.contains(name)) {
+                require(results.at(name).is_number() && results.at(name) == *metric,
+                        std::string("manifest metric does not match report: ") + name);
+            }
+        };
+        matchMetric("utility_delta_recall_at_10", report.utility_delta_recall_at_10);
+        matchMetric("utility_delta_ndcg_at_10", report.utility_delta_ndcg_at_10);
+        matchMetric("online_hallucination_delta", report.online_hallucination_delta);
+        matchMetric("online_error_delta", report.online_error_delta);
+        if (results.contains("gate_report_ref")) {
+            require(fresh && results.at("gate_report_ref").is_string() &&
+                        results.at("gate_report_ref") == report.run_id,
+                    "gate_report_ref must reference the current stored run report");
+        }
+        const auto recommendation = decision.at("recommendation").get<std::string>();
+        if (recommendation == "promotion_candidate") {
+            require(fresh && report.permitsPromotionCandidate(),
+                    "promotion_candidate requires a fresh passing stored gate report");
+        } else if (recommendation == "research_only") {
+            require(report.status != DreamGateStatus::fail &&
+                        (stored == gate_reports_.end() || fresh),
+                    "failed or reset evidence permits only no_go");
+        }
+        finalized_manifests_.emplace(run_id, manifest);
+        recordAuditLocked(run_id, run->second.state, "manifest", "Manifest finalized: " + recommendation,
+                          DreamRunAuditReasonClass::none);
+        return manifest;
+    } catch (const std::exception& error) {
+        return reject(std::string("Manifest rejected: ") + error.what());
+    }
+}
+
+std::optional<nlohmann::json> DreamOrchestrator::getFinalizedManifestByRunId(
+    const std::string& run_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = finalized_manifests_.find(run_id);
+    return it == finalized_manifests_.end() ? std::nullopt
+                                           : std::optional<nlohmann::json>(it->second);
+}
+
 bool DreamOrchestrator::abortRun(const std::string& run_id, const std::string& reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = runs_.find(run_id);
     if (it == runs_.end()) {
         return false;
     }
-    if (auto report = gate_reports_.find(run_id); report != gate_reports_.end()) {
-        report->second.invalidated_by_reset = true;
-        report->second.recommendation = "research_only";
-        report->second.rationale =
+    finalized_manifests_.erase(run_id);
+    {
+        auto& report = gate_reports_[run_id];
+        report.run_id = run_id;
+        report.invalidated_by_reset = true;
+        report.recommendation = "research_only";
+        report.rationale =
             "gate report invalidated by abort; fresh validation is required";
     }
     it->second.state = DreamRunState::R0;
@@ -562,10 +708,13 @@ bool DreamOrchestrator::failRun(const std::string& run_id,
     if (it == runs_.end()) {
         return false;
     }
-    if (auto report = gate_reports_.find(run_id); report != gate_reports_.end()) {
-        report->second.invalidated_by_reset = true;
-        report->second.recommendation = "research_only";
-        report->second.rationale =
+    finalized_manifests_.erase(run_id);
+    {
+        auto& report = gate_reports_[run_id];
+        report.run_id = run_id;
+        report.invalidated_by_reset = true;
+        report.recommendation = "research_only";
+        report.rationale =
             "gate report invalidated by failure; fresh validation is required";
     }
     it->second.state = DreamRunState::R0;

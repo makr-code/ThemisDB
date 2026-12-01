@@ -3,7 +3,7 @@ Author: ThemisDB Contributors
 Created: 2026-10-31
 Creation_Date_Note: Creation date of this rewritten page; the prior generated README was dated 2026-04-17.
 Prior_Generated_Date: 2026-04-17
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -44,6 +44,9 @@ there are three nested attack-vector sources under
 - separately globs `test_security_*.cpp` into auto-focused targets and skips
   target creation when that target name already exists;
 - registers these module-focused tests with the project test helper.
+- registers `AuthSecurityRandomnessLintTests` when Python is available; it
+  verifies that weak PRNG APIs are rejected in auth/security implementation
+  and public-header paths.
 
 The `test_security_*.cpp` files match both source globs, but the two target-name
 patterns differ. The flat globs are not recursive; this page makes no claim that the nested
