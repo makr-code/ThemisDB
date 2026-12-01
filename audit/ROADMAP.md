@@ -1084,7 +1084,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Der CI-Guard verbietet positive GA-/Production-Readiness-Claims für Nicht-GA-Lanes. `stable` ist laut `RELEASE_STRATEGY.md` der kanonische `RELEASE_TYPE` für GA; `ga` ist kein gültiger Kanal. EVD-01 bleibt offen, daher wird kein GA-Status behauptet.
 - [x] **P0 · Storage-README source-synchronisieren** (erledigt 2026-11-02) – `src/storage/README.md` beschreibt die
   aktuellen WAL-Recovery- und Streaming-Ingest-Verträge; STO-01 bleibt partiell und die Evidence-Gates offen.
-- [ ] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (Target: M0) – `ROADMAP.md:47-53`.
+- [x] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (abgeschlossen 2026-12-01) – [kanonische Roadmap-Metrik](../ROADMAP.md#current-roadmap-progress-metric-2026-12-01): 47.19% checklist progress (2,698/5,717) across 74 module roadmaps, reproducible at revision `79653aa166ff`. This is not an implementation or GA-readiness percentage. The 2026-10-31 audit findings remain a dated historical record; their 2026-09-09 estimates are retained only as superseded claims.
 - [x] **P1 · Compliance-Snapshot kennzeichnen** (Target: M0) – `audit/README.md`: Prozentwerte als Checklisten-Selbsteinschätzung, nicht als Zertifizierung (erledigt 2026-10-31).
 - [ ] **P1 · DOC-10 – `llm_l_wiki`** (Target: M1) – Pflicht-Docs ergänzen oder Modul entfernen.
 - [ ] **P1 · Developer-LLM-Wiki regenerieren** (Target: M0) – `ai_context/developer_llm_wiki/` nach den Doku-Korrekturen neu kompilieren (generiert, nicht manuell editieren).
@@ -1127,7 +1127,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 ### Phase 2 – Core-Implementierung (2026-11-15 – 2027-01-31)
 
 - [ ] Gültige CTest-Baseline (EVD-01) und Test-Registrierung fail-closed (TST-03) (Target: M0 · 2026-11-20)
-- [ ] Status-Drift bereinigen (DOC-02, Storage-README, DOC-08) und Versions-Gate (OPS-12) (Target: M0 · 2026-11-20)
+- [ ] Verbleibenden Status-Drift bereinigen (DOC-02, Storage-README) und Versions-Gate (OPS-12) (Target: M0 · 2026-11-20)
 - [ ] Gate-Workflows ohne Toleranz (OPS-01, CI-03) (Target: M0 · 2026-11-20)
 - [ ] WAL-Recovery fail-closed (STO-01) (Target: 2026-12-15)
 - [ ] Kanonischer Produktionsmodus + mTLS fail-closed (SEC-14), Signaturpflicht (SEC-01), gRPC-Admin (DIS-02), QUIC-Guard (DIS-01) (Target: 2026-12-15)
