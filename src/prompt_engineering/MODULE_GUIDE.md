@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,17 @@ ctest --preset community-release-allow-missing-rocksdb \
 
 The label includes all tests registered by [`tests/prompt_engineering/CMakeLists.txt`](../../tests/prompt_engineering/CMakeLists.txt), not only the focused manager test. Test executables link against `themis_core` and `themis_llm`; a configure or build failure should be triaged as a repository dependency/build issue before attributing it to a prompt-engineering assertion.
 
+The `test_prompt_engineering_quality_gates_focused` executable names the
+behavior gates for required-field failures, malformed JSON, literal substitution,
+safety-policy rejection, degraded optimizer/evaluator behavior, and concurrent
+calls. The nightly coverage workflow publishes registration, execution, LCOV,
+HTML, and JSON evidence for this lane. Its release-critical aggregate covers
+`prompt_manager.cpp`, `prompt_template_validator.cpp`, and
+`prompt_injection_detector.cpp` at a required 70% line and 60% branch threshold.
+If a threshold is not yet met, the published evidence must include a
+path-specific exception with a named owner, owner issue, expiry, and reason;
+the active ownership record is issue `#7538`.
+
 ## Change checklist
 
 1. Preserve the distinction between manager struct validation and JSON validator injection heuristics.
@@ -60,6 +71,9 @@ The label includes all tests registered by [`tests/prompt_engineering/CMakeLists
 4. For evaluator or optimizer changes, use fixed cases and record configuration/provider details.
 5. Run the focused tests, then the relevant benchmark cases; compare against the release baseline described in [`PERFORMANCE_EXPECTATIONS.md`](./PERFORMANCE_EXPECTATIONS.md).
 6. Update the relevant module docs in the same change; do not claim a production-safe default unless source and deployment configuration establish it.
+7. Treat coverage reports as execution evidence only for the named lane and
+   release-critical scope; they do not establish host authorization or output-policy
+   correctness.
 
 ## Known boundaries
 

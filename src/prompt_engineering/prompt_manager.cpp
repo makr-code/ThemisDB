@@ -26,6 +26,44 @@
 namespace themis {
 namespace prompt_engineering {
 
+namespace {
+
+std::string substituteContext(
+    const std::string& source,
+    const std::unordered_map<std::string, std::string>& context) {
+    std::string result;
+    result.reserve(source.size());
+
+    std::size_t cursor = 0;
+    while (cursor < source.size()) {
+        const auto open = source.find('{', cursor);
+        if (open == std::string::npos) {
+            result.append(source, cursor, std::string::npos);
+            break;
+        }
+
+        result.append(source, cursor, open - cursor);
+        const auto close = source.find('}', open + 1);
+        if (close == std::string::npos) {
+            result.append(source, open, std::string::npos);
+            break;
+        }
+
+        const auto key = source.substr(open + 1, close - open - 1);
+        const auto value = context.find(key);
+        if (value == context.end()) {
+            result.append(source, open, close - open + 1);
+        } else {
+            result.append(value->second);
+        }
+        cursor = close + 1;
+    }
+
+    return result;
+}
+
+} // namespace
+
 PromptManager::PromptManager() = default;
 
 PromptManager::PromptManager(RocksDBWrapper* db, rocksdb::ColumnFamilyHandle* cf)
@@ -372,20 +410,7 @@ size_t PromptManager::loadFromYAML(const std::string& yaml_path) {
 std::string PromptManager::injectContext(
     const std::string& template_str,
     const std::unordered_map<std::string, std::string>& context) const {
-    
-    std::string result = template_str;
-    
-    // Replace all {variable} patterns with context values
-    for (const auto& [key, value] : context) {
-        std::string placeholder = "{" + key + "}";
-        size_t pos = 0;
-        while ((pos = result.find(placeholder, pos)) != std::string::npos) {
-            result.replace(pos, placeholder.length(), value);
-            pos += value.length();
-        }
-    }
-    
-    return result;
+    return substituteContext(template_str, context);
 }
 
 std::optional<std::string> PromptManager::getPromptWithContext(
@@ -471,17 +496,7 @@ std::unordered_map<std::string, std::string> PromptManager::buildContextFromSche
 std::string PromptManager::buildMultiModalPrompt(
     const PromptTemplate& t,
     const std::unordered_map<std::string, std::string>& context) {
-
-    // Inject context variables into the template text
-    std::string result = t.content;
-    for (const auto& [key, value] : context) {
-        std::string placeholder = "{" + key + "}";
-        size_t pos = 0;
-        while ((pos = result.find(placeholder, pos)) != std::string::npos) {
-            result.replace(pos, placeholder.length(), value);
-            pos += value.length();
-        }
-    }
+    auto result = substituteContext(t.content, context);
 
     // Append structured image-description block when images are present
     if (!t.images.empty()) {
@@ -504,4 +519,3 @@ std::string PromptManager::buildMultiModalPrompt(
 
 } // namespace prompt_engineering
 } // namespace themis
-
