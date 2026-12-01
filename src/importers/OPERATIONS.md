@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,10 @@ defined in
 - Select explicit conflict, schema-validation, row-error, timeout, and
   cancellation behavior. Validate mappings and source access before a
   production write.
+- For flat-file jobs, reject a zero `batch_size`, supply a row sink unless the
+  run is `dry_run`, and treat CSV width or mapped-name collision errors as
+  invalid source/configuration rather than repairing or dropping values.
+  Require `ARROW_ENABLED` validation before scheduling Parquet.
 - Allocate restricted storage for checkpoint, quarantine, and delta-hash
   files. These files can contain operational state or imported data.
 - Ensure the host supplies an authorization callback when job-level import
@@ -73,7 +77,8 @@ meets that SLO; verify the concrete coordinator and deployment evidence.
    structured error output.
 4. Confirm counters reconcile with the intended input, resolve skipped,
    failed, or quarantined records, and validate target data before downstream
-   consumers proceed.
+   consumers proceed. `IMPORT_CANCELLED` means earlier callback effects may
+   remain; confirm sink state before retrying.
 5. For a connector or schema upgrade, test representative old/new source
    schemas and rollback/resume behavior before rollout.
 

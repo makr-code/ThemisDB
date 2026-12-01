@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-17"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "api-contract"
@@ -67,6 +67,24 @@ handling described by that header.
 - Optional features may return explicit unsupported statuses, such as raster
   queries when raster support is not compiled. GPU availability is also
   conditional; see [`IMPLEMENTATION.md`](./IMPLEMENTATION.md).
+- `GeoRTree::insert()` and `bulkLoad()` return `GeoErrorCode` and validate
+  before publication. Invalid, non-finite, out-of-range, empty, non-WGS84,
+  and over-capacity inputs are rejected without changing the prior index.
+  `bulkLoad()` has replacement/atomic-failure semantics at the in-memory index
+  boundary.
+- `GeoRTree::intersects()` and `contains()` return
+  `GeoRTreeQueryResult`. `status == QUERY_RESULT_TRUNCATED` and
+  `truncated == true` identify a fail-closed, 100,000-key result bound; callers
+  must not interpret those keys as complete. Invalid query MBRs/points return
+  an error with an empty key set.
+- `GeoRTree` serializes writers and permits concurrent readers with internal
+  shared locking. `GeoRTreeIndex` cursors use snapshots and return `STALE`
+  after mutation, `INVALID` for invalid requests, or `END` for normal
+  exhaustion. This in-memory guarantee does not make external storage and
+  entity publication transactional.
+- `GeoRTree::backend()` distinguishes the Boost R-tree from the complete but
+  degraded linear fallback. Operators must surface `LINEAR_FALLBACK` rather
+  than treating it as evidence of indexed latency.
 - `SpatialJoinIterator::advance(request, stop_reason)` is additive; existing
   `advance()` callers retain their behavior. The request-aware overload polls
   candidate traversal and sets `stop_reason` to distinguish cancellation or
@@ -87,6 +105,10 @@ shape.
 
 - Contract: [`geo_api_contract.h`](../../include/geo/geo_api_contract.h).
 - Concrete declarations are linked in the interface map above.
+- In-memory validated index:
+  [`geo_rtree.h`](../../include/geo/geo_rtree.h),
+  [`geo_rtree.cpp`](./geo_rtree.cpp), and
+  [`rtree_cursor.cpp`](./rtree_cursor.cpp).
 - Server-side authorization boundary: [`spatial_api_handler.cpp`](../../src/server/spatial_api_handler.cpp)
   and [`geo_policy.h`](../../include/geo/geo_policy.h).
 

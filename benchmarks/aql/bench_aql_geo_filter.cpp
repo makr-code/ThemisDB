@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +28,7 @@
 namespace {
 
 using themis::geo::GeoRTree;
+using themis::geo::GeoErrorCode;
 using themis::geo::GeometryInfo;
 using themis::geo::GeometryType;
 using themis::geo::MBR;
@@ -79,7 +81,9 @@ const GeoBenchmarkDataset& getDataset() {
             d.linear_points.emplace_back(x, y, x, y);
         }
 
-        d.rtree.bulkLoad(d.entries);
+        if (d.rtree.bulkLoad(d.entries) != GeoErrorCode::OK) {
+            throw std::runtime_error("GeoRTree benchmark fixture failed");
+        }
 
         // ~4x4 degree query windows to emulate selective ST_Within regions.
         for (int i = 0; i < kQueriesPerIteration; ++i) {
@@ -108,6 +112,10 @@ BENCHMARK_F(AqlGeoFilterFixture, Gate4_STWithin_GeoIndex_100K)(benchmark::State&
             const auto t0 = std::chrono::steady_clock::now();
             const auto matches = dataset.rtree.intersects(query_bbox);
             const auto t1 = std::chrono::steady_clock::now();
+            if (matches.status != GeoErrorCode::OK) {
+                state.SkipWithError("GeoRTree query did not return a complete result");
+                break;
+            }
             benchmark::DoNotOptimize(matches.size());
             const auto dt = std::chrono::duration<double, std::milli>(t1 - t0).count();
             latencies_ms.push_back(dt);

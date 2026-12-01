@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,17 +39,17 @@ caller behavior, and cleanup from the deployed runtime and its tests.
 ### Slow consumer or backpressure
 
 Document queue limits, admission/failure semantics, and safe recovery only if
-an owning runtime implements them. The current HTTP handler accumulates the
-complete response body; it exposes no queue capacity or bounded-buffer setting.
-Stub queue capacity is test data, not a deployment setting.
+an owning runtime implements them. The current HTTP handlers accumulate a
+response body under a fixed 1 MiB bound; overflow is HTTP 502 with no partial
+SSE. This is a hard-coded application bound, not a queue or slow-consumer
+control. Stub queue capacity is test data, not a deployment setting.
 
 ### Cancellation or completion
 
 The helper callback adapter does not emit its `[DONE]` sentinel automatically.
-The current HTTP route appends its own terminal `event: done` after normal
-generation and an `event: error` when generation throws. Verify how the deployed
-backend behaves for unsuccessful responses, since that is not equivalent to a
-transport failure.
+The GET route appends one terminal `event: done` only after provider success.
+Provider failure or an exception returns JSON HTTP 502; no partial SSE is
+published from the buffered response. There is no automatic retry or replay.
 
 ### Ordering
 

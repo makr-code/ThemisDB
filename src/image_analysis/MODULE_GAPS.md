@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -45,16 +45,21 @@ The governance documents exist in this checkout; earlier status text incorrectly
 
 ## Source-Backed Limitations
 
-- OpenCV is optional. Without it, the OCR implementation treats input bytes as raw grayscale data, while YOLO preprocessing supplies a zero-filled tensor rather than decoding the input image. The intended encoded-image inference path therefore depends on OpenCV.
+- Encoded-image inference depends on OpenCV. Without it, both plugins now fail
+  explicitly instead of interpreting or fabricating pixels.
 - The manager header declares plugin loading and capability routing, but the inspected module source and CMake do not provide or build a manager implementation.
-- `src/image_analysis/CMakeLists.txt` defines Tesseract and YOLO targets behind module options, but repository root CMake does not add that source directory or declare those options. Standard root-build integration is not established.
+- Root CMake now exposes opt-in Tesseract and YOLO build paths. The options
+  default to `OFF`; real dependency-enabled build and performance evidence
+  remain outstanding.
 - `DOXYGEN.md` is a generated 2026-09-20 snapshot that references a stale Windows temporary XML directory. The generator script is available, but `doxygen` is unavailable in this environment, so the generated file was left unchanged rather than hand-edited; its inventory counts and line references remain historical.
 
 ## Test Gaps
 
 - `tests/image_analysis/test_image_analysis_phase1_focused.cpp` directly tests plugin lifecycle, result structures, statistics, and unsupported embedding behavior. This task did not run it.
 - `tests/image_analysis/test_image_analysis_highcardinality_stress.cpp` exercises local synthetic stubs, not the plugin implementations.
-- The focused sources do not establish coverage for malformed encoded inputs, optional-dependency combinations, or manager capability routing. Other integration/legacy test source files exist but are not proof of execution or current release coverage.
+- Focused sources now cover unavailable runtimes and invalid configuration.
+  They still do not establish native malformed-input execution or manager
+  capability routing.
 - `tests/CMakeLists.txt` auto-discovers the module test CMake file, which registers both test sources as focused unit executables. They compile plugin sources directly without enabling `HAVE_TESSERACT` or `HAVE_ONNXRUNTIME`; OpenCV is linked only when found. The integration soak has its own integration-test registration.
 
 ## Performance Evidence Gap

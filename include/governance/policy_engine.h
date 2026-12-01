@@ -122,12 +122,19 @@ class PolicyEngine {
     PolicyEngine() = default;
 
     /**
-     * @brief Load From YAML.
-     * @param[in] yaml_path Path to the yaml.
-     * @return True when the operation succeeds.
+     * @brief Atomically loads and validates governance policy configuration.
+     * @param[in] yaml_path Path to the YAML policy file.
+     * @return True when the complete candidate configuration is valid and
+     *         published; false on parse, schema, or semantic validation failure.
+     * @note On failure the previously published policy remains active.
      */
     bool loadFromYAML(const std::string &yaml_path);
 
+    /**
+     * @brief Reloads the configured policy when its modification time advances.
+     * @param[in,out] err Optional error description populated on failure.
+     * @return False for stat/reload failures; an unchanged source returns true.
+     */
     bool reloadIfChanged(std::string *err = nullptr);
 
     /**
@@ -170,14 +177,25 @@ class PolicyEngine {
     void setModelGovernancePolicy(std::shared_ptr<ModelGovernancePolicy> policy);
 
     /**
-     * @brief Check Export Permission.
-     * @param[in] request Input parameter.
-     * @return Return value.
+     * @brief Checks model-training export permission.
+     * @param[in] request Job, collection, user, and classification context.
+     * @return Permit only from the configured policy or a recognized
+     *         `offen`/`vs-nfd` fallback classification; otherwise deny with a
+     *         reason. Lineage/caller side effects are owned by the active
+     *         `ModelGovernancePolicy`.
      */
     ModelGovernanceDecision checkExportPermission(const ModelTrainingExportRequest &request) const;
 
-    // Evaluate headers for a given route key (e.g., "/vector/search" or handler name)
-    // If audit logger is set and mode is "enforce", logs the policy decision
+    /**
+     * @brief Evaluates a request against the active native or attached policy evaluator.
+     * @param[in] headers Request governance context. Header overrides can only
+     *                    strengthen encryption, redaction, or enforcement.
+     * @param[in] route Route or handler name being governed.
+     * @return The enforceable decision. A selected evaluator that fails to
+     *         provide a valid decision returns a strict deny.
+     * @note Callers own final authorization and must not treat unknown evaluator
+     *       or policy failures as permission.
+     */
     PolicyDecision evaluate(const std::unordered_map<std::string, std::string> &headers,
                             const std::string &route) const;
 
@@ -194,9 +212,10 @@ class PolicyEngine {
     FieldMaskingPolicy getMaskingPolicy() const;
 
     /**
-     * @brief Simulate Decision.
-     * @param[in] request Input parameter.
-     * @return Return value.
+     * @brief Computes a side-effect-free decision using the same fail-closed rules as evaluate().
+     * @param[in] request Headers and route to evaluate.
+     * @return A dry-run result. Selected-evaluator failure returns a strict deny
+     *         and no audit entry is written.
      */
     SimulationResult simulateDecision(const SimulationRequest &request) const;
 

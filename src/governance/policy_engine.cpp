@@ -28,6 +28,32 @@
 namespace themis {
 namespace governance {
 
+namespace {
+
+PolicyDecision makeFailClosedDecision() {
+    PolicyDecision decision;
+    decision.classification = "streng-geheim";
+    decision.mode = "enforce";
+    decision.encrypt_logs = true;
+    decision.redaction = "strict";
+    decision.ann_allowed = false;
+    decision.require_content_encryption = true;
+    decision.export_allowed = false;
+    decision.cache_allowed = false;
+    decision.retention_days = 7;
+    return decision;
+}
+
+bool isValidMode(const std::string& mode) {
+    return mode == "enforce" || mode == "observe";
+}
+
+bool isValidRedaction(const std::string& redaction) {
+    return redaction == "none" || redaction == "standard" || redaction == "strict";
+}
+
+} // namespace
+
 /**
  * @brief Normalize.
  * @param[in] s Input parameter.
@@ -122,6 +148,9 @@ bool PolicyEngine::loadFromYAML(const std::string &yaml_path) {
         // Load default mode
         if (config["enforcement"] && config["enforcement"]["default_mode"]) {
             new_mode = normalize(config["enforcement"]["default_mode"].as<std::string>());
+            if (!isValidMode(new_mode)) {
+                throw std::invalid_argument("enforcement.default_mode must be 'enforce' or 'observe'");
+            }
         }
 
         // Load data masking configuration
@@ -137,17 +166,21 @@ bool PolicyEngine::loadFromYAML(const std::string &yaml_path) {
                     if (r["field"]) {
                         rule.field_name = r["field"].as<std::string>();
                     }
-                    if (r["strategy"]) {
-                        const std::string strat = normalize(r["strategy"].as<std::string>());
-                        if (strat == "tokenize") {
-                            rule.strategy = MaskingStrategy::TOKENIZE;
-                        } else if (strat == "truncate") {
-                            rule.strategy = MaskingStrategy::TRUNCATE;
-                        } else if (strat == "hash") {
-                            rule.strategy = MaskingStrategy::HASH;
-                        } else {
-                            rule.strategy = MaskingStrategy::REDACT;
-                        }
+                    if (!r["strategy"]) {
+                        throw std::invalid_argument("data_masking rule is missing strategy");
+                    }
+                    const std::string strat = normalize(r["strategy"].as<std::string>());
+                    if (strat == "tokenize") {
+                        rule.strategy = MaskingStrategy::TOKENIZE;
+                    } else if (strat == "truncate") {
+                        rule.strategy = MaskingStrategy::TRUNCATE;
+                    } else if (strat == "hash") {
+                        rule.strategy = MaskingStrategy::HASH;
+                    } else if (strat == "redact") {
+                        rule.strategy = MaskingStrategy::REDACT;
+                    } else {
+                        throw std::invalid_argument(
+                            "data_masking rule uses unsupported strategy '" + strat + "'");
                     }
                     if (r["truncate_length"]) {
                         rule.truncate_length = r["truncate_length"].as<int>();
@@ -165,11 +198,42 @@ bool PolicyEngine::loadFromYAML(const std::string &yaml_path) {
                                         rule.field_name);
                         }
                     }
-                    if (!rule.field_name.empty()) {
-                        new_masking.rules.push_back(std::move(rule));
+                    if (rule.field_name.empty()) {
+                        throw std::invalid_argument("data_masking rule is missing a non-empty field name");
                     }
+                    if (rule.strategy == MaskingStrategy::TRUNCATE && rule.truncate_length <= 0) {
+                        throw std::invalid_argument(
+                            "data_masking truncate rule requires a positive truncate_length");
+                    }
+                    if (rule.strategy == MaskingStrategy::TOKENIZE && rule.collection_secret.empty()) {
+                        throw std::invalid_argument(
+                            "data_masking tokenize rule requires a non-empty collection_secret");
+                    }
+                    new_masking.rules.push_back(std::move(rule));
                 }
+            } else if (dm["rules"]) {
+                throw std::invalid_argument("data_masking.rules must be a sequence");
             }
+        }
+
+        for (const auto& [level, profile] : new_profiles) {
+            if (level.empty()) {
+                throw std::invalid_argument("vs_classification profile name must not be empty");
+            }
+            if (!isValidRedaction(profile.redaction_level)) {
+                throw std::invalid_argument(
+                    "vs_classification profile '" + level
+                    + "' has invalid redaction_level");
+            }
+            if (profile.retention_days < 0) {
+                throw std::invalid_argument(
+                    "vs_classification profile '" + level
+                    + "' has negative retention_days");
+            }
+        }
+        if (new_profiles.empty() && new_mapping.empty() && !config["data_masking"]) {
+            throw std::invalid_argument(
+                "governance configuration contains no recognized policy state");
         }
 
         // Capture mtime before taking the lock to minimise lock hold time
@@ -386,12 +450,20 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
     }
 
     // ---- OPA evaluation (alternative policy engine) -----------------------
-    // If an OPA evaluator is configured, try it first.  Fall back to native
-    // evaluation when OPA is unavailable (returns nullopt) and emit counter.
+    // If an OPA evaluator is configured, selected evaluator failure is strict deny.
     if (evaluator) {
-        auto opa_result = evaluator->evaluate(headers, route);
+        std::optional<PolicyDecision> opa_result;
+        try {
+            opa_result = evaluator->evaluate(headers, route);
+        } catch (...) {
+            opa_result = std::nullopt;
+        }
         if (opa_result.has_value()) {
             PolicyDecision d = *opa_result;
+            if (!isValidMode(d.mode) || !isValidRedaction(d.redaction)
+                || d.retention_days < 0) {
+                d = makeFailClosedDecision();
+            }
             // Always enforce CCPA opt-out on top of OPA decision
             const std::string subject_id = get("X-User-Id");
             if (!subject_id.empty() && ccpa_registry && ccpa_registry->count(subject_id) > 0) {
@@ -420,9 +492,12 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
             }
             return d;
         }
-        // OPA unavailable – fall through to native evaluation and emit counter.
+        // A selected evaluator that cannot return a usable decision must not
+        // authorize via a different native policy. Return an explicit strict
+        // deny while retaining the observable fallback metric for operators.
         observability::MetricsCollector::getInstance().addCounter("governance_opa_fallback_total", 1,
                                                                   {{"source", "policy_engine"}});
+        return makeFailClosedDecision();
     }
 
     PolicyDecision d;
@@ -445,10 +520,7 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
 
     // Mode
     auto req_mode = normalize(get("X-Governance-Mode"));
-    if (req_mode != "observe") {
-        req_mode = mode;
-    }
-    d.mode = req_mode;
+    d.mode = req_mode == "enforce" ? "enforce" : mode;
 
     // Lookup profile
     auto prof_it = profiles.find(normalize(cls));
@@ -510,15 +582,18 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
     if (!enc_logs.empty()) {
         if (enc_logs == "true" || enc_logs == "1" || enc_logs == "yes") {
             d.encrypt_logs = true;
-        } else if (enc_logs == "false" || enc_logs == "0" || enc_logs == "no") {
-            d.encrypt_logs = false;
         }
     }
 
     // Allow header override for redaction
     auto redact = normalize(get("X-Redaction-Level"));
     if (!redact.empty()) {
-        d.redaction = redact;
+        if (redact == "strict"
+            || (redact != "none" && redact != "standard" && redact != "strict")) {
+            d.redaction = "strict";
+        } else if (redact == "standard" && d.redaction == "none") {
+            d.redaction = "standard";
+        }
     }
 
     // ---- CCPA/CPRA opt-out enforcement ------------------------------------
@@ -597,15 +672,26 @@ SimulationResult PolicyEngine::simulateDecision(const SimulationRequest &request
     // accurately reflects what evaluate() would return.  Audit logging is
     // intentionally suppressed (side-effect-free requirement).
     if (evaluator) {
-        auto opa_result = evaluator->evaluate(headers, route);
+        std::optional<PolicyDecision> opa_result;
+        try {
+            opa_result = evaluator->evaluate(headers, route);
+        } catch (...) {
+            opa_result = std::nullopt;
+        }
         if (opa_result.has_value()) {
             result.decision        = *opa_result;
+            if (!isValidMode(result.decision.mode)
+                || !isValidRedaction(result.decision.redaction)
+                || result.decision.retention_days < 0) {
+                result.decision = makeFailClosedDecision();
+            }
             result.matched_profile = "opa";
             // NOTE: No audit log – dry-run must not write audit entries.
             return result;
         }
-        // OPA unavailable – fall through to native simulation.
-        // No fallback counter emitted here (side-effect-free requirement).
+        result.decision = makeFailClosedDecision();
+        result.matched_profile = "opa-unavailable";
+        return result;
     }
 
     PolicyDecision &d = result.decision;
@@ -617,20 +703,15 @@ SimulationResult PolicyEngine::simulateDecision(const SimulationRequest &request
         if (res_it != resource_map.end()) {
             cls                     = res_it->second;
             result.matched_resource = route;
-        } else if (profiles.empty()) {
-            cls = "offen";
         } else {
-            cls = "vs-nfd"; // default for a loaded but non-matching policy set
+            cls = "streng-geheim";
         }
     }
     d.classification = cls;
 
     // Mode
     auto req_mode = normalize(get("X-Governance-Mode"));
-    if (req_mode != "observe") {
-        req_mode = mode;
-    }
-    d.mode = req_mode;
+    d.mode = req_mode == "enforce" ? "enforce" : mode;
 
     // Lookup profile
     auto prof_it = profiles.find(normalize(cls));
@@ -689,15 +770,18 @@ SimulationResult PolicyEngine::simulateDecision(const SimulationRequest &request
     if (!enc_logs.empty()) {
         if (enc_logs == "true" || enc_logs == "1" || enc_logs == "yes") {
             d.encrypt_logs = true;
-        } else if (enc_logs == "false" || enc_logs == "0" || enc_logs == "no") {
-            d.encrypt_logs = false;
         }
     }
 
     // Allow header override for redaction
     auto redact = normalize(get("X-Redaction-Level"));
     if (!redact.empty()) {
-        d.redaction = redact;
+        if (redact == "strict"
+            || (redact != "none" && redact != "standard" && redact != "strict")) {
+            d.redaction = "strict";
+        } else if (redact == "standard" && d.redaction == "none") {
+            d.redaction = "standard";
+        }
     }
 
     // NOTE: Dry-run / simulation mode – audit log is intentionally NOT written.
@@ -742,10 +826,12 @@ ModelGovernanceDecision PolicyEngine::checkExportPermission(const ModelTrainingE
     }();
 
     ModelGovernanceDecision decision = {};
-    if (cls_lower == "geheim" || cls_lower == "streng-geheim") {
+    if (cls_lower != "offen" && cls_lower != "vs-nfd") {
         decision.is_permitted = false;
-        decision.denial_reason
-            = "Data classification '" + request.classification + "' is not permitted for model training";
+        decision.denial_reason = request.classification.empty()
+            ? "Missing data classification is not permitted for model training"
+            : "Data classification '" + request.classification
+                  + "' is not permitted for model training";
         THEMIS_WARN("PolicyEngine::checkExportPermission: denied for job '{}': {}", request.export_job_id,
                     decision.denial_reason);
     } else {
@@ -944,4 +1030,3 @@ SafeAccessValidator& PolicyEngine::getSafeAccessValidator() {
 
 } // namespace governance
 } // namespace themis
-

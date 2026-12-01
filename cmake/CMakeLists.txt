@@ -6198,6 +6198,14 @@ else()
 endif()
 
 option(THEMIS_PLUGIN_SAGA_ORCHESTRATOR "Build the SAGA orchestrator plugin" ON)
+option(THEMIS_PLUGIN_IMAGE_YOLOV8 "Build the YOLOv8 ONNX image analysis plugin" OFF)
+option(THEMIS_PLUGIN_IMAGE_TESSERACT "Build the Tesseract OCR image analysis plugin" OFF)
+
+if((THEMIS_PLUGIN_IMAGE_YOLOV8 OR THEMIS_PLUGIN_IMAGE_TESSERACT) AND
+   EXISTS "${THEMIS_ROOT_DIR}/src/image_analysis/CMakeLists.txt")
+    add_subdirectory(${THEMIS_ROOT_DIR}/src/image_analysis
+                     ${CMAKE_CURRENT_BINARY_DIR}/src/image_analysis)
+endif()
 
 # Ethics AI Plugin: always available when THEMIS_PLUGIN_ETHICS_AI is set,
 # regardless of THEMIS_BUILD_ENTERPRISE_PLUGINS (dev-override supported).

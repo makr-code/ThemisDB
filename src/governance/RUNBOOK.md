@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,20 +25,20 @@ For security incidents, use the private reporting route in [SECURITY.md](../../S
 1. Capture the route, request classification, policy mode, tenant/user context, decision fields, and policy file version/hash without copying sensitive payloads into general logs.
 2. Check whether `X-Classification` was supplied, whether a route mapping exists, and whether the label has a configured profile. Native evaluation uses `streng-geheim` when classification and route mapping are absent; unknown labels also take the strict result.
 3. Check policy YAML parse/reload logs and `reloadIfChanged()` result. A failed parse is not a successful policy deployment; validate the candidate file and retry through the normal change process.
-4. Inspect the active evaluator and `governance_opa_fallback_total`. A fallback means OPA did not return a usable decision; it is not equivalent to OPA approval.
+4. Inspect the active evaluator and `governance_opa_fallback_total`. A fallback means selected OPA did not return a usable decision and `PolicyEngine` issued a strict deny; it is not alternate approval.
 5. Verify the final `PolicyDecision` and downstream enforcement. Do not weaken classification or force `observe` solely to clear the incident.
 
 ## OPA REST unavailable, malformed, or timing out
 
 For REST mode, symptoms include a `kOpaUnavailable` diagnostic for
 `opa_adapter`, network/timeout/invalid-policy counters, and increased
-native-fallback count.
+strict-deny fallback count.
 
 1. Check endpoint reachability, policy path/bundle load, response shape,
    connection timeout, and configured `timeout_ms`.
-2. If REST evaluation returned `nullopt`, `PolicyEngine` uses native
-   evaluation. Compare that result with the intended policy before resuming
-   sensitive traffic.
+2. If REST evaluation returned `nullopt`, `PolicyEngine` enforces a strict deny.
+   Keep sensitive traffic stopped; restore the evaluator and verify an allow
+   and a deny fixture before resuming.
 3. If `mode == WASM`, treat a missing or failed injected `WasmEvalFn` as a
    strict deny. It does not fall back to REST or native policy; a bundle path
    is not evidence that policy executed.

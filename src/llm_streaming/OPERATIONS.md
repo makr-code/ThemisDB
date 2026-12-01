@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,8 +29,12 @@ The helper emits a debug log when `formatDoneEvent(request_id)` is called. The
 route logs request ID, prompt length, max tokens, completion, response byte
 count, and caught generation errors. No stream count, latency, throughput,
 buffer-occupancy, or cleanup metric was verified. The route's query parameters
-are `prompt`, `request_id`, and `max_tokens` (default 512; maximum accepted
-value 4096).
+are `prompt`, `request_id`, and `max_tokens` (default 512; accepted range
+1..4096); malformed, duplicate, or invalid recognized parameters return 400.
+Both streaming routes enforce a 1 MiB in-memory response bound and return HTTP
+502 without partial SSE when a provider fails or the bound is crossed. Operators
+must not configure or advertise automatic SSE retries: no retry/replay loop is
+implemented.
 
 The OpenAI-compatible stream path logs the selected model, prompt length,
 requested maximum tokens, and final SSE body size. It uses API-key validation

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -25,20 +25,17 @@ owner.
 
 ## Triage sequence
 
-1. **Check result before plugin status.** Record `success`, `error_message`,
-   `model_name`, and `inference_time_ms`. A plugin may initialize and report
-   ready even when compiled without its runtime; readiness alone is not an
-   inference health check.
+1. **Check lifecycle and result.** Record `success`, `error_message`,
+   `model_name`, and `inference_time_ms`. Failed native/model/configuration
+   activation must report false initialization/readiness/health.
 2. **Confirm build mode.** Inspect configure output and compile configuration
    for `THEMIS_PLUGIN_IMAGE_YOLOV8` / `THEMIS_PLUGIN_IMAGE_TESSERACT`, and
    whether `HAVE_ONNXRUNTIME` / `HAVE_TESSERACT` was enabled by package
    discovery. A target built without the native dependency deliberately
    returns an explicit inference error.
 3. **Check image decoding mode.** Was OpenCV found and `HAVE_OPENCV` compiled?
-   Without OpenCV, Tesseract treats bytes as raw grayscale pixels; YOLO
-   supplies an all-zero tensor. Encoded image inputs in those paths are not
-   validly decoded. Do not interpret resulting zero detections as a successful
-   image analysis.
+   Without OpenCV, encoded input inference fails explicitly. Zero detections
+   are valid only from a successful decoded/inferred request.
 4. **Check runtime assets.** For Tesseract, verify the language and matching
    tessdata directory can initialize. For YOLO, verify the configured ONNX
    file is readable and compatible with the expected YOLOv8 output and label
@@ -58,7 +55,7 @@ owner.
 | YOLO initialize fails with ONNX enabled | Missing/invalid model path or ONNX session creation error | Verify model provenance, readability, export compatibility, and provider setup; restore known-good model/config |
 | Decode/preprocessing failure | Invalid bytes, unsupported format, or missing OpenCV decode path | Validate input contract upstream; do not silently retry with zero/raw pixels |
 | Inference latency/error rate increases | Input size, provider, model, or resource pressure changed | Compare counters/average latency and deployment baseline; shed or pause image work at the caller boundary |
-| `ready=true` but all operations fail | Stub build or actual runtime failure | Treat as unavailable; verify actual operation result, not readiness flag |
+| `ready=true` but all operations fail | A request-specific decode/inference failure after successful activation | Inspect `error_message` and counters; readiness confirms activation, not that every input/model call succeeds |
 
 ## Recovery and rollback
 

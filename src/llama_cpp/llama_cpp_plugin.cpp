@@ -439,7 +439,17 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
     }
     if (generate_fn) {
         try {
-            auto bridged = generate_fn(request);
+            bool callback_invoked = false;
+            auto bridged_request = request;
+            if (bridged_request.stream_callback) {
+                bridged_request.stream_callback =
+                    [&invokeStreamCallback, &callback_invoked](
+                        const std::string& token) {
+                        callback_invoked = true;
+                        invokeStreamCallback(token);
+                    };
+            }
+            auto bridged = generate_fn(bridged_request);
             // `model_id` is the identifier the caller sees on the response;
             // `model_used` tracks which physical model actually produced the
             // tokens (useful when a router may forward to a different backend).
@@ -458,7 +468,10 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
             if (bridged.span_id.empty()) {
                 bridged.span_id = request.span_id;
             }
-            if (request.stream_callback && !bridged.text.empty()) {
+            if (bridged.success &&
+                bridged_request.stream_callback &&
+                !callback_invoked &&
+                !bridged.text.empty()) {
                 invokeStreamCallback(bridged.text);
             }
             ++inference_count_;

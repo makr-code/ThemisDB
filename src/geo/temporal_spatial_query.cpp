@@ -194,7 +194,11 @@ TemporalSpatialQuery::entitiesWithinDistanceAtTime(
 
         if (!geo_entries.empty()) {
             GeoRTree snapshot_idx;
-            snapshot_idx.bulkLoad(geo_entries);
+            if (const auto status = snapshot_idx.bulkLoad(geo_entries);
+                status != GeoErrorCode::OK) {
+                throw std::invalid_argument(
+                    "TemporalSpatialQuery: invalid indexed geometry");
+            }
 
             // Expand search box by distance_m → approximate degree radius.
             static constexpr double kMetersPerDeg = 111320.0;
@@ -223,7 +227,12 @@ TemporalSpatialQuery::entitiesWithinDistanceAtTime(
             search_box.miny = std::max(search_box.miny, -90.0);
             search_box.maxy = std::min(search_box.maxy,  90.0);
 
-            const auto candidate_keys = snapshot_idx.intersects(search_box);
+            const auto candidate_result = snapshot_idx.intersects(search_box);
+            if (candidate_result.status != GeoErrorCode::OK) {
+                throw std::runtime_error(
+                    "TemporalSpatialQuery: bounded candidate query failed");
+            }
+            const auto& candidate_keys = candidate_result.keys;
 
             std::vector<themisdb::temporal::VersionedDocument> result = {};
 
