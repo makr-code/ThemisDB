@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,7 +25,7 @@ incident authority; this page does not certify the module as a sandbox.
 
 | Boundary | Risk | Source-visible control and limit |
 |---|---|---|
-| Manifest to manager | Malformed names, paths, edition claims, or capability requests influence loading. | Manifest-backed `loadPlugin(name)` validates required fields, restricts names to alphanumeric/underscore/hyphen, checks edition/license policy, and snapshots capabilities. `loadPluginFromPath()` and OCI loading bypass `plugin.json` and do not apply those manifest restrictions. No path makes a plugin implementation safe. |
+| Manifest to manager | Malformed names, paths, compatibility claims, or capability requests influence loading. | Manifest-backed discovery rejects invalid names, binary maps, types, visibility, dependencies, edition declarations, capability values, hashes, ABI identifiers, and ThemisDB version ranges before registration. It then checks edition/license policy and snapshots all declared capabilities. `loadPluginFromPath()` and OCI loading bypass `plugin.json` and do not apply those manifest restrictions. No path makes a plugin implementation safe. |
 | Native library to server | A malicious or defective plugin can execute with the host process's privileges or crash/corrupt it. | Library and symbol validation gate activation; the native path has no process sandbox in this module. Use reviewed artifacts and service-level isolation. |
 | Binary signature to loader | A valid signature from an unknown signer could authorize attacker-controlled code. | `PluginManager`, acceleration `PluginLoader`, and `EnhancedPluginSecurityVerifier` require a valid binary signature and an exact SHA-256 pin of its X.509 signer certificate, including in debug builds. Configure pins with `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS` or constructor injection; an empty set rejects loads. Overlap old/new pins during rotation. Issuer names do not authorize signers, and disabled or hash-only verification is rejected. |
 | Manifest `.sig` file to manager | A checksum may be mistaken for publisher authentication. | In `NDEBUG`, `verifyManifestSignature()` compares the first line of `<manifest>.sig` with the manifest SHA-256. That is a hash comparison, not a public-key signature. In development mode unsigned or mismatched manifests are allowed with warnings; `THEMIS_TEST_MODE` skips this check. |
@@ -47,11 +47,14 @@ OCI digest alone.
 ## Capability and lifecycle controls
 
 Capabilities declared at registration/load are frozen after initialization.
-An explicit escalation check marks the plugin restricted if it later reports a
-strict superset. This check is not on every call path. The lifecycle manager
-validates state transitions and returns explicit errors for failed load,
-reload, and health operations. Reviewers should verify that every integration
-path invokes the intended policy before activation.
+An explicit escalation check compares all seven public capability flags and
+marks the plugin restricted if it later reports a strict superset. This check
+is not on every call path. Recovery attempts are bounded by
+`max_recovery_attempts`; successful health restoration resets the consecutive
+attempt budget. Recovery completed in `DEGRADED` state is reported as degraded,
+while an action that leaves the plugin unhealthy is recorded as a failed
+recovery. Health and recovery callbacks are synchronous and are not protected
+by the currently declared timeout fields.
 
 ## Key and secret handling
 

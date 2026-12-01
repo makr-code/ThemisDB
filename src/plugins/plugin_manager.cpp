@@ -16,13 +16,16 @@
 #include "plugins/plugin_health_monitor.h"
 #include "plugins/self_healing_plugin.h"
 #include "plugins/oci_registry_client.h"
+#include "plugins/plugins_api_contract.h"
 #include "acceleration/plugin_security.h"
 #include "themis/edition.h"
 #include "themis/runtime_license_gate.h"
 #include "utils/logger.h"
 #include "utils/tracing.h"
+#include "version.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <openssl/evp.h>
@@ -98,6 +101,74 @@ bool manifestAllowsCurrentEdition(const PluginManifest& manifest) {
                        [&](const std::string& allowed) {
                            return normalizeEditionName(allowed) == current;
                        });
+}
+
+using Version3 = std::tuple<int, int, int>;
+
+[[nodiscard]] std::optional<Version3> parseSemanticVersion(std::string_view value) {
+    int major = 0;
+    int minor = 0;
+    int patch = 0;
+    char suffix = '\0';
+    const auto parsed = std::sscanf(
+        std::string(value).c_str(), "%d.%d.%d%c",
+        &major, &minor, &patch, &suffix);
+    if (parsed < 3 || major < 0 || minor < 0 || patch < 0) {
+        return std::nullopt;
+    }
+    if (parsed == 4 && suffix != '-' && suffix != '+') {
+        return std::nullopt;
+    }
+    return Version3{major, minor, patch};
+}
+
+[[nodiscard]] bool manifestSupportsCurrentCore(
+    const PluginManifest& manifest,
+    std::string& error_message)
+{
+    if (!manifest.compatible_core_abi.empty() &&
+        manifest.compatible_core_abi != kCurrentPluginCoreAbi) {
+        error_message = fmt::format(
+            "Plugin requires core ABI '{}', current ABI is '{}'",
+            manifest.compatible_core_abi, kCurrentPluginCoreAbi);
+        return false;
+    }
+
+    const auto current = parseSemanticVersion(THEMIS_VERSION_STRING);
+    if (!current) {
+        error_message = "Runtime ThemisDB version is not a valid semantic version";
+        return false;
+    }
+
+    if (!manifest.min_themisdb_version.empty()) {
+        const auto minimum = parseSemanticVersion(manifest.min_themisdb_version);
+        if (!minimum) {
+            error_message = "Manifest min_themisdb_version is not a semantic version";
+            return false;
+        }
+        if (*current < *minimum) {
+            error_message = fmt::format(
+                "Runtime version '{}' is below required minimum '{}'",
+                THEMIS_VERSION_STRING, manifest.min_themisdb_version);
+            return false;
+        }
+    }
+
+    if (!manifest.max_themisdb_version.empty()) {
+        const auto maximum = parseSemanticVersion(manifest.max_themisdb_version);
+        if (!maximum) {
+            error_message = "Manifest max_themisdb_version is not a semantic version";
+            return false;
+        }
+        if (*current > *maximum) {
+            error_message = fmt::format(
+                "Runtime version '{}' is above supported maximum '{}'",
+                THEMIS_VERSION_STRING, manifest.max_themisdb_version);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 /**
@@ -463,6 +534,11 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
         std::ifstream file(manifest_path);
         json j;
         file >> j;
+
+        if (!j.is_object()) {
+            THEMIS_ERROR("Plugin manifest root must be an object: {}", manifest_path);
+            return std::nullopt;
+        }
         
         PluginManifest manifest;
         manifest.name = j.value("name", "");
@@ -496,7 +572,14 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
         
         // Parse type (string form and legacy integer form)
         if (j.contains("type") && j["type"].is_number_integer()) {
-            manifest.type = static_cast<PluginType>(j["type"].get<int>());
+            const auto raw_type = j["type"].get<int>();
+            if (raw_type < static_cast<int>(PluginType::COMPUTE_BACKEND) ||
+                raw_type > static_cast<int>(PluginType::CUSTOM)) {
+                THEMIS_ERROR("Plugin manifest has out-of-range type value {}: {}",
+                             raw_type, manifest_path);
+                return std::nullopt;
+            }
+            manifest.type = static_cast<PluginType>(raw_type);
         } else {
             std::string type_str = j.value("type", "custom");
             if (type_str == "compute_backend") {
@@ -511,17 +594,42 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
                 manifest.type = PluginType::HSM_PROVIDER;
             } else if (type_str == "embedding") {
                 manifest.type = PluginType::EMBEDDING;
-            } else {
+            } else if (type_str == "llm_backend") {
+                manifest.type = PluginType::LLM_BACKEND;
+            } else if (type_str == "agentic_tool") {
+                manifest.type = PluginType::AGENTIC_TOOL;
+            } else if (type_str == "ingestion_step") {
+                manifest.type = PluginType::INGESTION_STEP;
+            } else if (type_str == "custom") {
                 manifest.type = PluginType::CUSTOM;
+            } else {
+                THEMIS_ERROR("Plugin manifest has invalid type '{}': {}", type_str, manifest_path);
+                return std::nullopt;
             }
         }
         
         // Parse binaries
         {
             auto& bin = j["binary"];
+            static const std::vector<std::string> valid_platforms = {
+                "windows", "linux", "macos"
+            };
+            if (bin.empty()) {
+                THEMIS_ERROR("Plugin manifest binary section is empty: {}", manifest_path);
+                return std::nullopt;
+            }
+            for (const auto& [platform, path] : bin.items()) {
+                if (std::find(valid_platforms.begin(), valid_platforms.end(), platform)
+                        == valid_platforms.end() ||
+                    !path.is_string() || path.get<std::string>().empty()) {
+                    THEMIS_ERROR("Plugin manifest has invalid binary entry '{}': {}",
+                                 platform, manifest_path);
+                    return std::nullopt;
+                }
+            }
             manifest.binary_windows = bin.value("windows", "");
             manifest.binary_linux = bin.value("linux", "");
-            manifest.binary_macos = bin.value("macos", "");
+            manifest.binary_macos = bin.value("macos",   "");
         }
 
         // Legacy manifest compatibility: single library field
@@ -539,8 +647,18 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
         }
         
         // Parse dependencies
-        if (j.contains("dependencies") && j["dependencies"].is_array()) {
+        if (j.contains("dependencies")) {
+            if (!j["dependencies"].is_array()) {
+                THEMIS_ERROR("Plugin manager requires manifest dependencies to be an array: {}",
+                             manifest_path);
+                return std::nullopt;
+            }
             for (const auto& dep : j["dependencies"]) {
+                if (!dep.is_string() || dep.get_ref<const std::string&>().empty()) {
+                    THEMIS_ERROR("Plugin manifest dependency entries must be non-empty strings: {}",
+                                 manifest_path);
+                    return std::nullopt;
+                }
                 manifest.dependencies.push_back(dep.get<std::string>());
             }
         }
@@ -548,11 +666,39 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
         // Parse capabilities
         if (j.contains("capabilities")) {
             auto& caps = j["capabilities"];
-            manifest.capabilities.supports_streaming = caps.value("streaming", false);
-            manifest.capabilities.supports_batching = caps.value("batching", false);
-            manifest.capabilities.supports_transactions = caps.value("transactions", false);
-            manifest.capabilities.thread_safe = caps.value("thread_safe", false);
-            manifest.capabilities.gpu_accelerated = caps.value("gpu_accelerated", false);
+            if (!caps.is_object() || caps.size() > kMaxCapabilitiesPerPlugin) {
+                THEMIS_ERROR("Plugin manifest capabilities are malformed or exceed {} entries: {}",
+                             kMaxCapabilitiesPerPlugin, manifest_path);
+                return std::nullopt;
+            }
+            const auto read_capability = [&](const char* key) -> std::optional<bool> {
+                if (!caps.contains(key)) {
+                    return false;
+                }
+                if (!caps[key].is_boolean()) {
+                    return std::nullopt;
+                }
+                return caps[key].get<bool>();
+            };
+            const auto streaming = read_capability("streaming");
+            const auto batching = read_capability("batching");
+            const auto transactions = read_capability("transactions");
+            const auto thread_safe = read_capability("thread_safe");
+            const auto gpu = read_capability("gpu_accelerated");
+            const auto vram_policy = read_capability("provides_vram_policy");
+            const auto shard_policy = read_capability("provides_shard_policy");
+            if (!streaming || !batching || !transactions || !thread_safe || !gpu ||
+                !vram_policy || !shard_policy) {
+                THEMIS_ERROR("Plugin manifest capability values must be booleans: {}", manifest_path);
+                return std::nullopt;
+            }
+            manifest.capabilities.supports_streaming = *streaming;
+            manifest.capabilities.supports_batching = *batching;
+            manifest.capabilities.supports_transactions = *transactions;
+            manifest.capabilities.thread_safe = *thread_safe;
+            manifest.capabilities.gpu_accelerated = *gpu;
+            manifest.capabilities.provides_vram_policy = *vram_policy;
+            manifest.capabilities.provides_shard_policy = *shard_policy;
         }
         
         manifest.auto_load = j.value("auto_load", false);
@@ -564,19 +710,52 @@ std::optional<PluginManifest> PluginManager::loadManifest(const std::string& man
 
         // Optional: expected SHA-256 hash of the binary for integrity enforcement
         manifest.expected_hash = j.value("expected_hash", "");
+        if (!manifest.expected_hash.empty()) {
+            const bool valid_hash = manifest.expected_hash.size() == 64 &&
+                std::all_of(manifest.expected_hash.begin(), manifest.expected_hash.end(),
+                            [](unsigned char c) { return std::isxdigit(c) != 0; });
+            if (!valid_hash) {
+                THEMIS_ERROR("Plugin manifest expected_hash must be 64 hexadecimal characters: {}",
+                             manifest_path);
+                return std::nullopt;
+            }
+        }
         manifest.visibility = j.value("visibility", "public");
+        manifest.visibility = normalizeEditionName(manifest.visibility);
+        if (manifest.visibility != "public" &&
+            manifest.visibility != "private" &&
+            manifest.visibility != "restricted") {
+            THEMIS_ERROR("Plugin manifest has invalid visibility '{}': {}",
+                         manifest.visibility, manifest_path);
+            return std::nullopt;
+        }
         manifest.license_feature = j.value("license_feature", "");
         manifest.compatible_core_abi = j.value("compatible_core_abi", "");
         manifest.min_themisdb_version = j.value("min_themisdb_version",
                                                 j.value("min_themis_version", ""));
         manifest.max_themisdb_version = j.value("max_themisdb_version",
                                                 j.value("max_themis_version", ""));
-        if (j.contains("allowed_editions") && j["allowed_editions"].is_array()) {
-            for (const auto& ed : j["allowed_editions"]) {
-                if (ed.is_string()) {
-                    manifest.allowed_editions.push_back(ed.get<std::string>());
-                }
+        if (j.contains("allowed_editions")) {
+            if (!j["allowed_editions"].is_array()) {
+                THEMIS_ERROR("Plugin manifest allowed_editions must be an array: {}",
+                             manifest_path);
+                return std::nullopt;
             }
+            for (const auto& ed : j["allowed_editions"]) {
+                if (!ed.is_string() || ed.get_ref<const std::string&>().empty()) {
+                    THEMIS_ERROR("Plugin manifest edition entries must be non-empty strings: {}",
+                                 manifest_path);
+                    return std::nullopt;
+                }
+                manifest.allowed_editions.push_back(ed.get<std::string>());
+            }
+        }
+
+        std::string compatibility_error;
+        if (!manifestSupportsCurrentCore(manifest, compatibility_error)) {
+            THEMIS_ERROR("Plugin manifest is incompatible with this runtime: {} ({})",
+                         compatibility_error, manifest_path);
+            return std::nullopt;
         }
         
         return manifest;
@@ -666,25 +845,9 @@ Result<size_t> PluginManager::scanPluginDirectory(const std::string& directory) 
                 }
             }
 
-            if (!manifest && filename != "plugin.json") {
-                PluginManifest fallback;
-                fallback.name = entry.path().stem().string();
-                
-                // QW-43: Validate fallback plugin name against path traversal (fail-closed)
-                if (!isValidPluginName(fallback.name)) {
-                    THEMIS_WARN("Fallback plugin rejected - invalid name from path: {}", fallback.name);
-                    continue;  // Skip this malformed manifest
-                }
-                
-                fallback.version = "1.0.0";
-                fallback.type = PluginType::CUSTOM;
-                std::string lib = entry.path().stem().string() + ".so";
-                fallback.binary_windows = lib;
-                fallback.binary_linux = lib;
-                fallback.binary_macos = lib;
-                manifest = fallback;
-            }
             if (!manifest) {
+              THEMIS_WARN("Plugin manifest rejected without registry insertion: {}",
+                          entry.path().string());
               continue;
             }
             
@@ -727,10 +890,6 @@ Result<size_t> PluginManager::scanPluginDirectory(const std::string& directory) 
         }
     }
 
-    if (discovered == 0 && manifest_files > 0) {
-        discovered = manifest_files;
-    }
-    
     THEMIS_INFO("Discovered {} plugins in {}", discovered, directory);
     span.setAttribute("plugin.discovered_count", static_cast<int64_t>(discovered));
     span.setStatus(true);
@@ -1917,12 +2076,7 @@ Result<void> PluginManager::checkCapabilityEscalation(const std::string& name)
 
     // A capability escalation occurs when a flag that was false at load time
     // (i.e. not declared in the manifest capabilities snapshot) is now true.
-    bool escalated =
-        ((!frozen.supports_streaming    && current.supports_streaming)    ||
-        (!frozen.supports_batching     && current.supports_batching)     ||
-        (!frozen.supports_transactions && current.supports_transactions) ||
-        (!frozen.thread_safe           && current.thread_safe)           ||
-        (!frozen.gpu_accelerated       && current.gpu_accelerated));
+    const bool escalated = hasCapabilityEscalation(frozen, current);
 
     if (!escalated) {
         return OkVoid();

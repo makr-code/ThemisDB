@@ -205,6 +205,27 @@ struct PluginCapabilities {
 };
 
 /**
+ * @brief Detect capability additions after a plugin's capability grant was frozen.
+ * @param frozen Capabilities captured immediately after successful activation.
+ * @param current Capabilities currently reported by the plugin.
+ * @return true when @p current enables at least one capability that was disabled
+ *         in @p frozen; capability removal is not escalation.
+ * @note Both capability grants are local value snapshots and contain no ownership state.
+ */
+[[nodiscard]] inline bool hasCapabilityEscalation(
+    const PluginCapabilities& frozen,
+    const PluginCapabilities& current) noexcept
+{
+    return (!frozen.supports_streaming && current.supports_streaming)
+        || (!frozen.supports_batching && current.supports_batching)
+        || (!frozen.supports_transactions && current.supports_transactions)
+        || (!frozen.thread_safe && current.thread_safe)
+        || (!frozen.gpu_accelerated && current.gpu_accelerated)
+        || (!frozen.provides_vram_policy && current.provides_vram_policy)
+        || (!frozen.provides_shard_policy && current.provides_shard_policy);
+}
+
+/**
  * @brief Inclusive version range constraint for plugin capability negotiation.
  *
  * Both bounds are optional: an empty string means "no constraint" on that bound.

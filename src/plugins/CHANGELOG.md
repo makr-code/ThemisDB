@@ -13,6 +13,11 @@ The format is based on Keep a Changelog.
 ### Changed
 - Documentation governance sync: README, ARCHITECTURE, SECURITY, ROADMAP, FUTURE_ENHANCEMENTS, AUDIT, and PERFORMANCE_EXPECTATIONS aligned to source-verifiable module behavior.
 - Performance expectations updated to explicit verified benchmark symbols across plugin system, hot-plug, and plugin-adjacent AI plugin benchmark suites.
+- Manifest admission now fails closed on malformed type, visibility,
+  dependency, edition, capability, hash, ABI, and runtime-version metadata.
+- Capability escalation now covers VRAM and shard provider policy grants.
+- Health recovery uses a shared bounded attempt budget and reports degraded
+  post-recovery state explicitly.
 
 ## [1.3.x] - 2026
 
