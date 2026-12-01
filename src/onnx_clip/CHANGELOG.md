@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), newest first.
 - Integration tests with real ViT-B/32 and ViT-L/14 ONNX model files
 - Performance benchmarks (ViT-B/32 CPU ≤ 150 ms/image; CUDA ≤ 20 ms/image)
 - Prometheus metrics: `clip_embeddings_total`, `clip_latency_seconds`
+
+### Added
+
+- Explicit degraded-result semantics and fail-closed provider/configuration,
+  integrity, mmap, and reload-candidate validation.
+- Configurable hard bounds for image bytes, text bytes, and total batch items,
+  plus separate attempt/success/error request counters.
+- Five focused CTest suites and an actual-plugin reference benchmark. The
+  benchmark is host/reference-path evidence only, not learned-model evidence.
+- Developer wiki context documenting the executable boundary and blockers.
 
 ---
 

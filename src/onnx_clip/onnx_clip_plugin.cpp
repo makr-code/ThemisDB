@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <new>
 #include <sstream>
 
 #ifdef THEMIS_HAS_OPENSSL
@@ -48,6 +49,7 @@ constexpr int kMaxEmbeddingDimension = 16384;
 constexpr int kMaxBatchSize = 4096;
 constexpr std::size_t kMaxImageBytes = 64U * 1024U * 1024U;
 constexpr std::size_t kMaxTextBytes = 1024U * 1024U;
+constexpr std::size_t kMaxBatchItems = 65536U;
 
 std::mutex        s_model_hash_fn_mutex;
 ONNXClipPlugin::ModelHashFn s_model_hash_fn;
@@ -244,6 +246,9 @@ struct ONNXClipPlugin::Impl {
     std::string model_name = "clip-vit-base-patch32";
     int embedding_dim = 512;
     int max_batch_size = 64;
+    std::size_t max_image_bytes = kMaxImageBytes;
+    std::size_t max_text_bytes = kMaxTextBytes;
+    std::size_t max_batch_items = kMaxBatchItems;
     bool degraded = true;
     std::string degradation_reason =
         "deterministic reference embeddings; no ONNX model is loaded";
@@ -258,6 +263,7 @@ struct ONNXClipPlugin::Impl {
     std::atomic<int> in_flight_requests_{0};
 
     uint64_t total_inferences = 0;
+    uint64_t total_successes = 0;
     uint64_t total_batches = 0;
     uint64_t total_errors = 0;
     uint64_t total_images = 0;
@@ -467,9 +473,9 @@ struct ONNXClipPlugin::Impl {
             result.error_message = "Image data is empty";
             return result;
         }
-        if (image_data.size() > kMaxImageBytes) {
+        if (image_data.size() > max_image_bytes) {
             result.success = false;
-            result.error_message = "Image data exceeds 64 MiB limit";
+            result.error_message = "Image data exceeds configured byte limit";
             return result;
         }
 
@@ -509,9 +515,9 @@ struct ONNXClipPlugin::Impl {
             result.error_message = "Text input is empty";
             return result;
         }
-        if (text.size() > kMaxTextBytes) {
+        if (text.size() > max_text_bytes) {
             result.success = false;
-            result.error_message = "Text input exceeds 1 MiB limit";
+            result.error_message = "Text input exceeds configured byte limit";
             return result;
         }
 
@@ -663,6 +669,15 @@ static std::shared_ptr<ONNXClipPlugin::Impl> buildImpl(
         config.getValidated<std::string>("model.expected_sha256", "", valid);
     const bool enable_mmap =
         config.getValidated<bool>("enable_mmap_loading", false, valid);
+    const auto max_image_bytes =
+        config.getValidated<std::size_t>("limits.max_image_bytes",
+                                        kMaxImageBytes, valid);
+    const auto max_text_bytes =
+        config.getValidated<std::size_t>("limits.max_text_bytes",
+                                        kMaxTextBytes, valid);
+    const auto max_batch_items =
+        config.getValidated<std::size_t>("limits.max_batch_items",
+                                        kMaxBatchItems, valid);
 
     if (!valid) {
         error = "invalid ONNX CLIP configuration type";
@@ -682,6 +697,15 @@ static std::shared_ptr<ONNXClipPlugin::Impl> buildImpl(
         error = "max_batch_size must be between 1 and 4096";
         return {};
     }
+    if (max_image_bytes == 0 || max_image_bytes > kMaxImageBytes ||
+        max_text_bytes == 0 || max_text_bytes > kMaxTextBytes ||
+        max_batch_items == 0 || max_batch_items > kMaxBatchItems) {
+        error = "request limits exceed the supported hard bounds";
+        return {};
+    }
+    candidate->max_image_bytes = max_image_bytes;
+    candidate->max_text_bytes = max_text_bytes;
+    candidate->max_batch_items = max_batch_items;
 
     BackendType backend = BackendType::AUTO;
     if (requested_backend) {
@@ -865,8 +889,8 @@ EmbeddingResult ONNXClipPlugin::generateEmbedding(
     snap->total_latency_ms += static_cast<double>(dt_ms);
     if (result.success) {
         snap->clip_embeddings_total++;
-    }
-    if (!result.success) {
+        snap->total_successes++;
+    } else {
         snap->total_errors++;
     }
 
@@ -895,8 +919,6 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
     std::lock_guard<std::mutex> lock(snap->mutex);
     std::vector<EmbeddingResult> results = {};
 
-    results.reserve(images.size());
-
     if (!snap->ready) {
         for (size_t i = 0; i < images.size(); ++i) {
             EmbeddingResult result;
@@ -905,6 +927,22 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
             results.push_back(std::move(result));
         }
         snap->total_errors += static_cast<uint64_t>(images.size());
+        return results;
+    }
+
+    if (images.size() > snap->max_batch_items) {
+        ++snap->total_batches;
+        ++snap->total_errors;
+        snap->last_error = "Batch item count exceeds configured limit";
+        return results;
+    }
+
+    try {
+        results.reserve(images.size());
+    } catch (const std::bad_alloc&) {
+        ++snap->total_batches;
+        ++snap->total_errors;
+        snap->last_error = "Batch result allocation failed";
         return results;
     }
 
@@ -929,6 +967,7 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
             snap->total_errors++;
         } else {
             ++successful_items;
+            ++snap->total_successes;
         }
     }
 
@@ -993,8 +1032,8 @@ EmbeddingResult ONNXClipPlugin::generateTextEmbedding(const std::string& text) {
     snap->total_latency_ms += static_cast<double>(dt_ms);
     if (result.success) {
         snap->clip_text_embeddings_total++;
-    }
-    if (!result.success) {
+        snap->total_successes++;
+    } else {
         snap->total_errors++;
     }
 
@@ -1019,6 +1058,9 @@ nlohmann::json ONNXClipPlugin::getStatistics() const {
         {"model_name", snap->model_name},
         {"embedding_dim", snap->embedding_dim},
         {"max_batch_size", snap->max_batch_size},
+        {"max_image_bytes", snap->max_image_bytes},
+        {"max_text_bytes", snap->max_text_bytes},
+        {"max_batch_items", snap->max_batch_items},
         {"runtime_mode", "reference"},
         {"degraded", snap->degraded},
         {"degradation_reason", snap->degradation_reason},
@@ -1029,6 +1071,7 @@ nlohmann::json ONNXClipPlugin::getStatistics() const {
         {"reload_drain_timeout_total", snap->reload_drain_timeout_total},
         {"last_reload_drain_timeout", snap->last_reload_drain_timeout},
         {"total_inferences", snap->total_inferences},
+        {"total_successes", snap->total_successes},
         {"total_batches", snap->total_batches},
         {"total_images", snap->total_images},
         {"total_text_inferences", snap->total_text_inferences},
@@ -1102,6 +1145,7 @@ bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
         new_impl->reload_drain_timeout_total =
             old_impl->reload_drain_timeout_total;
         new_impl->total_inferences          = old_impl->total_inferences;
+        new_impl->total_successes           = old_impl->total_successes;
         new_impl->total_batches             = old_impl->total_batches;
         new_impl->total_images              = old_impl->total_images;
         new_impl->total_text_inferences     = old_impl->total_text_inferences;

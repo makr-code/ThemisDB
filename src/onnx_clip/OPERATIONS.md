@@ -30,9 +30,10 @@ assumption that a model was loaded merely because initialization succeeded.
   labels reject initialization/reload.
 - The default output dimension is 512 (valid range 1–16384). The default
   sequential chunk size is 16 (valid range 1–4096).
-- Image inputs above 64 MiB and text inputs above 1 MiB fail per item. Continue
-  to bound total batch item count at the host/API layer: the batch method retains
-  one result per input, and chunking does not bound total request allocation.
+- Image inputs above 64 MiB and text inputs above 1 MiB fail per item. Hosts
+  may lower these bounds through `limits.*`; a batch above
+  `limits.max_batch_items` returns an empty result and records a batch error.
+  The plugin's default total-batch hard bound is 65536 items.
 - Calls on a plugin instance are serialized by its implementation mutex.
   Concurrency at the service layer can therefore queue on a single instance.
 - Shutdown marks the current instance not ready and releases mmap resources.
@@ -48,6 +49,9 @@ and returned as JSON. They are not exported automatically to Prometheus.
 The snapshot also reports `runtime_mode=reference`, `degraded=true`,
 `degradation_reason`, integrity/mmap activation, `last_error`, reload
 generation, and drain-timeout counters.
+`total_inferences`, `total_successes`, and `total_errors` provide separate
+attempt, success, and error counts; invalid whole-batch admission is counted as
+one batch error.
 
 The latency fields are integer milliseconds recorded per method call. Very fast
 reference calls can report `0 ms`; `avg_latency_ms` divides accumulated call

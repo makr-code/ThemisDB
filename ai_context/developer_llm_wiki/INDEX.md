@@ -45,6 +45,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
 - [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
 - [LLM Wiki context](LLM_WIKI.md) — runtime contract, bounded lexical path, explicit degradation, provenance, tests, and evidence gaps.
+- [ONNX CLIP context](ONNX_CLIP.md) — degraded reference contract, bounded lifecycle, actual-plugin benchmark boundary, and model-evidence blockers.
 - [IMPORTERS.md](IMPORTERS.md) — curated importer module context
 - [UPDATES.md](UPDATES.md) — curated updates module context
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context

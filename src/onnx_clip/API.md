@@ -52,7 +52,10 @@ rather than stopping at the first empty item.
 
 The reference implementation rejects image payloads above 64 MiB and text
 payloads above 1 MiB. Embedding dimensions must be 1–16384 and
-`max_batch_size` must be 1–4096.
+`max_batch_size` must be 1–4096. Configurable `limits.max_image_bytes`,
+`limits.max_text_bytes`, and `limits.max_batch_items` may lower those
+hard-coded maxima. A batch above `max_batch_items` returns no results and
+records a batch-wide error; callers must verify the result count.
 
 Outputs are normalized deterministic reference vectors, not outputs from a
 pretrained CLIP model. Image and text vector spaces are not semantically
@@ -71,6 +74,9 @@ default, while present values with invalid types reject activation.
 | `model.path` | string | Empty; used for digest verification and optional mmap |
 | `model.expected_sha256` | string | Empty; when non-empty, `model.path` and an available verifier are required and the value must contain 64 hex characters |
 | `enable_mmap_loading` | boolean | `false`; when true, `model.path` is required and mmap failure rejects activation |
+| `limits.max_image_bytes` | integer | `67108864`; valid range 1–67108864 |
+| `limits.max_text_bytes` | integer | `1048576`; valid range 1–1048576 |
+| `limits.max_batch_items` | integer | `65536`; valid range 1–65536 |
 
 `initialize()` accepts only `CPU` and `AUTO`. `reloadModel()` reads the
 top-level string key `backend` and accepts only `auto` or `cpu`. Other values
@@ -80,7 +86,8 @@ version performs no model inference.
 ## Statistics keys
 
 `getStatistics()` returns `ready`, `backend`, `model_name`, `embedding_dim`,
-`max_batch_size`, `total_inferences`, `total_batches`, `total_images`,
+`max_batch_size`, `max_image_bytes`, `max_text_bytes`, `max_batch_items`,
+`total_inferences`, `total_successes`, `total_batches`, `total_images`,
 `total_text_inferences`, `total_timed_requests`, `total_errors`, `avg_latency_ms`, `runtime_mode`,
 `degraded`, `degradation_reason`, `integrity_verified`, `mmap_enabled`,
 `last_error`, `reload_generation`, `reload_drain_timeout_total`, and

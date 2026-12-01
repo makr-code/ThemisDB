@@ -48,6 +48,11 @@ The reference-path safety gates are measurable and must pass before release:
 | Resource bounds | image >64 MiB, text >1 MiB, dimension >16384, and batch chunk >4096 are rejected |
 | Recovery bounds | no retry loop exists; mmap and digest attempts are single bounded operations, and reload drain is bounded by 30 seconds with timeout counters |
 | Observability | successful batch counters exclude failed items; initialization/reload rejection sets `last_error` |
+| Reference-path benchmark | `bench_onnx_clip_plugin` executes the actual `ONNXClipPlugin` for single, batch 1/8/16, text, and initialization cases and labels output as degraded |
+
+The actual-plugin benchmark is reproducible host-path evidence only. It does
+not replace the blocked model-backed latency, throughput, memory, provider, or
+retrieval gates.
 
 ## Evidence required before publishing targets
 

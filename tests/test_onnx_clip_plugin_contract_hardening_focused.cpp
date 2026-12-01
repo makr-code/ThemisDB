@@ -522,7 +522,7 @@ TEST_F(OnnxClipContractHardeningTest, EnforcesPayloadBoundsAndCountsOnlySuccesse
 
     const auto text_result = plugin.generateTextEmbedding(std::string(1024 * 1024 + 1, 'x'));
     EXPECT_FALSE(text_result.success);
-    EXPECT_NE(std::string::npos, text_result.error_message.find("1 MiB"));
+    EXPECT_NE(std::string::npos, text_result.error_message.find("byte limit"));
 
     auto batch = std::vector<std::vector<uint8_t>>{
         makeImageBytes(128),
@@ -534,4 +534,43 @@ TEST_F(OnnxClipContractHardeningTest, EnforcesPayloadBoundsAndCountsOnlySuccesse
     const auto stats = plugin.getStatistics();
     EXPECT_EQ(2u, stats["clip_batch_embeddings_total"].get<uint64_t>());
     EXPECT_EQ(2u, stats["total_timed_requests"].get<uint64_t>());
+}
+
+TEST_F(OnnxClipContractHardeningTest, ConfiguredRequestLimitsRejectBeforeAllocation) {
+    ONNXClipPlugin plugin;
+    nlohmann::json settings;
+    settings["limits"]["max_image_bytes"] = 64;
+    settings["limits"]["max_text_bytes"] = 8;
+    settings["limits"]["max_batch_items"] = 3;
+    ASSERT_TRUE(plugin.initialize(PluginConfig(settings), BackendType::CPU));
+
+    EXPECT_FALSE(plugin.generateEmbedding(std::vector<uint8_t>(65, 1)).success);
+    EXPECT_FALSE(plugin.generateTextEmbedding("123456789").success);
+
+    const std::vector<std::vector<uint8_t>> oversized_batch(
+        4, std::vector<uint8_t>(1, 1));
+    const auto results = plugin.generateEmbeddingBatch(oversized_batch);
+    EXPECT_TRUE(results.empty());
+
+    const auto stats = plugin.getStatistics();
+    EXPECT_EQ(64u, stats["max_image_bytes"].get<size_t>());
+    EXPECT_EQ(8u, stats["max_text_bytes"].get<size_t>());
+    EXPECT_EQ(3u, stats["max_batch_items"].get<size_t>());
+    EXPECT_NE(std::string::npos,
+              stats["last_error"].get<std::string>().find("Batch item count"));
+}
+
+TEST_F(OnnxClipContractHardeningTest, StatisticsSeparateAttemptsSuccessesAndErrors) {
+    ONNXClipPlugin plugin;
+    ASSERT_TRUE(plugin.initialize(PluginConfig{}, BackendType::CPU));
+
+    ASSERT_TRUE(plugin.generateEmbedding(makeImageBytes(32)).success);
+    ASSERT_FALSE(plugin.generateEmbedding({}).success);
+    ASSERT_TRUE(plugin.generateTextEmbedding("valid").success);
+    ASSERT_FALSE(plugin.generateTextEmbedding("").success);
+
+    const auto stats = plugin.getStatistics();
+    EXPECT_EQ(4u, stats["total_inferences"].get<uint64_t>());
+    EXPECT_EQ(2u, stats["total_successes"].get<uint64_t>());
+    EXPECT_EQ(2u, stats["total_errors"].get<uint64_t>());
 }

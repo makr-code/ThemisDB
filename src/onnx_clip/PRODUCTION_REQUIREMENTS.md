@@ -38,8 +38,10 @@ algorithm and completing model-backed evaluation.
 - Configure `max_batch_size` to a resource-appropriate positive value. The
   accepted range is 1–4096.
 - Enforce maximum input bytes and total batch size at the host/API layer.
+  The plugin additionally enforces `limits.max_image_bytes`,
+  `limits.max_text_bytes`, and `limits.max_batch_items` before allocation.
   `max_batch_size` bounds sequential processing chunks, not total request or
-  result allocation.
+  result allocation. Defaults are 64 MiB, 1 MiB, and 65536 items respectively.
 - Treat `model.name` as a label. Only CPU/AUTO initialization values and
   `cpu`/`auto` reload strings are accepted; other provider labels reject.
 
