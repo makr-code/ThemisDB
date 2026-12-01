@@ -91,6 +91,10 @@ static void BM_RTree_Intersects(benchmark::State& state) {
 
     for (auto _ : state) {
         auto result = tree.intersects(query);
+        if (result.status != GeoErrorCode::OK) {
+            state.SkipWithError("GeoRTree query did not return a complete result");
+            break;
+        }
         benchmark::DoNotOptimize(result);
     }
     state.SetComplexityN(n);
@@ -161,6 +165,10 @@ static void BM_RTree_Contains(benchmark::State& state) {
 
     for (auto _ : state) {
         auto result = tree.contains(0.0, 0.0);
+        if (result.status != GeoErrorCode::OK) {
+            state.SkipWithError("GeoRTree query did not return a complete result");
+            break;
+        }
         benchmark::DoNotOptimize(result);
     }
     state.SetComplexityN(n);

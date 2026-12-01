@@ -380,7 +380,7 @@ struct GeoRTree::Impl {
     std::size_t memoryBytes() const {
         std::shared_lock lock(mutex);
         constexpr std::size_t kNodeOverhead = 4 * sizeof(double) + 32;  // box + key avg
-        return size() * kNodeOverhead + sizeof(RtreeType);
+        return tree.size() * kNodeOverhead + sizeof(RtreeType);
     }
 };
 
