@@ -12,6 +12,8 @@ namespace {
 
 constexpr std::string_view kTestToken = "metadata-security-test-token";
 using themis::AuthMiddleware;
+using themis::RocksDBWrapper;
+using themis::SchemaManager;
 using themis::metadata::InMemoryRbacMetadataSecurityProvider;
 using themis::metadata::MetadataOperation;
 using themis::server::SchemaApiHandler;
