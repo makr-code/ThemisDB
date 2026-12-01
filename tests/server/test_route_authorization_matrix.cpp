@@ -51,6 +51,13 @@ TEST(RouteAuthorizationRegistry, UpgradePathsAreExactAndFailClosed) {
         EXPECT_EQ(websocketAuthPolicy(std::string(policy.name) + "/unexpected"), nullptr);
     }
     EXPECT_EQ(websocketAuthPolicy("/unregistered"), nullptr);
+    for (const auto& policy : kHttp2StreamAuthPolicies) {
+        EXPECT_EQ(http2StreamAuthPolicy(policy.name), &policy);
+        EXPECT_EQ(http2StreamAuthPolicy(std::string(policy.name) + "/other"), nullptr);
+        EXPECT_EQ(http2StreamAuthPolicy(std::string(policy.name) + "?other=1"), nullptr);
+    }
+    EXPECT_EQ(http2StreamAuthPolicy("/unregistered"), nullptr);
+    EXPECT_EQ(findRouteAuthPolicy("PiiRevealGet")->scope, "pii:reveal");
 }
 
 // Exercises the real middleware for every registry row, including SSE routes,
@@ -71,6 +78,7 @@ TEST(RouteAuthorizationMatrix, EveryProtectedRouteRequiresItsExactScope) {
     };
     for (const auto& policy : kRouteAuthPolicies) verify(policy);
     for (const auto& policy : kWebSocketAuthPolicies) verify(policy);
+    for (const auto& policy : kHttp2StreamAuthPolicies) verify(policy);
     for (const auto& policy : kExtensionAuthPolicies) verify(policy);
 }
 

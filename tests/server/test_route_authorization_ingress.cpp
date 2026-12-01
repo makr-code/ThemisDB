@@ -27,6 +27,10 @@ struct ServerAuthorizationTestAccess {
                                     "maintenance.status", resource);
     }
     static auto& auth(HttpServer& server) { return *server.auth_; }
+    static auto http2(HttpServer& server,
+                      const http::request<http::string_body>& request) {
+        return server.requireHttp2StreamAccess(request);
+    }
     static auto& policies(HttpServer& server) { return server.policy_engine_; }
 };
 } // namespace themis::server
@@ -163,6 +167,55 @@ TEST_F(RouteAuthorizationIngress, JwtOutagePropagates503ThroughIngressNot401) {
     ASSERT_TRUE(invalid);
     EXPECT_EQ(invalid->result(), http::status::unauthorized);
     EXPECT_EQ(Access::auth(*server_).getMetrics().auth_validator_unavailable_total.load(), 1u);
+}
+
+TEST_F(RouteAuthorizationIngress, NativeHttp2SubscriptionsRequireRegisteredScope) {
+    for (const auto* path : {"/cdc/subscribe", "/api/v1/cdc/subscribe"}) {
+        SCOPED_TRACE(path);
+        for (const auto* token : {"", "invalid", "wrong"}) {
+            auto denied = Access::http2(*server_, request(path, token));
+            ASSERT_TRUE(denied);
+            EXPECT_EQ(denied->result(), std::string_view(token) == "wrong"
+                ? http::status::forbidden : http::status::unauthorized);
+        }
+        EXPECT_FALSE(Access::http2(*server_, request(path, "reader")));
+        auto post = request(path, "reader");
+        post.method(http::verb::post);
+        ASSERT_TRUE(Access::http2(*server_, post));
+    }
+    ASSERT_TRUE(Access::http2(*server_, request("/cdc/subscribe/other", "reader")));
+    ASSERT_TRUE(Access::http2(*server_, request("/cdc/subscribe?other=1", "reader")));
+}
+
+TEST_F(RouteAuthorizationIngress, ForeignTenantIsDeniedAcrossIngressTransports) {
+    Access::auth(*server_).addToken(
+        {"tenant-reader", "reader", "tenant-a", {"data:read", "cdc:read", "schema:read"}});
+    for (const auto* path : {"/v2/query/stream", "/graphql", "/graphql/schema",
+                             "/v2/changes", "/cdc/subscribe", "/api/v1/cdc/subscribe"}) {
+        SCOPED_TRACE(path);
+        auto req = request(path, "tenant-reader");
+        if (std::string_view(path) == "/graphql") req.method(http::verb::post);
+        auto gate = [&](const auto& input) {
+            if (std::string_view(path).find("/subscribe") != std::string_view::npos)
+                return Access::http2(*server_, input);
+            return Access::ingress(*server_, input, std::string_view(path) == "/v2/changes");
+        };
+        EXPECT_FALSE(gate(req)); // Missing header remains supported.
+        req.set("X-Tenant-ID", "tenant-a");
+        EXPECT_FALSE(gate(req));
+        req.set("X-Tenant-ID", "tenant-b");
+        const auto foreign = gate(req);
+        ASSERT_TRUE(foreign);
+        EXPECT_EQ(foreign->result(), http::status::forbidden);
+    }
+}
+
+TEST_F(RouteAuthorizationIngress, PiiRevealAcceptsRevealScopeWithoutReadScope) {
+    Access::auth(*server_).addToken({"reveal", "operator", "", {"pii:reveal"}});
+    EXPECT_FALSE(Access::ingress(*server_, request("/pii/reveal/test-uuid", "reveal")));
+    const auto denied = Access::ingress(*server_, request("/pii/reveal/test-uuid", "reader"));
+    ASSERT_TRUE(denied);
+    EXPECT_EQ(denied->result(), http::status::forbidden);
 }
 
 TEST_F(RouteAuthorizationIngress, MaintenanceRequiresOwnedExplicitPolicyIncludingForAdmin) {

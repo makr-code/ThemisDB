@@ -12951,6 +12951,15 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
         return res;
     }
     auto ar = auth_->authorize(*token, scope);
+    // Tenant headers select a namespace, never grant access to another tenant.
+    // Preserve existing headerless and unbound-principal behavior.
+    const auto tenant = req.find("X-Tenant-ID");
+    if (ar.authorized && !ar.tenant_id.empty() && tenant != req.end() &&
+        std::string_view(tenant->value().data(), tenant->value().size()) != ar.tenant_id) {
+        ar.authorized = false;
+        ar.failure = AuthMiddleware::AuthResult::Failure::PermissionDenied;
+        ar.reason = "Tenant mismatch";
+    }
     if (audit_logger_) {
         nlohmann::json entry;
         entry["event"]      = "authorization";
@@ -12997,6 +13006,17 @@ std::optional<http::response<http::string_body>> HttpServer::requireRegisteredAc
     if (policy->scope.empty()) return std::nullopt;
     if (policy->name == "Config" && req.method() != http::verb::get) {
         return requireScope(req, "config:write");
+    }
+    return requireScope(req, policy->scope);
+}
+
+std::optional<http::response<http::string_body>> HttpServer::requireHttp2StreamAccess(
+    const http::request<http::string_body>& req) {
+    const auto* policy = server::http2StreamAuthPolicy(
+        std::string_view(req.target().data(), req.target().size()));
+    if (!policy || req.method() != http::verb::get) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "Unregistered HTTP/2 subscription policy", req);
     }
     return requireScope(req, policy->scope);
 }
@@ -13084,10 +13104,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
         if (audit_token_validation) {
             try {
                 auto vres = auth_->validateToken(*token);
-                if (!vres.authorized) {
-                    return makeErrorResponse(static_cast<http::status>(vres.httpStatus()),
-                                             vres.reason, req);
-                }
+                // Diagnostic only: validateToken does not cover every provider
+                // (notably Kerberos). The provider-complete authorize below owns
+                // the decision, including outages; do not preempt it here.
                 THEMIS_INFO("requireAccess: validateToken -> authorized={}",
                             vres.authorized);
                 if (audit_logger_) {

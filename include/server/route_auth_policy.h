@@ -27,6 +27,11 @@ inline constexpr RouteAuthPolicy kWebSocketAuthPolicies[] = {
     {"/mcp/ws", "admin"}
 };
 
+// Native HTTP/2 push subscriptions bypass routeRequest. GET only, exact paths.
+inline constexpr RouteAuthPolicy kHttp2StreamAuthPolicies[] = {
+    {"/cdc/subscribe", "cdc:read"}, {"/api/v1/cdc/subscribe", "cdc:read"}
+};
+
 inline constexpr RouteAuthPolicy kExtensionAuthPolicies[] = {
     {"/ethics/", "ethics"}, {"/api/ethics/", "ethics"},
     {"/ai/plugins/", "ai"}, {"/api/ai/plugins/", "ai"},
@@ -67,6 +72,18 @@ inline constexpr RouteAuthPolicy kExtensionAuthPolicies[] = {
  */
 [[nodiscard]] inline const RouteAuthPolicy* websocketAuthPolicy(std::string_view path) noexcept {
     for (const auto& policy : kWebSocketAuthPolicies) {
+        if (path == policy.name) return &policy;
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Find an exact native HTTP/2 CDC subscription policy.
+ * @param path Request target; query strings and descendants are not aliases.
+ * @return Borrowed immutable policy, or nullptr for an unregistered target.
+ */
+[[nodiscard]] constexpr const RouteAuthPolicy* http2StreamAuthPolicy(std::string_view path) noexcept {
+    for (const auto& policy : kHttp2StreamAuthPolicies) {
         if (path == policy.name) return &policy;
     }
     return nullptr;

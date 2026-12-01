@@ -1533,6 +1533,15 @@ private:
         const http::request<http::string_body>& req,
         bool websocket_upgrade = false);
 
+    /**
+     * @brief Authorize exact GET-only native HTTP/2 CDC subscriptions.
+     * @param req Subscription request with headers and an unmodified target.
+     * @return Rejection response, or no value when subscription is permitted.
+     * @details Must run before subscriber registration; unknown targets fail closed.
+     */
+    [[nodiscard]] std::optional<http::response<http::string_body>> requireHttp2StreamAccess(
+        const http::request<http::string_body>& req);
+
     struct AuthContext {
         std::string user_id;
         std::string tenant_id;
