@@ -105,6 +105,65 @@ class RepoArtifactPolicyTests(unittest.TestCase):
         self.assertEqual(repeated["after"]["tracked_entries"], 1)
         self.assertEqual(repeated["after"]["tracked_blob_bytes"], len(b"baseline\n"))
 
+    def test_inventory_classifies_smoke_doxygen_xml(self) -> None:
+        path = "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/index.xml"
+        file_path = self.repo / path
+        file_path.parent.mkdir(parents=True)
+        file_path.write_text("<doxygenindex />\n", encoding="utf-8")
+        self._git("add", path)
+        self._git("commit", "-qm", "add generated Doxygen smoke output")
+        output = self.repo / "artifact-inventory.json"
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(POLICY_SCRIPT),
+                "inventory",
+                "--repo-root",
+                str(self.repo),
+                "--before-ref",
+                self.base_ref,
+                "--after-ref",
+                "HEAD",
+                "--output",
+                str(output),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(output.read_text(encoding="utf-8"))
+        groups = report["after"]["generated_output_groups"]
+        doxygen_group = next(group for group in groups if group["id"] == "doxygen_outputs")
+        self.assertEqual(doxygen_group["file_count"], 1)
+        self.assertIn("_smoke", doxygen_group["path_pattern"])
+
+    def test_generated_doxygen_xml_and_snapshot_map_are_ignored(self) -> None:
+        paths = (
+            "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/index.xml",
+            "_artifacts/verification/snapshot-scan-independent-20990101/snapshot_tests.map",
+        )
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(REPOSITORY_ROOT),
+                "check-ignore",
+                "--no-index",
+                "-v",
+                "--",
+                *paths,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), len(paths), result.stdout)
+
     def _commit_file(self, path: str, size: int) -> None:
         file_path = self.repo / path
         file_path.parent.mkdir(parents=True, exist_ok=True)

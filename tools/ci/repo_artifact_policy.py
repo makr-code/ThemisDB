@@ -19,6 +19,7 @@ DEFAULT_ALLOWLIST = Path("tools/ci/large_file_allowlist.json")
 DOXYGEN_ROOTS = (
     "ai_context/developer_llm_wiki/module_doxygen_artifacts/",
     "ai_context/developer_llm_wiki/module_doxygen_artifacts_batches/",
+    "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/",
 )
 HISTORICAL_SCAN_ROOT = "docs/ARCHIVED/ai-working-history/"
 ROOT_BENCHMARK_FILES = {
@@ -314,7 +315,7 @@ def _generated_groups(entries: dict[str, int], tree_ref: str) -> list[dict[str, 
             and Path(path).suffix.lower() != ".md",
             "Developer documentation maintainers",
             "Generate in CI and publish module-doxygen-xml artifacts with 21-day retention.",
-            "ai_context/developer_llm_wiki/module_doxygen_artifacts{,_batches}/** (excluding Markdown)",
+            "ai_context/developer_llm_wiki/module_doxygen_artifacts{,_batches,_smoke}/** (excluding Markdown)",
             False,
         ),
         (
