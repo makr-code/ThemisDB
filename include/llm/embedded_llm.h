@@ -107,12 +107,31 @@ public:
     // Streaming (for SSE, real-time UI)
     // ═══════════════════════════════════════════════════════════
     
+    /// @brief Generates text synchronously while forwarding callback deltas.
+    /// @param prompt Non-empty prompt accepted by the configured safety policy.
+    /// @param callback Optional delta sink. It is invoked for provider callbacks,
+    ///        or once with the complete response only when the provider emitted
+    ///        no deltas. Copying, concurrency, and re-entrancy are caller-owned.
+    /// @param max_tokens Positive requested token budget enforced by the backend.
+    /// @return The complete generated text.
+    /// @throws std::runtime_error when generation fails or returns success=false.
+    /// @note The call is synchronous and provides no transport cancellation.
     std::string generateStreaming(
         const std::string& prompt,
         std::function<void(const std::string& token)> callback,
         int max_tokens = 512
     );
     
+    /// @brief Generates text and forwards SSE-formatted callback deltas.
+    /// @param prompt Non-empty prompt accepted by the configured safety policy.
+    /// @param callback SSE event sink; the empty callback is rejected by the
+    ///        underlying provider contract when streaming is unavailable.
+    /// @param request_id Correlation value embedded in each SSE token payload.
+    /// @param max_tokens Positive requested token budget enforced by the backend.
+    /// @return The complete generated text after provider completion.
+    /// @throws std::runtime_error when generation fails or returns success=false.
+    /// @note This method does not emit a terminal event or manage a network
+    ///       transport, cancellation, retries, or backpressure.
     std::string generateStreamingSSE(
         const std::string& prompt,
         std::function<void(const std::string& sse_event)> callback,

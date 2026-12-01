@@ -686,6 +686,58 @@ private:
     std::shared_ptr<AdmissionTestGate> gate_;
 };
 
+class StreamingOutcomeTestPlugin final : public themis::llm::ILLMPlugin {
+public:
+    StreamingOutcomeTestPlugin(
+        std::string token,
+        bool success,
+        std::string error_message = {})
+        : token_(std::move(token)),
+          success_(success),
+          error_message_(std::move(error_message)) {}
+
+    bool loadModel(const std::string&, const json&) override { return true; }
+    void unloadModel() override {}
+    std::optional<themis::llm::ModelInfo> getModelInfo() const override {
+        themis::llm::ModelInfo info;
+        info.name = "stream-outcome-test";
+        info.model_id = info.name;
+        info.is_loaded = true;
+        return info;
+    }
+    bool isModelLoaded() const override { return true; }
+    bool loadLoRA(const std::string&, const std::string&, float) override { return true; }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<themis::llm::LoRAInfo> listLoRAs() const override { return {}; }
+    InferenceResponse generate(const InferenceRequest& request) override {
+        if (request.stream_callback && !token_.empty()) {
+            request.stream_callback(token_);
+        }
+        InferenceResponse response;
+        response.request_id = request.request_id;
+        response.model_id = "stream-outcome-test";
+        response.text = token_;
+        response.success = success_;
+        response.error_message = error_message_;
+        return response;
+    }
+    InferenceResponse generateRAG(
+        const themis::llm::RAGContext&, const InferenceRequest& request) override {
+        return generate(request);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    themis::llm::LLMCapabilities getCapabilities() const override { return {}; }
+    json getMemoryStats() const override { return json::object(); }
+    json getPerformanceStats() const override { return json::object(); }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(const std::string&, const std::vector<uint8_t>&) override { return true; }
+
+private:
+    std::string token_;
+    bool success_;
+    std::string error_message_;
+};
+
 /// Helper: build a minimal Boost.Beast HTTP POST request for /v1/chat/completions.
 static http::request<http::string_body> makeChatRequest(
     const std::string& auth_header = "",
@@ -906,6 +958,7 @@ TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryA
                 break;
             }
         }
+
     }
     constexpr char kPluginName[] = "openai-admission-test";
     manager.unregisterPlugin(kPluginName);
@@ -955,4 +1008,108 @@ TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryA
         ASSERT_NE(retry_after, response->end());
         EXPECT_EQ(retry_after->value(), "1");
     }
+}
+
+TEST_F(LLMApiHandlerPolicyTest, StreamingProviderFailureDoesNotPublishSuccess) {
+    auto& manager = themis::llm::LLMPluginManager::instance();
+    std::string previous_default_name;
+    if (auto* previous = manager.getDefaultPlugin()) {
+        for (const auto& name : manager.listPlugins()) {
+            if (manager.getPlugin(name) == previous) {
+                previous_default_name = name;
+                break;
+            }
+        }
+    }
+    constexpr char kPluginName[] = "openai-streaming-failure-test";
+    manager.unregisterPlugin(kPluginName);
+    manager.registerPlugin(
+        kPluginName,
+        std::make_unique<StreamingOutcomeTestPlugin>(
+            "partial", false, "provider degraded"));
+    manager.setDefaultPlugin(kPluginName);
+
+    auto response = handler_->handleRequest(makeChatRequest(
+        "", R"({"model":"default","stream":true,"messages":[{"role":"user","content":"hi"}]})"));
+
+    manager.unregisterPlugin(kPluginName);
+    if (!previous_default_name.empty() && manager.hasPlugin(previous_default_name)) {
+        manager.setDefaultPlugin(previous_default_name);
+    }
+
+    EXPECT_EQ(response.result_int(), 502);
+    EXPECT_EQ(response[http::field::content_type], "application/json");
+    EXPECT_EQ(response.body().find("[DONE]"), std::string::npos);
+    EXPECT_EQ(response.body().find("partial"), std::string::npos);
+}
+
+TEST_F(LLMApiHandlerPolicyTest, StreamingSuccessPublishesOneTerminalOutcome) {
+    auto& manager = themis::llm::LLMPluginManager::instance();
+    std::string previous_default_name;
+    if (auto* previous = manager.getDefaultPlugin()) {
+        for (const auto& name : manager.listPlugins()) {
+            if (manager.getPlugin(name) == previous) {
+                previous_default_name = name;
+                break;
+            }
+        }
+    }
+    constexpr char kPluginName[] = "openai-streaming-success-test";
+    manager.unregisterPlugin(kPluginName);
+    manager.registerPlugin(
+        kPluginName,
+        std::make_unique<StreamingOutcomeTestPlugin>("hello", true));
+    manager.setDefaultPlugin(kPluginName);
+
+    auto response = handler_->handleRequest(makeChatRequest(
+        "", R"({"model":"default","stream":true,"messages":[{"role":"user","content":"hi"}]})"));
+
+    manager.unregisterPlugin(kPluginName);
+    if (!previous_default_name.empty() && manager.hasPlugin(previous_default_name)) {
+        manager.setDefaultPlugin(previous_default_name);
+    }
+
+    ASSERT_EQ(response.result_int(), 200);
+    EXPECT_EQ(response[http::field::content_type], "text/event-stream");
+    const std::string done = "data: [DONE]";
+    std::size_t occurrences = 0;
+    for (auto pos = response.body().find(done);
+         pos != std::string::npos;
+         pos = response.body().find(done, pos + done.size())) {
+        ++occurrences;
+    }
+    EXPECT_EQ(occurrences, 1u);
+    EXPECT_EQ(response.body().find("hello"), response.body().rfind("hello"));
+}
+
+TEST_F(LLMApiHandlerPolicyTest, StreamingBufferedOutputIsBounded) {
+    auto& manager = themis::llm::LLMPluginManager::instance();
+    std::string previous_default_name;
+    if (auto* previous = manager.getDefaultPlugin()) {
+        for (const auto& name : manager.listPlugins()) {
+            if (manager.getPlugin(name) == previous) {
+                previous_default_name = name;
+                break;
+            }
+        }
+    }
+    constexpr char kPluginName[] = "openai-streaming-limit-test";
+    manager.unregisterPlugin(kPluginName);
+    manager.registerPlugin(
+        kPluginName,
+        std::make_unique<StreamingOutcomeTestPlugin>(
+            std::string(1024 * 1024, 'x'), true));
+    manager.setDefaultPlugin(kPluginName);
+
+    auto response = handler_->handleRequest(makeChatRequest(
+        "", R"({"model":"default","stream":true,"messages":[{"role":"user","content":"hi"}]})"));
+
+    manager.unregisterPlugin(kPluginName);
+    if (!previous_default_name.empty() && manager.hasPlugin(previous_default_name)) {
+        manager.setDefaultPlugin(previous_default_name);
+    }
+
+    EXPECT_EQ(response.result_int(), 502);
+    EXPECT_LT(response.body().size(), 1024u * 1024u);
+    EXPECT_EQ(response.body().find("[DONE]"), std::string::npos);
 }

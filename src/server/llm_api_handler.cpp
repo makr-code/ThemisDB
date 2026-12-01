@@ -174,6 +174,11 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
         
         // Delegate to LoRAApiHandler for LoRA-specific paths
         std::string_view target = requestTargetView(req);
+        const auto query_pos = target.find('?');
+        const std::string_view target_path =
+            query_pos == std::string_view::npos
+                ? target
+                : target.substr(0, query_pos);
         if (lora_handler_ && target.starts_with(kLoraPrefix)) {
             return lora_handler_->handleRequest(req);
         }
@@ -182,37 +187,37 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
         // Route them BEFORE the JWT gate so that OpenAI SDK clients (which send a
         // plain API key, not a signed JWT) are not rejected by validateBearerToken().
         auto method = req.method();
-        if (target == kOpenAIChatCompletions && method == http::verb::post) {
+        if (target_path == kOpenAIChatCompletions && method == http::verb::post) {
             return handleOpenAIChatCompletions(req);
-        } else if (target == kOpenAIModels && method == http::verb::get) {
+        } else if (target_path == kOpenAIModels && method == http::verb::get) {
             return handleOpenAIListModels(req);
         }
 
         const bool known_llm_route =
-            ((target == "/api/v1/llm/inference" && method == http::verb::post) ||
-            (target == "/api/v1/llm/rag" && method == http::verb::post) ||
-            (target == "/api/v1/llm/embed" && method == http::verb::post) ||
-            (target == "/api/v1/llm/stream" && method == http::verb::get) ||
-            (target == "/api/v1/llm/models" && method == http::verb::get) ||
-            (target == "/api/v1/llm/models/load" && method == http::verb::post) ||
-            (target == "/api/v1/llm/models/unload" && method == http::verb::post) ||
-            (target.starts_with("/api/v1/llm/models/") && method == http::verb::get) ||
-            (target == "/api/v1/llm/models/ingest" && method == http::verb::post) ||
-            (target == "/api/v1/llm/loras" && method == http::verb::get) ||
-            (target == "/api/v1/llm/loras/load" && method == http::verb::post) ||
-            (target == "/api/v1/llm/loras/unload" && method == http::verb::post) ||
-            (target == "/api/v1/llm/stats" && method == http::verb::get) ||
-            (target == "/api/v1/llm/cache/stats" && method == http::verb::get) ||
-            (target == "/api/v1/llm/cache" && method == http::verb::delete_) ||
-            (target == "/api/v1/llm/health" && method == http::verb::get) ||
-            (target == "/api/v1/llm/docs/query" && method == http::verb::post) ||
-            (target == "/api/v1/llm/docs/config" && method == http::verb::post) ||
-            (target == "/api/v1/llm/docs/troubleshoot" && method == http::verb::post) ||
-            (target == "/api/v1/llm/feedback" && method == http::verb::post) ||
-            (target == "/api/v1/llm/feedback" && method == http::verb::get) ||
-            (target == "/api/v1/llm/feedback/stats" && method == http::verb::get) ||
-            (target.starts_with("/api/v1/llm/feedback/") && method == http::verb::get) ||
-            (target == "/api/v1/llm/aql/explain/stream" && method == http::verb::post));
+            ((target_path == "/api/v1/llm/inference" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/rag" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/embed" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/stream" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/models" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/models/load" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/models/unload" && method == http::verb::post) ||
+            (target_path.starts_with("/api/v1/llm/models/") && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/models/ingest" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/loras" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/loras/load" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/loras/unload" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/stats" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/cache/stats" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/cache" && method == http::verb::delete_) ||
+            (target_path == "/api/v1/llm/health" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/docs/query" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/docs/config" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/docs/troubleshoot" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/feedback" && method == http::verb::post) ||
+            (target_path == "/api/v1/llm/feedback" && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/feedback/stats" && method == http::verb::get) ||
+            (target_path.starts_with("/api/v1/llm/feedback/") && method == http::verb::get) ||
+            (target_path == "/api/v1/llm/aql/explain/stream" && method == http::verb::post));
 
         if (!known_llm_route) {
             return createErrorResponse(
@@ -238,7 +243,7 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
             return handleRAG(req);
         } else if (target == "/api/v1/llm/embed" && method == http::verb::post) {
             return handleEmbed(req);
-        } else if (target == "/api/v1/llm/stream" && method == http::verb::get) {
+        } else if (target_path == "/api/v1/llm/stream" && method == http::verb::get) {
             return handleStreamInference(req);
         } else if (target == "/api/v1/llm/models" && method == http::verb::get) {
             return handleListModels(req);
@@ -842,6 +847,7 @@ http::response<http::string_body> LLMApiHandler::handleEmbed(
 }
 
 static constexpr int kMaxTokensLimit = 4096;
+static constexpr std::size_t kMaxBufferedStreamBytes = 1024 * 1024;
 
 /**
  * @brief Handle Stream Inference.
@@ -857,19 +863,13 @@ http::response<http::string_body> LLMApiHandler::handleStreamInference(
     std::string prompt = {};
     std::string request_id = {};
     int max_tokens = 512;
+    bool malformed_query = false;
 
     std::string target = std::string(req.target());
     auto qpos = target.find('?');
     if (qpos != std::string::npos) {
         std::string qs = target.substr(qpos + 1);
-        auto extract = [&](const std::string& key) -> std::string {
-            std::string prefix = key + "=";
-            auto pos = qs.find(prefix);
-            if (pos == std::string::npos) return {};
-            auto end = qs.find('&', pos);
-            std::string raw = qs.substr(pos + prefix.size() ,
-                end == std::string::npos ? std::string::npos : end - pos - prefix.size() );
-            // Basic URL-decode
+        auto decode = [&](std::string_view raw) -> std::string {
             std::string decoded = {};
             decoded.reserve(raw.size());
             for (size_t i = 0; i < raw.size(); ) {
@@ -883,26 +883,68 @@ http::response<http::string_body> LLMApiHandler::handleStreamInference(
                         decoded += static_cast<char>(std::strtol(hex, nullptr, 16));
                         i += 3;
                     } else {
-                        decoded += raw[i++]; // keep invalid % sequence as-is
+                        malformed_query = true;
+                        break;
                     }
+                } else if (raw[i] == '%') {
+                    malformed_query = true;
+                    break;
                 } else {
                     decoded += raw[i++];
                 }
             }
             return decoded;
         };
-        prompt = extract("prompt");
-        request_id = extract("request_id");
-        std::string max_tokens_str = extract("max_tokens");
-        if (!max_tokens_str.empty()) {
-            try {
-                int n = std::stoi(max_tokens_str);
-                if (n > 0 && n <= kMaxTokensLimit) {
-                  max_tokens = n;
+        bool prompt_seen = false;
+        bool request_id_seen = false;
+        bool max_tokens_seen = false;
+        std::string_view remaining(qs);
+        while (!remaining.empty()) {
+            const auto separator = remaining.find('&');
+            const auto field = remaining.substr(0, separator);
+            const auto equals = field.find('=');
+            const auto key = decode(field.substr(
+                0, equals == std::string_view::npos ? field.size() : equals));
+            const auto value = equals == std::string_view::npos
+                ? std::string{}
+                : decode(field.substr(equals + 1));
+            if (key == "prompt") {
+                if (prompt_seen) malformed_query = true;
+                prompt_seen = true;
+                prompt = value;
+            } else if (key == "request_id") {
+                if (request_id_seen) malformed_query = true;
+                request_id_seen = true;
+                request_id = value;
+            } else if (key == "max_tokens") {
+                if (max_tokens_seen) malformed_query = true;
+                max_tokens_seen = true;
+                if (value.empty()) {
+                    malformed_query = true;
+                } else {
+                    std::size_t parsed_chars = 0;
+                    try {
+                        const long long parsed = std::stoll(value, &parsed_chars);
+                        if (parsed_chars != value.size() ||
+                            parsed <= 0 || parsed > kMaxTokensLimit) {
+                            malformed_query = true;
+                        } else {
+                            max_tokens = static_cast<int>(parsed);
+                        }
+                    } catch (const std::exception&) {
+                        malformed_query = true;
+                    }
                 }
-            } catch (const std::exception& e) {
-                THEMIS_DEBUG("LLMApiHandler: ignoring invalid max_tokens query parameter: {}", e.what());
             }
+            if (separator == std::string_view::npos) {
+                break;
+            }
+            remaining.remove_prefix(separator + 1);
+        }
+        if (malformed_query) {
+            return createErrorResponse(
+                http::status::bad_request,
+                "Invalid streaming query parameters");
         }
     }
 
@@ -917,24 +959,41 @@ http::response<http::string_body> LLMApiHandler::handleStreamInference(
         prompt.size(),
         max_tokens);
 
-    // PHASE2-OPTIMIZATION: missing_vector_reserve — pre-allocate for streaming response body
-    // SSE responses can accumulate many events; reserve space to avoid repeated reallocations
     std::string sse_body = {};
-    sse_body.reserve(64 * 1024);  // Reserve 64 KB for typical SSE response
-    sse_body += "retry: 3000\n\n";
+    sse_body.reserve(64 * 1024);
+    bool output_limit_exceeded = false;
 
     try {
         auto& llm = llm::EmbeddedLLMManager::instance().get();
         llm.generateStreamingSSE(
             prompt,
-            [&sse_body](const std::string& sse_event) {
+            [&sse_body, &output_limit_exceeded](const std::string& sse_event) {
+                if (output_limit_exceeded ||
+                    sse_event.size() >
+                        kMaxBufferedStreamBytes - sse_body.size()) {
+                    output_limit_exceeded = true;
+                    throw std::length_error(
+                        "buffered streaming response exceeds 1048576 bytes");
+                }
                 sse_body += sse_event;
             },
             request_id,
             max_tokens
         );
-        // Emit terminal done event
-        sse_body += "event: done\ndata: {\"done\":true}\n\n";
+        if (output_limit_exceeded) {
+            throw std::length_error(
+                "buffered streaming response exceeds 1048576 bytes");
+        }
+        // The response remains buffered until generation completes, so this
+        // terminal marker is the first consumer-visible completion outcome.
+        constexpr std::string_view kDoneEvent =
+            "event: done\ndata: {\"done\":true}\n\n";
+        if (kDoneEvent.size() >
+            kMaxBufferedStreamBytes - sse_body.size()) {
+            throw std::length_error(
+                "buffered streaming response exceeds 1048576 bytes");
+        }
+        sse_body.append(kDoneEvent);
         spdlog::info(
             "LLMApiHandler::handleStreamInference complete: request_id='{}' sse_bytes={}",
             request_id,
@@ -944,16 +1003,16 @@ http::response<http::string_body> LLMApiHandler::handleStreamInference(
             "LLMApiHandler::handleStreamInference failed: request_id='{}' error='{}'",
             request_id,
             e.what());
-        json err_event = {{"error", true}, {"message", std::string(e.what())}};
-        sse_body += "event: error\ndata: " + err_event.dump() + "\n\n";
+        return createErrorResponse(
+            http::status::bad_gateway,
+            "Streaming inference failed",
+            e.what());
     }
 
     http::response<http::string_body> res{http::status::ok, req.version()};
     res.set(http::field::content_type, "text/event-stream");
     res.set(http::field::cache_control, "no-cache, no-transform");
     res.set(http::field::connection, "keep-alive");
-    // GAP-012 fixed: no hardcoded CORS wildcard; CORS is applied by the central
-    // HttpServer dispatch layer via THEMIS_CORS_* env vars.
     res.set(http::field::server, "ThemisDB-LLM/1.3.0");
     res.keep_alive(true);
     res.body() = std::move(sse_body);
@@ -2428,6 +2487,7 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
             // write chunks incrementally; here we buffer them for compatibility
             // with the synchronous response model used by LLMApiHandler.
             std::string sse_body;
+            bool output_limit_exceeded = false;
 
             // Capture created timestamp once so all chunks share it
             int64_t created = static_cast<int64_t>(
@@ -2441,15 +2501,48 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
                 llm_request.max_tokens);
 
             llm_request.stream_callback = [&](const std::string& token) {
-                sse_body += llm::OpenAICompatAdapter::buildStreamChunk(
+                const auto chunk = llm::OpenAICompatAdapter::buildStreamChunk(
                     token, completion_id, model_id, created);
+                if (output_limit_exceeded ||
+                    chunk.size() >
+                        kMaxBufferedStreamBytes - sse_body.size()) {
+                    output_limit_exceeded = true;
+                    throw std::length_error(
+                        "buffered streaming response exceeds 1048576 bytes");
+                }
+                sse_body += chunk;
             };
 
             try {
                 auto& plugin_mgr = llm::LLMPluginManager::instance();
-                plugin_mgr.generate(llm_request);
+                const auto response = plugin_mgr.generate(llm_request);
+                if (output_limit_exceeded) {
+                    throw std::length_error(
+                        "buffered streaming response exceeds 1048576 bytes");
+                }
+                if (!response.success) {
+                    spdlog::warn(
+                        "LLMApiHandler::handleOpenAIChatCompletions stream provider failed: model='{}' error='{}'",
+                        model_id.empty() ? std::string{"default"} : model_id,
+                        response.error_message);
+                    auto err = llm::OpenAICompatAdapter::buildError(
+                        response.error_message.empty()
+                            ? "Inference failed"
+                            : "Inference failed: " + response.error_message,
+                        "server_error");
+                    return createJsonResponse(
+                        err, http::status::bad_gateway);
+                }
             } catch (const llm::InferenceAdmissionRejected&) {
                 return overloadResponse();
+            } catch (const std::length_error& e) {
+                spdlog::warn(
+                    "LLMApiHandler::handleOpenAIChatCompletions stream limit exceeded: model='{}' error='{}'",
+                    model_id.empty() ? std::string{"default"} : model_id,
+                    e.what());
+                return createErrorResponse(
+                    http::status::bad_gateway,
+                    "Streaming response limit exceeded");
             } catch (const std::exception& e) {
                 spdlog::warn(
                     "LLMApiHandler::handleOpenAIChatCompletions stream failed: model='{}' error='{}'",
@@ -2471,6 +2564,11 @@ http::response<http::string_body> LLMApiHandler::handleOpenAIChatCompletions(
             sse_body += llm::OpenAICompatAdapter::buildStreamFinalChunk(
                 completion_id, model_id, created);
             sse_body += llm::OpenAICompatAdapter::buildStreamDone();
+            if (sse_body.size() > kMaxBufferedStreamBytes) {
+                return createErrorResponse(
+                    http::status::bad_gateway,
+                    "Streaming response limit exceeded");
+            }
 
             spdlog::info(
                 "LLMApiHandler::handleOpenAIChatCompletions stream complete: model='{}' sse_bytes={}",

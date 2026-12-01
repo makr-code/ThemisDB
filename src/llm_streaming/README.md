@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,11 +30,19 @@ with `LlamaWrapper::formatStreamTokenAsSSE`. The handler appends events to a
 finishes. This is SSE-formatted output, not incremental network delivery.
 `StreamingHandler` is not used by that route.
 
-The route reads `prompt`, `request_id`, and `max_tokens` from the query string;
-`max_tokens` defaults to 512 and accepted values are capped at 4096. No
-stream-specific configuration keys, cancellation/disconnect propagation,
-backpressure controller, or streaming metrics were verified. The module tests,
-soak, and benchmark remain local stub scenarios, not tests of this server path.
+The route reads `prompt`, `request_id`, and `max_tokens` from the query string.
+`max_tokens` defaults to 512; malformed, duplicate, or out-of-range values are
+rejected instead of silently using the default. The complete SSE body is
+bounded at 1 MiB. Provider failure or output overflow discards buffered partial
+output and returns HTTP 502 JSON; no automatic retry is attempted and no
+`retry:` reconnect directive is advertised. The OpenAI-compatible route applies
+the same buffered-output bound and publishes terminal success framing only after
+a successful provider response.
+
+These routes still have no incremental delivery, cancellation/disconnect
+propagation, network backpressure controller, or streaming latency metrics. The
+module tests, soak, and benchmark remain local stub scenarios unless explicitly
+linked to the route or helper implementation.
 
 The OpenAI-compatible `POST /v1/chat/completions` path also supports
 `"stream": true`. It installs an inference callback that appends adapter-built
@@ -59,7 +67,10 @@ The direct unit test covers helper behavior, not a server/transport path. The
 route smoke test checks unauthorized/missing-prompt requests but does not
 exercise successful authenticated generation or event delivery. The
 stress/soak/benchmark files do not call `StreamingHandler`; their outcomes are
-not runtime integration or performance evidence.
+not runtime integration or performance evidence. Focused `EmbeddedLLM` tests
+verify that a `success=false` provider result throws and that already-emitted
+deltas are not repeated, while OpenAI handler tests cover success, provider
+failure, and the 1 MiB buffered-output gate.
 
 ## Build and validation references
 
@@ -91,6 +102,6 @@ documentation update.
 - `ROADMAP.md` — planned work and current limitations
 - `PRODUCTION_REQUIREMENTS.md` — proposed acceptance evidence
 
-**TODO:** add transport-level tests and establish whether true incremental
-network delivery, client-disconnect cancellation, and bounded buffering are
-required. The current handler buffers the complete response.
+**Remaining release gate:** add transport-level tests and establish whether true
+incremental network delivery and client-disconnect cancellation are required.
+The current handler deliberately buffers a bounded complete response.

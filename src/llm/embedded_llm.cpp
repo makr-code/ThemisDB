@@ -306,6 +306,12 @@ std::string EmbeddedLLM::generateStreaming(
     InferenceRequest request = createRequest(prompt, max_tokens);
     request.stream_callback = callback;
     auto response = generateFull(request);
+    if (!response.success) {
+        throw std::runtime_error(
+            response.error_message.empty()
+                ? "LLM streaming generation failed"
+                : response.error_message);
+    }
     return response.text;
 }
 
@@ -315,6 +321,9 @@ std::string EmbeddedLLM::generateStreamingSSE(
     const std::string& request_id,
     int max_tokens
 ) {
+    if (!callback) {
+        throw std::invalid_argument("SSE stream callback must not be empty");
+    }
     // Wrapper callback that formats tokens as SSE
     auto sse_callback = [&callback, &request_id](const std::string& token) {
         std::string sse_event = LlamaWrapper::formatStreamTokenAsSSE(token, request_id);
@@ -383,8 +392,19 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
         std::lock_guard<std::mutex> lock(callback_mutex_);
         if (generate_full_fn_) {
             try {
+                bool callback_invoked = false;
+                if (safe_req.stream_callback) {
+                    auto caller_callback = safe_req.stream_callback;
+                    safe_req.stream_callback =
+                        [caller_callback = std::move(caller_callback),
+                         &callback_invoked](const std::string& token) mutable {
+                            callback_invoked = true;
+                            caller_callback(token);
+                        };
+                }
                 auto response = generate_full_fn_(safe_req);
-                if (safe_req.stream_callback && !response.text.empty()) {
+                if (safe_req.stream_callback && !callback_invoked &&
+                    !response.text.empty()) {
                     try {
                         safe_req.stream_callback(response.text);
                     } catch (const std::exception& e) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,11 +32,12 @@ subsystems:
   indices, but does not serialize concurrent sink calls or guarantee delivery
   order.
 - `GET /api/v1/llm/stream` and OpenAI-compatible `POST /v1/chat/completions`
-  with `stream: true` have handlers that accumulate SSE output and return a
-  complete `http::string_body`; neither writes events incrementally. In direct
-  `LLMApiHandler::handleRequest()` dispatch, a GET target containing the
-  required `prompt` query does not match the bare route. The GET handler does
-  not use `StreamingHandler`.
+  with `stream: true` accumulate at most 1 MiB of SSE output and return a
+  complete `http::string_body`; neither writes events incrementally. Query
+  targets are matched to the GET route. Invalid query syntax or `max_tokens`
+  values are rejected. Provider failure and output overflow return HTTP 502
+  without publishing a success terminal event or partial buffered body. The GET
+  handler does not use `StreamingHandler`.
 - `tests/llm/test_streaming_handler.cpp` directly tests helper formatting and
   sequential callback use. The module stress test, integration soak, and
   dedicated benchmark use separate in-process stubs, not the helper, HTTP
@@ -95,8 +96,10 @@ baseline before adopting numeric SLOs.
 - [x] Separate direct helper evidence from stub stress/soak/benchmark results.
 - [ ] Resolve the buffered-versus-incremental delivery decision with the API
       owner and product owner before committing to transport work.
-- [ ] Define callback ordering, ownership, terminal/error semantics, timeout,
-      cancellation, and per-request resource limits.
+- [~] Define callback ordering, ownership, terminal/error semantics, timeout,
+      cancellation, and per-request resource limits. A 1 MiB response limit,
+      strict input validation, bounded single-terminal behavior, and fail-safe
+      provider failure are implemented; disconnect cancellation remains open.
 - [ ] Deliver route-level correctness and security evidence in the v2.5.0 plan.
 - [ ] Treat v3.0.0 serving scale-out and any incompatible contract as strategic,
       contingent work; it is not approved by this roadmap.
@@ -123,6 +126,10 @@ standard exception; OpenAI discards them for JSON 500 (429 for admission).
 Target: inspect the existing typed result and distinguish failed, partial and
 successful completion, without promising that buffered partials were delivered.
 Native return-status correction is shared with `llm` INF-C2, not duplicated.
+**2026-12-01 update:** `EmbeddedLLM::generateStreaming` now throws on a
+provider-declared failure and avoids re-emitting returned text after callback
+deltas. Both server routes inspect failure, reject limit overflow, discard
+buffered partial output, and return HTTP 502 without success framing.
 
 **Exact affected files / evidence:**
 [`src/server/llm_api_handler.cpp:921–963,2443–2489`](../server/llm_api_handler.cpp#L2443-L2489),
@@ -138,14 +145,19 @@ tests: `tests/llm/test_llm_aql_explain_stream_api.cpp`,
 and the selected real provider seam; parse the returned SSE body as a consumer,
 not substring/log matching. Do not add a local replacement streaming runtime.
 
-- [ ] Assert status/content type and one terminal outcome for empty success,
+- [~] Assert status/content type and one terminal outcome for empty success,
       nonempty success, returned failure, provider throw, admission rejection,
       and failure after callbacks `"A"`, `"B"`. No failed case may be labelled
       successful `"stop"`/done; assert retained versus discarded partials exactly.
-- [ ] For buffered output distinguish accumulated from consumer-delivered
+      Focused tests now cover nonempty success, provider-declared failure,
+      admission rejection, and exactly-once deltas; remaining empty/error/callback
+      combinations require follow-up route coverage.
+- [~] For buffered output distinguish accumulated from consumer-delivered
       bytes. If partials are returned, parsed text is exactly `"AB"` followed
       by one failure outcome, never success; if discarded, assert JSON error
       and zero SSE delivery. Preserve provider error/partial status either way.
+      The handlers now discard buffered partials on failure and return JSON 502;
+      focused test coverage verifies the non-delivery case.
 - [ ] Parse event order and reject data after the terminal outcome. For OpenAI,
       one terminal outcome means one final status chunk plus exactly one
       `[DONE]` framing sentinel, not two completion outcomes.

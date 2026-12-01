@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -66,19 +66,35 @@ network transport.
 `GET /api/v1/llm/stream` is implemented in
 `LLMApiHandler::handleStreamInference`. It accepts `prompt`, optional
 `request_id`, and optional `max_tokens` query parameters (default 512, maximum
-4096). The handler accumulates the complete SSE body before returning an HTTP
-`string_body` response, so this endpoint does not provide incremental network
-delivery. The route smoke test
-`tests/llm/test_llm_aql_explain_stream_api.cpp` checks unauthorized/missing
-prompt handling but not successful authenticated generation or event delivery.
-Disconnect cancellation and backpressure remain unverified. The module
-stress/soak tests are stubs and do not test this route.
+4096). Query-bearing targets are dispatched to this route. Duplicate recognized
+parameters, malformed percent encoding, a missing/empty `max_tokens`, a
+non-numeric value, and values outside `1..4096` return HTTP 400 rather than
+silently selecting the default. `prompt` remains required.
+
+The handler buffers at most 1 MiB of SSE-formatted output before returning an
+HTTP `string_body`, so this endpoint does not provide incremental network
+delivery. Exceeding the buffer bound, provider-declared failure, or provider
+exceptions discard the buffered-but-not-delivered partial response and return
+an HTTP 502 JSON error. A completed success returns one
+`event: done\ndata: {"done":true}` outcome. The endpoint does not emit an SSE
+`retry:` directive because it implements neither reconnect nor replay. Nothing
+is retried automatically; the caller must decide whether a request is
+idempotent before issuing a new request.
+
+Disconnect cancellation and network backpressure are not available while the
+synchronous handler is generating and buffering. The route smoke test checks
+query dispatch and authentication failure. Successful authenticated transport
+coverage and real-model TTFT/inter-token measurements remain open evidence
+gaps. The module stress/soak tests are stubs and do not test this route.
 
 The OpenAI-compatible `POST /v1/chat/completions` handler also supports
 `"stream": true`. It sets `InferenceRequest::stream_callback`, gathers formatted
-SSE chunks in memory, appends the final chunk and `[DONE]`, then returns a
-complete `string_body` response. It does not expose a stream cancellation or
-backpressure API.
+SSE chunks in the same 1 MiB bound, and returns a complete `string_body`
+response only after the plugin reports `success=true`. A successful response has
+one final status chunk and one `[DONE]` sentinel. Provider failure, admission
+rejection, or a buffer-limit failure cannot publish that success framing:
+provider failure is HTTP 502, admission is HTTP 429, and the output limit is
+HTTP 502. It does not expose stream cancellation or network backpressure.
 
 `AsyncInferenceEngine` has separate cancellation/deadline support, but these
 HTTP handlers do not submit their streaming requests through it; those controls

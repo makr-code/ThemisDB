@@ -111,6 +111,61 @@ TEST(P0HardeningSHI, InjectedCallbackTakesPriority) {
     EXPECT_EQ(resp.request_id, "shI-04");
 }
 
+TEST(P0HardeningSHI, StreamingRejectsProviderDeclaredFailure) {
+    EmbeddedLLM llm;
+    llm.setGenerateFullFn([](const InferenceRequest& req) {
+        InferenceResponse resp;
+        resp.request_id = req.request_id;
+        resp.success = false;
+        resp.error_message = "provider degraded";
+        resp.text = "partial";
+        return resp;
+    });
+
+    EXPECT_THROW(
+        (void)llm.generateStreaming("Normal question", [](const std::string&) {}),
+        std::runtime_error);
+}
+
+TEST(P0HardeningSHI, StreamingDoesNotRepeatReturnedTextAfterDeltas) {
+    EmbeddedLLM llm;
+    llm.setGenerateFullFn([](const InferenceRequest& req) {
+        req.stream_callback("A");
+        req.stream_callback("B");
+        InferenceResponse resp;
+        resp.success = true;
+        resp.text = "AB";
+        return resp;
+    });
+
+    std::string streamed;
+    EXPECT_EQ(
+        llm.generateStreaming(
+            "Normal question",
+            [&streamed](const std::string& token) { streamed += token; }),
+        "AB");
+    EXPECT_EQ(streamed, "AB");
+}
+
+TEST(P0HardeningSHI, StreamingEmitsCompleteTextWhenProviderHasNoDeltas) {
+    EmbeddedLLM llm;
+    llm.setGenerateFullFn([](const InferenceRequest&) {
+        InferenceResponse resp;
+        resp.success = true;
+        resp.text = "complete";
+        return resp;
+    });
+
+    std::vector<std::string> streamed;
+    EXPECT_EQ(
+        llm.generateStreaming(
+            "Normal question",
+            [&streamed](const std::string& token) { streamed.push_back(token); }),
+        "complete");
+    ASSERT_EQ(streamed.size(), 1u);
+    EXPECT_EQ(streamed.front(), "complete");
+}
+
 // ============================================================================
 // SPH — Safety / Prompt Hardening tests
 // ============================================================================

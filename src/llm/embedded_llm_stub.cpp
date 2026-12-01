@@ -256,11 +256,16 @@ std::string EmbeddedLLM::generateStreaming(
     std::function<void(const std::string& token)> callback,
     int max_tokens
 ) {
-    auto text = generate(prompt, max_tokens);
-    if (callback) {
-        callback(text);
+    auto request = createRequest(prompt, max_tokens);
+    request.stream_callback = std::move(callback);
+    const auto response = generateFull(request);
+    if (!response.success) {
+        throw std::runtime_error(
+            response.error_message.empty()
+                ? "LLM streaming generation failed"
+                : response.error_message);
     }
-    return text;
+    return response.text;
 }
 
 std::string EmbeddedLLM::generateStreamingSSE(
@@ -269,11 +274,16 @@ std::string EmbeddedLLM::generateStreamingSSE(
     const std::string& request_id,
     int max_tokens
 ) {
-    auto text = generate(prompt, max_tokens);
-    if (callback) {
-        callback("event: done\ndata: {\"request_id\":\"" + request_id + "\",\"text\":\"\"}\n\n");
+    if (!callback) {
+        throw std::invalid_argument("SSE stream callback must not be empty");
     }
-    return text;
+    return generateStreaming(
+        prompt,
+        [callback = std::move(callback),
+         request_id](const std::string& token) {
+            callback(LlamaWrapper::formatStreamTokenAsSSE(token, request_id));
+        },
+        max_tokens);
 }
 
 /**
@@ -338,8 +348,19 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
         std::lock_guard<std::mutex> lock(callback_mutex_);
         if (generate_full_fn_) {
             try {
+                bool callback_invoked = false;
+                if (safe_req.stream_callback) {
+                    auto caller_callback = safe_req.stream_callback;
+                    safe_req.stream_callback =
+                        [caller_callback = std::move(caller_callback),
+                         &callback_invoked](const std::string& token) mutable {
+                            callback_invoked = true;
+                            caller_callback(token);
+                        };
+                }
                 auto response = generate_full_fn_(safe_req);
-                if (safe_req.stream_callback && !response.text.empty()) {
+                if (safe_req.stream_callback && !callback_invoked &&
+                    !response.text.empty()) {
                     try {
                         safe_req.stream_callback(response.text);
                     } catch (const std::exception& e) {
