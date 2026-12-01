@@ -29,6 +29,10 @@ namespace prompt_engineering {
  * Callers are responsible for invoking the detector before dispatching prompts and
  * after receiving model responses.
  *
+ * @note Detection is heuristic and combines prompt-instruction, SQL, shell,
+ *       path, markup, template, and encoding signals. It is not an authorization
+ *       boundary and cannot establish that arbitrary input is safe.
+ *
  * Usage:
  * @code
  * PromptInjectionDetector detector;
