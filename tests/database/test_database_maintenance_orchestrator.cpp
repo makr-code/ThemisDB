@@ -21,6 +21,8 @@
 #include <thread>
 #include <vector>
 #include <chrono>
+#include <condition_variable>
+#include <future>
 #include <map>
 #include <mutex>
 #include <string>
@@ -2119,6 +2121,11 @@ public:
 
     Result<std::string> execute(const std::string& /*job_id*/,
                                 MaintenanceTaskType /*task_type*/) override {
+        {
+            std::lock_guard<std::mutex> entry_lock(mu_);
+            entered_ = true;
+        }
+        entered_cv_.notify_all();
         std::unique_lock<std::mutex> lk(mu_);
         cv_.wait(lk, [this] { return released_.load(); });
         return Result<std::string>{"blocking handler done"};
@@ -2131,12 +2138,166 @@ public:
         cv_.notify_all();
     }
 
+    bool waitUntilEntered(std::chrono::milliseconds timeout =
+                              std::chrono::milliseconds(1000)) {
+        std::unique_lock<std::mutex> lock(mu_);
+        return entered_cv_.wait_for(lock, timeout, [this] { return entered_; });
+    }
+
 private:
     std::mutex              mu_;
     std::condition_variable cv_;
+    std::condition_variable entered_cv_;
     std::atomic<bool>       released_;
+    bool entered_{false};
+};
+
+class CancellableBlockingTaskHandler : public IMaintenanceTaskHandler {
+public:
+    Result<std::string> execute(const std::string& /*job_id*/,
+                                MaintenanceTaskType /*task_type*/) override {
+        return Result<std::string>{"blocking handler done"};
+    }
+
+    Result<std::string> execute(
+        const std::string& /*job_id*/,
+        MaintenanceTaskType /*task_type*/,
+        std::stop_token stop_token) override
+    {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            entered_ = true;
+        }
+        entered_cv_.notify_all();
+
+        std::stop_callback stop_callback(stop_token, [this] {
+            release_cv_.notify_all();
+        });
+        std::unique_lock<std::mutex> lock(mu_);
+        release_cv_.wait(lock, [this, stop_token] {
+            return released_ || stop_token.stop_requested();
+        });
+        return Result<std::string>{"blocking handler completed"};
+    }
+
+    std::string handlerName() const override {
+        return "CancellableBlockingTaskHandler";
+    }
+
+    bool waitUntilEntered(std::chrono::milliseconds timeout =
+                              std::chrono::milliseconds(1000))
+    {
+        std::unique_lock<std::mutex> lock(mu_);
+        return entered_cv_.wait_for(lock, timeout, [this] { return entered_; });
+    }
+
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            released_ = true;
+        }
+        release_cv_.notify_all();
+    }
+
+private:
+    std::mutex mu_;
+    std::condition_variable entered_cv_;
+    std::condition_variable release_cv_;
+    bool entered_{false};
+    bool released_{false};
 };
 } // anonymous namespace
+
+TEST_F(MaintenanceOrchestratorTest, StopCancelsAndJoinsActiveAdHocWorker) {
+    auto blocking_handler = std::make_shared<CancellableBlockingTaskHandler>();
+    orchestrator_->registerTaskHandler(
+        MaintenanceTaskType::METRICS_COLLECTION, blocking_handler);
+
+    auto created = orchestrator_->createSchedule(makeEntry("Stop Lifecycle"));
+    ASSERT_TRUE(created);
+    auto triggered = orchestrator_->triggerNow(created->id, true);
+    ASSERT_TRUE(triggered);
+    ASSERT_TRUE(blocking_handler->waitUntilEntered());
+
+    const auto started = std::chrono::steady_clock::now();
+    orchestrator_->stop();
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+    auto job = orchestrator_->getJob(triggered->id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->state, MaintenanceJobState::CANCELLED);
+}
+
+TEST_F(MaintenanceOrchestratorTest, DestructionDrainsActiveAdHocWorker) {
+    auto blocking_handler = std::make_shared<CancellableBlockingTaskHandler>();
+    orchestrator_->registerTaskHandler(
+        MaintenanceTaskType::METRICS_COLLECTION, blocking_handler);
+
+    auto created = orchestrator_->createSchedule(makeEntry("Destroy Lifecycle"));
+    ASSERT_TRUE(created);
+    ASSERT_TRUE(orchestrator_->triggerNow(created->id, true));
+    ASSERT_TRUE(blocking_handler->waitUntilEntered());
+
+    const auto started = std::chrono::steady_clock::now();
+    orchestrator_.reset();
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+}
+
+TEST_F(MaintenanceOrchestratorTest, CancelJobCancelsCooperativeHandler) {
+    auto blocking_handler = std::make_shared<CancellableBlockingTaskHandler>();
+    orchestrator_->registerTaskHandler(
+        MaintenanceTaskType::METRICS_COLLECTION, blocking_handler);
+
+    auto created = orchestrator_->createSchedule(makeEntry("Cancel Lifecycle"));
+    ASSERT_TRUE(created);
+    auto triggered = orchestrator_->triggerNow(created->id, true);
+    ASSERT_TRUE(triggered);
+    ASSERT_TRUE(blocking_handler->waitUntilEntered());
+
+    ASSERT_TRUE(orchestrator_->cancelJob(triggered->id));
+    waitForTerminalJobState(orchestrator_.get(), triggered->id);
+
+    auto job = orchestrator_->getJob(triggered->id);
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->state, MaintenanceJobState::CANCELLED);
+}
+
+TEST_F(MaintenanceOrchestratorTest, RepeatedStopAndAdmissionRaceAreSafe) {
+    auto blocking_handler = std::make_shared<CancellableBlockingTaskHandler>();
+    orchestrator_->registerTaskHandler(
+        MaintenanceTaskType::METRICS_COLLECTION, blocking_handler);
+
+    constexpr int kRuns = 8;
+    std::vector<std::future<Result<OrchestratorJob>>> triggers;
+    triggers.reserve(kRuns);
+    for (int i = 0; i < kRuns; ++i) {
+        auto created = orchestrator_->createSchedule(
+            makeEntry("Stop Race " + std::to_string(i)));
+        ASSERT_TRUE(created);
+        triggers.push_back(std::async(std::launch::async,
+            [this, id = created->id] { return orchestrator_->triggerNow(id, true); }));
+    }
+
+    orchestrator_->stop();
+    orchestrator_->stop();
+
+    for (auto& trigger : triggers) {
+        const auto result = trigger.get();
+        if (result) {
+            const auto job = orchestrator_->getJob(result->id);
+            ASSERT_TRUE(job);
+            EXPECT_NE(job->state, MaintenanceJobState::RUNNING);
+            EXPECT_NE(job->state, MaintenanceJobState::PENDING);
+        }
+    }
+
+    auto rejected = orchestrator_->triggerNow(
+        makeEntry("After Stop").id, true);
+    EXPECT_FALSE(rejected);
+}
 
 // MT-13: per-tenant concurrent job quota – second job is SKIPPED when quota is full.
 TEST_F(MaintenanceOrchestratorTest, TenantQuota_SecondJobSkippedWhenQuotaFull) {
@@ -2162,6 +2323,7 @@ TEST_F(MaintenanceOrchestratorTest, TenantQuota_SecondJobSkippedWhenQuotaFull) {
     auto job1_result = orchestrator_->triggerNow(created->id);
     ASSERT_TRUE(job1_result) << job1_result.error().message();
     std::string job1_id = job1_result->id;
+    ASSERT_TRUE(blocking_handler->waitUntilEntered());
 
     // Trigger job2 – should be SKIPPED because job1 is RUNNING
     // (jobs_[job1.id].state == RUNNING was set synchronously above)
