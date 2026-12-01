@@ -27,6 +27,9 @@
  * - Initialization and transitions return `Status`; `ProjError` is not
  *   currently used as a lifecycle transport code.
  * - A successful mutation atomically persists both state and audit data.
+ * - FENCED mutations require a current persisted epoch token. Release and
+ *   audited administrative force-acquire invalidate stale tokens; legacy
+ *   tokenless mutations fail while a fence is active.
  * - Checked audit reads explicitly distinguish complete, degraded, and
  *   unavailable results; lifecycle actors are attribution inputs, not
  *   authorization credentials.

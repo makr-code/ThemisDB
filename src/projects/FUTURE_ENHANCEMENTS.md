@@ -45,9 +45,9 @@ Human_Author: "ThemisDB Team"
 ## Implementation Notes
 
 - tighten parity between snapshot integrity failures and restore diagnostics.
-- validate lifecycle lock-timeout, busy, and restart behavior without adding
-  an unbounded retry loop; define whether independent-process ownership is a
-  supported requirement.
+- validate lifecycle lease lock-timeout, busy, crash/restart, and epoch rollover
+  behavior without adding an unbounded retry loop; define and test the external
+  consensus boundary for independent database replicas.
 - standardize conflict and lock-contention diagnostics across collaboration paths.
 - expand resilience tests for prolonged multi-actor mutation workloads.
 - broaden benchmark depth for module-native template/collaboration internals.

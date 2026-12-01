@@ -28,7 +28,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 | Area | Verified implementation / contract | Current evidence and gap |
 |---|---|---|
-| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, locked RocksDB state/audit transaction, and explicit complete/degraded/unavailable audit reads | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; same-storage manager races are transaction-gated; independent process semantics remain outside the current contract, and local compile evidence still depends on the configured dependencies |
+| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, locked RocksDB state/audit transaction, and persisted monotonic fencing tokens | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; FENCED mode rejects released/superseded owners, supports audited force-acquire, legacy mode remains explicitly single-writer, and stores outside the authoritative TransactionDB still require an external consensus boundary |
 | Snapshot/versioning | `src/projects/project_versioning.cpp`, `include/projects/project_versioning.h`; scans project document keys, serializes metadata, stores snapshot data and SHA-256 checksum, verifies before restore | Focused tests cover snapshot creation and corruption rejection; no scale, crash-recovery, or runtime benchmark evidence |
 | Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and the registered runtime cases do not establish an ordering guarantee |
 | Collaboration | `src/projects/collaboration_manager.cpp`, `include/projects/collaboration_manager.h`; RocksDB-backed share/change records, in-process locks, bounded in-memory feed, synchronous subscriber callbacks | Tests cover permissions, locks, callbacks, and contention; no cross-process lock semantics or sustained-load evidence |
@@ -40,7 +40,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 - [ ] Establish project-runtime benchmark baselines and repeatable release gates (Target: v2.5.0 / Wave 1)
 - [ ] Define deterministic behavior and storage-failure outcomes for existing operations (Target: v2.5.0 / Wave 2)
-- [~] Make lifecycle state/audit acceptance atomic and expose degraded audit reads (Target: v2.5.0 / Wave 2)
+- [x] Make lifecycle state/audit acceptance atomic, expose degraded audit reads, and add explicit fencing-token ownership (Target: v2.5.0 / Wave 2)
 
 ## Planned Features
 
@@ -77,9 +77,12 @@ See the [source-traced paths](ARCHITECTURE.md#source-traced-project-contracts-20
   [`project_lifecycle.h`](../../include/projects/project_lifecycle.h), focused
   project tests. Status: state and audit now commit atomically, empty actors
   fail closed, and degraded audit reads are explicit. Remaining invariant:
-  same-storage instances must not both validate stale state. A locked RocksDB
-  transaction now provides that boundary; remaining work is lock-timeout/restart
-  evidence and the independent-process contract. Clarify actor,
+  authoritative-store instances must not both validate stale state. A
+  persisted project lease with a monotonic epoch is now validated in the same
+  transaction as the mutation; explicit force-acquire records actor/reason and
+  supersedes the prior epoch without wall-clock expiry. Remaining work is crash-restart/lock-timeout
+  execution evidence and defining any external consensus boundary for
+  unaffiliated stores. Clarify actor,
   nonexistent project, archive write policy and logical deletion versus
   foreign-record retention. Input `(project_id,actor,reason,target state)`;
   output identifies committed state/log or failure. Exercise missing/invalid
@@ -306,9 +309,11 @@ These are strategic design proposals. Persisted schema changes, new concurrency 
 - Diff result ordering is not currently a documented deterministic guarantee.
 - Locks and provided audit storage are manager-local/in-memory; the in-memory audit implementation evicts entries when its capacity is exceeded.
 - Collaboration subscribers execute synchronously; callback stalls can delay notification processing.
-- Historical actor-less lifecycle audit records remain readable only as degraded
-  evidence; callers must migrate or explicitly accept that state before
-  compliance use.
+- Historical actor-less or unfenced lifecycle audit records remain readable
+  only as degraded evidence; callers must migrate or explicitly accept that
+  state before compliance use.
+- FENCED mode coordinates writers through the authoritative RocksDB store; it
+  is not a substitute for consensus between independent database replicas.
 - The module does not supply general authentication/authorization middleware or a concrete project-bundle implementation.
 
 ## Breaking Changes

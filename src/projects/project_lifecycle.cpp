@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include <chrono>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -49,6 +50,53 @@ Status selectAuditKey(
     }
     return Status::Error(
         "failed to select a lifecycle audit key within the bounded attempt limit");
+}
+
+json fencingTokenToJson(
+    const ProjectLifecycleFencingToken& token,
+    bool active)
+{
+    return {
+        {"schema_version", 1},
+        {"project_id", token.project_id},
+        {"owner_id", token.owner_id},
+        {"epoch", token.epoch},
+        {"active", active}
+    };
+}
+
+ProjectLifecycleFencingToken fencingTokenFromJson(const json& value) {
+    if (!value.is_object()) {
+        throw std::invalid_argument("project fencing token must be an object");
+    }
+    if (value.at("schema_version").get<uint32_t>() != 1) {
+        throw std::invalid_argument("project fencing token schema is unsupported");
+    }
+    ProjectLifecycleFencingToken token{
+        value.at("project_id").get<std::string>(),
+        value.at("owner_id").get<std::string>(),
+        value.at("epoch").get<uint64_t>()
+    };
+    if (token.project_id.empty() || token.owner_id.empty() ||
+        token.epoch == 0) {
+        throw std::invalid_argument("project fencing token is invalid");
+    }
+    return token;
+}
+
+const char* commitFailureMessage(
+    RocksDBWrapper::TransactionWrapper::CommitFailureType type) noexcept
+{
+    using Failure =
+        RocksDBWrapper::TransactionWrapper::CommitFailureType;
+    switch (type) {
+        case Failure::Busy: return "transaction conflict";
+        case Failure::TimedOut: return "transaction lock timeout";
+        case Failure::TryAgain: return "transaction retry requested";
+        case Failure::CommitError: return "transaction commit error";
+        case Failure::None: return "transaction commit failed";
+    }
+    return "transaction commit failed";
 }
 
 } // namespace
@@ -91,6 +139,8 @@ json ProjectStateTransition::toJson() const {
         {"timestamp",   timestamp},
         {"actor",       actor},
         {"reason",      reason},
+        {"fencing_owner", fencing_owner},
+        {"fencing_epoch", fencing_epoch},
     };
 }
 
@@ -124,17 +174,312 @@ ProjectStateTransition ProjectStateTransition::fromJson(const json& j) {
         *to_state,
         timestamp,
         actor,
-        j.value("reason", std::string{})
+        j.value("reason", std::string{}),
+        j.value("fencing_owner", std::string{}),
+        j.value("fencing_epoch", uint64_t{0})
     };
 }
 
 // ─── ProjectLifecycle ─────────────────────────────────────────────────────────
 
 ProjectLifecycle::ProjectLifecycle(std::shared_ptr<RocksDBWrapper> storage)
-    : storage_(std::move(storage)) {
+    : ProjectLifecycle(
+        std::move(storage),
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::LOCAL_SINGLE_WRITER
+        }) {}
+
+ProjectLifecycle::ProjectLifecycle(
+    std::shared_ptr<RocksDBWrapper> storage,
+    ProjectLifecycleConfig config)
+    : storage_(std::move(storage)), config_(config) {
     if (!storage_) {
         throw std::invalid_argument(
             "ProjectLifecycle: storage must not be null");
+    }
+    const auto invalid = config_.validate();
+    if (!invalid.empty()) {
+        throw std::invalid_argument(
+            "ProjectLifecycle: " + invalid);
+    }
+}
+
+std::string ProjectLifecycleConfig::validate() const {
+    if (coordination != ProjectLifecycleCoordination::LOCAL_SINGLE_WRITER &&
+        coordination != ProjectLifecycleCoordination::FENCED) {
+        return "coordination value is invalid";
+    }
+    return {};
+}
+
+std::variant<ProjectLifecycleFencingToken, Status>
+ProjectLifecycle::acquireFencingToken(
+    const std::string& project_id,
+    const std::string& owner_id)
+{
+    if (project_id.empty()) {
+        return Status::Error(
+            "acquireFencingToken: project_id must not be empty");
+    }
+    if (owner_id.empty()) {
+        return Status::Error(
+            "acquireFencingToken: owner_id must not be empty");
+    }
+    std::unique_lock lock(mutex_);
+    const std::string lease_key = "lifecycle_fence:" + project_id;
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::ReadCommitted);
+    if (!transaction || !transaction->isActive()) {
+        return Status::Error(
+            "acquireFencingToken: failed to begin fencing transaction");
+    }
+    if (!transaction->getForUpdate(lease_key)) {
+        return Status::Error(
+            "acquireFencingToken: failed to lock lifecycle fence");
+    }
+
+    auto persisted = transaction->getChecked(lease_key);
+    if (!persisted) {
+        return Status::Error(
+            "acquireFencingToken: failed to read lifecycle fence: " +
+            persisted.error().context());
+    }
+
+    ProjectLifecycleFencingToken token{
+        project_id, owner_id, 1
+    };
+    if (*persisted) {
+        try {
+            const auto parsed = json::parse(std::string(
+                reinterpret_cast<const char*>((*persisted)->data()),
+                (*persisted)->size()));
+            const auto previous = fencingTokenFromJson(parsed);
+            const bool active = parsed.at("active").get<bool>();
+            if (previous.project_id != project_id) {
+                return Status::Error(
+                    "acquireFencingToken: persisted lease project mismatch");
+            }
+            if (active && previous.owner_id != owner_id) {
+                return Status::Error(
+                    "acquireFencingToken: project lifecycle is fenced by another owner");
+            }
+            if (previous.epoch ==
+                std::numeric_limits<uint64_t>::max()) {
+                return Status::Error(
+                    "acquireFencingToken: fencing epoch exhausted");
+            }
+            token.epoch = previous.epoch + 1;
+        } catch (const std::exception& error) {
+            return Status::Error(
+                "acquireFencingToken: persisted lease is invalid: " +
+                std::string(error.what()));
+        }
+    }
+
+    if (!transaction->put(
+            lease_key,
+            toBytes(fencingTokenToJson(token, true).dump())) ||
+        !transaction->commit()) {
+        return Status::Error(
+            std::string("acquireFencingToken: failed to commit lease: ") +
+            commitFailureMessage(
+                transaction->getLastCommitFailureType()));
+    }
+    return token;
+}
+
+std::variant<ProjectLifecycleFencingToken, Status>
+ProjectLifecycle::forceAcquireFencingToken(
+    const std::string& project_id,
+    const std::string& new_owner_id,
+    const std::string& reason,
+    const std::string& actor)
+{
+    if (project_id.empty() || new_owner_id.empty() ||
+        reason.empty() || actor.empty()) {
+        return Status::Error(
+            "forceAcquireFencingToken: project, owner, reason, and actor are required");
+    }
+
+    std::unique_lock lock(mutex_);
+    const std::string lease_key = "lifecycle_fence:" + project_id;
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::ReadCommitted);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(lease_key)) {
+        return Status::Error(
+            "forceAcquireFencingToken: failed to lock lifecycle fence");
+    }
+    auto persisted = transaction->getChecked(lease_key);
+    if (!persisted) {
+        return Status::Error(
+            "forceAcquireFencingToken: failed to read lifecycle fence: " +
+            persisted.error().context());
+    }
+
+    uint64_t next_epoch = 1;
+    std::string previous_owner;
+    if (*persisted) {
+        try {
+            const auto parsed = json::parse(std::string(
+                reinterpret_cast<const char*>((*persisted)->data()),
+                (*persisted)->size()));
+            const auto previous = fencingTokenFromJson(parsed);
+            (void)parsed.at("active").get<bool>();
+            if (previous.project_id != project_id) {
+                return Status::Error(
+                    "forceAcquireFencingToken: persisted lease project mismatch");
+            }
+            if (previous.epoch ==
+                std::numeric_limits<uint64_t>::max()) {
+                return Status::Error(
+                    "forceAcquireFencingToken: fencing epoch exhausted");
+            }
+            next_epoch = previous.epoch + 1;
+            previous_owner = previous.owner_id;
+        } catch (const std::exception& error) {
+            return Status::Error(
+                "forceAcquireFencingToken: persisted lease is invalid: " +
+                std::string(error.what()));
+        }
+    }
+
+    const ProjectLifecycleFencingToken token{
+        project_id, new_owner_id, next_epoch
+    };
+    const json fence_event = {
+        {"schema_version", 1},
+        {"project_id", project_id},
+        {"previous_owner", previous_owner},
+        {"new_owner", new_owner_id},
+        {"previous_epoch",
+         next_epoch == 0 ? uint64_t{0} : next_epoch - 1},
+        {"new_epoch", next_epoch},
+        {"reason", reason},
+        {"actor", actor}
+    };
+    const std::string event_key =
+        "lifecycle_fence_log:" + project_id + ":" +
+        std::to_string(next_epoch);
+    if (!transaction->put(
+            lease_key,
+            toBytes(fencingTokenToJson(token, true).dump())) ||
+        !transaction->put(event_key, toBytes(fence_event.dump())) ||
+        !transaction->commit()) {
+        return Status::Error(
+            std::string("forceAcquireFencingToken: failed to commit fence: ") +
+            commitFailureMessage(
+                transaction->getLastCommitFailureType()));
+    }
+    return token;
+}
+
+Status ProjectLifecycle::releaseFencingToken(
+    const ProjectLifecycleFencingToken& token)
+{
+    if (token.project_id.empty() || token.owner_id.empty() ||
+        token.epoch == 0) {
+        return Status::Error(
+            "releaseFencingToken: token is invalid");
+    }
+
+    std::unique_lock lock(mutex_);
+    const std::string lease_key =
+        "lifecycle_fence:" + token.project_id;
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::ReadCommitted);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(lease_key)) {
+        return Status::Error(
+            "releaseFencingToken: failed to lock lifecycle fence");
+    }
+    const auto validated =
+        validateFencingTokenLocked(*transaction, token);
+    if (!validated.ok) {
+        return validated;
+    }
+    if (!transaction->put(
+            lease_key,
+            toBytes(fencingTokenToJson(token, false).dump())) ||
+        !transaction->commit()) {
+        return Status::Error(
+            "releaseFencingToken: failed to persist release");
+    }
+    return Status::OK();
+}
+
+Status ProjectLifecycle::validateFencingTokenLocked(
+    RocksDBWrapper::TransactionWrapper& transaction,
+    const ProjectLifecycleFencingToken& token) const
+{
+    if (token.project_id.empty() || token.owner_id.empty() ||
+        token.epoch == 0) {
+        return Status::Error("validateFencingToken: token is invalid");
+    }
+    const std::string lease_key =
+        "lifecycle_fence:" + token.project_id;
+    auto persisted = transaction.getChecked(lease_key);
+    if (!persisted) {
+        return Status::Error(
+            "validateFencingToken: failed to read lifecycle fence: " +
+            persisted.error().context());
+    }
+    if (!*persisted) {
+        return Status::Error(
+            "validateFencingToken: no current lifecycle fence");
+    }
+    try {
+        const auto parsed = json::parse(std::string(
+            reinterpret_cast<const char*>((*persisted)->data()),
+            (*persisted)->size()));
+        const auto current = fencingTokenFromJson(parsed);
+        const bool active = parsed.at("active").get<bool>();
+        if (!active) {
+            return Status::Error(
+                "validateFencingToken: token has been released");
+        }
+        if (current.project_id != token.project_id ||
+            current.owner_id != token.owner_id ||
+            current.epoch != token.epoch) {
+            return Status::Error(
+                "validateFencingToken: token is stale");
+        }
+        return Status::OK();
+    } catch (const std::exception& error) {
+        return Status::Error(
+            "validateFencingToken: persisted lease is invalid: " +
+            std::string(error.what()));
+    }
+}
+
+Status ProjectLifecycle::rejectActiveFenceWithoutTokenLocked(
+    RocksDBWrapper::TransactionWrapper& transaction,
+    const std::string& project_id) const
+{
+    const std::string lease_key = "lifecycle_fence:" + project_id;
+    auto persisted = transaction.getChecked(lease_key);
+    if (!persisted) {
+        return Status::Error(
+            "rejectActiveFence: failed to read lifecycle fence: " +
+            persisted.error().context());
+    }
+    if (!*persisted) {
+        return Status::OK();
+    }
+    try {
+        const auto parsed = json::parse(std::string(
+            reinterpret_cast<const char*>((*persisted)->data()),
+            (*persisted)->size()));
+        (void)fencingTokenFromJson(parsed);
+        if (parsed.at("active").get<bool>()) {
+            return Status::Error(
+                "lifecycle fence is active; a current fencing token is required");
+        }
+        return Status::OK();
+    } catch (const std::exception& error) {
+        return Status::Error(
+            "persisted lifecycle fence is invalid: " +
+            std::string(error.what()));
     }
 }
 
@@ -175,7 +520,8 @@ Status ProjectLifecycle::applyTransition(
     const std::string& project_id,
     ProjectState       to_state,
     const std::string& actor,
-    const std::string& reason)
+    const std::string& reason,
+    const ProjectLifecycleFencingToken* token)
 {
     // ── Entry validation: enforce bounded runtime contract ─────────────────────
     if (project_id.empty())
@@ -189,6 +535,40 @@ Status ProjectLifecycle::applyTransition(
     if (!transaction || !transaction->isActive()) {
         return Status::Error(
             "applyTransition: failed to begin lifecycle transaction");
+    }
+    if (config_.coordination ==
+            ProjectLifecycleCoordination::FENCED &&
+        token == nullptr) {
+        return Status::Error(
+            "applyTransition: fencing token is required in FENCED mode");
+    }
+    if (token != nullptr) {
+        if (token->project_id != project_id) {
+            return Status::Error(
+                "applyTransition: fencing token project mismatch");
+        }
+        if (!transaction->getForUpdate(
+                "lifecycle_fence:" + project_id)) {
+            return Status::Error(
+                "applyTransition: failed to lock lifecycle fence");
+        }
+        const auto fencing = validateFencingTokenLocked(
+            *transaction, *token);
+        if (!fencing.ok) {
+            return fencing;
+        }
+    } else {
+        if (!transaction->getForUpdate(
+                "lifecycle_fence:" + project_id)) {
+            return Status::Error(
+                "applyTransition: failed to lock lifecycle fence");
+        }
+        const auto fence_guard =
+            rejectActiveFenceWithoutTokenLocked(
+                *transaction, project_id);
+        if (!fence_guard.ok) {
+            return fence_guard;
+        }
     }
     if (!transaction->getForUpdate(state_key)) {
         return Status::Error(
@@ -234,6 +614,8 @@ Status ProjectLifecycle::applyTransition(
     transition.timestamp   = now;
     transition.actor       = actor;
     transition.reason      = reason;
+    transition.fencing_owner = token == nullptr ? "" : token->owner_id;
+    transition.fencing_epoch = token == nullptr ? 0 : token->epoch;
 
     std::string log_key;
     const auto key_status =
@@ -264,6 +646,14 @@ Status ProjectLifecycle::initProject(
     const std::string& project_id,
     const std::string& actor)
 {
+    return initProject(project_id, actor, {});
+}
+
+Status ProjectLifecycle::initProject(
+    const std::string& project_id,
+    const std::string& actor,
+    const ProjectLifecycleFencingToken& token)
+{
     if (project_id.empty())
         return Status::Error("project_id must not be empty");
     if (actor.empty())
@@ -282,6 +672,41 @@ Status ProjectLifecycle::initProject(
     if (!transaction || !transaction->isActive()) {
         return Status::Error(
             "initProject: failed to begin lifecycle transaction");
+    }
+    const bool has_token = token.epoch != 0;
+    if (config_.coordination ==
+            ProjectLifecycleCoordination::FENCED &&
+        !has_token) {
+        return Status::Error(
+            "initProject: fencing token is required in FENCED mode");
+    }
+    if (has_token) {
+        if (token.project_id != project_id) {
+            return Status::Error(
+                "initProject: fencing token project mismatch");
+        }
+        if (!transaction->getForUpdate(
+                "lifecycle_fence:" + project_id)) {
+            return Status::Error(
+                "initProject: failed to lock lifecycle fence");
+        }
+        const auto fencing =
+            validateFencingTokenLocked(*transaction, token);
+        if (!fencing.ok) {
+            return fencing;
+        }
+    } else {
+        if (!transaction->getForUpdate(
+                "lifecycle_fence:" + project_id)) {
+            return Status::Error(
+                "initProject: failed to lock lifecycle fence");
+        }
+        const auto fence_guard =
+            rejectActiveFenceWithoutTokenLocked(
+                *transaction, project_id);
+        if (!fence_guard.ok) {
+            return fence_guard;
+        }
     }
     if (!transaction->getForUpdate(state_key)) {
         return Status::Error("initProject: failed to lock lifecycle state");
@@ -310,6 +735,8 @@ Status ProjectLifecycle::initProject(
     t.timestamp   = now;
     t.actor       = actor;
     t.reason      = "project initialised";
+    t.fencing_owner = has_token ? token.owner_id : "";
+    t.fencing_epoch = has_token ? token.epoch : 0;
 
     std::string log_key;
     const auto key_status =
@@ -346,7 +773,23 @@ Status ProjectLifecycle::activate(
      * @return Return value.
      */
     std::unique_lock lock(mutex_);
-    return applyTransition(project_id, ProjectState::ACTIVE, actor, {});
+    if (config_.coordination ==
+        ProjectLifecycleCoordination::FENCED) {
+        return Status::Error(
+            "activate: fencing token is required in FENCED mode");
+    }
+    return applyTransition(
+        project_id, ProjectState::ACTIVE, actor, {}, nullptr);
+}
+
+Status ProjectLifecycle::activate(
+    const std::string& project_id,
+    const std::string& actor,
+    const ProjectLifecycleFencingToken& token)
+{
+    std::unique_lock lock(mutex_);
+    return applyTransition(
+        project_id, ProjectState::ACTIVE, actor, {}, &token);
 }
 
 /**
@@ -369,7 +812,32 @@ Status ProjectLifecycle::archive(
      * @return Return value.
      */
     std::unique_lock lock(mutex_);
-    return applyTransition(project_id, ProjectState::ARCHIVED, actor, reason);
+    if (config_.coordination ==
+        ProjectLifecycleCoordination::FENCED) {
+        return Status::Error(
+            "archive: fencing token is required in FENCED mode");
+    }
+    return applyTransition(
+        project_id, ProjectState::ARCHIVED, actor, reason, nullptr);
+}
+
+Status ProjectLifecycle::archive(
+    const std::string& project_id,
+    const std::string& actor,
+    const std::string& reason,
+    const ProjectLifecycleFencingToken& token)
+{
+    std::unique_lock lock(mutex_);
+    return applyTransition(
+        project_id, ProjectState::ARCHIVED, actor, reason, &token);
+}
+
+Status ProjectLifecycle::archive(
+    const std::string& project_id,
+    const std::string& actor,
+    const ProjectLifecycleFencingToken& token)
+{
+    return archive(project_id, actor, {}, token);
 }
 
 /**
@@ -390,7 +858,23 @@ Status ProjectLifecycle::deleteProject(
      * @return Return value.
      */
     std::unique_lock lock(mutex_);
-    return applyTransition(project_id, ProjectState::DELETED, actor, {});
+    if (config_.coordination ==
+        ProjectLifecycleCoordination::FENCED) {
+        return Status::Error(
+            "deleteProject: fencing token is required in FENCED mode");
+    }
+    return applyTransition(
+        project_id, ProjectState::DELETED, actor, {}, nullptr);
+}
+
+Status ProjectLifecycle::deleteProject(
+    const std::string& project_id,
+    const std::string& actor,
+    const ProjectLifecycleFencingToken& token)
+{
+    std::unique_lock lock(mutex_);
+    return applyTransition(
+        project_id, ProjectState::DELETED, actor, {}, &token);
 }
 
 std::optional<ProjectState> ProjectLifecycle::getState(
@@ -443,6 +927,12 @@ ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
                 if (entry.actor.empty()) {
                     ++result.unattributed_entries;
                 }
+                if (config_.coordination ==
+                        ProjectLifecycleCoordination::FENCED &&
+                    (entry.fencing_epoch == 0 ||
+                     entry.fencing_owner.empty())) {
+                    ++result.unfenced_entries;
+                }
                 result.entries.push_back(std::move(entry));
             } catch (const std::exception &) {
                 ++result.invalid_entries;
@@ -456,14 +946,17 @@ ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
             "getAuditTrailChecked: failed to scan persisted audit entries: " +
             scan.error().context();
     } else if (result.invalid_entries != 0 ||
-               result.unattributed_entries != 0) {
+               result.unattributed_entries != 0 ||
+               result.unfenced_entries != 0) {
         result.state = ProjectAuditTrailState::DEGRADED;
         result.message =
             "getAuditTrailChecked: skipped " +
             std::to_string(result.invalid_entries) +
             " malformed audit entries; retained " +
             std::to_string(result.unattributed_entries) +
-            " historical unattributed entries";
+            " historical unattributed entries; retained " +
+            std::to_string(result.unfenced_entries) +
+            " unfenced entries";
     }
 
     // Entries are already ordered by key (nanosecond timestamp suffix).

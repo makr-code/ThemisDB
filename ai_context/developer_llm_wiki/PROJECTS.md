@@ -21,6 +21,10 @@ Human_Author: "ThemisDB Team"
 - Initialization and legal transitions lock the lifecycle key and commit the
   state and audit record in one RocksDB transaction. A failed lock or commit
   returns an error without an internal retry.
+- Production multi-manager use selects `FENCED` coordination, acquires a
+  project lease, and validates its monotonic epoch in the same transaction.
+  Leases do not expire by wall clock: release or audited force-acquire changes
+  the epoch, so stale tokens and clock rollback fail closed.
 - `getAuditTrailChecked()` returns COMPLETE, DEGRADED, or UNAVAILABLE. The
   compatibility `getAuditTrail()` view returns valid records but cannot prove
   completeness.
@@ -44,9 +48,10 @@ once to the caller. Any caller recovery loop must be bounded and observable.
   its count.
 - A scan/storage failure makes the result UNAVAILABLE and retains only
   explicitly partial entries.
-- The transaction serializes independent managers using the same storage.
-  Independent storage processes remain outside the supported contract until
-  ownership and fencing are explicitly designed and fault-tested.
+- The legacy constructor remains explicitly single-writer and cannot bypass an
+  active persisted fence. FENCED mode is the supported ownership boundary for
+  managers sharing the authoritative store; unaffiliated stores still require
+  an external distributed-consensus boundary.
 - The in-memory project audit log and collaboration feed are bounded but not
   durable retention; bundle import/export remains interface-only.
 

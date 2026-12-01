@@ -82,7 +82,9 @@ enthält außerdem keine produktive Bundle-Implementierung.
 | PRJ-LC-01 | Leerer `project_id`, leerer Actor oder Null-Storage darf keinen Lebenszykluszustand erzeugen oder mutieren. |
 | PRJ-LC-02 | Erfolg von `initProject`/Transition bedeutet atomischen State+Audit-Commit; Fehler erzeugt keinen bestätigten Teilzustand. |
 | PRJ-LC-03 | `getAuditTrailChecked()` meldet COMPLETE, DEGRADED (mit Anzahl invalider Einträge) oder UNAVAILABLE; Teilresultate werden nicht als vollständig beschriftet. |
-| PRJ-LC-04 | Zwei Lifecycle-Manager auf demselben Storage dürfen dieselbe Transition nicht beide bestätigen; Lock-Timeout, Busy und Restart müssen in der Release-Konfiguration geprüft werden. Unabhängige Prozesse bleiben bis zu einer verifizierten Ownership-/Fencing-Architektur blockiert. |
+| PRJ-LC-04 | FENCED-Deployments müssen Lease-Token mit Owner, Project und monotoner Epoch persistieren. Derselbe Storage darf eine Transition nur für den aktuellen Token bestätigen. Release und explizites Force-Acquire invalidieren alte Epochen; Wall-Clock-Rollback darf keinen Token wiederbeleben. Unabhängige Datenbank-Replikate benötigen weiterhin eine externe Consensus-/Fencing-Grenze. |
+| PRJ-LC-05 | Produktions-Mehrprozessbetrieb muss `ProjectLifecycleCoordination::FENCED` explizit auswählen. Der Legacy-Konstruktor ist nur `LOCAL_SINGLE_WRITER`, erkennt aber aktive persistierte Fences und darf diese niemals umgehen. |
+| PRJ-LC-06 | Force-Acquire muss Actor, Reason, Previous Owner und beide Epochen atomar mit dem neuen Fence persistieren. Ein leerer Actor oder Grund ist blockierend. |
 | PRJ-PERF-01 | Kein numerisches Latenz- oder Durchsatzziel gilt als erfüllt, bevor fünf unabhängige Release-Profil-Läufe mit vollständiger Hardware-, Dataset- und RocksDB-Metadaten gespeichert sind. |
 
 ## Review / Sourcecode-Audit-Nachweis

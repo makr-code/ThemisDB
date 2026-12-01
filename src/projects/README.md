@@ -60,9 +60,11 @@ Out of scope:
 - snapshots capture project document metadata, not document blobs.
 - collaboration callbacks run synchronously from `notifyChange()`; callbacks can delay later notifications.
 - collaboration change history is bounded to 10,000 entries per manager; `InMemoryProjectAuditLog` defaults to 100,000 entries and evicts the oldest 10% when full.
-- lifecycle validation and mutation use a locked RocksDB transaction, so
-  competing managers over the same storage cannot both acknowledge the same
-  state transition. Independent storage processes remain unsupported
+- lifecycle production coordination uses persisted, monotonic fencing tokens.
+  Leases end by release or explicit administrative force-acquire; no
+  wall-clock rollback can revive an old epoch. The legacy constructor remains
+  explicitly `LOCAL_SINGLE_WRITER`; deployments with multiple managers must
+  select `FENCED`.
 - the module exposes no general authentication, deployment configuration, or authorization middleware; sharing/locking APIs are not a substitute for application-level access control.
 
 ## Usage

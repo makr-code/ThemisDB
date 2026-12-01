@@ -26,6 +26,10 @@ The projects module composes lifecycle state management, immutable project snaps
 1. Lifecycle and versioning plane
 - `ProjectLifecycle` validates transitions and atomically writes lifecycle state
   and its transition record through a locked RocksDB transaction.
+- FENCED mode acquires a persisted project lease with a monotonic epoch and
+  validates it in the same transaction as the state mutation. Released,
+  mismatched, or stale owners fail closed. Leases have no wall-clock expiry:
+  explicit force-acquire records a reason and actor and advances the epoch.
 - `getAuditTrailChecked()` exposes complete, degraded, and unavailable reads;
   malformed records are counted and storage scan failures are not hidden.
 - `ProjectVersioning` captures project document metadata, stores snapshot metadata/content, and checks its SHA-256 checksum on restore.
@@ -63,10 +67,11 @@ The projects module composes lifecycle state management, immutable project snaps
 
 - **Provides:** [`ProjectLifecycle`](../../include/projects/project_lifecycle.h), [`ProjectVersioning`](../../include/projects/project_versioning.h) and [`CollaborationManager`](../../include/projects/collaboration_manager.h) expose typed state, metadata snapshot and sharing/change operations. [`test_projects.cpp`](../../tests/projects/test_projects.cpp) directly constructs these managers; no production endpoint wiring for these representative APIs is established by that fixture. Bundle management remains an interface only.
 - **Consumes:** managers retain shared RocksDB ownership; collaboration optionally retains shared audit and metrics sinks and invokes registered callbacks synchronously. Project sources are gated by `THEMIS_ENABLE_CONTENT` in [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) and [`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake); registration in [tests](../../tests/projects/CMakeLists.txt) is not a passing build.
-- **Contract:** lifecycle state/audit writes use a locked RocksDB transaction,
-  so separate manager instances on the same storage cannot both acknowledge
-  one stale transition. Independent storage processes are outside this
-  module's contract. Callback execution
+- **Contract:** FENCED lifecycle state/audit writes lock the persisted lease
+  and state in one RocksDB transaction, so separate managers using the
+  authoritative store cannot acknowledge a stale transition. The legacy
+  constructor is explicitly single-writer; it still rejects mutations while a
+  persisted FENCED lease is active, preventing mixed-version bypass. Callback execution
   holds the subscriber shared lock; slow or reentrant subscription changes need
   care, and no cancellation contract is established. `shareProject` writes users
   sequentially, so a failed write can leave earlier grants; `revokeAccess`
@@ -123,12 +128,13 @@ developer-wiki snapshot is not proof of the current worktree.
   cascade over project, template, snapshot, share, object, document or index
   records. No verified caller enforces these states.
 * State and the audit record now commit in one locked RocksDB transaction, and
-  a failed commit reports no accepted transition. Audit reads label malformed or
-  historical actor-less records as degraded and storage scan failure as
-  unavailable. Clock-derived log keys are not a guaranteed unique sequence.
-  The implementation requires an actor for new transitions but does not prove
-  authorization or tamper evidence; an owning caller must provide those
-  controls.
+  a failed commit reports no accepted transition. In FENCED mode, the owning
+  process must acquire a project lease first; mutation and fence validation are
+  one transaction. Audit reads label malformed, historical actor-less, or
+  unfenced records as degraded and storage scan failure as unavailable.
+  Clock-derived log keys use bounded collision checks. The implementation
+  requires an actor and fencing identity but does not prove authorization or
+  tamper evidence; an owning caller must provide those controls.
 
 ### Snapshot to restore and diff consumers
 

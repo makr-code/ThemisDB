@@ -183,6 +183,179 @@ TEST_F(ProjectsPhase4Test, PRH02G_ConcurrentManagersAcceptOneTransition) {
     EXPECT_EQ(audit.entries.size(), 3u);
 }
 
+TEST_F(ProjectsPhase4Test, PRH02H_FencedModeRequiresCurrentToken) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        pl.acquireFencingToken("fenced-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto token = std::get<ProjectLifecycleFencingToken>(acquired);
+
+    EXPECT_FALSE(pl.initProject("fenced-proj", "owner").ok);
+    ASSERT_TRUE(pl.initProject("fenced-proj", "owner", token).ok);
+    ASSERT_TRUE(pl.activate("fenced-proj", "operator", token).ok);
+    EXPECT_FALSE(pl.archive("fenced-proj", "operator").ok);
+    EXPECT_TRUE(pl.archive("fenced-proj", "operator", token).ok);
+    EXPECT_EQ(pl.getState("fenced-proj"),
+              std::optional<ProjectState>(ProjectState::ARCHIVED));
+    const auto audit = pl.getAuditTrailChecked("fenced-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    EXPECT_EQ(audit.unfenced_entries, 0u);
+    ASSERT_FALSE(audit.entries.empty());
+    EXPECT_EQ(audit.entries.back().fencing_owner, "node-a");
+    EXPECT_EQ(audit.entries.back().fencing_epoch, token.epoch);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02I_FencingRejectsOtherActiveOwner) {
+    ProjectLifecycle first(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    ProjectLifecycle second(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        first.acquireFencingToken("exclusive-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+
+    const auto denied =
+        second.acquireFencingToken("exclusive-fence-proj", "node-b");
+    ASSERT_TRUE(std::holds_alternative<Status>(denied));
+    EXPECT_FALSE(std::get<Status>(denied).ok);
+    EXPECT_NE(std::get<Status>(denied).message.find("another owner"),
+              std::string::npos);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02J_ReleasedTokenCannotWrite) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto first_result =
+        pl.acquireFencingToken("stale-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        first_result));
+    const auto first = std::get<ProjectLifecycleFencingToken>(first_result);
+    ASSERT_TRUE(pl.initProject("stale-fence-proj", "owner", first).ok);
+    ASSERT_TRUE(pl.activate("stale-fence-proj", "operator", first).ok);
+    ASSERT_TRUE(pl.releaseFencingToken(first).ok);
+
+    auto second_result =
+        pl.acquireFencingToken("stale-fence-proj", "node-b");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        second_result));
+    const auto second =
+        std::get<ProjectLifecycleFencingToken>(second_result);
+    EXPECT_GT(second.epoch, first.epoch);
+    EXPECT_FALSE(
+        pl.archive("stale-fence-proj", "stale-owner", "bad", first).ok);
+    EXPECT_TRUE(
+        pl.archive("stale-fence-proj", "current-owner", "ok", second).ok);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02K_FencingConfigIsValidated) {
+    EXPECT_THROW(
+        ProjectLifecycle(
+            storage_,
+            ProjectLifecycleConfig{
+                static_cast<ProjectLifecycleCoordination>(99)
+            }),
+        std::invalid_argument);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02L_LegacyModeCannotBypassActiveFence) {
+    ProjectLifecycle fenced(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        fenced.acquireFencingToken("mixed-mode-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto token = std::get<ProjectLifecycleFencingToken>(acquired);
+
+    ProjectLifecycle legacy(storage_);
+    const auto bypass = legacy.initProject("mixed-mode-proj", "legacy-owner");
+    EXPECT_FALSE(bypass.ok);
+    EXPECT_NE(bypass.message.find("fencing token"), std::string::npos);
+    EXPECT_FALSE(legacy.getState("mixed-mode-proj").has_value());
+
+    ASSERT_TRUE(fenced.releaseFencingToken(token).ok);
+    EXPECT_TRUE(
+        legacy.initProject("mixed-mode-proj", "legacy-owner").ok);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02M_ForcedFenceSupersedesAndIsAuditable) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto acquired =
+        pl.acquireFencingToken("forced-fence-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(acquired));
+    const auto stale = std::get<ProjectLifecycleFencingToken>(acquired);
+    ASSERT_TRUE(pl.initProject(
+        "forced-fence-proj", "owner", stale).ok);
+
+    const auto forced = pl.forceAcquireFencingToken(
+        "forced-fence-proj", "node-b", "node-a crash recovery", "admin");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(forced));
+    const auto current = std::get<ProjectLifecycleFencingToken>(forced);
+    EXPECT_GT(current.epoch, stale.epoch);
+
+    const auto status =
+        pl.activate("forced-fence-proj", "stale-owner", stale);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("stale"), std::string::npos);
+    EXPECT_TRUE(pl.activate(
+        "forced-fence-proj", "current-owner", current).ok);
+
+    std::string event;
+    ASSERT_TRUE(storage_->get(
+        "lifecycle_fence_log:forced-fence-proj:" +
+            std::to_string(current.epoch),
+        event));
+    const auto parsed = nlohmann::json::parse(event);
+    EXPECT_EQ(parsed.value("actor", ""), "admin");
+    EXPECT_EQ(parsed.value("reason", ""), "node-a crash recovery");
+}
+
+TEST_F(ProjectsPhase4Test, PRH02N_SameOwnerReacquisitionFencesOldProcess) {
+    ProjectLifecycle pl(
+        storage_,
+        ProjectLifecycleConfig{
+            ProjectLifecycleCoordination::FENCED
+        });
+    auto old_result =
+        pl.acquireFencingToken("same-owner-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        old_result));
+    const auto old_token =
+        std::get<ProjectLifecycleFencingToken>(old_result);
+    ASSERT_TRUE(pl.initProject(
+        "same-owner-proj", "owner", old_token).ok);
+
+    auto new_result =
+        pl.acquireFencingToken("same-owner-proj", "node-a");
+    ASSERT_TRUE(std::holds_alternative<ProjectLifecycleFencingToken>(
+        new_result));
+    const auto new_token =
+        std::get<ProjectLifecycleFencingToken>(new_result);
+    EXPECT_GT(new_token.epoch, old_token.epoch);
+    EXPECT_FALSE(pl.activate(
+        "same-owner-proj", "old-process", old_token).ok);
+    EXPECT_TRUE(pl.activate(
+        "same-owner-proj", "new-process", new_token).ok);
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // PRH-03: Snapshot checksum integrity validation
 // ──────────────────────────────────────────────────────────────────────────────

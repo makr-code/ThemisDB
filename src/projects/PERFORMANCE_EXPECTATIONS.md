@@ -48,6 +48,7 @@ Human_Author: "ThemisDB Team"
 | PRJG-2 | Project hot-path p99 threshold | Not established |
 | PRJG-3 | Complete project benchmark manifest | Not established |
 | PRJG-4 | Lifecycle state/audit atomicity under closed-storage failure injection | Focused test `PRH02C`; repeat in the configured release-critical profile |
+| PRJG-5 | Fencing lease acquisition, stale-token rejection, release, forced takeover, and mixed-mode bypass prevention | Focused tests `PRH02H`–`PRH02M`; crash/restart and lock-timeout evidence remain open |
 
 ## Validation
 
