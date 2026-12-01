@@ -26,6 +26,7 @@ class ProcessConflictResolverCallback;
  */
 struct ConflictResolverConfig {
   std::string strategy = "LWW";  // LWW, FWW, or custom
+  /// Soft callback wait budget. Zero returns fallback immediately.
   uint32_t callback_timeout_ms = 5000;
   uint32_t batch_size = 100;
 };
@@ -66,7 +67,10 @@ struct ConflictResolverStats {
 class ProcessConflictResolver {
  public:
   /**
-   * @brief Factory method to create conflict resolver.
+   * @brief Create a conflict resolver with a validated strategy.
+   * @param config Strategy and callback wait configuration.
+   * @return Resolver instance.
+   * @throws std::invalid_argument if @p config.strategy is not LWW, FWW, or custom.
    */
   static std::unique_ptr<ProcessConflictResolver> Create(
       const ConflictResolverConfig& config);
@@ -84,6 +88,21 @@ class ProcessConflictResolver {
 
   /**
    * @brief Detect and resolve conflict between two versions.
+   *
+   * @param model_id Non-empty model identifier.
+   * @param v1_id First candidate version identifier.
+   * @param v1_timestamp First candidate timestamp in milliseconds.
+   * @param v1_sender First candidate source node.
+   * @param v2_id Second candidate version identifier; must differ from @p v1_id.
+   * @param v2_timestamp Second candidate timestamp in milliseconds.
+   * @param v2_sender Second candidate source node.
+   * @return One of @p v1_id or @p v2_id. Invalid, failed, or timed-out
+   *         custom callbacks use the deterministic LWW fallback.
+   * @throws std::invalid_argument for an empty model/version ID or identical
+   *         candidate version IDs.
+   * @note Callback code cannot be forcibly cancelled. At most one timed-out
+   *       custom callback remains in flight; later resolutions fail over to LWW
+   *       until that callback returns.
    */
   std::string ResolveConflict(const std::string& model_id,
                               const std::string& v1_id,

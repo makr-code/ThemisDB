@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-01"
-Last Updated: "2026-11-10"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "GitHub Copilot (exact model backend not recorded)"
@@ -44,7 +44,9 @@ and [implementation notes](../../src/process/IMPLEMENTATION.md).
   Returned context depends on the available stored data and configured
   integrations.
 - `ProcessLightRetriever` supports LOCAL, GLOBAL, and keyword-routed AUTO.
-  GLOBAL can fall back to LOCAL if community reports are unavailable. Retrieval
+  GLOBAL can fall back to LOCAL if community reports are unavailable. Missing,
+  malformed, or empty input and fallback paths are marked degraded with stable
+  reasons. Retrieval
   caps returned context bytes, GLOBAL report count, LOCAL prompt lines, and
   LOCAL traversal depth, and reports elapsed time and returned bytes. Timeout
   is detected after synchronous dependencies return; the façade cannot cancel
@@ -56,6 +58,11 @@ and [implementation notes](../../src/process/IMPLEMENTATION.md).
   `internal_rag_stage` invariant. Profile storage and the active-domain pointer
   are separate writes, so activation and rollback are not transactional.
   Prediction scores are deterministic heuristics, not calibrated model output.
+- `ProcessConflictResolver` uses the configured custom-callback wait budget.
+  Exception, timeout, missing callback, or a winner outside the two candidates
+  uses deterministic LWW. Arbitrary callback code cannot be cancelled; at most
+  one timed-out callback remains admitted, and later calls use LWW until it
+  returns. Invalid strategy/input is rejected rather than silently defaulted.
 - Audit, telemetry, and federation interfaces must be checked against their
   implementation before relying on persistence, transport, cryptographic
   integrity, quorum, or production-readiness claims.
