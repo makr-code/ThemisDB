@@ -53,7 +53,7 @@ if(THEMIS_WHISPER_STUB_MODE)
     target_compile_definitions(whisper_plugin PUBLIC THEMIS_WHISPER_STUB_MODE=1)
     message(STATUS "  whisper_plugin: THEMIS_WHISPER_STUB_MODE=ON (TEST ONLY)")
 endif()
-if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$" OR THEMIS_RELEASE_BUILD)
     target_compile_definitions(whisper_plugin PUBLIC THEMIS_RELEASE_BUILD=1)
 endif()
 

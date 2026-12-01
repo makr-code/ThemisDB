@@ -95,11 +95,37 @@ public:
                                                 float sample_rate,
                                                 const DiarisationConfig& cfg);
 
-    /** Request cancellation: aborts in-flight streams and rejects new work until initialize(). */
+    /**
+     * @brief Request cooperative cancellation.
+     *
+     * Purpose: abort in-flight streaming and reject new work.
+     * Behavior: sets an atomic flag only; never blocks and never takes a lock, so it is safe to
+     * call from any thread, including from inside a stream callback. A running transcribeStream()
+     * aborts at its next emitted token and returns success=false, error_message="cancelled".
+     * transcribe()/transcribeStream()/transcribeWithDiarisation() started afterwards fail with
+     * "cancelled"; detectLanguage() returns an empty result. Cancellation is cooperative: a
+     * backend call that emits no tokens (e.g. a bulk whisper.cpp inference) is not interrupted
+     * and runs to completion. The flag is cleared by the next initialize().
+     * @return void (no failure mode).
+     */
     void requestCancel() { cancel_requested_.store(true, std::memory_order_release); }
+
+    /** @brief True if requestCancel()/shutdown() was called and initialize() has not reset it.
+     *  Thread-safe, lock-free, non-blocking. */
     bool isCancelRequested() const { return cancel_requested_.load(std::memory_order_acquire); }
 
-    /** Cancel outstanding work and mark the plugin uninitialized. */
+    /**
+     * @brief Cancel outstanding work, drain in-flight calls, and mark the plugin uninitialized.
+     *
+     * Ordering: raises the cancel flag first, then acquires the transcriber mutex (waiting for any
+     * running transcriber call to return), then clears the initialized flag. After return no
+     * transcriber call is executing and isInitialized() is false; later calls fail with
+     * "not initialized". Cooperative limitation: a running backend call is waited for, not
+     * interrupted, so shutdown() may block for the duration of a non-streaming inference.
+     * Thread-safe and idempotent. Must NOT be called from within a stream callback (the callback
+     * runs under the transcriber mutex; use requestCancel() there). Re-enable with initialize().
+     * @return void (no failure mode).
+     */
     void shutdown();
 
     std::string getModelId() const override;
@@ -128,10 +154,17 @@ private:
     std::unique_ptr<IVoiceActivityDetector> vad_;
     VadConfig vad_cfg_;
     std::atomic<bool>     initialized_{false};
-    std::atomic<bool>     cancel_requested_{false};
+    std::atomic<bool>     cancel_requested_{false};  ///< cooperative cancel flag; cleared by initialize()
     bool                  stub_backend_ = false;   ///< default ctor selected the test-only stub
-    std::string           backend_kind_ = "none";  ///< whisper_cpp | stub | injected | none
+    /// Backend identity advertised in results/statistics: whisper_cpp | stub (test-only) |
+    /// injected (test constructor) | none (no backend; initialize() fails).
+    std::string           backend_kind_ = "none";
+    /// Validates PCM (non-empty, all samples finite) and sample rate (finite, 8000..384000 Hz).
+    /// @param[out] err human-readable reason on failure. @return true when input is acceptable.
     bool validateInput(const std::vector<float>& pcm, float sample_rate, std::string& err) const;
+    /// Stamps stage="preview" and backend metadata, validates output (confidence in [0,1],
+    /// duration finite and >= 0) and applies quality_threshold. On violation converts the result to
+    /// success=false with an error_message and cleared text. @return true iff result is accepted.
     bool finalizeResult(audio::TranscriptionResult& result) const;
     std::atomic<uint64_t> transcription_count_{0};
     std::atomic<uint64_t> error_count_{0};

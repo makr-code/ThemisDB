@@ -404,6 +404,29 @@ TEST(WhisperPluginFocusedTests, V7_PreviewMetadataAndNoGaClaim) {
     EXPECT_TRUE(st["feature_flags"].contains("allow_stub_backend"));
 }
 
+TEST(WhisperPluginFocusedTests, V8_ShutdownDrainsInFlightCall) {
+    auto t = std::make_unique<InMemoryWhisperTranscriber>();
+    t->setNextResult(okPreset());
+    t->setStreamTokens({{"a", 0, 1, 0.9f}});
+    WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
+    ASSERT_TRUE(p.initialize("m", {}));
+    std::atomic<bool> in_cb{false}, shut_done{false};
+    std::thread worker([&] {
+        (void)p.transcribeStream({0.1f}, 16000.f, [&](const TranscriptionToken&) {
+            in_cb = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        });
+    });
+    while (!in_cb) std::this_thread::yield();
+    std::thread sd([&] { p.shutdown(); shut_done = true; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    EXPECT_FALSE(shut_done.load());  // blocked until the running call drains
+    worker.join();
+    sd.join();
+    EXPECT_TRUE(shut_done.load());
+    EXPECT_FALSE(p.isInitialized());
+}
+
 // Opt-in real-model test (#7558). Fixture pin: ggml-tiny.en.bin; supply the path via
 // THEMIS_WHISPER_TEST_MODEL and the expected SHA-256 via THEMIS_WHISPER_TEST_MODEL_SHA256.
 // Skips explicitly only when fixture or hash is absent. No model is downloaded here.
@@ -426,7 +449,13 @@ TEST(WhisperPluginFocusedTests, E3_DetectLanguageAfterInit) {
     t->setNextLanguage({"en", 0.9f});
     WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
     p.initialize("", {});
-    EXPECT_EQ(p.detectLanguage({}, 16000.f).language, "en");
+    EXPECT_EQ(p.detectLanguage({0.1f}, 16000.f).language, "en");
+    // #7558: invalid input yields "unknown" (no error channel), never the backend's answer.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(p.detectLanguage({}, 16000.f).language, "unknown");
+    EXPECT_EQ(p.detectLanguage({nan}, 16000.f).language, "unknown");
+    EXPECT_EQ(p.detectLanguage({0.1f}, 0.f).language, "unknown");
+    EXPECT_EQ(p.detectLanguage({0.1f}, nan).language, "unknown");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

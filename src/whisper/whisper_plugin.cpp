@@ -85,7 +85,13 @@ WhisperPlugin::WhisperPlugin(std::unique_ptr<IWhisperTranscriber> transcriber,
 }
 
 void WhisperPlugin::shutdown() {
+    // Order: (1) raise cancel first so a running stream aborts at its next token and releases
+    // transcriber_mutex_; (2) take the mutex to drain any in-flight transcriber call; (3) only then
+    // mark uninitialized. No deadlock: cancel is an atomic, and callbacks that call requestCancel()
+    // never take the mutex. Do NOT call shutdown() from inside a stream callback (the callback runs
+    // while transcriber_mutex_ is held, so it would self-deadlock).
     cancel_requested_.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(transcriber_mutex_);
     initialized_.store(false, std::memory_order_release);
 }
 
@@ -319,7 +325,10 @@ audio::LanguageDetectionResult WhisperPlugin::detectLanguage(
         const std::vector<float>& pcm, float sample_rate) {
     if (!initialized_.load(std::memory_order_acquire)) return {};
     if (cancel_requested_.load(std::memory_order_acquire)) return {};
-    if (!std::isfinite(sample_rate) || sample_rate <= 0.0f) return {};
+    {
+        std::string verr;
+        if (!validateInput(pcm, sample_rate, verr)) return {"unknown", 0.0f};
+    }
     audio::LanguageDetectionResult result;
     {
         std::lock_guard<std::mutex> lock(transcriber_mutex_);
