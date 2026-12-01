@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-21
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -27,8 +27,9 @@ specific contract code.
 3. Check `encrypted_dir`, `mount_point`, and the `encryption` settings in
    `multi_level_storage.levels`.
 4. Inspect the returned `Result` message and module/host logs before retrying.
-5. Verify the resulting mount state directly on the host. Do not treat
-   `unmountAll()` success as proof that all levels unmounted.
+5. Verify the resulting mount state directly on the host. `unmountAll()` now
+   reports aggregated per-level failures; shutdown logs degraded cleanup state
+   because the plugin lifecycle callback cannot return it.
 
 Do not silently redirect an encrypted level to the `OFFEN` path; `OFFEN` is
 an explicitly unencrypted configuration.
@@ -69,7 +70,9 @@ with either current build mode. Confirm compatibility with the data owner.
 the scheduler and registered a schedule/callback. The scheduler calls
 callbacks with `(level, true, "")`; it swallows exceptions and advances its
 check timestamp after an attempt. Its callback arguments therefore do not
-prove rotation succeeded.
+prove rotation succeeded. Invalid intervals, missing automatic-rotation
+callbacks, corrupt persisted state, and scheduler thread-start failure are
+reported as errors and do not start an ambiguous schedule.
 
 For `MultiLevelEncryptedStorage::rotateKey()`, inspect provider version, both
 container paths, mount state, and preserved data before retrying. The source

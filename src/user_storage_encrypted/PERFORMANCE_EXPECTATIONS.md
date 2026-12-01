@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-08-08
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -42,6 +42,25 @@ smoke entry with `user_storage_encrypted` and `release_critical` labels.
   repeated-run data are needed before publishing p95/p99 or throughput claims.
 - Simulated and stub-backed cases must not be used to claim user-visible
   encrypted-storage performance.
+
+## Release validation gates
+
+The following are required before a performance or release-readiness claim;
+they are not passed by the presence of benchmark sources:
+
+1. Run the real backend availability/mount path on a declared host with
+   gocryptfs and FUSE versions, filesystem, compiler, and build mode recorded.
+2. Capture at least 30 repetitions and report p50/p95/p99 for mount, unmount,
+   rotation preparation, and read/write workloads.
+3. Record every timeout, cleanup failure, skipped case, and degraded recovery
+   state; a timed-out case may not be counted as a successful measurement.
+4. Compare against an approved numeric baseline and failure budget. Until that
+   baseline is reviewed, benchmark results are evidence only, not a gate.
+
+Correctness and safety gates are executable module tests for invalid
+configuration, partial list integrity, scheduler bounds, and selected-KDF
+failure. Real encrypted I/O and provider recovery remain separate controlled
+integration gates and are not satisfied by in-process stubs or sleeps.
 
 See [benchmark directory notes](../../benchmarks/user_storage_encrypted/README.md)
 for build and registration details.

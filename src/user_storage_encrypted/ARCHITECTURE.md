@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-08-08
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -26,7 +26,9 @@ The backend validates container/mount paths, manages gocryptfs lifecycle
 commands, and sends key bytes to the child process through stdin on supported
 POSIX builds. `Argon2idKeyDerivationService` can be supplied when directly
 constructing a backend; the multi-level plugin currently constructs the
-backend without a KDF service.
+backend without a KDF service. Mount success is accepted only after host
+mount state is observed; a failed command makes one cleanup attempt if it left
+a partial mount and reports any cleanup error.
 
 `KeyRotationScheduler` is a separate API with one automatic polling thread and
 an optional rotation-state store. `triggerRotation()` is a manual callback
@@ -61,10 +63,12 @@ gates and [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) for HTTP
 compilation. A built plugin with `auto_load: false` is not a loaded plugin.
 
 **Contract.** Destruction calls `shutdown()`, which only unmounts after
-successful initialization; a failed multi-level initialization can leave
-earlier mounts. `unmountAll()` discards per-level failures. CRUD returns
-message-bearing results, but listing skips unreadable records and can return
-partial data without an error; JSON writes are not a durability guarantee.
+successful initialization. A failed multi-level initialization now makes one
+bounded cleanup pass before clearing runtime handles. `unmountAll()` continues
+after per-level failures and returns an aggregate error; `shutdown()` logs that
+degraded cleanup state. CRUD returns message-bearing results, and listing
+returns an error if directory iteration or any selected JSON record read fails;
+JSON writes remain outside any fsync/durability guarantee.
 User/group IDs are concatenated into filesystem paths without an identifier
 confinement check in the path helpers. The caller must enforce trusted IDs,
 filesystem access and tenant/level authorization; a security level is not a
@@ -77,9 +81,10 @@ re-enter it, and shutdown joins the polling thread without preempting a
 callback. Lifecycle/rotation require caller synchronization. See
 [`key_rotation_scheduler.cpp`](key_rotation_scheduler.cpp) and
 [`API.md`](API.md).
-The POSIX child I/O timeout path in
-[`gocryptfs_backend.cpp`](gocryptfs_backend.cpp) waits for the child after a
-read timeout; the timeout alone does not establish a bounded process wait.
+The POSIX child I/O paths in
+[`gocryptfs_backend.cpp`](gocryptfs_backend.cpp) use bounded command waits with
+graceful-then-forceful termination. Stale-mount fallback commands are likewise
+bounded to one finite attempt per command.
 
 **Target (proposed).** Harden identifier confinement and caller authorization,
 and define initialization, list and failure semantics in the
