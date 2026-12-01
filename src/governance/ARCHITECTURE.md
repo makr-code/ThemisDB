@@ -152,14 +152,13 @@ uses a different explicit classification ranking, skips absent managers, and
 does not pin one generation across managers. These are decision metadata, not
 retention deletion, field transformation, or evidence that an action occurred.
 
-`reloadPolicies` stages and validates, publishes an immutable shared snapshot,
-then separately replaces the management map. Readers holding the old snapshot
-remain alive, but concurrent reload/management operations can see or produce
-different generations. After the first reload evaluation uses the snapshot,
-while add/update/remove and reporting use the management map. Its version tag
-hashes only sorted IDs, not effects or per-rule versions, and is not an
-integrity digest. Direct load/import failures retain prior management state;
-the generation is still not shared atomically with the evaluation snapshot.
+`reloadPolicies` stages and validates, while load/import and rule mutations
+publish a management map and immutable evaluation snapshot under coordinated
+locks. Readers holding an old snapshot remain alive through that call. Published
+version tags hash canonical serialized rule content, but use `std::hash` and
+remain a diagnostic generation marker rather than an integrity digest. Direct
+load/import failures retain prior management state; the manager generation is
+still separate from `PolicyEngine`'s decision/masking generation.
 See [GOV-DATA-01 and GOV-DATA-02](ROADMAP.md#governance-data-contract-follow-ups).
 
 ### Classification and masking policy → JSON helper

@@ -109,7 +109,9 @@ proposed and compatibility-sensitive changes require maintainer approval.
   compatibility for current management callers before changing public results.
   Direct YAML/JSON rule imports now stage the complete candidate and preserve
   the prior map on parse, ID, or duplicate failure; generation identity and
-  evaluation/masking snapshot unification remain open.
+  evaluation/masking snapshot unification remains open. Published manager
+  generation tags now include canonical rule content; they are diagnostic, not
+  integrity digests.
 
 - [ ] **GOV-DATA-02 — Defined decision and classification precedence** (P1;
   Target: v3.0.0, Wave 6). Owner: governance policy evaluation and tenant

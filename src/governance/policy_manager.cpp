@@ -259,7 +259,7 @@ std::shared_ptr<PolicySet> makePolicySet(
     std::sort(ids.begin(), ids.end());
     std::string concat;
     for (const auto& id : ids) {
-        concat += id;
+        concat += result->rules.at(id).toJson().dump();
         concat += '|';
     }
     result->version_hash = std::to_string(std::hash<std::string>{}(concat));
@@ -271,6 +271,11 @@ std::shared_ptr<PolicySet> makePolicySet(
 }
 
 } // namespace
+
+void PolicyManager::republishPolicySetLocked() {
+    std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+    active_policy_set_ = makePolicySet(rules_);
+}
 
 /**
  * @brief Load Rules.
@@ -371,13 +376,11 @@ bool PolicyManager::loadRules(const std::string &path) {
                 }
             }
 
-            auto new_set = makePolicySet(new_rules);
             size_t loaded_count = 0;
             {
-                std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
                 std::lock_guard<std::mutex> lock(mutex_);
                 rules_.swap(new_rules);
-                active_policy_set_ = new_set;
+                republishPolicySetLocked();
                 loaded_count = rules_.size();
             }
             THEMIS_INFO("Loaded {} policy rules from YAML: {}", loaded_count, path);
@@ -440,6 +443,7 @@ bool PolicyManager::saveRules(const std::string &path) {
 void PolicyManager::addRule(const PolicyRule &rule) {
     std::lock_guard<std::mutex> lock(mutex_);
     rules_[rule.id] = rule;
+    republishPolicySetLocked();
     THEMIS_DEBUG("Added policy rule: {} ({})", rule.id, rule.name);
 }
 
@@ -451,6 +455,7 @@ void PolicyManager::addRule(const PolicyRule &rule) {
 void PolicyManager::removeRule(const std::string &rule_id) {
     std::lock_guard<std::mutex> lock(mutex_);
     rules_.erase(rule_id);
+    republishPolicySetLocked();
     THEMIS_DEBUG("Removed policy rule: {}", rule_id);
 }
 
@@ -713,13 +718,11 @@ bool PolicyManager::importRules(const nlohmann::json &j) {
             }
         }
 
-        auto new_set = makePolicySet(new_rules);
         size_t imported_count = 0;
         {
-            std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
             std::lock_guard<std::mutex> lock(mutex_);
             rules_.swap(new_rules);
-            active_policy_set_ = new_set;
+            republishPolicySetLocked();
             imported_count = rules_.size();
         }
 
@@ -816,6 +819,7 @@ bool PolicyManager::updateRule(const std::string &rule_id, const PolicyRule &upd
         = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
     rules_[rule_id] = new_rule;
+    republishPolicySetLocked();
 
     THEMIS_INFO("Updated policy rule {} to version {}", rule_id, new_rule.version);
     return true;
@@ -867,6 +871,7 @@ bool PolicyManager::rollbackToVersion(const std::string &rule_id, const std::str
         = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 
     rules_[rule_id] = restored;
+    republishPolicySetLocked();
 
     THEMIS_INFO("Rolled back rule {} to version {} (new version: {})", rule_id, version, restored.version);
     return true;
@@ -1018,10 +1023,9 @@ bool PolicyManager::reloadPolicies(const std::string &path, std::string *err) {
     //    complete normally; the old set stays alive via ref-count until all
     //    holders release it.
     {
-        std::unique_lock<std::shared_mutex> wlock(policy_set_mutex_);
         std::lock_guard<std::mutex> lock(mutex_);
-        active_policy_set_ = new_set; // implicit conversion to shared_ptr<const PolicySet>
         rules_ = new_set->rules;
+        republishPolicySetLocked();
     }
 
     THEMIS_INFO("PolicyManager::reloadPolicies: {} rules loaded "
@@ -1139,6 +1143,7 @@ PolicyManager::PolicyResult PolicyManager::activateRuleWithValidation(
     // Log audit event
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule activated");
+    republishPolicySetLocked();
     
     result.error = PolicyError::kSuccess;
     result.rule_version = rule_it->second.version;
@@ -1175,6 +1180,7 @@ std::string PolicyManager::deprecateRule(
     
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule deprecated");
+    republishPolicySetLocked();
     
     return rule_it->second.version;
 }
@@ -1209,6 +1215,7 @@ std::string PolicyManager::retireRule(
     
     version_history_.recordVersion(rule_id, rule_it->second, user_id, 
                                      "Policy rule retired");
+    republishPolicySetLocked();
     
     return rule_it->second.version;
 }

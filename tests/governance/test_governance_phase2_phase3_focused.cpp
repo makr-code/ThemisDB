@@ -261,6 +261,35 @@ TEST_F(Phase23Test, ImportedRulesAreUsedForEvaluationImmediately) {
     EXPECT_TRUE(decision.allowed);
     ASSERT_EQ(decision.applied_rules.size(), 1u);
     EXPECT_EQ(decision.applied_rules.front(), "public-read");
+
+    PolicyRule added;
+    added.id = "private-read";
+    added.resources = {"data/private/*"};
+    added.actions = {"read"};
+    manager.addRule(added);
+
+    const auto added_decision = manager.evaluatePolicy(
+        "data/private/item", "read", {});
+    EXPECT_TRUE(added_decision.allowed);
+}
+
+TEST_F(Phase23Test, RuleContentChangesAdvancePublishedVersion) {
+    PolicyManager manager;
+    PolicyRule rule;
+    rule.id = "versioned";
+    rule.resources = {"data/*"};
+    rule.actions = {"read"};
+    manager.addRule(rule);
+    const auto original_version = manager.activePolicyVersion();
+
+    auto updated = rule;
+    updated.allow_export = false;
+    ASSERT_TRUE(manager.updateRule(
+        rule.id, updated, "reviewer", "disable export"));
+
+    EXPECT_NE(manager.activePolicyVersion(), original_version);
+    const auto decision = manager.evaluatePolicy("data/item", "read", {});
+    EXPECT_FALSE(decision.allow_export);
 }
 
 TEST_F(Phase23Test, P2304_ActivateNonExistentRule) {

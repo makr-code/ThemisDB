@@ -380,11 +380,12 @@ private:
     PolicyVersionHistory version_history_;             // Version history manager
     DiagnosticAggregator diagnostics_;                 // Phase 2-3: diagnostic recorder
 
-    // Double-buffer for hot-reload: reloadPolicies() promotes a new PolicySet
-    // with a release-store; findApplicableRules()/evaluatePolicy() acquire a
-    // shared_ptr snapshot so that in-flight reads never block on reload.
+    // Double-buffer for policy publication: load/import/reload and mutations
+    // promote a shared snapshot. Evaluations retain in-flight reader lifetime.
     mutable std::shared_mutex policy_set_mutex_;
-    std::shared_ptr<const PolicySet> active_policy_set_;  // null until first reloadPolicies()
+    std::shared_ptr<const PolicySet> active_policy_set_;
+
+    void republishPolicySetLocked();
     
     /**
      * @brief Match Pattern.
