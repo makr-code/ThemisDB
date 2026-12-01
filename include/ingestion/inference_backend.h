@@ -96,6 +96,23 @@ public:
     [[nodiscard]] virtual std::string description() const = 0;
 };
 
+/**
+ * @brief Optional dependency-injection capability for text-processing steps.
+ *
+ * Implementations must apply the backend to subsequent operations. Passing
+ * `nullptr` selects the step's unavailable/default backend. Callers must
+ * ensure the step is not concurrently reconfigured and executed unless the
+ * concrete implementation explicitly guarantees that combination.
+ */
+class ITextGenerationBackendAware {
+public:
+    virtual ~ITextGenerationBackendAware() = default;
+
+    /// Replace the backend used by future step executions.
+    virtual void setTextGenerationBackend(
+        std::shared_ptr<ITextGenerationBackend> backend) = 0;
+};
+
 // ============================================================================
 // NullTextGenerationBackend — always-unavailable fallback / stub
 // ============================================================================

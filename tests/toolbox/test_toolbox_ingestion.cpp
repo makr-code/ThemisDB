@@ -48,6 +48,22 @@ using namespace themis::toolbox;
 using namespace themis::aql;
 using namespace themis::ingestion;
 
+namespace {
+
+class AvailableTextBackend final : public ITextGenerationBackend {
+public:
+    std::string generate(const std::string&,
+                         int,
+                         double,
+                         const std::string&) override {
+        return R"({"entities":[]})";
+    }
+    bool isAvailable() const override { return true; }
+    std::string description() const override { return "test backend"; }
+};
+
+} // namespace
+
 // ─────────────────────────────────────────────────────────────────────────────
 // IngestionToolbox tests (IT-*)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -146,6 +162,30 @@ TEST(IngestionToolbox, IT12_ExtractEntitySetWithEmptyText) {
     // Verify metrics track this as empty result
     std::string metrics = tb->getMetricsText();
     EXPECT_FALSE(metrics.empty());
+}
+
+TEST(IngestionToolbox, IT13_SetTextBackendPropagatesToRegisteredSteps) {
+    auto toolbox = IngestionToolbox::createDefault();
+    auto backend = std::make_shared<AvailableTextBackend>();
+    toolbox->setTextBackend(backend);
+
+    ExtractionContext context;
+    context.manifest.detected_mime = "text/plain";
+    context.raw_text = "A sentence with enough content for extraction.";
+
+    auto ner = toolbox->stepRegistry().getStep("builtin.ner_de");
+    auto llm = toolbox->stepRegistry().getStep("builtin.llm_extract");
+    ASSERT_NE(ner, nullptr);
+    ASSERT_NE(llm, nullptr);
+    EXPECT_TRUE(llm->canHandle(context));
+    EXPECT_EQ(toolbox->textBackend(), backend);
+}
+
+TEST(IngestionToolbox, IT14_DetailedExtractionPreservesWorkflowFailure) {
+    auto toolbox = IngestionToolbox::createDefault();
+    auto result = toolbox->extractEntitySetResult(
+        "content without a configured workflow", "text/plain", "failure.txt");
+    EXPECT_FALSE(result.has_value());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -237,14 +237,18 @@ public:
      *  3. Inject the text-generation backend if one was provided.
      *  4. Return the configured toolbox instance.
      *
-     * Profile load failures are logged at `warn` level; all loadable profiles
-     * are applied and the toolbox is returned even when some profiles fail.
+     * Profile load and format-step registration failures abort the build.
+     * Earlier profiles and registrations are not rolled back.
      *
      * @return Fully configured `shared_ptr<IngestionToolbox>`.
      * @throws std::logic_error if `build()` has already been called on this
      *         builder instance.
      * @throws std::logic_error if an explicitly configured tensor step cannot
      *         be registered in a caller-supplied workflow engine.
+     * @throws std::logic_error on duplicate or otherwise invalid format-step
+     *         registration.
+     * @throws std::runtime_error when an explicitly requested profile cannot
+     *         be loaded or validated.
      */
     [[nodiscard]] std::shared_ptr<IngestionToolbox> build();
 

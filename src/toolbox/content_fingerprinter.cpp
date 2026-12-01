@@ -16,6 +16,7 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 namespace themis {
 namespace toolbox {
@@ -74,6 +75,11 @@ ContentFingerprint ContentFingerprinter::compute(std::string_view text) const {
 ContentFingerprint ContentFingerprinter::compute(
     const unsigned char* data, std::size_t len) const
 {
+    if (data == nullptr && len != 0) {
+        throw std::invalid_argument(
+            "ContentFingerprinter::compute: data must not be null when len is non-zero");
+    }
+
     auto t0 = std::chrono::steady_clock::now();
     
     ContentFingerprint fp;

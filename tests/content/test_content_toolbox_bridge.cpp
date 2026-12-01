@@ -311,6 +311,24 @@ TEST(ToolboxBuilderTest, TB16_BuildWithBridgesTwiceThrows) {
     EXPECT_THROW(b.buildWithBridges(), std::logic_error);
 }
 
+TEST(ToolboxBuilderTest, TB17_InvalidConfiguredProfileFailsBuild) {
+    ToolboxBuilder b;
+    b.withWorkflowProfile(
+        "/definitely/missing/toolbox-profile-" +
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count()) +
+        ".yaml");
+    EXPECT_THROW(b.build(), std::runtime_error);
+}
+
+TEST(ToolboxBuilderTest, TB18_DuplicateFormatRegistrationFailsBuild) {
+    ToolboxBuilder b;
+    b.withFormatExtractor(std::make_shared<MockPdfExtractor>());
+    b.withFormatExtractor(std::make_shared<MockPdfExtractor>());
+    EXPECT_THROW(b.build(), std::logic_error);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CTB — ContentToolboxBridge construction tests
 // (We test only construction/accessors without a real ContentManager)

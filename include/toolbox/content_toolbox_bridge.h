@@ -85,6 +85,15 @@ namespace toolbox {
  */
 class ContentToolboxBridge {
 public:
+    /// Observable state for an independent bridge stage or sink.
+    enum class StageState {
+        kNotAttempted,
+        kSucceeded,
+        kFailed,
+        kNoData,
+        kNotConfigured
+    };
+
     /**
      * @brief Construct the bridge.
      *
@@ -124,14 +133,26 @@ public:
 
         // IngestionToolbox output
         std::vector<ingestion::BaseEntity>   entities;   ///< NER / deontic entities
+        std::vector<ingestion::EntityRelation> relations; ///< Graph relations
         std::vector<ingestion::VectorRecord> vectors;    ///< Embedding records
 
         // Status
+        /// True only for the legacy core-operation outcome. A true value does
+        /// not imply that every optional sink succeeded; inspect @c degraded
+        /// and the stage states before retrying.
         bool ok{false};
+        bool degraded{false}; ///< True when requested enrichment or persistence was skipped/partial.
         std::string error;
 
         /// true when entities or vectors were written to external sinks
         bool sinks_written{false};
+        StageState extraction{StageState::kNotAttempted};
+        StageState graph_write{StageState::kNotAttempted};
+        StageState vector_write{StageState::kNotAttempted};
+
+        /// @return True when no attempted configured stage failed and
+        ///         extraction and every applicable sink completed.
+        [[nodiscard]] bool complete() const noexcept;
     };
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -159,7 +180,12 @@ public:
      *                     Default: "default".
      * @param user_context User context string forwarded to ContentManager for
      *                     per-user encryption and access control.
-     * @return BridgeResult with content_id, entities, vectors, and ok/error.
+     * @return Result containing explicit extraction and per-sink states. A
+     *         successful core ingest may have `ok=true` and `degraded=true`;
+     *         callers must not interpret that as complete sink durability.
+     * @note There is no retry loop or cross-sink rollback. A failed optional
+     *       sink may follow a successful content or graph write; reconcile by
+     *       stable IDs rather than blindly retrying the entire operation.
      */
     BridgeResult ingest(
         std::span<const std::byte> data,
@@ -180,8 +206,11 @@ public:
      * @param content_id    ID previously returned by `ingest()` or an earlier
      *                      `ContentManager::ingestRawBlob()` call.
      * @param collection    Target collection for the document store sink.
-     * @return BridgeResult with entities, vectors, and ok/error.
+     * @return BridgeResult with explicit partial/degraded state and per-sink
+     *         outcomes. Repeated calls may repeat upserts.
      *         `content_id` in the result is set to the input @p content_id.
+     * @note This operation does not perform security re-scan or provide
+     *       exactly-once persistence across independent stores.
      */
     BridgeResult enrichExisting(
         const std::string& content_id,
