@@ -1,11 +1,11 @@
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
 
-<!-- Status: current | source-reviewed: 2026-10-31 -->
+<!-- Status: current | source-reviewed: 2026-12-01 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!--
 Author: ThemisDB Contributors
 Created: 2026-08-08
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -23,6 +23,11 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Encrypted-storage initialization now fails closed for missing/ambiguous
+  configuration, unsupported backends, invalid rotation state, and
+  injected-KDF exceptions, with a bounded rollback attempt.
+- Collection APIs no longer mask malformed records or iteration errors as
+  partial success; unmount-all aggregates per-level failures.
 - Issue #7392 documentation sync: corrected module API/configuration, rotation and KDF integration boundaries, test registration, and benchmark evidence limits. No implementation changes.
 - Documentation governance sync: README, ARCHITECTURE, SECURITY, ROADMAP, FUTURE_ENHANCEMENTS, AUDIT, and PERFORMANCE_EXPECTATIONS aligned to source-verifiable module behavior.
 - Performance expectations updated from stale parent-module proxy mapping to explicit native benchmark symbols from the encrypted storage benchmark suite.

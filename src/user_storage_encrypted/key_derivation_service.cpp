@@ -161,8 +161,12 @@ Result<std::vector<uint8_t>> Argon2idKeyDerivationService::deriveKey(
         if (fn) [[unlikely]] {
             try {
                 return fn(master_key, salt);
+            } catch (const std::exception& e) {
+                return Result<std::vector<uint8_t>>::error(
+                    std::string("Injected KDF failed: ") + e.what());
             } catch (...) {
-                // Fall through to built-in implementation.
+                return Result<std::vector<uint8_t>>::error(
+                    "Injected KDF failed with an unknown exception");
             }
         }
     }
@@ -406,5 +410,4 @@ std::vector<uint8_t> Argon2idKeyDerivationService::generateSalt(size_t length) {
 } // namespace user_storage
 } // namespace plugins
 } // namespace themis
-
 
