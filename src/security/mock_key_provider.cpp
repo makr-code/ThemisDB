@@ -12,16 +12,12 @@
 #include "security/mock_key_provider.h"
 #include "utils/logger.h"
 #include <chrono>
-#include <sstream>
+#include <openssl/rand.h>
 #include <stdexcept>
 
 namespace themis {
 
 MockKeyProvider::MockKeyProvider() {
-    // Seed random number generator
-    std::random_device rd = {};
-    rng_.seed(rd());
-
     THEMIS_WARN("╔═══════════════════════════════════════════════════════════════╗");
     THEMIS_WARN("║  ⚠️  INSECURE CONFIGURATION: MockKeyProvider ACTIVE!  ⚠️      ║");
     THEMIS_WARN("╠═══════════════════════════════════════════════════════════════╣");
@@ -382,16 +378,13 @@ void MockKeyProvider::clear() {
 /**
  * @brief Generate Random Key.
  * @return Return value.
- * @details Calls: key(), dist().
+ * @details Calls OpenSSL RAND_bytes and fails if secure random material is unavailable.
  */
 std::vector<uint8_t> MockKeyProvider::generateRandomKey() {
     std::vector<uint8_t> key(32);  // 256 bits
-    
-    std::uniform_int_distribution<uint16_t> dist(0, 255);
-    for (auto& byte : key) {
-        byte = static_cast<uint8_t>(dist(rng_));
+    if (RAND_bytes(key.data(), static_cast<int>(key.size())) != 1) {
+        throw KeyOperationException("MockKeyProvider failed to generate random key material");
     }
-    
     return key;
 }
 

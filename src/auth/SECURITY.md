@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,6 +38,11 @@ Security in the auth module focuses on fail-closed identity validation, resilien
 - token/session flows include revocation/replay-aware support surfaces.
 - audit and metrics paths provide security-relevant observability.
 - policy/trust checks can gate downstream execution before business handlers.
+- SAML request IDs contain 128 bits from OpenSSL `RAND_bytes` and fail closed
+  when the cryptographic random source fails. MFA TOTP secrets and recovery
+  codes, auth request IDs, mock key material, and retry jitter in auth/security
+  code also use OpenSSL `RAND_bytes`; non-cryptographic standard PRNG APIs are
+  rejected by `tools/ci/check_auth_security_randomness.py`.
 
 ## Deployment Risks and Follow-ups
 

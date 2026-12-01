@@ -13,14 +13,16 @@
 #include "auth/auth_audit_logger.h"
 #include "auth/auth_metrics.h"
 #include "utils/audit_logger.h"
-#include <random>
+#include <array>
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
 #include <openssl/crypto.h>
 #include <openssl/hmac.h>
+#include <openssl/rand.h>
 #include <openssl/sha.h>
 #include <spdlog/spdlog.h>
+#include <stdexcept>
 
 namespace themis {
 namespace auth {
@@ -28,10 +30,6 @@ namespace auth {
 namespace {
     // Base32 alphabet (RFC 4648)
     constexpr char BASE32_ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    
-    // Random device for cryptographic randomness
-    std::random_device rd = {};
-    std::mt19937_64 gen(rd());
 }
 
 // ============================================================================
@@ -277,26 +275,32 @@ std::string MFAAuthenticator::getCurrentTOTP(
 std::string MFAAuthenticator::generateSecret() const {
     // Generate 20 random bytes (160 bits) for TOTP secret
     std::vector<uint8_t> secret(20);
-    std::uniform_int_distribution<> dis(0, 255);
-    
-    for (auto& byte : secret) {
-        byte = static_cast<uint8_t>(dis(gen));
+    if (RAND_bytes(secret.data(), static_cast<int>(secret.size())) != 1) {
+        throw std::runtime_error("MFA: failed to generate TOTP secret");
     }
-    
     return base32Encode(secret);
 }
 
 std::string MFAAuthenticator::generateRecoveryCode() const {
     // Generate 8-character alphanumeric recovery code
     const char charset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    std::uniform_int_distribution<> dis(0, sizeof(charset) - 2);
-    
+    constexpr auto charset_size = sizeof(charset) - 1;
+    std::array<std::uint8_t, 16> random_bytes{};
+    std::size_t next_byte = random_bytes.size();
     std::string code = {};
     code.reserve(8);
-    for (int i = 0; i < 8; ++i) {
-        code += charset[dis(gen)];
+    while (code.size() < 8) {
+        if (next_byte == random_bytes.size()) {
+            if (RAND_bytes(random_bytes.data(), static_cast<int>(random_bytes.size())) != 1) {
+                throw std::runtime_error("MFA: failed to generate recovery code");
+            }
+            next_byte = 0;
+        }
+        const auto value = random_bytes[next_byte++];
+        if (value < (256 / charset_size) * charset_size) {
+            code.push_back(charset[value % charset_size]);
+        }
     }
-    
     return code;
 }
 
@@ -412,4 +416,3 @@ uint64_t MFAAuthenticator::getTimeCounter(std::chrono::system_clock::time_point 
 
 } // namespace auth
 } // namespace themis
-

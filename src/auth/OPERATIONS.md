@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-21
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -102,6 +102,28 @@ Recovery:
 Failure posture:
 
 - degraded revocation state should not be treated as valid trust when the decision is security-critical
+
+### Scenario F: cryptographic random source failure
+
+Symptoms:
+
+- SAML request creation, MFA enrollment, auth request-ID creation, or a retry
+  path fails while obtaining random bytes.
+
+Diagnosis:
+
+- inspect OpenSSL/runtime initialization and host entropy-source health; these
+  paths do not fall back to a non-cryptographic generator.
+
+Recovery:
+
+- restore the host's supported cryptographic random source and retry the
+  operation after the runtime is healthy.
+
+Failure posture:
+
+- request IDs, MFA secrets/recovery codes, key material, and randomized retry
+  jitter are not generated from a weak source when `RAND_bytes` fails.
 
 ### Scenario D: provider and federation timeouts
 

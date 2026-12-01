@@ -218,6 +218,8 @@ TEST(AuthErrorTest, RequestIdGeneration) {
     AuthError error1(AuthErrorCode::AUTH_TOKEN_INVALID, "Message 1");
     AuthError error2(AuthErrorCode::AUTH_TOKEN_INVALID, "Message 2");
     
+    EXPECT_EQ(error1.requestId().size(), 13U);
+    EXPECT_EQ(error1.requestId().substr(0, 5), "auth-");
     // Request IDs should be unique
     EXPECT_NE(error1.requestId(), error2.requestId());
     
