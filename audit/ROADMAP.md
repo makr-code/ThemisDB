@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -550,7 +550,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
     a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
     Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: managed-overload and broader manager-boundary validation remain pending; TaskDecomposer's direct-plugin input boundary is covered by WO-27 (28/28 focused workflow tests passed on Linux with the registered source compiled directly). Do not infer real-model, TSan, or hardware results.
+  - Remaining evidence: managed-overload and broader manager-boundary validation remain pending; TaskDecomposer's direct-plugin input boundary is covered by WO-27/28 (29/29 focused workflow tests passed on Linux with the registered source compiled directly). Do not infer real-model, TSan, or hardware results.
   - [x] AI-07 TaskDecomposer direct-plugin requests enforce the same combined 1 MiB prompt/system-prompt byte ceiling and 4096 generated-token cap; exact-limit acceptance, over-limit rejection without plugin invocation, and token-cap behavior are covered by `tests/llm/test_llm_workflow_orchestration_focused.cpp` (broader AI-09/per-model admission and execution evidence remain open).
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.

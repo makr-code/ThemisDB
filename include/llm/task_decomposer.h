@@ -168,9 +168,12 @@ public:
      * @param extra_ctx Optional additional context included in the prompt.
      * @return The decomposition result; oversized prompt-plus-system input
      *         returns an unsuccessful result without invoking the plugin.
+     *         Task and extra-context inputs over their combined byte budget
+     *         are rejected before prompt assembly.
      * @note The combined input is limited to kMaxPromptBytes. Configured output
      *       tokens are capped at kMaxInferenceTokens; non-positive values use
-     *       the 512-token default.
+     *       the 512-token default. Each retry prompt is checked independently;
+     *       a retry that exceeds the byte limit is not sent.
      */
     [[nodiscard]] TaskDecompositionResult decompose(
         const std::string& task,

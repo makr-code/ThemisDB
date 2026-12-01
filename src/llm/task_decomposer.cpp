@@ -973,6 +973,15 @@ TaskDecompositionResult TaskDecomposer::decompose(
         return err;
     }
 
+    std::size_t input_bytes = 0;
+    if (!detail::addWithinLimit(input_bytes, task.size(), kMaxPromptBytes) ||
+        !detail::addWithinLimit(input_bytes, extra_ctx.size(), kMaxPromptBytes)) {
+        TaskDecompositionResult err;
+        err.error =
+            "Task decomposition inputs exceed the 1 MiB combined task and context byte limit";
+        return err;
+    }
+
     const std::string prompt = buildDecompositionPrompt(task, extra_ctx);
 
     TaskDecompositionResult final_result;

@@ -12,7 +12,7 @@
  * - **WO-18..20** — TaskDecomposer::decompose() with stub LLM plugin
  * - **WO-21..22** — TaskDecomposer::toWorkflow() conversion
  * - **WO-23..26** — WorkflowLoader::validate() error detection
- * - **WO-27** — TaskDecomposer global request-resource limits
+ * - **WO-27..28** — TaskDecomposer global request-resource limits and retry bounds
  *
  * All tests are in-process; no model files are required.
  *
@@ -438,6 +438,13 @@ TEST(WorkflowOrchestration, WO_27_DecomposeEnforcesGlobalRequestLimits) {
     TaskDecomposer decomposer(cfg);
     decomposer.setLLMPlugin(plugin);
 
+    auto raw_oversized_result = decomposer.decompose(
+        std::string(kMaxPromptBytes * 2, 'x'), std::string(kMaxPromptBytes, 'y'));
+    EXPECT_FALSE(raw_oversized_result.success);
+    EXPECT_TRUE(raw_oversized_result.decomposition_prompt.empty());
+    EXPECT_EQ(raw_oversized_result.llm_calls_made, 0);
+    EXPECT_EQ(plugin->call_count, 0);
+
     ASSERT_TRUE(decomposer.decompose("probe").success);
     const auto system_prompt_bytes =
         plugin->last_request_bytes - decomposer.buildDecompositionPrompt("probe").size();
@@ -460,6 +467,35 @@ TEST(WorkflowOrchestration, WO_27_DecomposeEnforcesGlobalRequestLimits) {
     EXPECT_NE(oversized_result.error.find("1 MiB"), std::string::npos);
     EXPECT_EQ(oversized_result.llm_calls_made, 0);
     EXPECT_EQ(plugin->call_count, 2);
+}
+
+TEST(WorkflowOrchestration, WO_28_DecomposeChecksRetryAgainstGlobalRequestLimit) {
+    auto plugin = std::make_shared<StubDecomposerPlugin>("not a JSON array");
+
+    TaskDecomposerConfig cfg;
+    cfg.strategy = DecompositionStrategy::DirectJson;
+    cfg.max_retries = 1;
+    TaskDecomposer decomposer(cfg);
+    decomposer.setLLMPlugin(plugin);
+
+    const auto base_prompt_bytes = decomposer.buildDecompositionPrompt("").size();
+    const auto system_prompt_bytes = std::string(
+        "You are a structured planning assistant.  "
+        "Always output valid JSON arrays as instructed.").size();
+    const auto retry_suffix_bytes =
+        std::string("\n\n[Retry: please return a valid JSON array]").size();
+    ASSERT_LT(base_prompt_bytes + system_prompt_bytes + retry_suffix_bytes,
+              kMaxPromptBytes);
+
+    const auto task_bytes =
+        kMaxPromptBytes - base_prompt_bytes - system_prompt_bytes;
+    auto result = decomposer.decompose(std::string(task_bytes, 'x'));
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.llm_calls_made, 1);
+    EXPECT_EQ(plugin->call_count, 1);
+    EXPECT_EQ(plugin->last_request_bytes, kMaxPromptBytes);
+    EXPECT_NE(result.error.find("1 MiB"), std::string::npos);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

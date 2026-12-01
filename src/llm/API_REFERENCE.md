@@ -282,12 +282,15 @@ token ceiling is a separate backend token setting.
 
 `TaskDecomposer::decompose()` calls its configured plugin directly, so it
 enforces the same 1 MiB combined prompt/system-prompt byte limit before each
-plugin call rather than relying on `LLMPluginManager`. An oversized request
-returns an unsuccessful decomposition result and does not invoke the plugin.
-Its `max_tokens` configuration is capped at 4096 (or defaults to 512 for a
-non-positive value). The 1 MiB input bound is not a tokenizer-derived context
-limit; RAG context-window token budgets are enforced separately by managed RAG
-inference.
+plugin call rather than relying on `LLMPluginManager`. Combined raw task and
+additional-context inputs above 1 MiB are rejected before prompt assembly;
+rendered prompt and system-prompt bytes are then checked on each attempt. A
+request that exceeds the limit returns an unsuccessful decomposition result
+without invoking the plugin for that attempt. This also applies to retry
+prompts, so an over-limit retry is not sent. Its `max_tokens` configuration is
+capped at 4096 (or defaults to 512 for a non-positive value). The 1 MiB input
+bound is not a tokenizer-derived context limit; RAG context-window token
+budgets are enforced separately by managed RAG inference.
 
 The synchronous `ILLMPlugin::generate()` interface cannot enforce a wall-clock
 deadline for a backend that does not cooperate with cancellation. Timeout
