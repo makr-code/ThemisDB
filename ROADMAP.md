@@ -2273,7 +2273,7 @@ cross-backend consistency, error handling, and resource management.
 - [x] Versioned API routing (`/v2/`) with legacy compatibility (`/v1/` + redirects) (Target: v1.8.0)
 - [x] LLM API streaming (SSE/chunked) + OpenAI-compatible `/v1/chat/completions` with regression tests (Target: v1.7.0)
 - [x] Kafka consumer importer + S3-compatible source connectors production-ready (Target: v1.7.0–v1.8.0)
-- [x] Geo functionality production-ready: R-tree index, spatial JOIN, temporal-spatial queries, benchmarks (Target: v1.5.0–v1.8.0)
+- [~] Geo v3.0.0 hardening: in-memory R-tree validation, bounded failure semantics, and Linux Boost selection are source-backed; cross-module atomic geometry publication, exact predicate fidelity, and fresh production p95/p99 evidence remain required before release sign-off (Target: v3.0.0, Issue: #7519)
 - [x] OpenTelemetry full integration + custom metric types integrated (Target: v1.6.0)
 
 ---

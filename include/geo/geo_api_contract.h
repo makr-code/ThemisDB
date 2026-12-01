@@ -88,7 +88,8 @@ inline constexpr double kWgs84LatMax = +90.0;
 //   Fallback: CPU — always available; used when GPU is absent or unavailable.
 //
 // Invariants:
-//   a) GPU unavailable → automatic, silent fallback to CPU.
+//   a) GPU unavailable → automatic fallback to CPU with an observable degraded
+//      event/status; callers must not infer GPU execution from success.
 //   b) Fallback does NOT produce different results; numeric accuracy is
 //      equivalent within kBackendAccuracyTolerance.
 //   c) BACKEND_UNAVAILABLE is returned only when BOTH GPU and CPU fail; this
@@ -230,7 +231,8 @@ enum class GeoErrorCode : int {
 
 /**
  * @brief Returns true when @p code represents a backend fallback event
- *        (informational — the operation may still succeed via CPU).
+ *        (informational — the operation may succeed via CPU, but the degraded
+ *        backend must remain observable to callers and operators).
  */
 [[nodiscard]] inline constexpr bool isBackendFallback(GeoErrorCode code) noexcept {
     return code == GeoErrorCode::GPU_FALLBACK_TO_CPU;
