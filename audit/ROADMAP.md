@@ -442,8 +442,14 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   das Diagnose-Log `SPARE_ACTIVATION_FAILED`; `degraded_failovers` erfasst den Ausgang. Kein Prometheus-Export wird
   behauptet; externe Sichtbarkeit hängt von der Deployment-Integration ab. Evidenz: `tests/failover/test_failover_wave_a_fencing.cpp`
   (`FO_Promote_05` bis `_08`), registriert als `test_failover_wave_a_fencing_failover_FocusedTests`.
-- [ ] **P1 · DIS-15 – Quorum/Fencing im Modul erzwingen** (Target: M2) – Epoch-/Term-Fencing-Token bei jeder
-  schreibenden Failover-Aktion; Ablehnung ohne Quorum; nicht nur Deployment-Empfehlung.
+- [~] **P1 · DIS-15 – Quorum/Fencing im Modul erzwingen** (Target: M2) – Automatisches Failover verlangt nun Quorum,
+  einen nichtnullen shard-scoped Epoch-Token, ein schreibbares Quorum-Log und einen token-aware Promotionsadapter;
+  Quorum-/Promotions-/Metadaten-Logeinträge werden mit demselben Token unter dem Epoch-Write-Guard geschrieben.
+  Der Token wird auch an erforderliche Spare-Aktivierung übergeben. Ohne Quorum, gültigen Token oder Adapter wird
+  geschlossen abgebrochen. Regressionen: `tests/failover/test_failover_wave_a_fencing.cpp` (`DIS15_*`),
+  Target `test_failover_wave_a_fencing_failover_FocusedTests`. Offen bleiben ein produktiver verteilter
+  Quorum-/Promotionsadapter, Multi-Prozess-/Partitionsnachweis und Maintainer-Freigabe; lokale Prüfungen/CRC-Log
+  belegen keinen clusterweiten Konsens. Der ursprüngliche Befund bleibt damit nur teilweise geschlossen.
 - [ ] **P1 · DIS-04 – Release-Gate Shard-gRPC** (Target: M1) – Die Release-Matrix setzt für Nicht-Minimal-Artefakte
   `THEMIS_ENABLE_GRPC=ON` und `THEMIS_REQUIRE_SHARD_GRPC=ON`; die Post-Build-Validierung prüft Cache-Werte und
   generierte Shard-gRPC-Stubs. `ShardRPCClient` weist Produktions-Endpunkte `inproc://`/`loopback://` ab.

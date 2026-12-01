@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,15 +26,18 @@ implementation; this page does not claim that failover provides authentication.
 | Boundary | Assumption | Control and residual risk |
 |---|---|---|
 | Caller to manager | The caller is authorized by its owning service/control plane. | `AutoFailoverManager` and `DisasterRecoveryManager` do not authenticate or authorize callers. Keep them behind the deployment's authenticated admin boundary. |
-| Replication, health, and fencing managers | Injected managers return truthful, current results and enforce their own contracts. | Quorum checks and fencing tokens gate promotion. A compromised or stale dependency can invalidate those decisions. |
+| Replication, health, fencing, and promotion adapters | Injected managers return truthful, current results; the promotion adapter validates the exact token at the authoritative boundary. | The module checks local quorum and token shape/current epoch and guards local log writes. It has no production distributed authority/adapter; a stale or compromised dependency can invalidate the decision. |
 | DR plan fields and step hooks | The caller supplies intended site/snapshot identifiers and trusted hook implementations. | Validation checks required strings, not identity, authorization, snapshot existence, or adapter safety. Hooks replace built-in steps and may perform arbitrary side effects. |
 | Quorum log file | The configured path and filesystem permissions are controlled by the deployment. | Delimited fields reject pipe characters and records carry CRC32. CRC32 is not keyed or authenticated; a writer with file access can alter or forge records. Recovery skips malformed or CRC-invalid lines. |
 | Logs and callbacks | Node IDs, plan IDs, and error details can be exposed to configured log/callback consumers. | Restrict access to operational logs and callback sinks; do not put credentials or secrets in identifiers or detail strings. |
 
 ## Fail-closed safeguards
 
-- Promotion requires replication-manager quorum; configured split-brain
-  prevention requires a fencing manager and rejects epoch 0.
+- Promotion requires replication-manager quorum, enabled split-brain prevention,
+  a nonzero scoped token, a writable local quorum log, and a configured
+  token-aware promotion adapter. Disabling fencing cannot bypass the gate.
+- Required spare activation receives the same token and fails closed unless its
+  adapter accepts it and `HotSpareManager` independently reports `ACTIVE`.
 - A configured quorum log append failure blocks the corresponding quorum or
   promotion decision.
 - Invalid DR plan fields, missing required managers, failed steps, and concurrent

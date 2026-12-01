@@ -88,6 +88,8 @@ public:
         ++bump_call_count;
         themis::sharding::EpochToken tok;
         tok.epoch     = epoch_to_return_;
+        tok.issuer    = "test-node";
+        tok.shard_id  = "default";
         tok.issued_at = std::chrono::system_clock::now();
         return tok;
     }
@@ -119,6 +121,22 @@ AutoFailoverConfig makeFencingTestConfig() {
     cfg.enable_split_brain_prevention      = true;   // default-on; overridden per test
     cfg.max_concurrent_failovers           = 4;
     return cfg;
+}
+
+std::shared_ptr<themis::sharding::EpochFencingManager> makeFencingManager(
+    const std::string& node_id = "coordinator") {
+    themis::sharding::EpochFencingConfig cfg;
+    cfg.shard_id = "shard-1";
+    cfg.node_id = node_id;
+    cfg.auto_stonith = false;
+    return std::make_shared<themis::sharding::EpochFencingManager>(cfg);
+}
+
+std::filesystem::path makeQuorumLogPath() {
+    return std::filesystem::temp_directory_path() /
+        ("themisdb_failover_fenced_promotion_" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         ".wal");
 }
 
 }  // namespace
@@ -283,16 +301,162 @@ TEST(WaveAFencing, FO_Promote_04_PREVENTION_DISABLED_BLOCKED) {
     std::filesystem::remove_all(replication_config.wal_directory, ec);
 }
 
+TEST(WaveAFencing, DIS15_NoQuorumNeverCallsPromotionAdapter) {
+    auto fencing = makeFencingManager();
+    auto config = makeFencingTestConfig();
+    AutoFailoverManager manager(config, nullptr, nullptr, nullptr, fencing);
+    manager.testSetQuorumOverride(false);
+    manager.testSetCandidateOverride(
+        [](const std::string&, std::string& candidate) {
+            candidate = "replica-1";
+            return true;
+        });
+
+    std::atomic<int> promotion_calls{0};
+    manager.setFencedPromotionHook(
+        [&](const std::string&, const themis::sharding::EpochToken&) {
+            ++promotion_calls;
+            return true;
+        });
+
+    const auto result = manager.testProcessFailover("node-down");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.error_message, "quorum unavailable");
+    EXPECT_EQ(promotion_calls.load(), 0);
+    EXPECT_EQ(fencing->currentEpoch(), 1u);
+}
+
+TEST(WaveAFencing, DIS15_MissingFencingNeverCallsPromotionAdapter) {
+    auto config = makeFencingTestConfig();
+    AutoFailoverManager manager(config, nullptr, nullptr, nullptr, nullptr);
+    manager.testSetQuorumOverride(true);
+    manager.testSetCandidateOverride(
+        [](const std::string&, std::string& candidate) {
+            candidate = "replica-1";
+            return true;
+        });
+
+    std::atomic<int> promotion_calls{0};
+    manager.setFencedPromotionHook(
+        [&](const std::string&, const themis::sharding::EpochToken&) {
+            ++promotion_calls;
+            return true;
+        });
+
+    const auto result = manager.testProcessFailover("node-down");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.error_message, "quorum-backed epoch fencing is required");
+    EXPECT_EQ(promotion_calls.load(), 0);
+}
+
+TEST(WaveAFencing, DIS15_InvalidEpochNeverCallsPromotionAdapter) {
+    auto config = makeFencingTestConfig();
+    auto fencing = std::make_shared<StubEpochFencingManager>(0);
+    AutoFailoverManager manager(config, nullptr, nullptr, nullptr, fencing);
+    manager.testSetQuorumOverride(true);
+    manager.testSetCandidateOverride(
+        [](const std::string&, std::string& candidate) {
+            candidate = "replica-1";
+            return true;
+        });
+
+    std::atomic<int> promotion_calls{0};
+    manager.setFencedPromotionHook(
+        [&](const std::string&, const themis::sharding::EpochToken&) {
+            ++promotion_calls;
+            return true;
+        });
+
+    const auto result = manager.testProcessFailover("node-down");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.fenced_epoch, 0u);
+    EXPECT_EQ(promotion_calls.load(), 0);
+}
+
+TEST(WaveAFencing, DIS15_CurrentTokenIsPassedToAtomicPromotionAdapter) {
+    auto config = makeFencingTestConfig();
+    const auto quorum_log_path = makeQuorumLogPath();
+    config.quorum_log_path = quorum_log_path.string();
+    auto fencing = makeFencingManager();
+    AutoFailoverManager manager(config, nullptr, nullptr, nullptr, fencing);
+    manager.testSetQuorumOverride(true);
+    manager.testSetCandidateOverride(
+        [](const std::string&, std::string& candidate) {
+            candidate = "replica-1";
+            return true;
+        });
+
+    std::atomic<int> promotion_calls{0};
+    manager.setFencedPromotionHook(
+        [&](const std::string& candidate, const themis::sharding::EpochToken& token) {
+            EXPECT_EQ(candidate, "replica-1");
+            EXPECT_EQ(token.epoch, fencing->currentEpoch());
+            bool applied = false;
+            const auto outcome = fencing->applyWithToken(
+                token, token.issuer, [&] { applied = true; });
+            ++promotion_calls;
+            return outcome == themis::sharding::FencingResult::ALLOWED && applied;
+        });
+
+    const auto result = manager.testProcessFailover("node-down");
+    EXPECT_TRUE(result.success) << result.error_message;
+    EXPECT_EQ(result.fenced_epoch, 2u);
+    EXPECT_EQ(result.promoted_node_id, "replica-1");
+    EXPECT_EQ(promotion_calls.load(), 1);
+    const auto persisted = themis::failover::QuorumLog(quorum_log_path).recover();
+    EXPECT_EQ(persisted.last_epoch, result.fenced_epoch);
+    EXPECT_EQ(persisted.last_decision, "FAILOVER_METADATA_UPDATED");
+    std::error_code ec;
+    std::filesystem::remove(quorum_log_path, ec);
+}
+
+TEST(WaveAFencing, DIS15_StaleTokenIsRejectedByPromotionAdapter) {
+    auto config = makeFencingTestConfig();
+    const auto quorum_log_path = makeQuorumLogPath();
+    config.quorum_log_path = quorum_log_path.string();
+    auto fencing = makeFencingManager();
+    AutoFailoverManager manager(config, nullptr, nullptr, nullptr, fencing);
+    manager.testSetQuorumOverride(true);
+    manager.testSetCandidateOverride(
+        [](const std::string&, std::string& candidate) {
+            candidate = "replica-1";
+            return true;
+        });
+
+    std::atomic<int> promotion_calls{0};
+    manager.setFencedPromotionHook(
+        [&](const std::string&, const themis::sharding::EpochToken& token) {
+            fencing->bumpEpoch("competing promotion");
+            const auto outcome = fencing->applyWithToken(token, token.issuer, [] {});
+            ++promotion_calls;
+            return outcome == themis::sharding::FencingResult::ALLOWED;
+        });
+
+    const auto result = manager.testProcessFailover("node-down");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(promotion_calls.load(), 1);
+    EXPECT_TRUE(result.promoted_node_id.empty());
+    std::error_code ec;
+    std::filesystem::remove(quorum_log_path, ec);
+}
+
 TEST(WaveAFencing, FO_Promote_05_SPARE_FAILURE_LEAVES_DEGRADED_STATE) {
     auto config = makeFencingTestConfig();
     config.enable_spare_activation = true;
-    auto fencing = std::make_shared<StubEpochFencingManager>(42);
+    const auto quorum_log_path = makeQuorumLogPath();
+    config.quorum_log_path = quorum_log_path.string();
+    auto fencing = makeFencingManager();
     AutoFailoverManager manager(config, nullptr, nullptr, nullptr, fencing);
     manager.testSetQuorumOverride(true);
-    manager.testSetPromotionOverride(
+    manager.testSetCandidateOverride(
         [](const std::string&, std::string& promoted_id) {
             promoted_id = "replica-1";
             return true;
+        });
+    manager.setFencedPromotionHook(
+        [&](const std::string&, const themis::sharding::EpochToken& token) {
+            return fencing->checkToken(token, token.issuer) ==
+                   themis::sharding::FencingResult::ALLOWED;
         });
 
     std::atomic<int> degraded_events{0};
@@ -310,6 +474,8 @@ TEST(WaveAFencing, FO_Promote_05_SPARE_FAILURE_LEAVES_DEGRADED_STATE) {
     EXPECT_EQ(manager.getState(), FailoverOrchestratorState::DEGRADED);
     EXPECT_EQ(degraded_events.load(), 1);
     EXPECT_EQ(manager.getStatistics().degraded_failovers, 1u);
+    std::error_code ec;
+    std::filesystem::remove(quorum_log_path, ec);
 }
 
 TEST(WaveAFencing, FO_Promote_06_SPARE_ACTIVATION_REQUIRES_ACTIVE_READBACK) {
@@ -328,7 +494,8 @@ TEST(WaveAFencing, FO_Promote_06_SPARE_ACTIVATION_REQUIRES_ACTIVE_READBACK) {
 
     auto config = makeFencingTestConfig();
     config.enable_spare_activation = true;
-    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, nullptr);
+    auto fencing = makeFencingManager();
+    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, fencing);
     std::atomic<int> activated_events{0};
     manager.registerEventCallback(
         [&](FailoverEventType type, const std::string&, const std::string&) {
@@ -338,7 +505,10 @@ TEST(WaveAFencing, FO_Promote_06_SPARE_ACTIVATION_REQUIRES_ACTIVE_READBACK) {
         });
 
     manager.setSpareActivationHook(
-        [&](const std::string& failed_shard, const std::string&) {
+        [&](const std::string& failed_shard, const std::string&,
+            const themis::sharding::EpochToken& token) {
+            EXPECT_EQ(fencing->checkToken(token, token.issuer),
+                      themis::sharding::FencingResult::ALLOWED);
             return spare_manager->activateSpare(
                 failed_shard, ring,
                 [](const std::string&, const std::string&)
@@ -349,7 +519,8 @@ TEST(WaveAFencing, FO_Promote_06_SPARE_ACTIVATION_REQUIRES_ACTIVE_READBACK) {
         });
 
     std::string activated_spare_id;
-    EXPECT_TRUE(manager.testActivateSpareIfNeeded("node-down", activated_spare_id));
+    const auto token = fencing->bumpEpoch("test spare activation");
+    EXPECT_TRUE(manager.testActivateSpareIfNeeded("node-down", token, activated_spare_id));
     EXPECT_EQ(activated_spare_id, "spare-1");
     const auto spare_info = spare_manager->getSpareInfo(activated_spare_id);
     ASSERT_TRUE(spare_info.has_value());
@@ -371,12 +542,15 @@ TEST(WaveAFencing, FO_Promote_07_SPARE_ACK_WITHOUT_ACTIVE_STATE_IS_REJECTED) {
 
     auto config = makeFencingTestConfig();
     config.enable_spare_activation = true;
-    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, nullptr);
+    auto fencing = makeFencingManager();
+    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, fencing);
     manager.setSpareActivationHook(
-        [](const std::string&, const std::string&) { return true; });
+        [](const std::string&, const std::string&,
+           const themis::sharding::EpochToken&) { return true; });
 
     std::string activated_spare_id;
-    EXPECT_FALSE(manager.testActivateSpareIfNeeded("node-down", activated_spare_id));
+    const auto token = fencing->bumpEpoch("test spare activation");
+    EXPECT_FALSE(manager.testActivateSpareIfNeeded("node-down", token, activated_spare_id));
     EXPECT_TRUE(activated_spare_id.empty());
     const auto spare_info = spare_manager->getSpareInfo("spare-1");
     ASSERT_TRUE(spare_info.has_value());
@@ -397,10 +571,12 @@ TEST(WaveAFencing, FO_Promote_08_MISSING_SPARE_ADAPTER_IS_REJECTED) {
 
     auto config = makeFencingTestConfig();
     config.enable_spare_activation = true;
-    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, nullptr);
+    auto fencing = makeFencingManager();
+    AutoFailoverManager manager(config, nullptr, nullptr, spare_manager, fencing);
 
     std::string activated_spare_id;
-    EXPECT_FALSE(manager.testActivateSpareIfNeeded("node-down", activated_spare_id));
+    const auto token = fencing->bumpEpoch("test spare activation");
+    EXPECT_FALSE(manager.testActivateSpareIfNeeded("node-down", token, activated_spare_id));
     EXPECT_TRUE(activated_spare_id.empty());
     const auto spare_info = spare_manager->getSpareInfo("spare-1");
     ASSERT_TRUE(spare_info.has_value());
@@ -410,7 +586,8 @@ TEST(WaveAFencing, FO_Promote_08_MISSING_SPARE_ADAPTER_IS_REJECTED) {
 TEST(WaveAFencing, SpareActivationMissingManagerFailsClosed) {
     AutoFailoverConfig cfg = makeFencingTestConfig();
     cfg.enable_spare_activation = true;
-    AutoFailoverManager mgr(cfg, nullptr, nullptr, nullptr, nullptr);
+    auto fencing = makeFencingManager();
+    AutoFailoverManager mgr(cfg, nullptr, nullptr, nullptr, fencing);
 
     std::atomic<int> failure_events{0};
     std::string failure_detail;
@@ -423,7 +600,8 @@ TEST(WaveAFencing, SpareActivationMissingManagerFailsClosed) {
         });
 
     std::string activated_spare_id;
-    EXPECT_FALSE(mgr.testActivateSpareIfNeeded("node-down", activated_spare_id));
+    const auto token = fencing->bumpEpoch("test spare activation");
+    EXPECT_FALSE(mgr.testActivateSpareIfNeeded("node-down", token, activated_spare_id));
     EXPECT_TRUE(activated_spare_id.empty());
     EXPECT_EQ(failure_events.load(), 1);
     EXPECT_EQ(failure_detail, "spare manager is not configured");
