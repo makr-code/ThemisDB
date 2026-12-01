@@ -69,7 +69,9 @@ class PerformanceGateEvidenceTest(unittest.TestCase):
             {
                 "benchmarks": [
                     {
-                        "name": "BM_CacheStats_FailClosed_mean",
+                        "name": (
+                            "BM_CacheStats_FailClosed/repeats:5_mean"
+                        ),
                         "invalid_success_percent": 0.0,
                     }
                 ]
@@ -78,6 +80,25 @@ class PerformanceGateEvidenceTest(unittest.TestCase):
         )
         self.assertEqual(len(verdicts), 1)
         self.assertTrue(verdicts[0].startswith("PASS "))
+
+    def test_ambiguous_repeated_results_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "missing benchmark metric"):
+            validate(
+                measured_manifest(),
+                {
+                    "benchmarks": [
+                        {
+                            "name": "BM_CacheStats_FailClosed/100/repeats:5_mean",
+                            "invalid_success_percent": 0.0,
+                        },
+                        {
+                            "name": "BM_CacheStats_FailClosed/1000/repeats:5_mean",
+                            "invalid_success_percent": 0.0,
+                        },
+                    ]
+                },
+                "abc123",
+            )
 
     def test_revision_mismatch_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "does not match"):

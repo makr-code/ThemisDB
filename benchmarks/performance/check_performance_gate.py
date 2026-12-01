@@ -75,7 +75,14 @@ def select_row(
     candidates = [
         row
         for name, row in by_name.items()
-        if name == f"{benchmark}_mean"
+        if (
+            name == f"{benchmark}_mean"
+            or (
+                name.startswith(f"{benchmark}/")
+                and name.endswith("_mean")
+                and "/repeats:" in name
+            )
+        )
     ]
     if len(candidates) == 1:
         return candidates[0]

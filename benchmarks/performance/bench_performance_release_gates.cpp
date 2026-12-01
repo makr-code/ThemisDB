@@ -125,7 +125,8 @@ static void BM_CacheStats_FailClosed(benchmark::State& state) {
         const auto unavailable = cacheHitRatePercent(0, 0);
         const auto available = cacheHitRatePercent(9, 1);
         rejected += static_cast<uint64_t>(unavailable.available);
-        benchmark::DoNotOptimize(available.valuePercent);
+        auto available_percent = available.valuePercent;
+        benchmark::DoNotOptimize(available_percent);
     }
     state.counters["invalid_success_percent"] =
         benchmark::Counter(static_cast<double>(rejected) * 100.0
@@ -141,8 +142,8 @@ static void BM_BottleneckClassifier_FailClosed(benchmark::State& state) {
     const BottleneckThresholds thresholds{20.0, 10.0, 3.0};
     uint64_t silent_success = 0;
     for (auto _ : state) {
-        const auto missing = classifyBottleneck(BottleneckSignals{}, thresholds);
-        const auto bottleneck = classifyBottleneck(
+        auto missing = classifyBottleneck(BottleneckSignals{}, thresholds);
+        auto bottleneck = classifyBottleneck(
             BottleneckSignals{25.0, 0.0, 10.0, 20.0}, thresholds);
         silent_success += static_cast<uint64_t>(
             missing.kind != BottleneckKind::kInsufficientData
