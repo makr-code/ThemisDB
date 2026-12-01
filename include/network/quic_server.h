@@ -394,6 +394,12 @@ public:
         /// Verify the server TLS certificate against system CA store.
         bool verify_tls = true;
 
+        /// Explicit development-only opt-in required to run with
+        /// verify_tls=false. Without it connect() throws. In production mode
+        /// (themis::core::ProductionMode) verify_tls=false is always rejected,
+        /// regardless of this flag.
+        bool allow_insecure_tls_dev = false;
+
         /// Congestion control algorithm: "bbr" (default) or "cubic".
         std::string congestion_control = "bbr";
     };

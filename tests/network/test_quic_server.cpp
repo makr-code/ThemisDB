@@ -21,6 +21,7 @@
 #ifdef THEMIS_ENABLE_HTTP3
 
 #include "network/quic_server.h"
+#include <cstdlib>
 #include <string>
 #include <memory>
 #include <sstream>
@@ -321,6 +322,7 @@ TEST(QUICClientTest, VerifyTlsDisabledLogsVerifyNoneFallback) {
 
     QUICClient::Config cfg;
     cfg.verify_tls = false;
+    cfg.allow_insecure_tls_dev = true;
     QUICClient client("quic://127.0.0.1:8769", cfg);
 
     EXPECT_NO_THROW(client.connect());
@@ -332,6 +334,59 @@ TEST(QUICClientTest, VerifyTlsDisabledLogsVerifyNoneFallback) {
 
     spdlog::set_default_logger(previous_logger);
     spdlog::set_level(previous_level);
+}
+
+namespace {
+struct ScopedEnv {
+    std::string name;
+    std::string old;
+    bool had;
+    ScopedEnv(const char* n, const char* v) : name(n) {
+        const char* o = std::getenv(n);
+        had = o != nullptr;
+        if (o) old = o;
+        if (v) setenv(n, v, 1); else unsetenv(n);
+    }
+    ~ScopedEnv() {
+        if (had) setenv(name.c_str(), old.c_str(), 1); else unsetenv(name.c_str());
+    }
+};
+}  // namespace
+
+TEST(QUICClientTest, DefaultConfigInsecureOptInDisabled) {
+    QUICClient::Config cfg;
+    EXPECT_TRUE(cfg.verify_tls);
+    EXPECT_FALSE(cfg.allow_insecure_tls_dev);
+}
+
+TEST(QUICClientTest, VerifyTlsDisabledWithoutOptInRejected) {
+    ScopedEnv pm("THEMIS_PRODUCTION_MODE", nullptr);
+    ScopedEnv env("THEMIS_ENVIRONMENT", nullptr);
+    QUICClient::Config cfg;
+    cfg.verify_tls = false;
+    QUICClient client("quic://127.0.0.1:8769", cfg);
+    EXPECT_THROW(client.connect(), std::runtime_error);
+    EXPECT_FALSE(client.isConnected());
+}
+
+TEST(QUICClientTest, VerifyTlsDisabledRejectedInProductionAllSpellings) {
+    const char* modes[][2] = {
+        {"THEMIS_PRODUCTION_MODE", "1"},  {"THEMIS_PRODUCTION_MODE", "true"},
+        {"THEMIS_PRODUCTION_MODE", "YES"}, {"THEMIS_PRODUCTION_MODE", "on"},
+        {"THEMIS_PRODUCTION_MODE", "production"},
+        {"THEMIS_ENVIRONMENT", "production"}, {"THEMIS_ENVIRONMENT", "PROD"},
+    };
+    for (const auto& m : modes) {
+        ScopedEnv pm("THEMIS_PRODUCTION_MODE", nullptr);
+        ScopedEnv env("THEMIS_ENVIRONMENT", nullptr);
+        ScopedEnv active(m[0], m[1]);
+        QUICClient::Config cfg;
+        cfg.verify_tls = false;
+        cfg.allow_insecure_tls_dev = true;  // opt-in must not override production
+        QUICClient client("quic://127.0.0.1:8769", cfg);
+        EXPECT_THROW(client.connect(), std::runtime_error) << m[0] << "=" << m[1];
+        EXPECT_FALSE(client.isConnected());
+    }
 }
 
 TEST(QUICClientTest, InvalidCongestionControlRejectedBeforeConnect) {

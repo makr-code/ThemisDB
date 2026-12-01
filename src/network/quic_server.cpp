@@ -65,6 +65,7 @@
 #include <string_view>
 #include <thread>
 
+#include "core/production_mode.h"
 #include "utils/logger.h"
 
 namespace themis::network {
@@ -793,6 +794,19 @@ void QUICClient::connect() {
     }
     if (!QUICServer::isValidCongestionControl(config_.congestion_control)) {
         throw std::runtime_error("[QUICClient] invalid congestion control: " + config_.congestion_control);
+    }
+
+    if (!config_.verify_tls) {
+        // Throws std::runtime_error on unrecognized production-mode values (fail closed).
+        if (themis::core::ProductionMode::isEnabled()) {
+            throw std::runtime_error(
+                "[QUICClient] verify_tls=false is forbidden in production mode (CWE-295)");
+        }
+        if (!config_.allow_insecure_tls_dev) {
+            throw std::runtime_error(
+                "[QUICClient] verify_tls=false requires explicit allow_insecure_tls_dev=true "
+                "(development only)");
+        }
     }
 
     using SslCtxPtr = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
