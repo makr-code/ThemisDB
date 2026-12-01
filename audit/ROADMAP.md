@@ -117,7 +117,7 @@ The work-package issue state is administrative tracking, not a gate result. The 
 | M0 · 2026-11-20 | Wave C C3/C4 evidence: [#7812](https://github.com/makr-code/ThemisDB/issues/7812), with [#7813](https://github.com/makr-code/ThemisDB/issues/7813), [#7816](https://github.com/makr-code/ThemisDB/issues/7816), and [#7817](https://github.com/makr-code/ThemisDB/issues/7817) | [`security_wave_c_closure_manifest.json`](evidence/waves/manifests/security_wave_c_closure_manifest.json) is dated 2026-10-01 and remains `open` (C3 `pending`, C4 `in_progress`). The Q3 bundle still lists PENTEST-Q3-001/002/003/004 as open; #7813's implementation reference is not executed remediation evidence, #7816's triage closure does not dispose of Q3-003/004, and #7817 remains open for BSI C5 traceability. Keep C4 open pending current evidence and authorized sign-off. |
 | v2.5.0 M1 · 2027-03-31 | PR sanitizer and parser fuzz gates: [#7821](https://github.com/makr-code/ThemisDB/issues/7821) | OPS-06/07 remain acceptance gates in WS6. As of 2026-11-30, the sanitizer workflow is configured for path-filtered ASan+UBSan PR runs on storage, transaction, network, query, and auth; the full ASan+UBSan suite and TSan transaction/sharding/LLM suite remain scheduled/manual. PR run [46432991448](https://github.com/makr-code/ThemisDB/actions/runs/46432991448), for commit `ceb454c98cedf2d8047b1149eeeadb0297ab2b3d`, ended `action_required` with zero jobs. This confirms trigger matching only; sanitizer execution, retained artifacts, and required-status evidence remain unavailable. Verify bounded runs, failure propagation, tested commit, and retained run evidence; the older sanitizer bundle is not current Wave C proof. |
 | v2.5.0 M1 · 2027-03-31; v3.0.0 M3 coverage sign-off | Test-quality inventory and aggregate coverage: [#7820](https://github.com/makr-code/ThemisDB/issues/7820) | [`TEST_QUALITY_INVENTORY.md`](TEST_QUALITY_INVENTORY.md) and [`test_quality_baseline_v1.json`](test_quality_baseline_v1.json) are a 2026-11-09 static baseline from commit `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`; coverage is unavailable. Module behavior stays with the linked module owners, and M3 coverage gates remain open. |
-| v2.5.0 M1 · 2027-01-31 | Generated/oversized artifact inventory and file-size gate: [#7822](https://github.com/makr-code/ThemisDB/issues/7822) | HYG-01 remains open in WS10. Refresh the tracked-file inventory and attach before/after and positive/negative gate evidence; historical audit counts do not establish current cleanup. |
+| v2.5.0 M1 · 2027-01-31 | Generated/oversized artifact inventory and file-size gate: [#7822](https://github.com/makr-code/ThemisDB/issues/7822) | HYG-01 remains open pending PR merge and maintainer acceptance. The 2026-12-01 [inventory](evidence/repo-hygiene/HYG-01-inventory-2026-12-01.md) refreshes tracked-file counts, classifies the remaining large files, and records before/after plus positive/negative gate-test evidence. |
 | v2.5.0 M1 NetworkPolicy; v3.0.0 M2 HA · 2027-06-30 | Production Helm profile: [#7823](https://github.com/makr-code/ThemisDB/issues/7823); monitoring remains [#7532](https://github.com/makr-code/ThemisDB/issues/7532) | OPS-08/09 require rendered-profile validation, including NetworkPolicy allowlists for M1 and ≥3 replicas, PDB, anti-affinity, and topology spread for M2. OPS-16 ServiceMonitor/alert evidence remains owned by #7532; verify rendered manifests and runtime checks before release promotion. |
 | v2.5.0 M1 · 2027-03-31 | Benchmark density and release-claim traceability: [#7828](https://github.com/makr-code/ThemisDB/issues/7828) | [`BENCHMARK_MODULE_COVERAGE.json`](BENCHMARK_MODULE_COVERAGE.json), generated 2026-11-09 from develop commit `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`, inventories 73 modules but reports 0 covered, 3 gaps, and 70 blocked; it is not an executed benchmark baseline. Run [42548800031](https://github.com/makr-code/ThemisDB/actions/runs/42548800031) failed at CMake configure because RocksDB was unavailable; benchmark build, execution, and result upload were skipped. Refresh the inventory and attach reproducible workloads/results; do not impose a blanket per-module benchmark count. Specific workloads remain with #7488, #7534, #7810, #7492, and #7490. |
 | v2.5.0 M1 · 2027-03-31 | Wave D observability, soak, and operator readiness: [#7811](https://github.com/makr-code/ThemisDB/issues/7811) | [`operability_wave_d_closure_manifest.json`](evidence/waves/manifests/operability_wave_d_closure_manifest.json), generated 2026-11-09, remains `open`; D2–D4 are pending. Require all four 24–48-hour runs, measured thresholds, current run/artifact links, and operations/architecture acceptance before promotion. |
@@ -1093,12 +1093,14 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS10 – Repo-Hygiene
 
-- [x] **P1 · HYG-01 – Generierte Artefakte aus dem VCS** (Target: M1 · 2027-01-31)
+- [~] **P1 · HYG-01 – Generierte Artefakte aus dem VCS** (Target: M1 · 2027-01-31)
   - Current inventory, classifications, owners, dispositions, and before/after evidence:
-    [HYG-01 inventory](evidence/repo-hygiene/HYG-01-inventory-2026-11-09.md).
-  - Generated Doxygen and confirmed transient outputs were removed without rewriting history;
-    new raw benchmark and scan outputs are ignored and published through retained CI artifacts.
-  - The PR-wide 5 MiB gate and exact-path fixture allowlist are implemented and covered by focused tests.
+    [HYG-01 inventory](evidence/repo-hygiene/HYG-01-inventory-2026-12-01.md).
+  - This cleanup removes the generated verification linker map and the remaining smoke Doxygen XML;
+    the retained versioned compendium outputs and linked historical benchmark results are unchanged.
+  - Ignore rules and inventory classification cover both generated-output roots; the PR-wide 5 MiB
+    gate's reject, allowlist, and boundary cases pass focused tests.
+  - Keep the finding open until PR merge and maintainer acceptance; no Git history rewrite is included.
   - Keine History-Umschreibung ohne gesonderten Human-Entscheid.
 
 ### WS11 – Evidence & GA-Gates
@@ -1161,7 +1163,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 - [ ] LLM-Lasttest mit 2× Kapazität ohne OOM (AI-07, AI-09) (Target: 2027-04-30)
 - [ ] NetworkPolicy (OPS-08) and ServiceMonitor/Alerts (OPS-16, owner #7532) (Target: M1 · 2027-03-31); production Helm HA profile (OPS-09) (Target: M2 · 2027-06-30)
 - [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), SAML-CSPRNG (SEC-09) (Target: 2027-02-28)
-- [x] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
+- [~] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
 - [ ] Externer Pentest-Retest (Target: 2027-05-31)
 
 ### Phase 6 – Dokumentation & Abnahme (2027-03-01 – 2027-06-30)
