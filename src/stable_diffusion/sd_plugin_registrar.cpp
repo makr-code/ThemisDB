@@ -62,8 +62,7 @@ bool SDPluginAdapter::initialize(const char* config_json) {
  * @details Calls: clear().
  */
 void SDPluginAdapter::shutdown() {
-    // Reset to a fresh stub state so the adapter can be safely re-used after
-    // a hot-plug unload event.
+    // Reset to a fresh, uninitialized build-selected strategy.
     sd_plugin_ = std::make_unique<SDPlugin>();
     model_path_.clear();
 }
@@ -80,7 +79,9 @@ std::unique_ptr<SDPlugin> SDPluginRegistrar::createPlugin(const json& config) {
     if (config.contains("model_path") && config["model_path"].is_string()) {
         const std::string path = config["model_path"].get<std::string>();
         if (!path.empty()) {
-            plugin->initialize(path, config);
+            if (!plugin->initialize(path, config)) {
+                return nullptr;
+            }
         }
     }
     return plugin;
@@ -95,6 +96,9 @@ std::unique_ptr<SDPlugin> SDPluginRegistrar::createPlugin(const json& config) {
 std::unique_ptr<SDPluginAdapter> SDPluginRegistrar::createAdapter(
         const json& config) {
     auto plugin  = createPlugin(config);
+    if (!plugin) {
+        return nullptr;
+    }
     return std::make_unique<SDPluginAdapter>(std::move(plugin));
 }
 
@@ -112,7 +116,7 @@ SDPluginRegistrar::ReloadCallback SDPluginRegistrar::defaultReloadCallback() {
                 return plugin.initialize(path, config);
             }
         }
-        return true;
+        return false;
     };
 }
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,17 +44,29 @@ Related Milestone: DOC-WEEKLY-2026-W32
   - pHash computation failure must be non-fatal.
   - Evidence: `sd_plugin.cpp::computePerceptualHash` + focused tests `P4`, `P5`.
 
-- [x] **Optional Model SHA-256 integrity check**
+- [x] **Model SHA-256 integrity check**
   - When `THEMIS_SD_ENABLE_SHA256` is enabled and OpenSSL is found, `initialize(model_path, config)`
     must reject a model when `model_sha256` does not match the computed SHA-256.
-  - If the build gate is disabled or OpenSSL is unavailable, the configured digest is not enforced.
+  - If a digest is configured but verification is unavailable, initialization fails closed.
   - Evidence: `src/stable_diffusion/CMakeLists.txt`, `sd_plugin.cpp` initialization gate, and
     focused tests `J4`, `J5`.
 
 - [x] **Dimension guards**
   - Reject non-positive dimensions, dimensions above `8192`, and overflow-risk image sizes.
-  - Apply same guard set to generation output validation and img2img/control input validation.
+  - Require exact RGB buffer size for generation, img2img, and control input/output.
   - Evidence: `validateGenerationDimensions`, `validateRgbBufferShape`, focused test `K4`.
+
+- [x] **Execution capability and degraded-state contract**
+  - Non-empty model paths require model-loading capability.
+  - Unsupported sampler, steps, CFG, ControlNet, LoRA, img2img, or mask state fails before inference.
+  - Plugin getters/statistics identify backend mode and degradation while preserving the
+    stable `GeneratedImage` ABI layout.
+  - Native-option configuration without the native library fails CMake configuration.
+
+- [x] **Trust/configuration fail-closed gate**
+  - Wrong JSON types, invalid dimensions/steps/CFG/sampler, unreadable configured policy files,
+    malformed SHA-256, and unavailable digest verification reject initialization.
+  - Evidence: `initialize()`, modular initialization tests, and focused plugin error tests.
 
 ## Verification Gates
 
@@ -68,11 +80,13 @@ Related Milestone: DOC-WEEKLY-2026-W32
 - [~] **Benchmark gate**
   - A stable_diffusion benchmark target must exist under `benchmarks/stable_diffusion/`.
   - Required release criterion: publish baseline (latency + memory) for stub and real backend.
-  - Current state: benchmark target exists (`bench_stable_diffusion_release_gates`); baseline publication remains open and
-    the local build is currently blocked outside this module by missing `rocksdb/db.h` in
-    `src/storage/backup_manager.cpp` plus an existing compile error in `src/storage/rocksdb_wrapper.cpp`.
+  - Current state: benchmark target exists (`bench_stable_diffusion_release_gates`);
+    proxy results must remain labeled non-native and baseline publication remains open.
+  - Required native sign-off command records backend revision, model SHA-256, hardware,
+    resolution, sampler, steps, seed, warm/cold state, p50/p95/p99, RSS and VRAM.
 
 - [~] **E2E gate**
   - Real-backend E2E must run with `THEMIS_ENABLE_STABLE_DIFFUSION=ON` and a verified model file.
   - Required checks: initialization success with matching SHA-256, one text2img and one img2img path returning valid PNG.
   - Current state: dedicated target `SDPluginRealBackendE2ETests` is present (opt-in via `THEMIS_SD_E2E_MODEL_PATH`); CI wiring and evidence publication remain open.
+  - Stub/test passes do not satisfy this gate and must retain `degraded=true` evidence.

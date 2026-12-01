@@ -43,6 +43,10 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
+- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
+- [LLM Wiki context](LLM_WIKI.md) — runtime contract, bounded lexical path, explicit degradation, provenance, tests, and evidence gaps.
+- [ONNX CLIP context](ONNX_CLIP.md) — degraded reference contract, bounded lifecycle, actual-plugin benchmark boundary, and model-evidence blockers.
+- [Stable Diffusion context](STABLE_DIFFUSION.md) — explicit degraded runtime contract, fail-closed capability validation, and native evidence gates.
 - [IMPORTERS.md](IMPORTERS.md) — curated importer module context
 - [UPDATES.md](UPDATES.md) — curated updates module context
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context

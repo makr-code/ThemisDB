@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,6 +56,12 @@ integration with the document storage pipeline (handled by `document` module).
 in stub mode; real inference requires `THEMIS_ENABLE_STABLE_DIFFUSION=ON`, the
 stable-diffusion.cpp library to be found and linked, and a model file.
 
+Successful stub/test execution is explicitly reported by plugin getters and statistics
+with `backend_mode="stub"` or `"test"` and `degraded=true`. Results retain the stable
+public layout and identify the active model in `model_id`. A non-empty model path cannot initialize against a
+strategy that cannot load models, and enabling the native build option without the
+native library is a configure-time error rather than a silent stub fallback.
+
 ## Quick Start
 
 ```cpp
@@ -70,6 +76,7 @@ cfg.width = 512; cfg.height = 512; cfg.steps = 20;
 auto img = plugin->generate("a mountain landscape at sunset", cfg);
 if (img.success) {
     // img.png_data contains the PNG bytes
+    // plugin->getBackendMode() == "stub", plugin->isDegraded() == true
 }
 
 // With injected generator (tests)
@@ -118,6 +125,8 @@ cmake -B build -DTHEMIS_ENABLE_STABLE_DIFFUSION=ON
 The legacy focused and registrar targets are registered only when CMake finds OpenSSL.
 The real-backend E2E target additionally requires `THEMIS_ENABLE_STABLE_DIFFUSION=ON` and
 the stable-diffusion.cpp library to be found and linked.
+Registrar factories now reject a supplied model path when initialization fails; an object
+without an explicit model remains uninitialized until the adapter is initialized by its owner.
 
 ```bash
 ctest -R "SDPlugin(Focused|Registrar)Tests" --output-on-failure
@@ -145,10 +154,21 @@ Successful generated images carry:
 | `prompt_hash` | FNV-1a 64-bit hex of sanitised prompt |
 | `perceptual_hash` | optional 64-bit perceptual hash (non-fatal if unavailable) |
 | `model_id` | model path or `"stub"` |
-
 Failure results do not necessarily contain every provenance field: for example,
-`generation_timestamp` is assigned on successful generation only. **TODO:** reconcile this
-implementation behavior with the public interface header's mandatory-provenance comment.
+`generation_timestamp` is assigned on successful generation only. Backend identity and
+degradation state are populated for both success and failure results. This module does not
+claim image quality or runtime compatibility from stub/test execution.
+
+## Failure Contract
+
+- Malformed JSON, unreadable configured policy files, unavailable requested model capability,
+  malformed SHA-256, or unavailable digest verification return `initialize()==false`.
+- `steps` must be in `[1, 1000]`, `cfg_scale` finite and positive, and sampler names must
+  match the documented set; unsupported options return `success=false` before inference.
+- Exact RGB output shape is required. Undersized or trailing bytes are rejected.
+- Img2img strength must be finite and in `[0,1]`; masks are rejected until explicitly supported.
+- Unsupported ControlNet, LoRA, or img2img capability returns `success=false`; there is no
+  silent text-to-image substitution at the strategy boundary.
 
 ## Installation
 
