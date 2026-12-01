@@ -22,6 +22,7 @@ DOXYGEN_ROOTS = (
     "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/",
 )
 HISTORICAL_SCAN_ROOT = "docs/ARCHIVED/ai-working-history/"
+VERIFICATION_MAP_PREFIX = "_artifacts/verification/snapshot-scan-independent-"
 ROOT_BENCHMARK_FILES = {
     "bench_access_coordinator_gates.exe.json",
     "bench_access_coordinator_gates.json",
@@ -203,6 +204,12 @@ def _classify(path: str) -> dict[str, str]:
                 "the module-doxygen-xml artifact (21-day retention)."
             ),
         }
+    if path.startswith(VERIFICATION_MAP_PREFIX) and path.endswith("/snapshot_tests.map"):
+        return {
+            "classification": "generated verification linker map",
+            "owner": "Verification maintainers",
+            "proposed_disposition": "Remove from source; retain generated verification outputs as CI artifacts.",
+        }
     if path.startswith(HISTORICAL_SCAN_ROOT) and Path(path).suffix.lower() in {".json", ".xml"}:
         return {
             "classification": "historical generated scan/report output",
@@ -317,6 +324,15 @@ def _generated_groups(entries: dict[str, int], tree_ref: str) -> list[dict[str, 
             "Generate in CI and publish module-doxygen-xml artifacts with 21-day retention.",
             "ai_context/developer_llm_wiki/module_doxygen_artifacts{,_batches,_smoke}/** (excluding Markdown)",
             False,
+        ),
+        (
+            "verification_maps",
+            "generated verification linker map",
+            lambda path: path.startswith(VERIFICATION_MAP_PREFIX) and path.endswith("/snapshot_tests.map"),
+            "Verification maintainers",
+            "Keep generated verification outputs in CI artifacts, not the source tree.",
+            "_artifacts/verification/snapshot-scan-independent-*/snapshot_tests.map",
+            True,
         ),
         (
             "archived_scan_reports",

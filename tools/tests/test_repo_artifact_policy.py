@@ -105,12 +105,16 @@ class RepoArtifactPolicyTests(unittest.TestCase):
         self.assertEqual(repeated["after"]["tracked_entries"], 1)
         self.assertEqual(repeated["after"]["tracked_blob_bytes"], len(b"baseline\n"))
 
-    def test_inventory_classifies_smoke_doxygen_xml(self) -> None:
-        path = "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/index.xml"
-        file_path = self.repo / path
-        file_path.parent.mkdir(parents=True)
-        file_path.write_text("<doxygenindex />\n", encoding="utf-8")
-        self._git("add", path)
+    def test_inventory_classifies_generated_verification_outputs(self) -> None:
+        paths = (
+            "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/index.xml",
+            "_artifacts/verification/snapshot-scan-independent-20261130/snapshot_tests.map",
+        )
+        for path in paths:
+            file_path = self.repo / path
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text("generated\n", encoding="utf-8")
+            self._git("add", path)
         self._git("commit", "-qm", "add generated Doxygen smoke output")
         output = self.repo / "artifact-inventory.json"
 
@@ -139,6 +143,12 @@ class RepoArtifactPolicyTests(unittest.TestCase):
         doxygen_group = next(group for group in groups if group["id"] == "doxygen_outputs")
         self.assertEqual(doxygen_group["file_count"], 1)
         self.assertIn("_smoke", doxygen_group["path_pattern"])
+        verification_group = next(group for group in groups if group["id"] == "verification_maps")
+        self.assertEqual(verification_group["file_count"], 1)
+        self.assertEqual(
+            verification_group["files"][0]["classification"],
+            "generated verification linker map",
+        )
 
     def test_generated_doxygen_xml_and_snapshot_map_are_ignored(self) -> None:
         paths = (

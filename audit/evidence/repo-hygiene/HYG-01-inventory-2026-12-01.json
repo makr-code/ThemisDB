@@ -1,0 +1,809 @@
+{
+  "after": {
+    "files_over_5_mib": 3,
+    "generated_output_groups": [
+      {
+        "blob_bytes": 363982,
+        "classification": "referenced historical benchmark result",
+        "file_count": 38,
+        "files": [
+          {
+            "blob_bytes": 2054,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_compact_20260515.final.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 1897,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_compact_20260515.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 1315,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_summary_20260515_controlled.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 855,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_aql_functions.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 15948,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_arm_memory.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 38613,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_arm_simd.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 1282,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_async_io_multiscan.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 22785,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_auto_buffers.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 2768,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_batch_insert.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 0,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_blob_zstd.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 1698,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_branch_manager.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 3662,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_changefeed_throughput.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 13159,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_comprehensive.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 6613,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_compression.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 18640,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_gorilla_codec.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 18654,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_gorilla_codec_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 11909,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 2539,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_20260510180003.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 8264,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_components_p99.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 16462,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_countpaths_v6.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 12334,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 12474,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v2.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 12978,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v3.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 12978,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v4.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 19128,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v4_release.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 19128,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v5_release.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 11914,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 3488,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 4252,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99_debug.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 4252,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99_debug_v2.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 13182,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_simd_distance.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 13187,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_simd_distance_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 3751,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_tpcc.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 3752,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_tpcc_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 12634,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_transaction_throughput.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 1515,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_transaction_throughput_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 6957,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_ycsb.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          },
+          {
+            "blob_bytes": 6961,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_ycsb_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+          }
+        ],
+        "id": "referenced_historical_benchmark_results",
+        "owner": "Benchmark maintainers",
+        "path_pattern": "benchmarks/benchmark_results/**",
+        "proposed_disposition": "Retain existing linked results; future runs use 30-day CI artifacts.",
+        "sample_paths": [
+          "benchmarks/benchmark_results/batch_benchmark_compact_20260515.final.json",
+          "benchmarks/benchmark_results/batch_benchmark_compact_20260515.json",
+          "benchmarks/benchmark_results/batch_benchmark_summary_20260515_controlled.json",
+          "benchmarks/benchmark_results/bench_aql_functions.smoke.json",
+          "benchmarks/benchmark_results/bench_arm_memory.smoke.json"
+        ]
+      }
+    ],
+    "oversized_files": [
+      {
+        "blob_bytes": 14647601,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/ThemisDB-Kompendium-v1.3.4.pdf",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+      },
+      {
+        "blob_bytes": 7619494,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/compendium/output/ThemisDB-Kompendium-v1.4.0.html",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+      },
+      {
+        "blob_bytes": 7299924,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/compendium/output/ThemisDB-Kompendium-v1.4.0.pdf",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+      }
+    ],
+    "tracked_blob_bytes": 374634944,
+    "tracked_entries": 24698,
+    "tree": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21"
+  },
+  "after_tree_ref": "07a77e918a75bbc77df1d08bccfbf00eeccb0a21",
+  "baseline_commit_sha": "7194bc5264bca7a2c621b561f9991d37dc927858",
+  "before": {
+    "files_over_5_mib": 4,
+    "generated_output_groups": [
+      {
+        "blob_bytes": 1012255,
+        "classification": "generated Doxygen output",
+        "file_count": 49,
+        "id": "doxygen_outputs",
+        "owner": "Developer documentation maintainers",
+        "path_pattern": "ai_context/developer_llm_wiki/module_doxygen_artifacts{,_batches,_smoke}/** (excluding Markdown)",
+        "proposed_disposition": "Generate in CI and publish module-doxygen-xml artifacts with 21-day retention.",
+        "sample_paths": [
+          "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/Doxyfile.xml",
+          "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/bench__retrieval__dedicated__gates_8cpp.xml",
+          "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/class_hybrid_retriever_parity.xml",
+          "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/class_stub_routing_table.xml",
+          "ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/retrieval/xml/class_stub_shard.xml"
+        ]
+      },
+      {
+        "blob_bytes": 13639168,
+        "classification": "generated verification linker map",
+        "file_count": 1,
+        "files": [
+          {
+            "blob_bytes": 13639168,
+            "classification": "generated verification linker map",
+            "owner": "Verification maintainers",
+            "path": "_artifacts/verification/snapshot-scan-independent-20261130/snapshot_tests.map",
+            "proposed_disposition": "Remove from source; retain generated verification outputs as CI artifacts.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          }
+        ],
+        "id": "verification_maps",
+        "owner": "Verification maintainers",
+        "path_pattern": "_artifacts/verification/snapshot-scan-independent-*/snapshot_tests.map",
+        "proposed_disposition": "Keep generated verification outputs in CI artifacts, not the source tree.",
+        "sample_paths": [
+          "_artifacts/verification/snapshot-scan-independent-20261130/snapshot_tests.map"
+        ]
+      },
+      {
+        "blob_bytes": 363982,
+        "classification": "referenced historical benchmark result",
+        "file_count": 38,
+        "files": [
+          {
+            "blob_bytes": 2054,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_compact_20260515.final.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 1897,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_compact_20260515.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 1315,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/batch_benchmark_summary_20260515_controlled.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 855,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_aql_functions.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 15948,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_arm_memory.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 38613,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_arm_simd.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 1282,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_async_io_multiscan.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 22785,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_auto_buffers.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 2768,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_batch_insert.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 0,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_blob_zstd.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 1698,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_branch_manager.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 3662,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_changefeed_throughput.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 13159,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_comprehensive.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 6613,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_compression.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 18640,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_gorilla_codec.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 18654,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_gorilla_codec_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 11909,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 2539,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_20260510180003.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 8264,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_components_p99.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 16462,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_countpaths_v6.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 12334,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 12474,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v2.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 12978,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v3.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 12978,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v4.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 19128,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v4_release.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 19128,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_join_compare_v5_release.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 11914,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_query_smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 3488,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 4252,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99_debug.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 4252,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_querymix_p99_debug_v2.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 13182,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_simd_distance.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 13187,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_simd_distance_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 3751,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_tpcc.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 3752,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_tpcc_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 12634,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_transaction_throughput.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 1515,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_transaction_throughput_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 6957,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_ycsb.smoke.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          },
+          {
+            "blob_bytes": 6961,
+            "classification": "referenced historical benchmark result",
+            "owner": "Benchmark maintainers",
+            "path": "benchmarks/benchmark_results/bench_ycsb_latest.json",
+            "proposed_disposition": "Retain currently linked historical results; publish new runs as 30-day CI artifacts and migrate old links only when durable replacements exist.",
+            "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+          }
+        ],
+        "id": "referenced_historical_benchmark_results",
+        "owner": "Benchmark maintainers",
+        "path_pattern": "benchmarks/benchmark_results/**",
+        "proposed_disposition": "Retain existing linked results; future runs use 30-day CI artifacts.",
+        "sample_paths": [
+          "benchmarks/benchmark_results/batch_benchmark_compact_20260515.final.json",
+          "benchmarks/benchmark_results/batch_benchmark_compact_20260515.json",
+          "benchmarks/benchmark_results/batch_benchmark_summary_20260515_controlled.json",
+          "benchmarks/benchmark_results/bench_aql_functions.smoke.json",
+          "benchmarks/benchmark_results/bench_arm_memory.smoke.json"
+        ]
+      }
+    ],
+    "oversized_files": [
+      {
+        "blob_bytes": 13639168,
+        "classification": "generated verification linker map",
+        "owner": "Verification maintainers",
+        "path": "_artifacts/verification/snapshot-scan-independent-20261130/snapshot_tests.map",
+        "proposed_disposition": "Remove from source; retain generated verification outputs as CI artifacts.",
+        "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+      },
+      {
+        "blob_bytes": 14647601,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/ThemisDB-Kompendium-v1.3.4.pdf",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+      },
+      {
+        "blob_bytes": 7619494,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/compendium/output/ThemisDB-Kompendium-v1.4.0.html",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+      },
+      {
+        "blob_bytes": 7299924,
+        "classification": "published documentation",
+        "owner": "Documentation maintainers",
+        "path": "docs/compendium/output/ThemisDB-Kompendium-v1.4.0.pdf",
+        "proposed_disposition": "Retain; these are linked, versioned documentation deliverables.",
+        "tree_ref": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+      }
+    ],
+    "tracked_blob_bytes": 389280947,
+    "tracked_entries": 24747,
+    "tree": "4a7dc04597a6e4e0c9d09601fe2aae0af2237ce8"
+  },
+  "excluded_output_path": "audit/evidence/repo-hygiene/HYG-01-inventory-2026-12-01.json",
+  "generated_at": "2026-12-01T13:34:41.019872+00:00",
+  "git_directory_bytes_at_capture": 101081682,
+  "head_commit_sha_at_capture": "7194bc5264bca7a2c621b561f9991d37dc927858",
+  "historical_examples": [
+    {
+      "blob_bytes": null,
+      "classification": "historical generated scan/report output",
+      "owner": "AI working-history maintainers",
+      "path": "docs/ARCHIVED/ai-working-history/scan_tests.json",
+      "present": false,
+      "proposed_disposition": "Remove generated raw reports from the active tree; the archived Git history is unchanged, and fresh GS3 outputs are retained as CI artifacts for 30 days."
+    },
+    {
+      "blob_bytes": null,
+      "classification": "generated file-move report",
+      "owner": "Repository hygiene maintainers",
+      "path": "archive/moved_files.txt",
+      "present": false,
+      "proposed_disposition": "Remove; no active consumer reference was found."
+    },
+    {
+      "blob_bytes": null,
+      "classification": "root-level generated benchmark result",
+      "owner": "Benchmark maintainers",
+      "path": "bench_access_coordinator_gates.exe.json",
+      "present": false,
+      "proposed_disposition": "Remove from source; publish fresh benchmark runs through existing CI benchmark artifacts (30-day retention)."
+    },
+    {
+      "blob_bytes": null,
+      "classification": "root-level generated benchmark result",
+      "owner": "Benchmark maintainers",
+      "path": "bench_access_coordinator_gates.json",
+      "present": false,
+      "proposed_disposition": "Remove from source; publish fresh benchmark runs through existing CI benchmark artifacts (30-day retention)."
+    }
+  ],
+  "inventory_note": "The after tree is measured from the staged index with the output path excluded from counts and bytes. This keeps reruns stable when the inventory file is already tracked. Git history is not rewritten; deleting files from the current tree does not remove historical blobs.",
+  "reproduction": "python3 tools/ci/repo_artifact_policy.py inventory --before-ref HEAD --after-ref INDEX --output <path>",
+  "schema_version": 1,
+  "size_basis": "Git blob size from git ls-tree; Git directory bytes are physical file sizes.",
+  "threshold": {
+    "bytes": 5242880,
+    "display": "5 MiB",
+    "operator": ">"
+  }
+}
