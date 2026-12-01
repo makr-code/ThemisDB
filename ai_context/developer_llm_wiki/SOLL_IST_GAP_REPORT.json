@@ -3196,10 +3196,10 @@
         ],
         "gap_open": true,
         "gap_open_by_status": true,
-        "gap_open_by_alignment": false
+        "gap_open_by_alignment": true
       },
       "developer_docs_alignment": {
-        "status": "ok",
+        "status": "stale",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -4925,10 +4925,10 @@
         "missing_doc_types": [],
         "gap_open": false,
         "gap_open_by_status": false,
-        "gap_open_by_alignment": true
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
