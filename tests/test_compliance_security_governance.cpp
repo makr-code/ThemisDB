@@ -183,21 +183,14 @@ TEST_F(ComplianceGovernanceTest, GDPR_EvaluatePolicyReflectsEncryptionWhenRoleMa
         << "GDPR: encryption requirement must be reflected in the policy decision";
 }
 
-TEST_F(ComplianceGovernanceTest, GDPR_EvaluatePolicyDefaultsPermissiveWithoutMatchingRole) {
-    // GDPR: when no rules apply (no matching role), the PolicyManager returns
-    // the default permissive decision (allowed=true, no extra restrictions).
-    // Note: PolicyManager uses a default-allow model – rules without a matching
-    // role are simply skipped rather than resulting in an explicit deny. In a
-    // production deployment, per-request authentication and authorization layers
-    // upstream of the PolicyManager enforce deny-by-default behaviour.
+TEST_F(ComplianceGovernanceTest, GDPR_EvaluatePolicyFailsClosedWithoutMatchingRole) {
     PolicyRule rule = makeGdprRule("gdpr-7");
     manager_->addRule(rule);
 
     auto decision = manager_->evaluatePolicy(
         "users/gdpr-7", "read", {"unrelated_role"});
-    // Default permissive: allowed=true, require_encryption=false (no rule applied)
-    EXPECT_TRUE(decision.allowed)
-        << "GDPR: default decision with no matching rules must be permissive";
+    EXPECT_FALSE(decision.allowed)
+        << "GDPR: a role mismatch must not become an implicit allow";
     EXPECT_FALSE(decision.require_encryption)
         << "GDPR: encryption requirement must not apply when no rules match";
 }
@@ -677,6 +670,5 @@ TEST(CrossComplianceTest, AllFrameworksRulesPassIndividualValidation) {
             << "' must pass standalone validation";
     }
 }
-
 
 

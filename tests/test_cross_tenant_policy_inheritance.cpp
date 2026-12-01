@@ -383,15 +383,14 @@ TEST_F(CrossTenantInheritanceTest, CacheDenialPropagatesDown)
     EXPECT_FALSE(decision.allow_cache);
 }
 
-TEST_F(CrossTenantInheritanceTest, PermissivePolicyWhenNoManagerAttached)
+TEST_F(CrossTenantInheritanceTest, DeniedPolicyWhenNoManagerAttached)
 {
     ASSERT_TRUE(inh.registerTenant("root"));
     ASSERT_TRUE(inh.registerTenant("orphan", "root"));
     // Neither root nor orphan has a PolicyManager attached.
 
     auto decision = inh.evaluateEffectivePolicy("orphan", "data/x", "read", {});
-    // Default PolicyManager::PolicyDecision is permissive.
-    EXPECT_TRUE(decision.allowed);
+    EXPECT_FALSE(decision.allowed);
 }
 
 TEST_F(CrossTenantInheritanceTest, TenantLocalRuleOverridesDefaultForItsOwnData)

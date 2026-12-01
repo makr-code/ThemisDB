@@ -177,6 +177,60 @@ enforcement:
     EXPECT_FALSE(geheim_profile->ann_allowed);
 }
 
+TEST_F(GovernanceHotReloadTest, InvalidCandidateDoesNotReplacePublishedPolicy) {
+    writeYaml(R"(
+vs_classification:
+  offen:
+    ann_allowed: true
+    export_allowed: true
+    redaction_level: "none"
+    retention_days: 90
+enforcement:
+  default_mode: enforce
+)");
+    PolicyEngine pe;
+    ASSERT_TRUE(pe.loadFromYAML(yaml_path_));
+
+    writeYaml(R"(
+vs_classification:
+  streng-geheim:
+    ann_allowed: false
+    export_allowed: false
+    redaction_level: "custom"
+    retention_days: -1
+enforcement:
+  default_mode: permissive
+data_masking:
+  enabled: true
+  rules:
+    - field: patient_id
+      strategy: tokenize
+)");
+
+    EXPECT_FALSE(pe.loadFromYAML(yaml_path_));
+    const auto retained = pe.getClassificationProfile("offen");
+    ASSERT_TRUE(retained.has_value());
+    EXPECT_EQ(retained->retention_days, 90);
+    EXPECT_FALSE(pe.getClassificationProfile("streng-geheim").has_value());
+}
+
+TEST_F(GovernanceHotReloadTest, InvalidMaskingStrategyIsRejected) {
+    writeYaml(R"(
+vs_classification:
+  offen:
+    redaction_level: "none"
+    retention_days: 30
+data_masking:
+  enabled: true
+  rules:
+    - field: patient_id
+      strategy: unknown
+)");
+
+    PolicyEngine pe;
+    EXPECT_FALSE(pe.loadFromYAML(yaml_path_));
+}
+
 // ---------------------------------------------------------------------------
 // reloadIfChanged – evaluate() reflects updated classification after reload
 // ---------------------------------------------------------------------------
