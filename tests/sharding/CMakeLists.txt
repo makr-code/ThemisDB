@@ -288,6 +288,22 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_stream_session_transport_focused.cpp")
         LABELS stream-protocol transport fail-closed DIS-03)
 endif()
 
+add_executable(test_dis14_async_retry_focused
+    test_dis14_async_retry_focused.cpp)
+target_include_directories(test_dis14_async_retry_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include)
+target_link_libraries(test_dis14_async_retry_focused PRIVATE
+    ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads)
+target_compile_definitions(test_dis14_async_retry_focused PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE sharding
+    NAME DIS14AsyncRetryFocusedTests
+    TARGET test_dis14_async_retry_focused
+    TIER unit
+    TIMEOUT 60
+    LABELS DIS-14 streaming retry concurrency deadline)
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_cross_shard_transaction_focused.cpp")
     message(STATUS "Adding Sharding: CrossShardTransaction focused tests (W2-S04)")
     add_executable(test_cross_shard_transaction_focused ../test_cross_shard_transaction_focused.cpp)
