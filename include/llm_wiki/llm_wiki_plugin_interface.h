@@ -128,12 +128,14 @@ struct WikiQueryOptions {
  * @brief Result returned by `ILLMWikiPlugin::ingest()`.
  */
 struct WikiIngestResult {
+    Status      status = Status::Ok();      ///< Operation outcome; inspect this before counts.
     int         files_processed  = 0;   ///< Number of source files processed
     int         chunks_written   = 0;   ///< Number of chunks added to the index
     int         chunks_skipped   = 0;   ///< Chunks skipped (already present when skip_existing=true)
     int         errors           = 0;   ///< Number of files that failed to ingest
     std::vector<std::string> failed_files; ///< File paths that produced errors
     std::chrono::milliseconds duration{0}; ///< Wall-clock ingestion time
+    bool        degraded = false; ///< True when only a subset of requested files was ingested.
 };
 
 // ============================================================================
@@ -144,11 +146,13 @@ struct WikiIngestResult {
  * @brief Result returned by `ILLMWikiPlugin::query()`.
  */
 struct WikiQueryResult {
+    Status  status = Status::Ok();                    ///< Operation outcome; inspect this before candidates.
     std::vector<themis::llm::WikiChunk> candidates;  ///< Retrieved and scored chunks
     bool    query_flagged_for_prompt_injection = false; ///< True if the query matched a guardrail pattern
     int     filtered_unsafe_chunks             = 0;    ///< Chunks excluded by content guardrails
     std::string saved_page_path;                       ///< Non-empty when save_as_page=true and page was persisted
     std::chrono::milliseconds duration{0};             ///< Wall-clock query time
+    bool    degraded = false;                          ///< True when a configured fallback was used.
 };
 
 // ============================================================================
@@ -195,6 +199,7 @@ struct WikiWorkspaceStats {
  * Lint is only meaningful when a persistent workspace is configured.
  */
 struct WikiLintResult {
+    Status      status = Status::Ok();               ///< Operation outcome for the lint request.
     std::vector<std::string> orphan_pages;           ///< Pages with no inbound links
     std::vector<std::string> missing_backlinks;      ///< Pages that reference non-existent targets
     std::vector<std::string> stale_synthesis_pages;  ///< Synthesis pages with outdated source refs
@@ -275,12 +280,14 @@ public:
      *  - `"embedding_dim"` (`int`, default `128`)
      *  - `"table_name"` (`string`, default `"wiki_chunks"`)
      *  - `"workspace_root"` (`string`, optional)
-     *  - `"rocksdb_dir"` (`string`, optional — activates Phase B if set)
-     *  - `"fail_open"` (`bool`, default `false`; when `rocksdb_dir` is set,
-     *    allows explicit test/degraded in-memory fallback on RocksDB init failure)
+     *  - `"json_index_path"` (`string`, optional persisted in-memory index path)
+     *  - `"fail_open"` (`bool`, default `false`; permits explicitly flagged queries)
      *
      * @param config_json  JSON object with plugin configuration.
-     * @return             `Status::Ok()` on success; error status otherwise.
+     * @return             `Status::Ok()` on success. Empty/non-object JSON and
+     *                     out-of-range numeric values return `InvalidArgument`;
+     *                     edition and sub-feature denial return `PermissionDenied`.
+     * @note A failed initialization leaves the plugin unavailable for operations.
      */
     [[nodiscard]] virtual Status initialize(const std::string& config_json) = 0;
 
@@ -306,7 +313,7 @@ public:
     *                     Directories are traversed according to `opts.recursive`
     *                     and `opts.file_glob`.
     * @param opts         Ingestion options; defaults are production-safe.
-    * @return             `WikiIngestResult` with counts, error list (`failed_files`),
+    * @return             `WikiIngestResult` with status, counts, error list (`failed_files`),
     *                     and per-file error details. A non-empty `failed_files` vector
     *                     indicates partial-failure mode (some files succeeded, some failed).
     *
@@ -333,7 +340,10 @@ public:
      *
      * @param query_text  Natural-language query string.
      * @param opts        Query options.
-     * @return            `WikiQueryResult` with scored candidates and guardrail flags.
+     * @return            `WikiQueryResult` with status, scored candidates, and
+     *                    guardrail flags. An invalid lifecycle, policy, or
+     *                    rejected input cannot be represented as a successful
+     *                    empty result.
      */
     [[nodiscard]] virtual WikiQueryResult query(
         const std::string&    query_text,

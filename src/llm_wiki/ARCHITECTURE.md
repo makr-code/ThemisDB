@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -264,16 +264,18 @@ flowchart TD
     Init[initialize config] --> Gate[compile-time edition gate]
     Gate --> Policy[optional policy parse and validation]
     Caller[Plugin caller] --> Ingest[LLMWikiPluginImpl ingest]
-    Ingest --> Placeholder[placeholder chunk]
-    Placeholder --> Workspace[workspace file/state updates]
+    Ingest --> Parse[heading-aware file chunks]
+    Parse --> Memory[process-local chunk vector]
+    Parse --> Workspace[optional workspace persistence]
     Caller --> Query[LLMWikiPluginImpl query]
     Query --> Screen[plugin-local pattern screen]
-    Screen --> Memory[filtered in-memory chunks]
+    Screen --> Rank[bounded lexical overlap ranking]
+    Rank --> Results[status, candidates, degradation]
     Caller --> Dump[ingestWikipediaDump]
-    Dump --> Fixed[fixed result counts; no dump processing]
+    Dump --> Unsupported[explicit unsupported error]
 ```
 
-**Kurzinterpretation:** The diagram traces current initialization, placeholder ingestion, in-memory query filtering, and the unimplemented dump operation.
+**Kurzinterpretation:** The diagram traces current initialization, content chunking, process-local lexical retrieval, and the explicitly unsupported dump operation.
 
 The diagram describes actual source behavior and intentionally calls out incomplete operations.
 
@@ -292,11 +294,12 @@ sequenceDiagram
         P->>P: parse, schema-validate, check invariants
     end
     C->>P: ingest(source_path, options)
-    P->>W: write source reference and supplied placeholder chunk
+    P->>P: read source and split content chunks
+    P->>W: persist optional workspace page/state/provenance
     W-->>P: workspace operation result
     C->>P: query(text, options)
-    P->>P: filter in-memory chunks; options unused
-    P-->>C: filtered in-memory results
+    P->>P: rank by lexical overlap; apply top-k/min-score
+    P-->>C: status, candidates, and degradation
 ```
 
 **Interpretation:** This sequence shows the plugin's current calls and explicitly distinguishes its in-memory query path from workspace index retrieval.
@@ -305,8 +308,12 @@ sequenceDiagram
 
 - Edition denial returns `PermissionDenied` during initialization.
 - Invalid JSON or invalid configured policy produces a non-`Ok` initialization status. A failed hot reload retains the prior in-memory policy.
-- Ingest before initialization and policy reload errors produce an ingestion error result; other filesystem failures can be logged while the workspace operation continues.
-- Query before initialization or after policy reload failure returns an empty result. An unsafe query is empty unless `fail_open` is true.
+- Ingest and query failures carry an explicit non-`Ok` status. Per-file ingest
+  failures populate `errors` and `failed_files`; successful partial batches
+  set `degraded=true`.
+- The default rejects unsafe queries. `fail_open=true` is an explicit degraded
+  mode and sets `degraded=true`; policy reload and invalid lifecycle/input
+  states return status without being mistaken for an empty successful result.
 - The workspace manager's checksum is non-cryptographic, and recovery behavior differs by parse/checksum failure; see [`RUNBOOK.md`](RUNBOOK.md).
 - Plugin operations serialize through the plugin mutex; `WorkspaceStateManager`
   callers must still serialize access separately.
@@ -329,23 +336,32 @@ treated as a release-ready guarantee.
 
 ### Initialization
 
-`LLMWikiPluginImpl::initialize(config_json)` checks the compile-time edition gate, parses JSON settings, and loads a process policy only when `process_policy_path` is supplied. Optional hot reload checks the file timestamp and keeps the previous in-memory policy if a candidate fails validation. An empty JSON string returns `Ok` before setting `initialized_`; callers should provide the expected non-empty configuration and check the returned status.
+`LLMWikiPluginImpl::initialize(config_json)` checks the compile-time edition gate, requires a JSON object, validates embedding/splitter bounds, and loads a process policy only when `process_policy_path` is supplied. Optional hot reload checks the file timestamp and keeps the previous in-memory policy if a candidate fails validation. Invalid or empty configuration leaves the plugin uninitialized.
 
 The policy manager validates policy structure and selected invariants. Although the YAML describes process stages, schedules, telemetry, and rollout, the current plugin does not implement that complete orchestration/ML control plane in its request paths.
 
 ### Ingestion
 
-`ingest()` takes the plugin's exclusive mutex, rejects use before initialization or after policy reload failure, and creates a generic placeholder chunk when the configured glob matches. The workspace orchestrator copies the source file when possible and writes a Markdown page containing the supplied chunks, updates workspace metadata/state, rebuilds the index file, and appends a log entry. The current plugin does not read and split the source file into content chunks; filesystem copy failure is logged but does not itself prevent page creation.
+`ingest()` takes the plugin's exclusive mutex, enumerates matching regular
+files, reads their contents, and uses `WikiChunkSplitter`. A configured
+workspace persists source copies, pages, revisions, and provenance. File errors
+are reported individually; no chunk is added for a file whose required
+workspace write fails. The chunk index is still process-local and there is no
+module-wide file/byte/count limit yet.
 
 ### Query
 
-`query()` also takes the exclusive plugin mutex. It runs the plugin-local fixed-string check against the query; a flagged query returns no candidates unless `fail_open` is enabled. If a workspace exists, it filters the in-memory chunk vector and returns the remaining chunks. The implementation does not use `top_k`, `min_score`, `save_as_page`, or `workspace_root`, and it does not invoke an index reader for retrieval.
-
-The workspace orchestrator has a separate query method that accepts an `IWikiIndexReader`, applies top-k/min-score, and can save query results. That method is not the path used by `LLMWikiPluginImpl::query()` in this checkout.
+`query()` takes the exclusive plugin mutex, screens the query, computes bounded
+lexical overlap scores over the process-local chunks, applies `min_score` and
+`top_k`, and filters unsafe chunk content. `save_as_page=true` uses the
+workspace orchestrator and requires an initialized workspace. Dense/vector,
+cache, and RocksDB retrieval are not wired into this path.
 
 ### Wikipedia operation
 
-`ingestWikipediaDump()` currently ignores its arguments and returns a result with fixed counts. The public declaration and availability checks must not be mistaken for an operational dump-import path.
+`ingestWikipediaDump()` validates initialization, edition, configuration, and
+path, then returns an explicit unsupported-operation error. The public
+declaration and feature checks are not evidence of an operational dump path.
 
 ## Persistence and policy boundaries
 

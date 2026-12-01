@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,7 +20,7 @@ These are release-readiness requirements for integrators and maintainers. They d
 
 - **Edition and licensing:** Verify the shipped binary's compile-time edition setting. The module gate does not independently validate runtime licenses or caller entitlements.
 - **Authentication and workspace access:** Authenticate callers, authorize tenant/workspace selection, and secure filesystem roots at the service boundary. The plugin interface carries no user identity or document ACL enforcement.
-- **Input screening:** Treat guardrail matching as a heuristic only. The plugin matcher is a small local list; it is not comprehensive injection protection or authorization. Do not enable `fail_open` where flagged input must be rejected.
+- **Input screening:** Treat guardrail matching as a heuristic only. The plugin matcher is a small local list; it is not comprehensive injection protection or authorization. The default rejects flagged input. If `fail_open` is explicitly enabled, callers must observe `WikiQueryResult::degraded` and label the response accordingly.
 - **Secrets:** Do not store provider credentials or deployment secrets in wiki pages, workspace state/log files, policy YAML, or diagnostic artifacts. Use the deployment secret-management facility.
 - **Workspace integrity:** Do not treat the `sha256:`-prefixed FNV-1a checksum as cryptographic integrity or tamper evidence. Restrict write access and maintain protected backups.
 - **Policy configuration:** If a process-policy path is configured, validate the file and schema during deployment. Hot reload is opt-in. Do not assume the YAML's full scheduling, ML rollout, telemetry, or governance behavior is active in plugin requests.
@@ -53,5 +53,8 @@ These are release-readiness requirements for integrators and maintainers. They d
 - [ ] Obtain maintainer merge approval only after the required evidence is attached; issue closure follows that gate.
 
 No item should be marked complete based only on an interface declaration, synthetic benchmark, or documentation statement.
+Invalid or degraded results must be treated as negative/limited evidence:
+callers inspect result status before counts or candidates and retain failed-file
+and diagnostic evidence.
 
 > Exact model backend not verifiable from final document text alone.

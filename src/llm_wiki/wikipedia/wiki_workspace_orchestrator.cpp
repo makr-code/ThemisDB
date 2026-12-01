@@ -412,14 +412,39 @@ bool WikiWorkspaceOrchestrator::hasContradictionCue(const std::string& text) {
 Status WikiWorkspaceOrchestrator::init(const std::string& workspace_root) {
     std::lock_guard<std::mutex> lock(mutex_);
 
+    if (workspace_root.empty()) {
+        return Status::InvalidArgument("workspace_root must not be empty");
+    }
     try {
-        mkdirP(std::filesystem::path(workspace_root) / "raw_sources");
-        mkdirP(std::filesystem::path(workspace_root) / "wiki" / "pages");
+        std::error_code ec;
+        std::filesystem::create_directories(
+            std::filesystem::path(workspace_root) / "raw_sources", ec);
+        if (ec) {
+            return Status::Error("cannot create raw_sources: " + ec.message());
+        }
+        ec.clear();
+        std::filesystem::create_directories(
+            std::filesystem::path(workspace_root) / "wiki" / "pages", ec);
+        if (ec) {
+            return Status::Error("cannot create wiki/pages: " + ec.message());
+        }
 
         writeIfAbsent(std::filesystem::path(workspace_root) / "wiki" / "schema.md", SCHEMA_MD);
         writeIfAbsent(std::filesystem::path(workspace_root) / "wiki" / "index.md", INDEX_HEADER_MD);
         writeIfAbsent(std::filesystem::path(workspace_root) / "wiki" / "log.md", LOG_HEADER_MD);
         writeIfAbsent(std::filesystem::path(workspace_root) / "wiki" / "state.json", STATE_INITIAL_JSON);
+
+        const std::array required_files = {
+            std::filesystem::path(workspace_root) / "wiki" / "schema.md",
+            std::filesystem::path(workspace_root) / "wiki" / "index.md",
+            std::filesystem::path(workspace_root) / "wiki" / "log.md",
+            std::filesystem::path(workspace_root) / "wiki" / "state.json",
+        };
+        for (const auto& path : required_files) {
+            if (!std::filesystem::is_regular_file(path, ec) || ec) {
+                return Status::Error("workspace file is unavailable: " + path.string());
+            }
+        }
 
         workspace_root_ = workspace_root;
         spdlog::info("[llm_wiki/orch] Workspace initialised at {}", workspace_root);
@@ -450,6 +475,7 @@ WikiIngestResult WikiWorkspaceOrchestrator::ingest(
     WikiIngestResult result = {};
 
     if (workspace_root_.empty()) {
+        result.status = Status::NotInitialized();
         result.errors++;
         result.failed_files.push_back(source_path);
         spdlog::error("[llm_wiki/orch] ingest() called before init()");
@@ -474,7 +500,10 @@ WikiIngestResult WikiWorkspaceOrchestrator::ingest(
         std::error_code ec = {};
         fs::copy_file(source_path, raw_dest, fs::copy_options::skip_existing, ec);
         if (ec) {
-            spdlog::warn("[llm_wiki/orch] copy_file failed ({} → {}): {}", source_path, raw_dest.string(), ec.message());
+            result.status = Status::Error("copy_file failed: " + ec.message());
+            result.errors += 1;
+            result.failed_files.push_back(source_path);
+            return result;
         }
     }
 
@@ -487,20 +516,24 @@ WikiIngestResult WikiWorkspaceOrchestrator::ingest(
          * @return Return value.
          */
         std::ofstream ofs(page_path);
-        if (ofs.is_open()) {
-            ofs << "# " << title << "\n\n";
-            ofs << "**Source**: " << source_path << "\n";
-            ofs << "**Ingested**: " << ts << "\n\n";
-            ofs << "## Chunks\n\n";
-            for (const auto& chunk : chunks) {
-                ofs << "### " << (chunk.section_title.empty() ? "Preamble" : chunk.section_title) << "\n\n";
-                const auto& txt = chunk.text;
-                ofs << "> " << txt.substr(0, std::min<std::size_t>(300,txt.size()));
-                if (txt.size() > 300) {
-                  ofs << "…";
-                }
-                ofs << "\n\n";
+        if (!ofs.is_open()) {
+            result.status = Status::Error("cannot write workspace page: " + page_path.string());
+            result.errors += 1;
+            result.failed_files.push_back(source_path);
+            return result;
+        }
+        ofs << "# " << title << "\n\n";
+        ofs << "**Source**: " << source_path << "\n";
+        ofs << "**Ingested**: " << ts << "\n\n";
+        ofs << "## Chunks\n\n";
+        for (const auto& chunk : chunks) {
+            ofs << "### " << (chunk.section_title.empty() ? "Preamble" : chunk.section_title) << "\n\n";
+            const auto& txt = chunk.text;
+            ofs << "> " << txt.substr(0, std::min<std::size_t>(300,txt.size()));
+            if (txt.size() > 300) {
+              ofs << "…";
             }
+            ofs << "\n\n";
         }
     }
 
@@ -606,6 +639,11 @@ WikiQueryResult WikiWorkspaceOrchestrator::query(
     const std::string root = opts.workspace_root.value_or(workspace_root_);
     if (root.empty()) {
         spdlog::warn("[llm_wiki/orch] query() called without workspace root");
+        result.status = Status::InvalidArgument("workspace root is required for query");
+        return result;
+    }
+    if (!reader.isReady()) {
+        result.status = Status::Error("wiki index reader is not ready");
         return result;
     }
 
@@ -629,21 +667,24 @@ WikiQueryResult WikiWorkspaceOrchestrator::query(
              * @return Return value.
              */
             std::ofstream ofs(page_path);
-            if (ofs.is_open()) {
-                ofs << "# " << title << "\n\n";
-                ofs << "**Query**: " << query_text << "\n";
-                ofs << "**Date**: " << ts << "\n\n";
-                ofs << "## Results\n\n";
-                for (const auto& chunk : result.candidates) {
-                    ofs << "### " << (chunk.section_title.empty() ? "Preamble" : chunk.section_title)
-                        << " (" << chunk.source_path << ")\n\n";
-                    const auto& txt = chunk.text;
-                    ofs << "> " << txt.substr(0, std::min<std::size_t>(300,txt.size()));
-                    if (txt.size() > 300) {
-                      ofs << "…";
-                    }
-                    ofs << "\n\n---\n\n";
+            if (!ofs.is_open()) {
+                result.status = Status::Error("cannot write query page: " + page_path.string());
+                result.candidates.clear();
+                return result;
+            }
+            ofs << "# " << title << "\n\n";
+            ofs << "**Query**: " << query_text << "\n";
+            ofs << "**Date**: " << ts << "\n\n";
+            ofs << "## Results\n\n";
+            for (const auto& chunk : result.candidates) {
+                ofs << "### " << (chunk.section_title.empty() ? "Preamble" : chunk.section_title)
+                    << " (" << chunk.source_path << ")\n\n";
+                const auto& txt = chunk.text;
+                ofs << "> " << txt.substr(0, std::min<std::size_t>(300,txt.size()));
+                if (txt.size() > 300) {
+                  ofs << "…";
                 }
+                ofs << "\n\n---\n\n";
             }
         }
 
@@ -773,6 +814,22 @@ WikiLintResult WikiWorkspaceOrchestrator::lint(
         }
     }
 
+    for (const auto& [slug, provenance] : state.page_provenance) {
+        if (!provenance.is_object()) {
+            continue;
+        }
+        const auto chain_length = provenance.value("synthetic_chain_length", 0);
+        const auto confidence = provenance.value("provenance_confidence", 1.0);
+        const auto requires_reanchor =
+            provenance.value("reanchor_required", false)
+            || chain_length >= 3
+            || confidence < 0.6;
+        if (requires_reanchor) {
+            result.degraded_pages.push_back(slug);
+            result.reanchor_required_pages.push_back(slug);
+        }
+    }
+
     appendLog(workspace_root,
         isoTimestamp() + " LINT orphans=" + std::to_string(result.orphan_pages.size()) +
         " missing=" + std::to_string(result.missing_backlinks.size()) +
@@ -797,10 +854,39 @@ WikiWorkspaceStats WikiWorkspaceOrchestrator::stats(const std::string& workspace
 
     WikiState state = loadState(workspace_root);
     s.wiki_pages = state.pages.size();
+    s.provenance_records = static_cast<int>(state.revisions.size());
 
     for (const auto& task : state.tasks) {
         if (task.status == "open") {
           s.open_tasks++;
+        }
+        double confidence_sum = 0.0;
+        double chain_sum = 0.0;
+        for (const auto& [slug, provenance] : state.page_provenance) {
+            (void)slug;
+            if (!provenance.is_object()) {
+                continue;
+            }
+            const double confidence = provenance.value("provenance_confidence", 0.0);
+            const double chain_length =
+                static_cast<double>(provenance.value("synthetic_chain_length", 0));
+            confidence_sum += confidence;
+            chain_sum += chain_length;
+            s.max_synthetic_chain_length = std::max(s.max_synthetic_chain_length, chain_length);
+            if (provenance.value("reanchor_required", false)
+                || chain_length >= 3.0
+                || confidence < 0.6) {
+                s.reanchor_required_pages += 1;
+            }
+            if (provenance.value("origin_type", std::string{}) != "imported") {
+                s.llm_iterations += provenance.value("transform_step_count", 0);
+            }
+        }
+        if (!state.page_provenance.empty()) {
+            s.average_provenance_confidence =
+                confidence_sum / static_cast<double>(state.page_provenance.size());
+            s.average_synthetic_chain_length =
+                chain_sum / static_cast<double>(state.page_provenance.size());
         }
     }
 
