@@ -33,14 +33,6 @@ namespace rocksdb {
 namespace themis {
 namespace llm {
 
-/// @brief Indicates managed inference was rejected because process capacity is full.
-/// @note HTTP entry points map this condition to 429 with a `Retry-After` hint.
-class InferenceAdmissionRejected : public std::runtime_error {
-public:
-    InferenceAdmissionRejected()
-        : std::runtime_error("LLM inference capacity is full") {}
-};
-
 // Forward declaration
 class SSMStateRocksDBStore;
 
@@ -123,7 +115,7 @@ public:
     /// @param request Request whose prompt and generation budget are bounded.
     /// @return The selected plugin's inference response.
     /// @throws std::invalid_argument if inputs exceed managed limits.
-    /// @throws InferenceAdmissionRejected if the process-wide active-call cap is full.
+    /// @throws InferenceAdmissionRejected if the process-wide or per-model active-call cap is full.
     /// @throws std::runtime_error if the requested model or default plugin is unavailable.
     InferenceResponse generate(const InferenceRequest& request);
     
@@ -133,7 +125,7 @@ public:
      * @param request Request whose prompt and generation budget are bounded.
      * @return The selected plugin's RAG inference response.
      * @throws std::invalid_argument if input bytes or token budgets exceed managed limits.
-     * @throws InferenceAdmissionRejected if the process-wide active-call cap is full.
+     * @throws InferenceAdmissionRejected if the process-wide or per-model active-call cap is full.
      * @throws std::runtime_error if the requested model or default plugin is unavailable.
      */
     InferenceResponse generateRAG(
@@ -142,9 +134,12 @@ public:
     );
     
     /**
-     * @brief Embed.
-     * @param[in] text Input parameter.
-     * @return Return value.
+     * @brief Embed text with the default plugin under shared managed admission.
+     * @param text Input passed to the selected embedding backend.
+     * @return The embedding produced by the default plugin.
+     * @throws InferenceAdmissionRejected if the process-wide or per-model request cap is full.
+     * @throws std::runtime_error if no default plugin is available.
+     * @note Calls are rejected immediately rather than queued; these count limits do not reserve GPU memory.
      */
     std::vector<float> embed(const std::string& text);
 
@@ -153,9 +148,10 @@ public:
      * @param text Non-empty input, at most 1 MiB.
      * @return The vector and identity of the model and extraction algorithm.
      * @throws std::invalid_argument if the input is empty or too large.
-     * @throws InferenceAdmissionRejected when the managed inference limit is reached.
+     * @throws InferenceAdmissionRejected if the process-wide or per-model request cap is full.
      * @throws std::runtime_error if an identifiable embedding backend is unavailable.
-     * @note Currently requires the llama.cpp plugin and an immutable model file.
+     * @note Calls are rejected immediately rather than queued; this does not reserve GPU memory.
+     *       Currently requires the llama.cpp plugin and an immutable model file.
      */
     IdentifiedEmbedding embedIdentified(const std::string& text);
 
@@ -201,6 +197,7 @@ public:
      * @brief Streaming and ingestion helpers
      * @param[in] request Input parameter.
      * @return Return value.
+     * @throws InferenceAdmissionRejected if the process-wide or per-model request cap is full.
      */
     std::vector<std::string> generateStream(const InferenceRequest& request);
     /**

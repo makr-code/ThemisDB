@@ -226,7 +226,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: develop
 
       - name: Override RELEASE_TYPE for nightly metadata
         run: |

@@ -209,6 +209,15 @@ Result<RecoveryResult> PluginHealthMonitor::triggerRecovery(const std::string& n
     }
 
     auto& mp = it->second;
+    if (mp.total_recovery_attempts >= config_.max_recovery_attempts) {
+        if (config_.auto_disable_on_failure) {
+            disablePlugin(mp, "Exceeded max recovery attempts");
+        }
+        RecoveryResult blocked;
+        blocked.status_after_recovery = mp.last_diagnostics.status;
+        blocked.message = "Recovery attempt limit reached";
+        return Ok(blocked);
+    }
     auto result = attemptRecoveryWithBackoff(mp);
     return Ok(result);
 }
@@ -603,26 +612,48 @@ RecoveryResult PluginHealthMonitor::attemptRecoveryWithBackoff(MonitoredPlugin& 
         result.duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 
         if (recovered) {
-            result.successful = true;
-            result.message = "Recovery succeeded";
-            plugin.consecutive_failures = 0;
-            plugin.successful_recoveries++;
-            total_successful_recoveries_++;
-
-            // Re-check health after recovery
+            bool post_check_confirmed = false;
             try {
                 auto post_diag = plugin.plugin->performHealthCheck();
                 plugin.last_diagnostics = post_diag;
                 result.status_after_recovery = post_diag.status;
-            } catch (...) {
+                post_check_confirmed = true;
+            } catch (const std::exception& e) {
                 result.status_after_recovery = PluginHealthStatus::DEGRADED;
+                result.message = "Recovery action completed but post-check failed: " +
+                    std::string(e.what());
             }
 
-            emitEvent({
-                MonitoringEvent::RECOVERY_SUCCESSFUL, plugin.name,
-                std::chrono::system_clock::now(),
-                result.status_after_recovery, result.message, ""
-            });
+            if (post_check_confirmed &&
+                (result.status_after_recovery == PluginHealthStatus::HEALTHY ||
+                 result.status_after_recovery == PluginHealthStatus::DEGRADED)) {
+                result.successful = true;
+                result.message = result.status_after_recovery == PluginHealthStatus::DEGRADED
+                    ? "Recovery completed in degraded state"
+                    : "Recovery succeeded";
+                plugin.consecutive_failures = 0;
+                plugin.total_recovery_attempts = 0;
+                plugin.successful_recoveries++;
+                total_successful_recoveries_++;
+
+                emitEvent({
+                    MonitoringEvent::RECOVERY_SUCCESSFUL, plugin.name,
+                    std::chrono::system_clock::now(),
+                    result.status_after_recovery, result.message, ""
+                });
+            } else {
+                if (post_check_confirmed) {
+                    result.message =
+                        "Recovery action did not restore an operable health state";
+                }
+                plugin.failed_recoveries++;
+                total_failed_recoveries_++;
+                emitEvent({
+                    MonitoringEvent::RECOVERY_FAILED, plugin.name,
+                    std::chrono::system_clock::now(),
+                    result.status_after_recovery, result.message, ""
+                });
+            }
         } else {
             result.message = "All recovery strategies exhausted without success";
             result.status_after_recovery = plugin.last_diagnostics.status;
@@ -787,5 +818,3 @@ void PluginHealthMonitor::publishHealthScore(const MonitoredPlugin& plugin) noex
 
 } // namespace plugins
 } // namespace themis
-
-

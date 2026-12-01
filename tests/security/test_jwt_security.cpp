@@ -4,6 +4,7 @@
 
 #include <openssl/bn.h>
 #include <openssl/evp.h>
+#include <openssl/hmac.h>
 #include <openssl/rsa.h>
 #include <nlohmann/json.hpp>
 
@@ -138,6 +139,35 @@ std::string makeUnverifiedJwt(const Json& header, const Json& payload) {
     return base64Url(header.dump()) + "." + base64Url(payload.dump()) + "." + base64Url("attacker");
 }
 
+std::string makeAlgorithmConfusionJwt(EVP_PKEY* key, const Json& payload) {
+    using RSAHandle = std::unique_ptr<RSA, decltype(&RSA_free)>;
+    RSAHandle rsa(EVP_PKEY_get1_RSA(key), RSA_free);
+    if (!rsa) {
+        throw std::runtime_error("Failed to read JWT test RSA key");
+    }
+
+    const BIGNUM* modulus = nullptr;
+    RSA_get0_key(rsa.get(), &modulus, nullptr, nullptr);
+    if (modulus == nullptr) {
+        throw std::runtime_error("Failed to read JWT test RSA modulus");
+    }
+
+    const auto public_modulus = bigNumBytes(modulus);
+    const std::string signing_input =
+        base64Url(Json{{"alg", "HS256"}, {"typ", "JWT"}, {"kid", "trusted-key"}}.dump()) + "." +
+        base64Url(payload.dump());
+    std::vector<unsigned char> signature(EVP_MAX_MD_SIZE);
+    unsigned int signature_size = 0;
+    if (HMAC(EVP_sha256(), public_modulus.data(), static_cast<int>(public_modulus.size()),
+             reinterpret_cast<const unsigned char*>(signing_input.data()), signing_input.size(),
+             signature.data(), &signature_size) == nullptr) {
+        throw std::runtime_error("Failed to create JWT algorithm-confusion test signature");
+    }
+
+    return signing_input + "." +
+           base64Url(std::string_view(reinterpret_cast<const char*>(signature.data()), signature_size));
+}
+
 std::int64_t unixSeconds(std::chrono::system_clock::time_point time) {
     return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
 }
@@ -198,7 +228,7 @@ TEST_F(JWTSecurityTest, RejectsMalformedTokens) {
 }
 
 TEST_F(JWTSecurityTest, RejectsHmacAlgorithmConfusionAgainstRsaJwks) {
-    const auto forged = makeUnverifiedJwt(Json{{"alg", "HS256"}, {"kid", "trusted-key"}}, payload());
+    const auto forged = makeAlgorithmConfusionJwt(firstKey().get(), payload());
     EXPECT_THROW(validator_->parseAndValidate(forged), std::runtime_error);
 }
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "api-contract"
@@ -78,8 +78,18 @@ read in `grpc_plugin.cpp`.
 | `extra_config` | empty map | Yes for `keepalive_time_ms`, `keepalive_timeout_ms`, and `admin_port`. |
 
 Keepalive values are strings parsed as integers; invalid strings are ignored.
-`admin_port` must parse to an integer in `1..65535`. If accepted, the second
-listener uses insecure credentials on the configured host.
+`admin_port` must parse to an integer in `1..65535`. When TLS is enabled, the
+second listener reuses the exact server credentials configured for the main
+listener, including `auth_required` and the CA-backed client-certificate
+policy. When TLS is disabled, an admin listener is accepted only on development
+loopback binds (`localhost`, `127.0.0.1`, `::1`, or `[::1]`). Any plaintext
+admin listener is rejected in production mode, and plaintext on any other bind
+is always rejected. Rejected configurations fail `start()` before the listener
+is built.
+
+`getAdminAddress()` is empty until a valid admin listener is started and is
+cleared on startup failure or stop/restart failure. Startup logs identify the
+effective admin mode as TLS, mTLS, or development-loopback plaintext.
 
 ## Message size and contract notes
 

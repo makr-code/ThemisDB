@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `900a02c1b1dace8a`
+- Hash: `3e94bb55fd77f9f5`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `05e058b067cec1a4`
+- Hash: `995d22daf5d83523`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -426,6 +426,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/GEO.md
+- Kategorie: governance_and_docs
+- Hash: `25f892b1109f1d96`
+- Titel: Geo module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
 - Hash: `9365dba805905d81`
@@ -437,12 +446,21 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/IMPORTERS.md
 - Kategorie: governance_and_docs
-- Hash: `fd667d05ecaf77da`
+- Hash: `8021c43cd875b3fc`
 - Titel: Importers — Developer LLM Wiki
 - Auszug:
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
+
+## ai_context/developer_llm_wiki/LLM_L_WIKI.md
+- Kategorie: governance_and_docs
+- Hash: `153125ba0b877b23`
+- Titel: LLM-L-Wiki module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
@@ -453,9 +471,27 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-17"
 
+## ai_context/developer_llm_wiki/LLM_STREAMING.md
+- Kategorie: governance_and_docs
+- Hash: `8f1ec7d5ce885e38`
+- Titel: LLM Streaming Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
+## ai_context/developer_llm_wiki/LLM_WIKI.md
+- Kategorie: governance_and_docs
+- Hash: `f24acb7558ade520`
+- Titel: LLM Wiki — Developer Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/MAINTENANCE.md
 - Kategorie: governance_and_docs
-- Hash: `e315de50bf8e9588`
+- Hash: `e38d265917dd558c`
 - Titel: Maintenance — Developer LLM Wiki
 - Auszug:
   - ---
@@ -507,9 +543,18 @@ Status: Active
   - Status: Generated
   - Bezug: Automated module doxygen analysis and documentation inventory
 
+## ai_context/developer_llm_wiki/ONNX_CLIP.md
+- Kategorie: governance_and_docs
+- Hash: `7d59af480ef70e0b`
+- Titel: ONNX CLIP — Developer Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/PROCESS.md
 - Kategorie: governance_and_docs
-- Hash: `5f2c442b079d2234`
+- Hash: `38fe793de06e4f80`
 - Titel: Process — Developer LLM Wiki
 - Auszug:
   - ---
@@ -563,7 +608,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md
 - Kategorie: governance_and_docs
-- Hash: `44a3151ecf3e13e6`
+- Hash: `6b89ed4e1da24156`
 - Titel: Tensor Dream-Mode — Developer LLM Wiki
 - Auszug:
   - ---
@@ -677,48 +722,3 @@ Status: Active
   - **Date:** 2026-09-02, 16:30 UTC
   - **Status:** Wave A code delivery complete; CI execution + evidence validation required
   - **Branch:** copilot/update-documentation-for-gaps-again
-
-## docs/ARCHIVED/ai-working-history/04_WAVE_A_COMPLETION_SUMMARY_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `b1eb8ddb4c01469c`
-- Titel: Wave A Exit Criteria Validation Report
-- Auszug:
-  - **Status:** 🟢 All code deliverables complete; CI execution validation in progress
-  - **Date:** 2026-09-02, 17:00 UTC
-  - **Author:** Copilot Coding Agent
-
-## docs/ARCHIVED/ai-working-history/06_WAVE_A_CI_EXECUTION_READINESS_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `ff5c5b8a3ecabf87`
-- Titel: Wave A CI Execution Readiness Report
-- Auszug:
-  - **Date:** 2026-09-02, 16:20 UTC
-  - **Status:** 🟡 **READY FOR EXECUTION** — Local environment dependency issues identified; GitHub Actions runners recommended
-  - **Blocker Context:** Wave A exit gates A3 (CI Green) requires these test suites to pass by Sept 3
-
-## docs/ARCHIVED/ai-working-history/07_WAVE_A_CI_EXECUTION_CHECKLIST_2026_09_03.md
-- Kategorie: governance_and_docs
-- Hash: `5e58b1d3216557ad`
-- Titel: Wave A CI Execution Checklist — Sept 3, 2026
-- Auszug:
-  - **Status:** READY FOR GITHUB ACTIONS EXECUTION
-  - **Deadline:** Sept 3, 18:00 UTC
-  - **Expected Duration:** 35-40 minutes (parallel execution)
-
-## docs/ARCHIVED/ai-working-history/08_BATCH_8_PHASE4_COMPLETION_SUMMARY_2026_09_04.md
-- Kategorie: governance_and_docs
-- Hash: `02de8ac7d806ad86`
-- Titel: Batch 8 Phase 4: Sign-Compare Hardening - Completion Summary
-- Auszug:
-  - **Date:** 2026-09-04 07:31 – 07:45 UTC
-  - **Duration:** ~14 minutes
-  - **Status:** ✅ **COMPLETE** (101.4% of target achieved)
-
-## docs/ARCHIVED/ai-working-history/08_BATCH_8_PHASE4_SIGN_COMPARE_HARDENING_2026_09_04.md
-- Kategorie: governance_and_docs
-- Hash: `8c48b296ac2ce76d`
-- Titel: Batch 8 Phase 4: Sign-Compare Hardening Execution Plan
-- Auszug:
-  - **Date:** 2026-09-04 07:31 UTC
-  - **Scope:** Fix -Wsign-compare warnings (target: 19,849 instances across 1,698 files)
-  - **Target:** Q3 2026 hardening completion

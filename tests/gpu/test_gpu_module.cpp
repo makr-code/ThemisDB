@@ -377,6 +377,11 @@ TEST_F(GPUModuleTest, SubmitWork_GpuAndCpuFailure_ReportsFailed) {
     EXPECT_EQ(result.status, GPUModule::SubmitResult::ExecutionStatus::Failed);
     EXPECT_EQ(result.mode, GPUModule::SubmitResult::ExecutionMode::CpuFallback);
     EXPECT_EQ(result.error, "CPU fallback backend failed");
+    const auto json = nlohmann::json::parse(result.serialize());
+    EXPECT_EQ(json.at("status"), "failed");
+    EXPECT_EQ(json.at("mode"), "cpu_fallback");
+    EXPECT_FALSE(json.at("submitted"));
+    EXPECT_FALSE(json.at("via_gpu"));
     const auto samples = GPUMetrics::GetInstance().snapshot();
     EXPECT_FALSE(std::any_of(samples.begin(), samples.end(), [](const auto& sample) {
         return sample.name.find("themis_gpu_fallback_total") != std::string::npos;

@@ -28,6 +28,10 @@
 #include <atomic>
 #include <functional>
 #include <deque>
+#include <chrono>
+#include <condition_variable>
+#include <stop_token>
+#include <thread>
 #include <nlohmann/json.hpp>
 
 namespace themis {
@@ -151,8 +155,10 @@ public:
     /**
      * @brief Stop the orchestrator.
      *
-     * Deregisters all schedules from the TaskScheduler.  Running jobs are
-     * allowed to complete.
+     * Closes admission, deregisters scheduler callbacks, requests cooperative
+     * cancellation, and joins all owned workers before returning. The target
+     * drain budget is @ref kStopTimeout. A non-cooperative handler that ignores
+     * its stop token may extend shutdown; destruction still waits for it.
      */
     void stop();
 
@@ -242,15 +248,18 @@ public:
     /**
      * @brief Immediately trigger a schedule regardless of its cron time.
      *
-     * Creates an ad-hoc OrchestratorJob and runs the tasks synchronously in
-     * a background thread.
+     * Creates an ad-hoc OrchestratorJob and runs the tasks on an orchestrator-
+     * owned cancellable worker.
      *
      * @param schedule_id  ID of the schedule to run now.
      * @param force        When true, bypass the UTC maintenance window check.
      *                     Requires `maintenance:admin` scope at the API layer.
      *                     The resulting job has `forced=true` and the audit log
      *                     entry carries `"forced": true`.
-     * @return Result with the newly created job (in RUNNING state) or error.
+     * @return Result with the newly created job (in RUNNING state), or an error
+     *         if the schedule is missing/empty or shutdown has closed admission.
+     * @note cancelJob() and stop() request cooperative cancellation. Completed
+     *       task side effects are not rolled back.
      */
     Result<OrchestratorJob> triggerNow(const std::string& schedule_id,
                                        bool force = false);
@@ -400,6 +409,29 @@ public:
         const MaintenanceScheduleEntry& entry);
 
 private:
+    static constexpr std::chrono::milliseconds kStopTimeout{5000};
+
+    struct ExecutionGate {
+        [[nodiscard]] bool tryEnter();
+        void leave();
+        void open();
+        void closeAndCancel();
+        [[nodiscard]] bool waitForIdle(std::chrono::milliseconds timeout);
+        [[nodiscard]] std::stop_token stopToken();
+
+        mutable std::mutex mutex;
+        std::condition_variable idle;
+        bool accepting{true};
+        std::size_t active_callbacks{0};
+        std::stop_source stop_source;
+    };
+
+    struct ManagedWorker {
+        std::string job_id;
+        std::shared_ptr<std::atomic<bool>> completed;
+        std::jthread thread;
+    };
+
     // ---- Internal helpers -------------------------------------------------
 
     std::string generateId() const;
@@ -410,9 +442,10 @@ private:
     std::string schedulerTaskId(const std::string& schedule_id) const;
 
     void executeSchedule(const std::string& schedule_id, const std::string& job_id,
-                         bool force = false);
+                         bool force, std::stop_token stop_token);
     void executeTask(MaintenanceTaskType task_type,
-                     OrchestratorJob& job);
+                     OrchestratorJob& job,
+                     std::stop_token stop_token);
 
     void pruneCompletedJobs();
 
@@ -431,6 +464,9 @@ private:
     ///       clear it.
     [[nodiscard]] bool checkChurnLimit(
         const std::string& schedule_id, uint32_t max_changes_per_interval);
+
+    void reapCompletedWorkers();
+    void requestWorkerStop(const std::string& job_id);
 
     // ---- Members ----------------------------------------------------------
     TaskScheduler*                           scheduler_;
@@ -486,6 +522,14 @@ private:
 
     std::atomic<bool>                                        running_{false};
     mutable std::atomic<uint64_t>                            id_counter_{0};
+
+    // Owned execution lifecycle. Scheduler callbacks use the gate to refuse
+    // admission after shutdown and to let stop() drain callbacks safely.
+    mutable std::mutex                                       lifecycle_mutex_;
+    std::shared_ptr<ExecutionGate>                           execution_gate_;
+    mutable std::mutex                                       workers_mutex_;
+    std::unordered_map<std::string, ManagedWorker>           workers_;
+    bool                                                     workers_accepting_{true};
 };
 
 } // namespace maintenance

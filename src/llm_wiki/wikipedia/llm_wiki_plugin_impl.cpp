@@ -29,6 +29,8 @@ namespace llm_wiki {
 
 namespace {
 
+static constexpr std::size_t kMaxIngestFiles = 10'000;
+static constexpr std::uintmax_t kMaxIngestFileBytes = 16ULL * 1024ULL * 1024ULL;
 static constexpr uint64_t kFnvPrime = 0x00000100000001B3ULL;
 static constexpr uint64_t kFnvOffsetBasis = 0xcbf29ce484222325ULL;
 
@@ -133,6 +135,24 @@ bool matchGlob(const std::filesystem::path& path, const std::string& glob) {
     return true;
 }
 
+class CandidateReader final : public themis::llm::IWikiIndexReader {
+public:
+    explicit CandidateReader(std::vector<themis::llm::WikiChunk> candidates)
+        : candidates_(std::move(candidates)) {}
+
+    [[nodiscard]] std::vector<themis::llm::WikiChunk> query(
+        const std::string&,
+        int,
+        float) const override {
+        return candidates_;
+    }
+
+    [[nodiscard]] bool isReady() const noexcept override { return true; }
+
+private:
+    std::vector<themis::llm::WikiChunk> candidates_;
+};
+
 } // anonymous namespace
 
 PluginCapabilities LLMWikiPluginImpl::getCapabilities() const {
@@ -203,20 +223,35 @@ void LLMWikiPluginImpl::shutdown() noexcept {
  */
 Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    initialized_ = false;
+    embedding_provider_ = "hash";
+    embedding_dim_ = 128;
+    splitter_max_tokens_ = 220;
+    splitter_overlap_tokens_ = 40;
+    workspace_root_.clear();
+    fail_open_ = false;
+    has_wikipedia_license_ = false;
+    json_index_path_.clear();
+    process_policy_path_.clear();
+    process_policy_hot_reload_ = false;
+    process_policy_.reset();
+    process_policy_mtime_.reset();
 
     if (!themis::llm_wiki::isLLMWikiEnabled()) {
-        initialized_ = false;
         return Status::PermissionDenied(
             "permission required: LLM Wiki plugin is not available in this ThemisDB edition. "
             "Upgrade to enterprise, hyperscaler, or military edition to use this feature.");
     }
 
     if (config_json.empty()) {
-        return Status::Ok();
+        return Status::InvalidArgument("initialize requires a non-empty JSON object");
     }
 
     try {
         const auto j = nlohmann::json::parse(config_json);
+        if (!j.is_object()) {
+            return Status::InvalidArgument("initialize configuration must be a JSON object");
+        }
         if (j.contains("embedding_provider")) {
           embedding_provider_ = j["embedding_provider"].get<std::string>();
         }
@@ -248,16 +283,28 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
           process_policy_hot_reload_ = j["process_policy_hot_reload"].get<bool>();
         }
 
+        if (embedding_dim_ <= 0) {
+            return Status::InvalidArgument("embedding_dim must be greater than zero");
+        }
+        if (splitter_max_tokens_ <= 0) {
+            return Status::InvalidArgument("splitter_max_tokens must be greater than zero");
+        }
+        if (splitter_overlap_tokens_ < 0
+            || splitter_overlap_tokens_ >= splitter_max_tokens_) {
+            return Status::InvalidArgument(
+                "splitter_overlap_tokens must be non-negative and less than splitter_max_tokens");
+        }
+
         const auto policy_status = loadProcessPolicy_locked("initialize");
         if (!policy_status.ok()) {
-            initialized_ = false;
             return policy_status;
         }
 
         initialized_ = true;
         return Status::Ok();
+    } catch (const nlohmann::json::exception& e) {
+        return Status::InvalidArgument(std::string("invalid initialize configuration: ") + e.what());
     } catch (const std::exception& e) {
-        initialized_ = false;
         return Status::Error(std::string("initialize failed: ") + e.what());
     }
 }
@@ -279,42 +326,175 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
      */
     std::unique_lock<std::shared_mutex> lock(mutex_);
     WikiIngestResult result = {};
+    const auto started = std::chrono::steady_clock::now();
 
     if (!initialized_) {
+        result.status = Status::NotInitialized();
         result.errors = 1;
         result.failed_files.push_back(source_path);
         return result;
     }
     if (const auto policy_status = maybeReloadProcessPolicy_locked();
         !policy_status.ok()) {
+        result.status = policy_status;
         result.errors = 1;
         result.failed_files.push_back(source_path);
         return result;
     }
 
-    std::vector<themis::llm::WikiChunk> chunks = {};
-
-    if (matchGlob(std::filesystem::path(source_path), opts.file_glob)) {
-        themis::llm::WikiChunk chunk;
-        chunk.source_path = source_path;
-        chunk.section_title = "Document";
-        chunk.text = "Ingested via ThemisDB core LLM Wiki integration.";
-        chunks.push_back(chunk);
+    if (source_path.empty()) {
+        result.status = Status::InvalidArgument("source_path must not be empty");
+        result.errors = 1;
+        return result;
+    }
+    if (opts.splitter_max_tokens <= 0
+        || opts.splitter_overlap_tokens < 0
+        || opts.splitter_overlap_tokens >= opts.splitter_max_tokens) {
+        result.status = Status::InvalidArgument(
+            "splitter limits must be positive and overlap must be less than max tokens");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
     }
 
-    if (workspace_.get() == nullptr) {
+    std::error_code ec;
+    namespace fs = std::filesystem;
+    const fs::path source(source_path);
+    std::vector<fs::path> files;
+    if (fs::is_regular_file(source, ec)) {
+        if (matchGlob(source, opts.file_glob)) {
+            files.push_back(source);
+        }
+    } else if (fs::is_directory(source, ec)) {
+        auto options = fs::directory_options::skip_permission_denied;
+        const auto add_file = [&](const fs::directory_entry& entry) {
+            std::error_code entry_ec;
+            if (entry.is_regular_file(entry_ec) && !entry_ec
+                && matchGlob(entry.path(), opts.file_glob)) {
+                files.push_back(entry.path());
+            }
+        };
+        if (opts.recursive) {
+            for (const auto& entry : fs::recursive_directory_iterator(source, options, ec)) {
+                add_file(entry);
+            }
+        } else {
+            for (const auto& entry : fs::directory_iterator(source, options, ec)) {
+                add_file(entry);
+            }
+        }
+    } else {
+        result.status = Status::InvalidArgument("source_path does not name a file or directory");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    if (ec) {
+        result.status = Status::Error("failed to enumerate source_path: " + ec.message());
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    std::sort(files.begin(), files.end());
+    if (files.size() > kMaxIngestFiles) {
+        result.status = Status::InvalidArgument(
+            "source_path exceeds the 10000-file ingest limit");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+
+    const std::string requested_workspace =
+        opts.workspace_root.value_or(workspace_root_);
+    if (!requested_workspace.empty() && !workspace_root_.empty()
+        && requested_workspace != workspace_root_) {
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    if (!requested_workspace.empty() && !workspace_) {
         workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
-        const auto init_status = workspace_->init(
-            workspace_root_.empty() ? std::filesystem::current_path().string() : workspace_root_);
+        workspace_root_ = requested_workspace;
+        const auto init_status = workspace_->init(workspace_root_);
         if (!init_status.ok()) {
+            result.status = init_status;
             result.errors = 1;
             result.failed_files.push_back(source_path);
             return result;
         }
     }
 
-    result = workspace_->ingest(source_path, opts, chunks);
-    chunks_.insert(chunks_.end(), chunks.begin(), chunks.end());
+    std::unordered_set<std::string> known_documents;
+    for (const auto& chunk : chunks_) {
+        known_documents.insert(chunk.doc_id);
+    }
+
+    const themis::llm::WikiChunkSplitter splitter(
+        opts.splitter_max_tokens, opts.splitter_overlap_tokens);
+    for (const auto& file : files) {
+        const std::string path = file.string();
+        if (opts.skip_existing && known_documents.contains(path)) {
+            result.chunks_skipped += 1;
+            continue;
+        }
+
+        std::error_code size_ec;
+        const auto file_size = fs::file_size(file, size_ec);
+        if (size_ec || file_size > kMaxIngestFileBytes) {
+            result.errors += 1;
+            result.failed_files.push_back(path);
+            continue;
+        }
+
+        std::ifstream input(file, std::ios::binary);
+        if (!input) {
+            result.errors += 1;
+            result.failed_files.push_back(path);
+            continue;
+        }
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        if (input.bad()) {
+            result.errors += 1;
+            result.failed_files.push_back(path);
+            continue;
+        }
+
+        auto file_chunks = splitter.split(path, buffer.str());
+        if (file_chunks.empty()) {
+            result.errors += 1;
+            result.failed_files.push_back(path);
+            continue;
+        }
+
+        if (workspace_) {
+            const auto workspace_result = workspace_->ingest(path, opts, file_chunks);
+            if (workspace_result.errors > 0) {
+                result.errors += workspace_result.errors;
+                result.failed_files.insert(result.failed_files.end(),
+                    workspace_result.failed_files.begin(), workspace_result.failed_files.end());
+                continue;
+            }
+        }
+
+        chunks_.insert(chunks_.end(), file_chunks.begin(), file_chunks.end());
+        known_documents.insert(path);
+        result.files_processed += 1;
+        result.chunks_written += static_cast<int>(file_chunks.size());
+    }
+
+    if (files.empty()) {
+        result.status = Status::Error("no files matched the configured file_glob");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+    } else if (result.errors > 0) {
+        result.status = Status::Error("ingest completed with partial failures");
+        result.degraded = result.files_processed > 0;
+    }
+    result.duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started);
     return result;
 }
 
@@ -329,29 +509,39 @@ WikiQueryResult LLMWikiPluginImpl::query(
      */
     std::unique_lock<std::shared_mutex> lock(mutex_);
     WikiQueryResult result;
+    const auto started = std::chrono::steady_clock::now();
 
     if (!initialized_) {
+        result.status = Status::NotInitialized();
         return result;
     }
     if (const auto policy_status = maybeReloadProcessPolicy_locked();
         !policy_status.ok()) {
+        result.status = policy_status;
+        return result;
+    }
+    if (query_text.empty()) {
+        result.status = Status::InvalidArgument("query_text must not be empty");
+        return result;
+    }
+    if (opts.top_k <= 0 || opts.min_score < 0.0f || opts.min_score > 1.0f) {
+        result.status = Status::InvalidArgument(
+            "top_k must be positive and min_score must be in [0, 1]");
         return result;
     }
 
     result.query_flagged_for_prompt_injection = containsUnsafePattern(query_text);
     if (result.query_flagged_for_prompt_injection) {
         if (!fail_open_) {
+            result.status = Status::PermissionDenied("query rejected by prompt-injection guardrail");
             return result;
         }
-    }
-
-    if (!workspace_) {
-        return result;
+        result.degraded = true;
     }
 
     std::vector<themis::llm::WikiChunk> chunks = {};
-
-    for (const auto& chunk : chunks_) {
+    const auto retrieved = inMemoryBm25(query_text, opts.top_k, opts.min_score);
+    for (const auto& chunk : retrieved) {
         if (!containsUnsafePattern(chunk.text)) {
             chunks.push_back(chunk);
         } else {
@@ -359,7 +549,79 @@ WikiQueryResult LLMWikiPluginImpl::query(
         }
     }
     result.candidates = std::move(chunks);
+    if (opts.save_as_page) {
+        const std::string save_root = opts.workspace_root.value_or(workspace_root_);
+        if (save_root.empty() || !workspace_) {
+            result.candidates.clear();
+            result.status = Status::InvalidArgument(
+                "save_as_page requires an initialized workspace");
+            return result;
+        }
+        if (save_root != workspace_root_) {
+            result.candidates.clear();
+            result.status = Status::InvalidArgument(
+                "requested workspace_root does not match the initialized workspace");
+            return result;
+        }
+        CandidateReader reader(result.candidates);
+        const bool was_flagged = result.query_flagged_for_prompt_injection;
+        const int filtered_count = result.filtered_unsafe_chunks;
+        const bool was_degraded = result.degraded;
+        auto persisted = workspace_->query(query_text, opts, reader);
+        persisted.query_flagged_for_prompt_injection = was_flagged;
+        persisted.filtered_unsafe_chunks = filtered_count;
+        persisted.degraded = was_degraded;
+        result = std::move(persisted);
+    }
+    result.duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started);
     return result;
+}
+
+std::vector<themis::llm::WikiChunk> LLMWikiPluginImpl::inMemoryBm25(
+    const std::string& query_text,
+    int top_k,
+    float min_score) const
+{
+
+    const auto tokenize = [](const std::string& text) {
+        static const std::regex token_re("[A-Za-z0-9_\\-]+");
+        std::unordered_set<std::string> tokens;
+        for (std::sregex_iterator it(text.begin(), text.end(), token_re), end;
+             it != end; ++it) {
+            std::string token = (*it)[0].str();
+            std::transform(token.begin(), token.end(), token.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            tokens.insert(std::move(token));
+        }
+        return tokens;
+    };
+
+    const auto query_tokens = tokenize(query_text);
+    std::vector<themis::llm::WikiChunk> results;
+    results.reserve(chunks_.size());
+    if (query_tokens.empty()) {
+        return results;
+    }
+
+    for (auto chunk : chunks_) {
+        const auto chunk_tokens = tokenize(chunk.text);
+        std::size_t overlap = 0;
+        for (const auto& token : query_tokens) {
+            overlap += chunk_tokens.contains(token) ? 1U : 0U;
+        }
+        chunk.score = static_cast<float>(overlap)
+                    / static_cast<float>(query_tokens.size());
+        if (chunk.score >= min_score && overlap > 0) {
+            results.push_back(std::move(chunk));
+        }
+    }
+    std::stable_sort(results.begin(), results.end(),
+        [](const auto& lhs, const auto& rhs) { return lhs.score > rhs.score; });
+    if (top_k > 0 && results.size() > static_cast<std::size_t>(top_k)) {
+        results.resize(static_cast<std::size_t>(top_k));
+    }
+    return results;
 }
 
 /**
@@ -432,6 +694,12 @@ Status LLMWikiPluginImpl::maybeReloadProcessPolicy_locked() {
  */
 Status LLMWikiPluginImpl::wikiInit(const std::string& workspace_root) {
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    if (!initialized_) {
+        return Status::NotInitialized();
+    }
+    if (workspace_root.empty()) {
+        return Status::InvalidArgument("workspace_root must not be empty");
+    }
     workspace_root_ = workspace_root;
     if (!workspace_) {
       workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
@@ -476,10 +744,33 @@ WikiLintResult LLMWikiPluginImpl::wikiLint(
     int max_staleness_days)
 {
     std::unique_lock<std::shared_mutex> lock(mutex_);
+    if (!initialized_) {
+        WikiLintResult result;
+        result.status = Status::NotInitialized();
+        return result;
+    }
+    if (!workspace_root_.empty() && workspace_root != workspace_root_) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        return result;
+    }
+    if (workspace_root.empty()) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument("workspace_root must not be empty");
+        return result;
+    }
+    if (max_staleness_days < 0) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "max_staleness_days must be non-negative");
+        return result;
+    }
     if (!workspace_) {
       workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
     }
-    return workspace_->lint(workspace_root, max_staleness_days);
+    WikiLintResult result = workspace_->lint(workspace_root, max_staleness_days);
+    return result;
 }
 
 /**
@@ -493,9 +784,30 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
     const WikiDumpIngestOptions& opts)
 {
     WikiIngestResult result;
-    result.files_processed = 1;
-    result.chunks_written = 1;
-    (void)dump_path;
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    if (!initialized_) {
+        result.status = Status::NotInitialized();
+        result.errors = 1;
+        result.failed_files.push_back(dump_path);
+        return result;
+    }
+    const auto gate = themis::llm_wiki::enforceFeatureGate("llm_wiki_wikipedia");
+    if (!gate.ok()) {
+        result.status = gate;
+        result.errors = 1;
+        result.failed_files.push_back(dump_path);
+        return result;
+    }
+    if (!has_wikipedia_license_ || dump_path.empty()) {
+        result.status = Status::InvalidArgument(
+            "Wikipedia dump ingestion requires llm_wiki_wikipedia=true and a non-empty dump_path");
+        result.errors = 1;
+        result.failed_files.push_back(dump_path);
+        return result;
+    }
+    result.status = Status::Error("Wikipedia dump ingestion is not implemented by this build");
+    result.errors = 1;
+    result.failed_files.push_back(dump_path);
     (void)opts;
     return result;
 }
@@ -508,8 +820,34 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
  */
 WikiWorkspaceStats LLMWikiPluginImpl::stats(const std::string& workspace_root) {
     std::unique_lock<std::shared_mutex> lock(mutex_);
-    if (!workspace_) return {};
-    return workspace_->stats(workspace_root.empty() ? workspace_root_ : workspace_root);
+    WikiWorkspaceStats result;
+    if (!initialized_) {
+        return result;
+    }
+    std::unordered_set<std::string> docs;
+    for (const auto& chunk : chunks_) {
+        if (!chunk.doc_id.empty()) {
+            docs.insert(chunk.doc_id);
+        }
+    }
+    result.total_chunks = static_cast<int>(chunks_.size());
+    result.total_docs = static_cast<int>(docs.size());
+    result.embedding_provider = embedding_provider_;
+    result.rocksdb_backed = false;
+    if (workspace_) {
+        auto workspace_stats =
+            workspace_->stats(workspace_root.empty() ? workspace_root_ : workspace_root);
+        result.wiki_pages = workspace_stats.wiki_pages;
+        result.open_tasks = workspace_stats.open_tasks;
+        result.orphan_pages = workspace_stats.orphan_pages;
+        result.provenance_records = workspace_stats.provenance_records;
+        result.llm_iterations = workspace_stats.llm_iterations;
+        result.reanchor_required_pages = workspace_stats.reanchor_required_pages;
+        result.average_synthetic_chain_length = workspace_stats.average_synthetic_chain_length;
+        result.max_synthetic_chain_length = workspace_stats.max_synthetic_chain_length;
+        result.average_provenance_confidence = workspace_stats.average_provenance_confidence;
+    }
+    return result;
 }
 
 } // namespace llm_wiki

@@ -668,7 +668,7 @@ Analyze the above text and context. Respond in JSON format:
 
     InferenceResponse resp;
     try {
-        resp = llm->generate(req);
+        resp = llm->managedGenerate(req);
     } catch (const std::exception& ex) {
         LogWarning("LLM judge inference failed: {}", ex.what());
         return result;
@@ -786,4 +786,3 @@ std::vector<std::string> EthicalGuidelinesManager::getRegisteredPhilosophies() c
 
 } // namespace llm
 } // namespace themis
-

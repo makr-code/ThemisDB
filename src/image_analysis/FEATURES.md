@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-18
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -25,10 +25,10 @@ advertises image/text embedding or plugin discovery/selection.
 
 | Feature | Implementation | Limits |
 |---|---|---|
-| OCR | `TesseractOCRPlugin` maps recognized words to detection boxes through `detectObjects()` and exposes the full transcript through `getLastOcrResult()` | Requires a build with Tesseract for OCR. Without OpenCV, input bytes are treated as raw grayscale data, not decoded image files. |
-| Object detection | `YOLOv8OnnxPlugin` runs a compatible ONNX Runtime model and returns normalized boxes | Requires ONNX Runtime and a compatible model. Without OpenCV, preprocessing uses a zero-filled tensor rather than decoding the input. |
-| Structured results and lifecycle | Both plugins implement initialization, shutdown, readiness, health checks, statistics, and structured detection results | In a build missing the native runtime, initialization/readiness may succeed while inference returns an error. |
-| Optional dependency wiring | The module-local CMake file defines the Tesseract and YOLO plugin targets and probes their runtime and OpenCV dependencies | The root build does not currently add `src/image_analysis/` or declare the module's two plugin options; standalone module CMake wiring is not root-build integration. |
+| OCR | `TesseractOCRPlugin` maps recognized words to detection boxes through `detectObjects()` and exposes the full transcript through `getLastOcrResult()` | Requires Tesseract and OpenCV; unavailable decoding/native state returns an explicit failure. |
+| Object detection | `YOLOv8OnnxPlugin` runs a compatible ONNX Runtime model and returns normalized boxes | Requires ONNX Runtime, OpenCV, and a compatible model; incompatible tensors and unavailable decoding fail. |
+| Structured results and lifecycle | Both plugins implement initialization, shutdown, readiness, health checks, statistics, and structured detection results | Missing runtime/model/configuration state is false/unready rather than successful degraded state. |
+| Optional dependency wiring | Root CMake exposes `THEMIS_PLUGIN_IMAGE_TESSERACT` and `THEMIS_PLUGIN_IMAGE_YOLOV8` (default `OFF`) and probes dependencies | Build availability is not real-runtime or performance evidence. |
 
 ## Not implemented by these plugins
 

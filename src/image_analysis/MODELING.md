@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -34,12 +34,9 @@ extracts page text and per-word confidence/rectangles. The public OCR word
 confidence is on Tesseract's 0–100 scale; the common detection box confidence
 is divided by 100.
 
-There is a configuration-scale mismatch to preserve during integration:
-`tesseract_ocr_plugin.h` describes `min_confidence` on a 0–100 scale, but the
-implementation reads the configured value unchanged and compares it with
-`word_confidence / 100` (0–1). Until the source contract is reconciled, the
-runtime comparison behaves as a 0–1 threshold; do not infer conversion from
-the header wording.
+Configured `min_confidence` and the per-call threshold are normalized 0–1
+values. They are compared with `word_confidence / 100`; NaN, negative, or
+greater-than-one values fail configuration/request validation.
 
 OCR is not a learned image embedding. Changing language data, segmentation
 mode, DPI, or character whitelist can change recognition results and must be

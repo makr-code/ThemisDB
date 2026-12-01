@@ -552,6 +552,8 @@ benchmark_results/
 /tools/bin/actionlint
 /ai_context/developer_llm_wiki/module_doxygen_artifacts/**/xml/
 /ai_context/developer_llm_wiki/module_doxygen_artifacts_batches/**/xml/
+/ai_context/developer_llm_wiki/module_doxygen_artifacts_smoke/**/xml/
+/_artifacts/verification/snapshot-scan-independent-*/snapshot_tests.map
 
 # Temporary alternative build directories created during testing/CI
 build2/

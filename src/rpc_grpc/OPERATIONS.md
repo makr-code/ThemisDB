@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -41,8 +41,10 @@ Before rollout:
   files. Set `auth_required` according to whether the TLS listener must require
   a client certificate. Application authorization remains the service's
   responsibility.
-- Treat `extra_config["admin_port"]` as an insecure listener. It must not be
-  externally reachable.
+- Treat `extra_config["admin_port"]` as a second listener on the configured
+  host. With TLS enabled it uses the same TLS/mTLS credentials and validation
+  policy as the main listener. With TLS disabled it is accepted only for
+  development loopback binds; production mode rejects plaintext.
 - Do not assume the interface's connection, thread-pool, timeout, rate-limit,
   or compression fields are enforced; current source does not consume them.
 
@@ -85,8 +87,9 @@ Use [`RUNBOOK.md`](RUNBOOK.md) for failure triage. In brief:
   credential files.
 - `stop()` has no module-configurable shutdown deadline. A forced process stop
   belongs to the host's approved deployment procedure.
-- The optional admin listener uses insecure gRPC credentials. Isolate it with
-  network controls or omit it.
+- Confirm the admin-listener mode in the startup message (`TLS`, `mTLS`, or
+  `development-loopback plaintext`). An externally bound plaintext
+  configuration fails startup instead of degrading to insecure credentials.
 - Service objects are externally owned. Stop the server before destroying
   registered services.
 

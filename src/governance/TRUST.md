@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,10 +28,15 @@ Exact model backend not verifiable from final document text alone.
 
 - Native policy evaluation defaults an absent classification to `streng-geheim` and treats unknown classifications strictly. Known classification profiles still apply their configured export, cache, encryption, and redaction permissions.
 - Cross-tenant policy combination uses restrictive AND semantics for allow/export/cache decisions; any denying input remains denying.
-- If OPA REST evaluation is unavailable, `PolicyEngine` falls back to native
-  evaluation and records a fallback metric. Explicit WASM mode returns an
-  enforced strict deny when its injected evaluator is unavailable. Operators
-  must know which evaluator produced a decision.
+- If selected OPA REST or WASM evaluation is unavailable, `PolicyEngine`
+  returns an enforced strict deny and records the REST fallback diagnostic
+  where applicable. Operators must restore and verify the selected evaluator;
+  fallback is an availability event, not an alternate authorization.
+- Request governance headers may strengthen mode, log encryption, and
+  redaction. They cannot weaken a configured control. Invalid redaction is
+  treated as strict.
+- A managed-policy no-match, including role mismatch, denies. Atomic YAML/JSON
+  publication failures leave the previous complete candidate active.
 - `DataMasker` returns the input unchanged when masking is disabled or no rules are configured; ensure policies are loaded and all output paths apply masking.
 - Erasure reports set `fully_erased=false` when any store fails and retain per-store results. Retry and verify failed stores; do not treat partial completion as successful erasure.
 

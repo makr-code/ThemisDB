@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,9 +39,9 @@ in this file listed different cases and thresholds and are superseded.
 
 ## Measurement limits
 
-- The YAML-backed benchmark calls `loadFromYAML()` best-effort and does not
-  assert success. Some runs may therefore measure fallback behavior rather than
-  the configured profiles.
+- YAML-backed cases call `loadFromYAML()` and skip with an explicit error when it
+  fails. They never publish heuristic fallback timings as configured-policy
+  evidence.
 - The source documents `config/governance.yaml` as its default path and uses
   `GOVERNANCE_YAML_PATH` when set. Verify YAML-load success before treating a
   run as YAML-backed.
@@ -50,6 +50,6 @@ in this file listed different cases and thresholds and are superseded.
 - No benchmark result, release baseline, hardware specification, or current CI
   pass is asserted by this document.
 
-Record benchmark binary, exact case/filter, build profile, effective YAML,
-hardware, and baseline when comparing results. See
+Record benchmark binary, exact case/filter, build profile, successful-load
+status, effective YAML, hardware, and baseline when comparing results. See
 [`benchmarks/governance/README.md`](../../benchmarks/governance/README.md).

@@ -60,6 +60,7 @@
 #include <cstdint>
 #include <string>
 #include <chrono>
+#include <string_view>
 
 namespace themis {
 namespace plugins {
@@ -98,6 +99,11 @@ inline constexpr std::size_t kMaxPluginVersionBytes = 64;
 
 /// Maximum number of capability tokens per plugin manifest.
 inline constexpr std::size_t kMaxCapabilitiesPerPlugin = 32;
+
+/// @brief Plugin ABI identifier accepted by the v2 native loading contract.
+/// @note Existing manifests may omit compatibility metadata; explicit values
+///       other than this identifier are rejected before registration.
+inline constexpr std::string_view kCurrentPluginCoreAbi = "plugin-abi-v2";
 
 /// Default health-check interval for monitored plugins.
 inline constexpr std::chrono::seconds kDefaultHealthCheckInterval{30};

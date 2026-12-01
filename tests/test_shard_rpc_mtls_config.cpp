@@ -260,6 +260,8 @@ TEST(ShardRPCClientMTLSTest, DevelopmentModeAllowsInProcessEndpoints) {
     config.endpoint = "inproc://shard-a";
 
     EXPECT_NO_THROW(ShardRPCClient client(config));
+    config.endpoint = "loopback://shard-a";
+    EXPECT_NO_THROW(ShardRPCClient client(config));
 }
 
 // ============================================================================

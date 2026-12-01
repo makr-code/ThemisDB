@@ -45,13 +45,17 @@ kubectl create namespace "$prod_namespace"
 helm template development "$chart_dir" --namespace "$dev_namespace" |
   kubectl --namespace "$dev_namespace" apply --dry-run=server -f -
 helm template production "$chart_dir" --namespace "$prod_namespace" \
-  --values "$chart_dir/values-production.yaml" |
+  --values "$chart_dir/values-production.yaml" \
+  --set metrics.serviceMonitor.enabled=false \
+  --set metrics.prometheusRule.enabled=false |
   kubectl --namespace "$prod_namespace" apply --dry-run=server -f -
 
 helm install development "$chart_dir" --namespace "$dev_namespace" \
   --set persistence.enabled=false
 helm install production "$chart_dir" --namespace "$prod_namespace" \
   --values "$chart_dir/values-production.yaml" \
+  --set metrics.serviceMonitor.enabled=false \
+  --set metrics.prometheusRule.enabled=false \
   --set persistence.enabled=false
 
 dev_deployment="development-themisdb"
@@ -75,14 +79,12 @@ assert_equal "100" \
 assert_equal "Ingress Egress" \
   "$(kubectl get networkpolicy "$prod_deployment" --namespace "$prod_namespace" -o jsonpath='{.spec.policyTypes[0]} {.spec.policyTypes[1]}')" \
   "production NetworkPolicy types"
+assert_equal "Ingress Egress" \
+  "$(kubectl get networkpolicy "$dev_deployment" --namespace "$dev_namespace" -o jsonpath='{.spec.policyTypes[0]} {.spec.policyTypes[1]}')" \
+  "default NetworkPolicy types"
 
 if kubectl get pdb "$dev_deployment" --namespace "$dev_namespace" >/dev/null 2>&1; then
   printf 'Development profile unexpectedly rendered a PodDisruptionBudget\n' >&2
   exit 1
 fi
-if kubectl get networkpolicy "$dev_deployment" --namespace "$dev_namespace" >/dev/null 2>&1; then
-  printf 'Development profile unexpectedly rendered a NetworkPolicy\n' >&2
-  exit 1
-fi
-
 printf 'Kind smoke test passed for development and production Helm profiles.\n'

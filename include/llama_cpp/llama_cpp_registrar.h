@@ -56,7 +56,10 @@ public:
      * @param config  Optional JSON configuration forwarded to loadModel().
      *                Keys: "model_path" (string), "n_ctx" / "context_length"
      *                      (integer), "n_gpu_layers" (integer).
-     * @return Heap-allocated plugin, caller owns.
+     * @return Heap-allocated plugin, caller owns. Returns nullptr when a
+     *         configured model path, including an empty path in production,
+     *         cannot create a usable runtime.
+     * @note Test-stub builds retain their explicitly synthetic behavior.
      */
     static std::unique_ptr<LlamaCppPlugin> createPlugin(const json& config = {});
 
@@ -68,7 +71,8 @@ public:
      * all LLM operations.
      *
      * @param config  Optional JSON configuration.
-     * @return Heap-allocated adapter, caller owns.
+     * @return Heap-allocated adapter, caller owns, or nullptr when the
+     *         configured plugin fails to initialize.
      */
     static std::unique_ptr<llm::LLMPluginAdapter> createAdapter(
         const json& config = {});
@@ -84,7 +88,8 @@ public:
      * @param manager     Target LLMPluginManager.
      * @param plugin_name Name under which the plugin is registered.
      * @param config      Optional JSON configuration.
-     * @return true on success.
+     * @return true only if plugin initialization succeeded and registration
+     *         completed; a failed configured load leaves the manager unchanged.
      */
     static bool registerWithLLMManager(
         llm::LLMPluginManager& manager,

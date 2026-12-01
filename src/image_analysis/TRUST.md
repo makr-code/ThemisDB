@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -29,8 +29,8 @@ enforce those controls at the service and data-access boundaries.
 | Risk | Source-backed control / limit |
 |---|---|
 | Malformed image triggers parser/runtime faults | Decode/inference failures can return structured errors, but the inspected code does not provide a complete hostile-input safety guarantee or process isolation. |
-| Missing Tesseract/ONNX dependency | CMake gates native code and inference returns explicit failure; initialization/readiness may still succeed in no-runtime builds. |
-| Oversized or slow input exhausts resources | No module-level byte/pixel cap, timeout, queue, or admission control is implemented. Caller-side limits and concurrency control are required. |
+| Missing Tesseract/ONNX dependency or decoder | CMake gates native code; initialization, readiness, and health fail when required runtime state is unavailable. |
+| Oversized or slow input exhausts resources | Encoded input is bounded by `max_image_bytes` (64 MiB default, 256 MiB maximum). Model dimensions are validated, but timeout, queue, and caller admission controls remain required. |
 | OCR text used as executable/query content | OCR output is data, not trusted syntax. Escape/parameterize it for every downstream context and apply normal authorization. |
 | Malicious or incompatible model / labels | YOLO loads a configured ONNX path; model integrity verification is not implemented in the plugin source. Model registry/integrity validation is planned work. |
 | Capability confusion | Shared interface includes operations beyond the two concrete plugins. Both current plugins report detection only; embeddings return unsupported errors. |
@@ -45,7 +45,7 @@ security control without tracing and testing the linked implementation.
 
 * Accept image requests only from authenticated/authorized callers and apply
   tenant/object access checks before and after analysis.
-* Enforce byte and decoded-pixel limits, concurrency limits, deadlines, and
+* Configure the validated byte limit; enforce decoded-pixel limits, concurrency limits, deadlines, and
   rate limits before dispatch. Isolate processing in a restricted worker if
   the threat model requires containment of native parser/runtime failures.
 * Source model binaries and language data from approved channels; verify

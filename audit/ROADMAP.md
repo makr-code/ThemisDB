@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -117,7 +117,7 @@ The work-package issue state is administrative tracking, not a gate result. The 
 | M0 · 2026-11-20 | Wave C C3/C4 evidence: [#7812](https://github.com/makr-code/ThemisDB/issues/7812), with [#7813](https://github.com/makr-code/ThemisDB/issues/7813), [#7816](https://github.com/makr-code/ThemisDB/issues/7816), and [#7817](https://github.com/makr-code/ThemisDB/issues/7817) | [`security_wave_c_closure_manifest.json`](evidence/waves/manifests/security_wave_c_closure_manifest.json) is dated 2026-10-01 and remains `open` (C3 `pending`, C4 `in_progress`). The Q3 bundle still lists PENTEST-Q3-001/002/003/004 as open; #7813's implementation reference is not executed remediation evidence, #7816's triage closure does not dispose of Q3-003/004, and #7817 remains open for BSI C5 traceability. Keep C4 open pending current evidence and authorized sign-off. |
 | v2.5.0 M1 · 2027-03-31 | PR sanitizer and parser fuzz gates: [#7821](https://github.com/makr-code/ThemisDB/issues/7821) | OPS-06/07 remain acceptance gates in WS6. As of 2026-11-30, the sanitizer workflow is configured for path-filtered ASan+UBSan PR runs on storage, transaction, network, query, and auth; the full ASan+UBSan suite and TSan transaction/sharding/LLM suite remain scheduled/manual. PR run [46432991448](https://github.com/makr-code/ThemisDB/actions/runs/46432991448), for commit `ceb454c98cedf2d8047b1149eeeadb0297ab2b3d`, ended `action_required` with zero jobs. This confirms trigger matching only; sanitizer execution, retained artifacts, and required-status evidence remain unavailable. Verify bounded runs, failure propagation, tested commit, and retained run evidence; the older sanitizer bundle is not current Wave C proof. |
 | v2.5.0 M1 · 2027-03-31; v3.0.0 M3 coverage sign-off | Test-quality inventory and aggregate coverage: [#7820](https://github.com/makr-code/ThemisDB/issues/7820) | [`TEST_QUALITY_INVENTORY.md`](TEST_QUALITY_INVENTORY.md) and [`test_quality_baseline_v1.json`](test_quality_baseline_v1.json) are a 2026-11-09 static baseline from commit `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`; coverage is unavailable. Module behavior stays with the linked module owners, and M3 coverage gates remain open. |
-| v2.5.0 M1 · 2027-01-31 | Generated/oversized artifact inventory and file-size gate: [#7822](https://github.com/makr-code/ThemisDB/issues/7822) | HYG-01 remains open in WS10. Refresh the tracked-file inventory and attach before/after and positive/negative gate evidence; historical audit counts do not establish current cleanup. |
+| v2.5.0 M1 · 2027-01-31 | Generated/oversized artifact inventory and file-size gate: [#7822](https://github.com/makr-code/ThemisDB/issues/7822) | HYG-01 remains open pending PR merge and maintainer acceptance. The 2026-12-01 [inventory](evidence/repo-hygiene/HYG-01-inventory-2026-12-01.md) refreshes tracked-file counts, classifies the remaining large files, and records before/after plus positive/negative gate-test evidence. |
 | v2.5.0 M1 NetworkPolicy; v3.0.0 M2 HA · 2027-06-30 | Production Helm profile: [#7823](https://github.com/makr-code/ThemisDB/issues/7823); monitoring remains [#7532](https://github.com/makr-code/ThemisDB/issues/7532) | OPS-08/09 require rendered-profile validation, including NetworkPolicy allowlists for M1 and ≥3 replicas, PDB, anti-affinity, and topology spread for M2. OPS-16 ServiceMonitor/alert evidence remains owned by #7532; verify rendered manifests and runtime checks before release promotion. |
 | v2.5.0 M1 · 2027-03-31 | Benchmark density and release-claim traceability: [#7828](https://github.com/makr-code/ThemisDB/issues/7828) | [`BENCHMARK_MODULE_COVERAGE.json`](BENCHMARK_MODULE_COVERAGE.json), generated 2026-11-09 from develop commit `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`, inventories 73 modules but reports 0 covered, 3 gaps, and 70 blocked; it is not an executed benchmark baseline. Run [42548800031](https://github.com/makr-code/ThemisDB/actions/runs/42548800031) failed at CMake configure because RocksDB was unavailable; benchmark build, execution, and result upload were skipped. Refresh the inventory and attach reproducible workloads/results; do not impose a blanket per-module benchmark count. Specific workloads remain with #7488, #7534, #7810, #7492, and #7490. |
 | v2.5.0 M1 · 2027-03-31 | Wave D observability, soak, and operator readiness: [#7811](https://github.com/makr-code/ThemisDB/issues/7811) | [`operability_wave_d_closure_manifest.json`](evidence/waves/manifests/operability_wave_d_closure_manifest.json), generated 2026-11-09, remains `open`; D2–D4 are pending. Require all four 24–48-hour runs, measured thresholds, current run/artifact links, and operations/architecture acceptance before promotion. |
@@ -286,8 +286,15 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   committed-prefix entries are excluded and the suffix precedes newer queued events. The new
   `tests/storage/test_streaming_ingest_rocksdb_failure.cpp` wraps a real RocksDB `Env` and fails a later WAL-file
   `Append`; it verifies `failed_offset`, that the committed prefix stays visible, that the failed suffix is retried
-  before a concurrently queued newer PUT, and that final values survive close/reopen. This is source coverage only
-  until the focused target is built and run; execution evidence remains open.
+  before a concurrently queued newer PUT, and that final values survive close/reopen. Focused Linux validation passed
+  on Ubuntu 24.04.5 LTS with CMake 3.31.6/GCC 13.3.0 on 2026-12-01: both
+  `test_streaming_ingest_retry_queue_StorageFocusedTests` and
+  `test_streaming_ingest_rocksdb_failure_StorageFocusedTests` passed (2/2).
+  Commands: `cmake --build /tmp/themis-sto10-min-build --target module_storage_test_streaming_ingest_rocksdb_failure_focused module_storage_test_streaming_ingest_retry_queue_focused -j4`;
+  `ctest --test-dir /tmp/themis-sto10-min-build -R 'test_streaming_ingest_(rocksdb_failure|retry_queue)_StorageFocusedTests' --output-on-failure`.
+  The failure injection uses `sync_wal=false` and retries after closing/reopening RocksDB; this does not establish same-writer
+  in-process recovery, fsync/crash durability, or results on other platforms/release workflows. Keep STO-10 in progress
+  until those applicable gates are evidenced.
   - Validation note (2026-11-02): no tests or benchmarks were run for this documentation follow-up. Local diagnostic
     configure was blocked by missing system `fmt`. Observed unrelated Actions Build Wave B Transaction run
     `41389381448` failed CMake configure because `yaml-cpp` was missing; its test gate failed because jobs were
@@ -442,14 +449,25 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   das Diagnose-Log `SPARE_ACTIVATION_FAILED`; `degraded_failovers` erfasst den Ausgang. Kein Prometheus-Export wird
   behauptet; externe Sichtbarkeit hängt von der Deployment-Integration ab. Evidenz: `tests/failover/test_failover_wave_a_fencing.cpp`
   (`FO_Promote_05` bis `_08`), registriert als `test_failover_wave_a_fencing_failover_FocusedTests`.
-- [ ] **P1 · DIS-15 – Quorum/Fencing im Modul erzwingen** (Target: M2) – Epoch-/Term-Fencing-Token bei jeder
-  schreibenden Failover-Aktion; Ablehnung ohne Quorum; nicht nur Deployment-Empfehlung.
-- [ ] **P1 · DIS-04 – Release-Gate Shard-gRPC** (Target: M1) – Produktionspakete müssen mit `THEMIS_HAS_SHARD_GRPC=1`
-  gebaut sein; CI-Check im Release-Workflow.
+- [~] **P1 · DIS-15 – Quorum/Fencing im Modul erzwingen** (Target: M2) – Automatisches Failover verlangt nun Quorum,
+  einen nichtnullen shard-scoped Epoch-Token, ein schreibbares Quorum-Log und einen token-aware Promotionsadapter;
+  Quorum-/Promotions-/Metadaten-Logeinträge werden mit demselben Token unter dem Epoch-Write-Guard geschrieben.
+  Der Token wird auch an erforderliche Spare-Aktivierung übergeben. Ohne Quorum, gültigen Token oder Adapter wird
+  geschlossen abgebrochen. Regressionen: `tests/failover/test_failover_wave_a_fencing.cpp` (`DIS15_*`),
+  Target `test_failover_wave_a_fencing_failover_FocusedTests`. Offen bleiben ein produktiver verteilter
+  Quorum-/Promotionsadapter, Multi-Prozess-/Partitionsnachweis und Maintainer-Freigabe; lokale Prüfungen/CRC-Log
+  belegen keinen clusterweiten Konsens. Der ursprüngliche Befund bleibt damit nur teilweise geschlossen.
+- [ ] **P1 · DIS-04 – Release-Gate Shard-gRPC** (Target: M1) – Die Release-Matrix setzt für Nicht-Minimal-Artefakte
+  `THEMIS_ENABLE_GRPC=ON` und `THEMIS_REQUIRE_SHARD_GRPC=ON`; die Post-Build-Validierung prüft Cache-Werte und
+  generierte Shard-gRPC-Stubs. `ShardRPCClient` weist Produktions-Endpunkte `inproc://`/`loopback://` ab.
+  Offen bleibt der erfolgreiche Release-Lauf samt Artefaktprüfung und Maintainer-Freigabe; Workflow-Konfiguration
+  allein ist kein Abschlussnachweis.
 - [ ] **P1 · DIS-13 – Persistenter Manifest-Store** (Target: M2) – `src/distributed_tensor/src/manifest_store.cpp` auf
   RocksDB-Column-Family; Neustart-Test.
-- [ ] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `sleep_for` in `src/sharding/stream_protocol.cpp:135`
-  durch Timer/Scheduler ersetzen; Worker-Pool begrenzen; Test mit 1.000 parallelen fehlschlagenden Transfers ohne Thread-Erschöpfung.
+- [~] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `StreamTransferTask` now schedules
+  retries through a four-worker timer scheduler; the focused suite is registered, including 1,000 failing tasks.
+  Build/test evidence is still open: local CMake configuration stopped because `fmt` is unavailable.
+  The current tests exercise local staging only, not remote shard transport.
 - [ ] **P0 · STO-03 – Redis-Cache-Koordinator fail-closed** (Target: M2) – konfiguriert, aber ohne hiredis gebaut →
   Startfehler bzw. `readiness=false` (`src/cache/redis_cache_coordinator.cpp:105-111`).
 - [ ] **P1 · STO-02 – Kafka-CDC-Readiness** (Target: M2) – konfigurierter Kafka-Producer ohne librdkafka →
@@ -480,9 +498,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - [x] 2026-11-01: Windows-Debug-Regressionstests 7/7 bestanden (fehlender Verifier, unsignierte Manifeste trotz gecachtem Erfolg, fehlendes Zertifikat, gültige Selbstsignatur/unbekannter Trust-Anchor, abgelaufenes Zertifikat, manipulierte Payload, `verify_signatures=false`).
   - [!] Gesamtes Production-Updates-Target: 124/125 bestanden; der unabhängige `DeltaUpdateEngineTest.GenerateApplyPatch_ZstdDict_SmallDiff` erwartet ZSTD-Kompression, während der Runtime-Fallback 4.112 Bytes statt <4.096 Bytes erzeugt.
   - [ ] Linux-/Release-Build und Release-Gate-Evidenz ergänzen (Target: M1).
-- [ ] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp:216-228`, `:743-747`:
-  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Bind auf Loopback;
-  Produktionsmodus verweigert Plaintext auf Nicht-Loopback. Test je Kombination.
+- [~] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp`:
+  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Development-Bind
+  auf Loopback; Produktionsmodus und Nicht-Loopback verweigern Plaintext. Implementierung und fokussierte TLS/mTLS-,
+  Plaintext-, Invalid-Credential- und Produktionsmodus-Tests sind ergänzt. Linux-/Release-Gate-Evidenz bleibt offen.
 - [ ] **P0 · DIS-01 – QUIC `verify_tls=false` im Produktionsmodus verbieten** (Target: M1 · 2026-12-15) –
   `src/network/quic_server.cpp:809-814` über `ProductionMode::enforce(...)`; Test.
 - [ ] **P0 · SEC-13 – AuthZ-Routenmatrix** (Target: M1 · 2027-02-28)
@@ -493,11 +512,17 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `verify_tsa_cert: true`; `config/raid_entity_config.example.yaml:172`, `:185` und `config/replication.example.yaml:6`
   auf `127.0.0.1` bzw. TLS an; Config-Lint in CI, der `0.0.0.0` ohne TLS in `config/**` ablehnt.
 - [ ] **P1 · SEC-09 – CSPRNG für SAML-Request-IDs** (Target: M1) – `src/auth/saml_authenticator.cpp:122`: `RAND_bytes` mit ≥ 128 Bit.
-- [ ] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) – `tests/security/test_jwt_security.cpp.skip` lauffähig machen und registrieren.
+- [~] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) –
+  `tests/security/test_jwt_security.cpp` prüft `alg=none`, HS256-Algorithmus-Verwechslung mit RSA-Public-Modulus,
+  Ablauf, Issuer und Key-Rotation; in `tests/security/CMakeLists.txt` als
+  `test_jwt_security_SecurityFocusedTests` mit `release_critical` registriert. Testlauf-Evidenz ausstehend.
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
-- [ ] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – `src/plugins/plugin_manager.cpp:1545-1560`; Negativtest unbekannter Signer.
-- [ ] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – `Dockerfile:18`, `:181`; automatisierte Digest-Updates.
+- [~] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – Implementierung fail-closed mit exaktem X.509-SHA-256-Pin in `PluginManager`/`PluginSecurityVerifier`; Fokus-Regressionen in `tests/plugins/test_plugin_security_implementation.cpp` decken gepinnten Erfolg, unbekannten/fehlenden Pin und deaktivierte Verifikation ab. Testausführung auf Linux/Release und Maintainer-Freigabe bleiben offen; siehe [`src/plugins/TRUST.md`](../src/plugins/TRUST.md) und [`src/plugins/OPERATIONS.md`](../src/plugins/OPERATIONS.md).
+- [~] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – Ubuntu-Build-/Runtime-Stages in `Dockerfile` und
+  `docker/Dockerfile.unified` per Digest gepinnt; wöchentliche Dependabot-Updates und Cosign-Signatur/Verifikation
+  vor Veröffentlichung der Release-Tags ergänzt. Lokale Regressionstests belegen Konfiguration und fail-closed
+  Workflow-Verhalten; GHCR-/Docker-Hub-Publikationsevidenz steht noch aus.
 - [ ] **P1 · Pentest-Retest** (Target: M3 · 2027-05-31) – nach Abschluss aller WS3-P0-Items; Exit: 0 Critical, 0 High.
 - [ ] **P2 · SEC-04 – Pfad-Redaction in Audit-Logger-Fehlern** (Target: M3) – `src/utils/audit_logger.cpp:231-238`.
 - [ ] **P2 · SEC-08 – Jitter-Helper ohne `std::rand()`** (Target: M3) – `src/auth/ldap_connection_pool.cpp:213`.
@@ -516,10 +541,16 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - Remaining gate: verify production storage-scan integration and capture representative storage-backed
     peak-memory/latency evidence against the 100,000 vs. 10,000,000-row target. The synthetic benchmark does not
     establish that evidence.
-- [ ] **P1 · QRY-02 – Zahlen-Parsing ohne Exceptions** (Target: M1) – `src/aql/aql_query_validator.cpp:261-262`:
-  `std::from_chars` mit Bereichsprüfung → Validierungsfehler (HTTP 400); Fuzz-Seed mit überlangen Zahlen.
+- [~] **P1 · QRY-02 – Zahlen-Parsing ohne Exceptions** (Target: M1) – `src/aql/aql_query_validator.cpp:258-280`:
+  the validator already uses `std::from_chars`, caps each traversal depth at 100, and returns a validation failure for
+  conversion overflow. `tests/aql/test_aql_query_validator.cpp` covers the accepted maximum, above-maximum values, and
+  overflow on either bound. `fuzz/corpus/aql/seed_traversal_depth_overflow.aql` is required by the AQL parser fuzz-smoke,
+  but exercises `aql_parser_harness`, not `AQLQueryValidator`. The focused CTest target remains unverified locally:
+  CMake generation stops in `tests/CMakeLists.txt` because it treats `are` as a missing source file. A Linux standalone
+  smoke test linked to the production validator passed the same boundary and overflow cases; the registered target run
+  remains an open validation gate.
 - [ ] **P1 · QRY-07 – Search-Timeouts erzwingen** (Target: M1) – Deadline/Cancellation durch alle Search-Pfade
-  (`src/search/ROADMAP.md:266-284`); Test mit künstlich langsamer Teilsuche.
+  (`src/search/ROADMAP.md`, QRY-07 status and remaining-gap sections); HTTP `POST /query` now receives a server request context and its opt-in full-scan fallback polls cooperatively. Indexed calls and the remaining HTTP/gRPC/backend paths are still checkpoint-only or unbound; focused regression source is not yet executed. Keep the issue open until remaining-route and slow-search integration evidence is verified.
 - [~] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `UTRConverter::fromDocument()` verlangt standardmäßig einen Provider;
   lexikalischer Fallback erfordert `UTRConfig::allow_lexical_fallback=true`, liefert `degraded=true` und
   `degradation_reason=lexical_fallback`, und bleibt im Produktionsmodus gesperrt. Regressionstests:
@@ -527,8 +558,12 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `LexicalFallbackMetadataSurvivesSerialization`, `ProductionModeRejectsMissingEmbeddingProvider`);
   lokaler CTest-Nachweis wegen fehlendem RocksDB/`fmt` noch ausstehend. Das generierte
   `src/tensor/DOXYGEN.md` konnte mangels Doxygen-Binary nicht aktualisiert werden.
-- [ ] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: Ausführungsmodus
-  (`gpu|cpu_fallback`) im Ergebnis und in Metriken.
+- [x] **P1 · QRY-04 – GPU-Fallback im Ergebnisstatus** (Target: M1) – `src/gpu/gpu_module.cpp:137-145`: `SubmitResult` exposes
+  `{Ok, OkDegraded, Failed}` and `{gpu|cpu_fallback|none}`; `serialize()` and the enabled trace/metrics/audit surfaces carry
+  the status and execution mode. Focused regression coverage is in
+  `tests/gpu/test_gpu_module.cpp` (`SubmitWork_GrantedCaller_Succeeds`,
+  `SubmitWork_DegradedResult_IsSerializedAndObservable`, and
+  `SubmitWork_GpuAndCpuFailure_ReportsFailed`).
 - [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
 - [ ] **P2 · QRY-08 – Optimizer-Statistiken** (Target: M3) – fehlende Statistiken in `src/query/query_optimizer.cpp:490-552`
   im Explain-Plan kennzeichnen; Statistik-Sammlung beim Start/Analyze.
@@ -546,11 +581,17 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Wiki-Phase-B-, RAG- und AdaLoRA-Tests mit Skip-Budget 0 aus und muss bei übersprungenen Jobs fehlschlagen.
   - Weiter offen: erfolgreicher CI-Lauf samt Artefakt, echte Vision-/Whisper-Modelltests und der Modul-Gesamtwert
     `GTEST_SKIP` ≤ 20. Diese Änderung allein schließt AI-03 nicht.
-- [ ] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
-  - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
-    a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
-    Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: validate overload and input-boundary behavior; do not infer real-model, TSan, or hardware results.
+- [~] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
+  - Source implementation now routes in-tree manager, engine, orchestrator, subagent, speculative draft, target-logit,
+    generation, RAG and embedding dispatches through one non-queueing controller (8 process-wide / 4 per resolved model).
+    GPU operations require a configured backend peak incremental VRAM reservation and per-device inference budget;
+    reservations aggregate by device and release through RAII. Missing or exhausted estimates reject. Count/memory
+    rejection remains `InferenceAdmissionRejected`; applicable HTTP handlers return 429 with `Retry-After: 1`.
+  - Focused regression source covers manager/direct shared per-model admission, the global limit, missing/valid/over-budget
+    GPU estimates, same-device aggregation, embedding workload classification and exception cleanup. The focused CMake
+    configure was attempted on 2026-12-01 but stopped because `fmt` is not installed; no build or CTest result is claimed.
+    Real-model, TSan, platform, hardware and 2×-capacity OOM evidence remain open. Raw primitive plugin methods called by
+    external consumers can bypass the managed wrappers; no hardware measurement or general production-readiness claim follows.
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung
@@ -1024,10 +1065,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   Grundlose Inline-Skips bleiben offen.
   Metrikdefinitionen und Baseline: [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md) und
   [test_quality_baseline_v1.json](test_quality_baseline_v1.json).
-- [ ] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
+- [~] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
   modulbezogene Eigentümer und vorhandene fokussierte CTest-Registrierungen stehen in
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md). Fehlerpfad- und Nebenläufigkeitstests je öffentlicher API
-  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung.
+  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung. Für `llama_cpp` erzwingen die
+  Produktionsvertragstests jetzt fehlende/ungültige Modelle, Ressourcenlimits, Registrar-Fail-Closed und
+  Backend-Ausfall; die reale Inferenz-CI erzwingt Modell-SHA-256, Null-Skips und kooperative Cancellation.
 - [ ] **P1 · Coverage-Messung in CI** (Target: v2.5.0 M1 · 2027-03-31) – Coverage in Baseline v1 nicht verfügbar.
   ≥ 70 % Zeilen- und ≥ 60 % Branch-Coverage sind nur vorgeschlagene Schwellen, pending maintainer approval; derzeit
   nicht enforced. Die Modul-Coverage-Gates bleiben für v3.0.0 M3 sign-off offen. Siehe
@@ -1043,7 +1086,14 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   registriert. Offen bleiben der explizite `kubeconform`-CI-Schritt sowie Nachweise im Zielcluster
   für mindestens drei Ready-Replikas, CNI-/Peer-Ingress-Verhalten, persistente Volumes,
   Datenkonsistenz und Failover; der Kind-Smoke-Test belegt diese Laufzeiteigenschaften nicht.
-- [ ] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) – `helm/themisdb/values.yaml:241`.
+- [~] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) –
+  [#8220](https://github.com/makr-code/ThemisDB/issues/8220): Chart-Default und Produktionsprofil
+  aktivieren die Policy; Allowlist und Upgrade-Auswirkungen stehen in
+  [`helm/themisdb/README.md`](../helm/themisdb/README.md), Render-Regressionen in
+  `helm/themisdb/tests/test_rendered_profiles.py`. Der Kind-Smoke belegt nur
+  Ressourcen/Admission, nicht die Paketdurchsetzung. Ziel-CNI mit positiven und
+  negativen Client-, DNS-, Probe- und Peer-Verbindungen sowie Maintainer-Freigabe
+  bleiben für den Abschluss offen.
 - [ ] **P1 · OPS-16 – ServiceMonitor und PrometheusRule** (Target: M1) – Produktionsprofil mit Alerts für
   WAL-Recovery-Status, Replikationsverzug, In-Doubt-Transaktionen, Readiness, Speicherbudget-Abbrüche.
 - [ ] **P0 · OPS-12 (+ P1 OPS-17/OPS-18) – Versions-Gate** (Target: M0 · 2026-11-20) – `helm/themisdb/Chart.yaml` (`appVersion`),
@@ -1067,7 +1117,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   - Der CI-Guard verbietet positive GA-/Production-Readiness-Claims für Nicht-GA-Lanes. `stable` ist laut `RELEASE_STRATEGY.md` der kanonische `RELEASE_TYPE` für GA; `ga` ist kein gültiger Kanal. EVD-01 bleibt offen, daher wird kein GA-Status behauptet.
 - [x] **P0 · Storage-README source-synchronisieren** (erledigt 2026-11-02) – `src/storage/README.md` beschreibt die
   aktuellen WAL-Recovery- und Streaming-Ingest-Verträge; STO-01 bleibt partiell und die Evidence-Gates offen.
-- [ ] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (Target: M0) – `ROADMAP.md:47-53`.
+- [x] **P1 · DOC-08 – Eine reproduzierbare Fortschrittsmetrik** (abgeschlossen 2026-12-01) – [kanonische Roadmap-Metrik](../ROADMAP.md#current-roadmap-progress-metric-2026-12-01): 47.19% checklist progress (2,698/5,717) across 74 module roadmaps, reproducible at revision `79653aa166ff`. This is not an implementation or GA-readiness percentage. The 2026-10-31 audit findings remain a dated historical record; their 2026-09-09 estimates are retained only as superseded claims.
 - [x] **P1 · Compliance-Snapshot kennzeichnen** (Target: M0) – `audit/README.md`: Prozentwerte als Checklisten-Selbsteinschätzung, nicht als Zertifizierung (erledigt 2026-10-31).
 - [ ] **P1 · DOC-10 – `llm_l_wiki`** (Target: M1) – Pflicht-Docs ergänzen oder Modul entfernen.
 - [ ] **P1 · Developer-LLM-Wiki regenerieren** (Target: M0) – `ai_context/developer_llm_wiki/` nach den Doku-Korrekturen neu kompilieren (generiert, nicht manuell editieren).
@@ -1076,12 +1126,14 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 
 ### WS10 – Repo-Hygiene
 
-- [x] **P1 · HYG-01 – Generierte Artefakte aus dem VCS** (Target: M1 · 2027-01-31)
+- [~] **P1 · HYG-01 – Generierte Artefakte aus dem VCS** (Target: M1 · 2027-01-31)
   - Current inventory, classifications, owners, dispositions, and before/after evidence:
-    [HYG-01 inventory](evidence/repo-hygiene/HYG-01-inventory-2026-11-09.md).
-  - Generated Doxygen and confirmed transient outputs were removed without rewriting history;
-    new raw benchmark and scan outputs are ignored and published through retained CI artifacts.
-  - The PR-wide 5 MiB gate and exact-path fixture allowlist are implemented and covered by focused tests.
+    [HYG-01 inventory](evidence/repo-hygiene/HYG-01-inventory-2026-12-01.md).
+  - This cleanup removes the generated verification linker map and the remaining smoke Doxygen XML;
+    the retained versioned compendium outputs and linked historical benchmark results are unchanged.
+  - Ignore rules and inventory classification cover both generated-output roots; the PR-wide 5 MiB
+    gate's reject, allowlist, and boundary cases pass focused tests.
+  - Keep the finding open until PR merge and maintainer acceptance; no Git history rewrite is included.
   - Keine History-Umschreibung ohne gesonderten Human-Entscheid.
 
 ### WS11 – Evidence & GA-Gates
@@ -1110,7 +1162,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 ### Phase 2 – Core-Implementierung (2026-11-15 – 2027-01-31)
 
 - [ ] Gültige CTest-Baseline (EVD-01) und Test-Registrierung fail-closed (TST-03) (Target: M0 · 2026-11-20)
-- [ ] Status-Drift bereinigen (DOC-02, Storage-README, DOC-08) und Versions-Gate (OPS-12) (Target: M0 · 2026-11-20)
+- [ ] Verbleibenden Status-Drift bereinigen (DOC-02, Storage-README) und Versions-Gate (OPS-12) (Target: M0 · 2026-11-20)
 - [ ] Gate-Workflows ohne Toleranz (OPS-01, CI-03) (Target: M0 · 2026-11-20)
 - [ ] WAL-Recovery fail-closed (STO-01) (Target: 2026-12-15)
 - [ ] Kanonischer Produktionsmodus + mTLS fail-closed (SEC-14), Signaturpflicht (SEC-01), gRPC-Admin (DIS-02), QUIC-Guard (DIS-01) (Target: 2026-12-15)
@@ -1124,14 +1176,16 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 - [ ] Readiness-Fehler für fehlende optionale Abhängigkeiten (STO-02, STO-03) (Target: 2027-01-31)
 - [ ] Changefeed (STO-05), Wartungs-Thread-Lebenszyklus (STO-04) (Target: 2027-01-31)
 - [~] Streaming-Ingest-Teilbatch (STO-10): admission-/Retry-Vertrag source-synchronisiert; Test- und Ausführungsevidenz offen.
-- [ ] Keystore-Ausfall vs. ungültiges Token (SEC-03), Zahlen-Parsing (QRY-02), Search-Deadlines (QRY-07) (Target: 2027-02-28)
+- [ ] Keystore-Ausfall vs. ungültiges Token (SEC-03), Search-Deadlines (QRY-07) (Target: 2027-02-28)
 - [ ] Stub-Backends im Produktionsmodus sperren (SEC-10) und AI-Admission-Control (AI-07, AI-09) (Target: 2027-02-28)
 - [ ] Nicht-blockierender Retry-Backoff (DIS-14), persistenter Manifest-Store (DIS-13) (Target: 2027-02-28)
 
 ### Phase 4 – Tests (2027-01-01 – 2027-05-31)
 
 - [~] POSIX WAL-Prozess-Crash-Test an ACK-/Rotations-/Checkpoint-Grenzen hinzugefügt; Ausführung und voller STO-07-Umfang offen (Target: 2027-01-31)
-- [ ] AuthZ-Routenmatrix (SEC-13), JWT-Sicherheitstests (SEC-12) (Target: 2027-02-28)
+- [ ] AuthZ-Routenmatrix (SEC-13) (Target: 2027-02-28)
+- [~] JWT-Sicherheitstests (SEC-12): registrierte AuthN-Regressionen für `alg=none`, HS256/RSA-Algorithmus-Verwechslung,
+  Ablauf, Issuer und Key-Rotation; Testlauf-Evidenz ausstehend (Target: 2027-02-28)
 - [ ] Sanitizer-PR-Lane (OPS-06) und Fuzz-Smoke (OPS-07) (Target: 2027-01-31)
 - [ ] Skip-/Assert-Budget und Testdichte (TST-01, TST-02), Coverage in CI (Target: 2027-03-31; Baseline:
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md))
@@ -1143,8 +1197,8 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 - [ ] Performance-Ziele QRY-01 und STO-01 gegen eingecheckte Baselines nachweisen (Target: 2027-03-15)
 - [ ] LLM-Lasttest mit 2× Kapazität ohne OOM (AI-07, AI-09) (Target: 2027-04-30)
 - [ ] NetworkPolicy (OPS-08) and ServiceMonitor/Alerts (OPS-16, owner #7532) (Target: M1 · 2027-03-31); production Helm HA profile (OPS-09) (Target: M2 · 2027-06-30)
-- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), SAML-CSPRNG (SEC-09) (Target: 2027-02-28)
-- [x] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
+- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), and SEC-09 registered test/CI evidence (Target: 2027-02-28)
+- [~] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
 - [ ] Externer Pentest-Retest (Target: 2027-05-31)
 
 ### Phase 6 – Dokumentation & Abnahme (2027-03-01 – 2027-06-30)
@@ -1305,7 +1359,7 @@ Diese Zuordnung erfasst die 55 Findings, die bei der Erstprüfung kein offenes I
 |---|---|
 | [AI-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-01) | [#8188](https://github.com/makr-code/ThemisDB/issues/8188) |
 | [AI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-03) | [#8189](https://github.com/makr-code/ThemisDB/issues/8189) |
-| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) |
+| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) — TaskDecomposer request-boundary slice implemented; close after PR merge and evidence review |
 | [AI-08](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-08) | [#8191](https://github.com/makr-code/ThemisDB/issues/8191) |
 | [AI-09](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-09) | [#8192](https://github.com/makr-code/ThemisDB/issues/8192) |
 | [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) |

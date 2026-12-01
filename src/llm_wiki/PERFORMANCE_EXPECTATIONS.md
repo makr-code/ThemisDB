@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,6 +39,17 @@ The root roadmap specifies a Phase B target of at least 2× query throughput ove
 ## Measurement requirements
 
 Before marking a target complete, record the code revision, build configuration, hardware, corpus size/revision, query set, number of samples, p50/p95/p99, throughput, memory use, and error/corruption outcomes. Compare the same corpus and workload across the relevant backends. Do not claim a target from a microbenchmark stub or from test timing alone.
+
+Required release gate:
+
+| Dimension | Fixed acceptance evidence |
+|---|---|
+| Scale | 50,000 chunks with the same corpus revision for Phase A and Phase B |
+| Quality | Versioned human relevance labels; report Recall@1/3/5/10 and MRR |
+| Latency | Phase B query p95 < 100 ms on the declared representative hardware |
+| Throughput | Phase B sustained query throughput >= 2x the matched Phase A baseline |
+| Safety | Zero fabricated success under invalid provider/storage/workspace states; count all degraded and failed requests |
+| Resources | Attach peak RSS, storage growth, request concurrency, and timeout/error rates |
 
 Attach the benchmark command, exit status, and output artifact to the release
 evidence. The historical issue inventory lists benchmark files but contains no

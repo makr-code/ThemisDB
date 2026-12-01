@@ -591,9 +591,12 @@ TEST(SAMLAuthenticatorTest, BuildAuthnRequestReturnsRequestId) {
     SAMLAuthenticator auth(makeTestConfig());
     auto params = auth.buildAuthnRequest();
     EXPECT_FALSE(params.url.empty()) << "URL must not be empty";
-    EXPECT_FALSE(params.request_id.empty()) << "request_id must not be empty";
-    // NCName-safe: starts with '_'
-    EXPECT_EQ(params.request_id[0], '_') << "request_id must start with '_'";
+    ASSERT_EQ(params.request_id.size(), 33U);
+    EXPECT_EQ(params.request_id.front(), '_');
+    EXPECT_TRUE(std::all_of(params.request_id.begin() + 1, params.request_id.end(), [](unsigned char character) {
+        return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
+    }));
+    EXPECT_NE(params.request_id, auth.buildAuthnRequest().request_id);
 }
 
 TEST(SAMLAuthenticatorTest, RequestIdContains128RandomBitsInNcNameSafeFormat) {
@@ -615,6 +618,10 @@ TEST(SAMLAuthenticatorTest, RequestIdGenerationFailsClosedWhenRandomSourceFails)
     };
 
     EXPECT_THROW(themis::auth::detail::generateSamlRequestId(+failing_random_bytes), std::runtime_error);
+}
+
+TEST(SAMLAuthenticatorTest, RequestIdGenerationRejectsMissingRandomSource) {
+    EXPECT_THROW(themis::auth::detail::generateSamlRequestId(nullptr), std::invalid_argument);
 }
 
 TEST(SAMLAuthenticatorTest, BuildAuthnRequestUrlMatchesBuildAuthnRequest) {

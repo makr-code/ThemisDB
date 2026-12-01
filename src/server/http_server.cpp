@@ -3003,6 +3003,12 @@ void HttpServer::stop() {
         // Time-series is in RocksDB, will be flushed with DB
     }
     
+    // Drain maintenance callbacks and owned workers before stopping the
+    // scheduler they use.
+    if (maintenance_orchestrator_) {
+        maintenance_orchestrator_->stop();
+    }
+
     // Stop Task Scheduler gracefully before closing storage
     if (task_scheduler_ && task_scheduler_->isRunning()) {
         THEMIS_INFO("Stopping Task Scheduler...");
@@ -7550,7 +7556,11 @@ http::response<http::string_body> HttpServer::routeRequest(
             if (!ensure_handler_ready("Query API handler", query_api_.get())) {
                 break;
             }
-            response = query_api_->handleQuery(req);
+            response = query_api_->handleQuery(
+                req,
+                requestContextForTimeout(
+                    connection_request,
+                    request_timeout_ms_live_.load(std::memory_order_relaxed)));
             recordContinuousLearningQueryTelemetry(req, response, start, false);
             break;
         case Route::QueryAqlPost: {

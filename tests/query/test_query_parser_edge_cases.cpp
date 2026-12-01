@@ -100,10 +100,10 @@ TEST_F(AQLParserEdgeCasesTest, UnmatchedBraces) {
 /// Test 9: Invalid numeric literal (too large for int64)
 TEST_F(AQLParserEdgeCasesTest, InvalidNumericLiteral) {
     std::string query = "FOR doc IN users FILTER doc.value == 99999999999999999999999999 RETURN doc";
-    auto result = parser_.parse(query);
-    // Should handle gracefully (may parse as float or fail)
-    // The important thing is it doesn't crash
-    EXPECT_TRUE(true);  // The test passes if we get here without crashing
+    EXPECT_NO_THROW({
+        auto result = parser_.parse(query);
+        (void)result;
+    });
 }
 
 /// Test 10: Invalid float literal
@@ -154,9 +154,10 @@ TEST_F(AQLParserEdgeCasesTest, DeeplyNestedExpression) {
     }
     query += " RETURN doc";
     
-    auto result = parser_.parse(query);
-    // Should handle gracefully - either parse or fail without crash
-    EXPECT_TRUE(true);  // Pass if we don't crash
+    EXPECT_NO_THROW({
+        auto result = parser_.parse(query);
+        (void)result;
+    });
 }
 
 /// Test 15: Nested function calls
@@ -402,9 +403,10 @@ TEST_F(AQLParserEdgeCasesTest, VeryLongQueryString) {
     }
     query += "doc.age > 18 RETURN doc";
     
-    auto result = parser_.parse(query);
-    // Should handle without crashing
-    EXPECT_TRUE(true);
+    EXPECT_NO_THROW({
+        auto result = parser_.parse(query);
+        (void)result;
+    });
 }
 
 /// Test 41: Large number of FILTER clauses
@@ -415,9 +417,10 @@ TEST_F(AQLParserEdgeCasesTest, LargeNumberOfFilterClauses) {
     }
     query += "RETURN doc";
     
-    auto result = parser_.parse(query);
-    // Should handle without crashing
-    EXPECT_TRUE(true);
+    EXPECT_NO_THROW({
+        auto result = parser_.parse(query);
+        (void)result;
+    });
 }
 
 } // namespace test

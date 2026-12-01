@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,9 +43,10 @@ incident is active.
 
 1. Review plugin initialization results and policy-load failures in the
    service logs.
-2. Track operation results exposed by the integration: ingest `errors` and
-   `failed_files`, query guardrail flags and filtered count, workspace stats,
-   and policy reload errors.
+2. Treat `status.ok()` as the operation gate. Track ingest `errors`,
+   `failed_files`, and `degraded`; query guardrail flags, filtered count, and
+   `degraded`; workspace stats; and policy reload errors. Empty candidates with
+   a non-`Ok` query status are a failure, not a successful no-match response.
 3. Check workspace disk usage and state/log file readability. Preserve a
    backup before maintenance or manual intervention.
 4. Review policy changes before rollout; retain the prior reviewed file for
@@ -54,6 +55,22 @@ incident is active.
 5. Run `wikiLint` for configured workspaces only where the implementation
    supports it, then review findings instead of automatically deleting or
    rewriting pages.
+
+## Measurable safety gates
+
+| Gate | Pass condition |
+|---|---|
+| Lifecycle/input | Invalid, empty, uninitialized, and malformed requests return a non-`Ok` status |
+| Degradation | Every allowed fallback sets `degraded=true`; the default guardrail mode rejects flagged input |
+| Partial ingest | `errors`, `failed_files`, counts, and `degraded` agree with the files accepted |
+| Provenance | Every persisted page has source references and a revision; re-anchor findings are visible |
+| Recovery | Invalid policy reload preserves the prior policy; retry/reload remains bounded |
+| Performance | Production-path p50/p95/p99, throughput, memory, and failures are rerun at a fixed corpus/query revision |
+
+Focused runtime command:
+`ctest --test-dir <build> -R
+test_llm_wiki_runtime_hardening_focused_LlmWikiFocusedTests
+--output-on-failure`. A run reporting no tests is not pass evidence.
 
 The module source does not establish a uniform metrics exporter, alert
 threshold, health endpoint, or service-level objective. Do not assume that

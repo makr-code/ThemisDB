@@ -310,6 +310,11 @@ void AutoFailoverManager::setSpareActivationHook(SpareActivationHook hook) {
     spare_activation_hook_ = std::move(hook);
 }
 
+void AutoFailoverManager::setFencedPromotionHook(FencedPromotionHook hook) {
+    std::lock_guard<std::mutex> lock(fenced_promotion_mutex_);
+    fenced_promotion_hook_ = std::move(hook);
+}
+
 /**
  * @brief Monitoring Loop.
  * @details Calls: load(), performHealthChecks(), checkForNetworkPartitions(), detectNodeFailures(), std::this_thread::sleep_for(), spdlog::error(), what().
@@ -561,7 +566,7 @@ void AutoFailoverManager::failoverLoop() {
  * @brief Process Failover.
  * @param[in] task Input parameter.
  * @return Return value.
- * @details Calls: std::chrono::steady_clock::now(), transitionState(), spdlog::info(), emitEvent(), checkAndWaitForQuorum(), spdlog::error(), preventSplitBrain(), selectAndPromoteReplica().
+ * @details Calls: std::chrono::steady_clock::now(), transitionState(), spdlog::info(), emitEvent(), checkAndWaitForQuorum(), acquireFencingToken(), selectAndPromoteReplica().
  */
 FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
     auto start_time = std::chrono::steady_clock::now();
@@ -585,6 +590,7 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
             emitEvent(FailoverEventType::QUORUM_CHECK_FAILED, task.failed_node_id, "No quorum");
             transitionState(FailoverOrchestratorState::FAILED);
             result.success = false;
+            result.error_message = "quorum unavailable";
             return finish();
         }
         emitEvent(FailoverEventType::QUORUM_CHECK_PASSED, task.failed_node_id, "");
@@ -599,11 +605,30 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
             transitionState(FailoverOrchestratorState::FAILED);
             return finish();
         }
-        if (!preventSplitBrain(task.failed_node_id)) {
+        const auto token = acquireFencingToken(task.failed_node_id);
+        if (!token) {
             spdlog::error("Split-brain prevention failed; blocking promotion");
             transitionState(FailoverOrchestratorState::FAILED);
             result.error_message = "quorum-backed epoch fencing is required";
             result.success = false;
+            return finish();
+        }
+        result.fenced_epoch = token->epoch;
+
+        if (!quorum_log_) {
+            result.error_message = "fenced quorum decision log is required";
+            emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE,
+                           task.failed_node_id,
+                           result.error_message);
+            transitionState(FailoverOrchestratorState::FAILED);
+            return finish();
+        }
+        if (!appendFencedDecision(*token, "", "QUORUM_REACHED")) {
+            result.error_message = "fencing token became stale or quorum decision could not be persisted";
+            emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE,
+                           task.failed_node_id,
+                           result.error_message);
+            transitionState(FailoverOrchestratorState::FAILED);
             return finish();
         }
 
@@ -611,10 +636,13 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
         transitionState(FailoverOrchestratorState::STARTING_LEADER_ELECTION);
 
         std::string promoted_id = {};
-        if (!selectAndPromoteReplica(task.failed_node_id, promoted_id)) {
-            spdlog::error("Failed to select replica for promotion");
+        if (!selectAndPromoteReplica(task.failed_node_id, *token, promoted_id)) {
+            spdlog::error("Failed to select and fence replica promotion");
             transitionState(FailoverOrchestratorState::FAILED);
             result.success = false;
+            if (result.error_message.empty()) {
+                result.error_message = "fenced promotion adapter rejected or unavailable";
+            }
             return finish();
         }
 
@@ -624,7 +652,7 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
         if (config_.enable_spare_activation) {
             transitionState(FailoverOrchestratorState::ACTIVATING_SPARE);
             std::string activated_spare_id;
-            if (!activateSpareIfNeeded(task.failed_node_id, activated_spare_id)) {
+            if (!activateSpareIfNeeded(task.failed_node_id, *token, activated_spare_id)) {
                 result.degraded = true;
                 result.error_message = "spare activation failed or could not be independently verified";
                 spdlog::error("Spare activation is not available; blocking failover completion");
@@ -640,7 +668,7 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
 
         // Step 6: Update metadata
         transitionState(FailoverOrchestratorState::UPDATING_METADATA);
-        if (!updateMetadata(task.failed_node_id, promoted_id)) {
+        if (!updateMetadata(task.failed_node_id, promoted_id, *token)) {
             spdlog::error("Metadata persistence is not configured; blocking failover completion");
             transitionState(FailoverOrchestratorState::FAILED);
             result.success = false;
@@ -650,7 +678,7 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
 
         // Step 7: Verify completion
         transitionState(FailoverOrchestratorState::COMPLETING_FAILOVER);
-        if (!verifyFailoverCompletion(task)) {
+        if (!verifyFailoverCompletion(task, *token)) {
             spdlog::error("Failed to verify failover completion");
             transitionState(FailoverOrchestratorState::FAILED);
             result.success = false;
@@ -674,7 +702,7 @@ FailoverResult AutoFailoverManager::processFailover(const FailoverTask& task) {
 /**
  * @brief Check And Wait For Quorum.
  * @return True when the operation succeeds.
- * @details Calls: spdlog::warn(), getConfig(), std::chrono::steady_clock::now(), hasQuorum(), append(), spdlog::error(), emitDiagnostic(), std::this_thread::sleep_for().
+ * @details Calls: spdlog::warn(), getConfig(), std::chrono::steady_clock::now(), hasQuorum(), spdlog::error(), emitDiagnostic(), std::this_thread::sleep_for().
  */
 bool AutoFailoverManager::checkAndWaitForQuorum() {
 #ifdef THEMIS_TEST_BUILD
@@ -692,14 +720,6 @@ bool AutoFailoverManager::checkAndWaitForQuorum() {
 
     while (std::chrono::steady_clock::now() < deadline) {
         if (replication_mgr_->hasQuorum()) {
-            if (quorum_log_) {
-                if (!quorum_log_->append(0, "", "QUORUM_REACHED")) {
-                    spdlog::error("checkAndWaitForQuorum: quorum log write failed; blocking promotion");
-                    emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE, "",
-                                   "quorum log write failed; promotion blocked");
-                    return false;
-                }
-            }
             return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -712,112 +732,94 @@ bool AutoFailoverManager::checkAndWaitForQuorum() {
 }
 
 /**
- * @brief Start Leader Election.
- * @param[in] failed_node_id Identifier of the failed node.
- * @return True when the operation succeeds.
- * @details Calls: transitionState(), emitEvent(), triggerFailover().
- */
-bool AutoFailoverManager::startLeaderElection(const std::string& failed_node_id) {
-    transitionState(FailoverOrchestratorState::LEADER_ELECTION_IN_PROGRESS);
-    emitEvent(FailoverEventType::LEADER_ELECTION_STARTED, failed_node_id, "");
-
-    if (!replication_mgr_) {
-        return false;
-    }
-
-    // Trigger election by calling replication_mgr_->triggerFailover()
-    auto result = replication_mgr_->triggerFailover(failed_node_id);
-
-    if (result) {
-        emitEvent(FailoverEventType::LEADER_ELECTED, failed_node_id, "");
-    }
-
-    return result;
-}
-
-/**
  * @brief Select And Promote Replica.
  * @param[in] failed_node_id Identifier of the failed node.
+ * @param[in] token Current fencing credential.
  * @param[in,out] promoted_id Identifier of the promoted.
  * @return True when the operation succeeds.
- * @details Calls: getReplicas(), getReplicaHealthStatus(), push_back(), empty(), spdlog::error(), size(), getConfig(), front().
+ * @details The configured adapter must validate this token at the authoritative
+ *          promotion boundary. Missing or rejected adapters fail closed.
  */
 bool AutoFailoverManager::selectAndPromoteReplica(const std::string& failed_node_id,
+                                                  const sharding::EpochToken& token,
                                                   std::string& promoted_id) {
+    std::string candidate;
 #ifdef THEMIS_TEST_BUILD
-    if (test_promotion_override_) {
-        return test_promotion_override_(failed_node_id, promoted_id);
+    if (test_candidate_override_) {
+        if (!test_candidate_override_(failed_node_id, candidate) || candidate.empty()) {
+            return false;
+        }
     }
 #endif
-    if (!replication_mgr_) {
-        return false;
-    }
-
-    const auto replicas = replication_mgr_->getReplicas();
-    const auto health = replication_mgr_->getReplicaHealthStatus();
-
-    std::vector<std::string> candidates = {};
-
-    for (const auto& [node_id, status] : health) {
-        if (status != themisdb::replication::HealthStatus::HEALTHY) {
-          continue;
+    if (candidate.empty()) {
+        if (!replication_mgr_) {
+            return false;
         }
-        if (node_id == failed_node_id) {
-          continue;
-        }
-        for (const auto& replica : replicas) {
-            if (replica.node_id == node_id &&
-                replica.role != themisdb::replication::ReplicationRole::WITNESS) {
-                candidates.push_back(node_id);
-                break;
+
+        const auto replicas = replication_mgr_->getReplicas();
+        const auto health = replication_mgr_->getReplicaHealthStatus();
+        std::vector<std::string> candidates;
+
+        for (const auto& [node_id, status] : health) {
+            if (status != themisdb::replication::HealthStatus::HEALTHY ||
+                node_id == failed_node_id) {
+                continue;
+            }
+            for (const auto& replica : replicas) {
+                if (replica.node_id == node_id &&
+                    replica.role != themisdb::replication::ReplicationRole::WITNESS) {
+                    candidates.push_back(node_id);
+                    break;
+                }
             }
         }
+
+        if (candidates.empty()) {
+            spdlog::error("No healthy, promotable replica candidate available");
+            return false;
+        }
+
+        if (candidates.size() == 1 || !getConfig().deterministic_tie_breaking) {
+            candidate = candidates.front();
+        } else {
+            candidate = resolveSplitVote(candidates);
+            spdlog::info("selectAndPromoteReplica: tie-breaking selected '{}'", candidate);
+        }
     }
 
-    if (candidates.empty()) {
-        spdlog::error("No healthy, promotable replica candidate available");
+    FencedPromotionHook promotion_hook;
+    {
+        std::lock_guard<std::mutex> lock(fenced_promotion_mutex_);
+        promotion_hook = fenced_promotion_hook_;
+    }
+    if (!promotion_hook || !isCurrentFencingToken(token)) {
+        emitDiagnostic(FailoverErrorCode::SPLIT_BRAIN_DETECTED, candidate,
+                       "current fencing token or fenced promotion adapter is unavailable");
         return false;
     }
 
-    std::string candidate = {};
-    if (candidates.size() == 1 || !getConfig().deterministic_tie_breaking) {
-        candidate = candidates.front();
-    } else {
-        candidate = resolveSplitVote(candidates);
-        spdlog::info("selectAndPromoteReplica: tie-breaking selected '{}'", candidate);
+    if (!appendFencedDecision(token, candidate, "PROMOTE")) {
+        emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE, candidate,
+                       "promotion decision log write failed; promotion blocked");
+        return false;
     }
-
-    // FO-IMPL-003: verify epoch fence before promotion to prevent dual-master
-    if (fencing_manager_) {
-        const auto token = fencing_manager_->bumpEpoch(
-            "promotion of candidate " + candidate + " replacing " + failed_node_id);
-        if (token.epoch == 0) {
-            spdlog::error("selectAndPromoteReplica: fencing returned invalid epoch for candidate {}",
-                          candidate);
+    try {
+        if (!promotion_hook(candidate, token)) {
             emitDiagnostic(FailoverErrorCode::SPLIT_BRAIN_DETECTED, candidate,
-                           "fencing verification returned invalid epoch; promotion blocked");
+                           "fenced promotion adapter rejected the token");
             return false;
         }
-        spdlog::info("selectAndPromoteReplica: epoch {} fenced for promotion of {}",
-                     token.epoch, candidate);
-    }
-
-    if (quorum_log_) {
-        if (!quorum_log_->append(0, candidate, "PROMOTE")) {
-            spdlog::error("selectAndPromoteReplica: quorum log write failed; blocking promotion");
-            emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE, candidate,
-                           "quorum log write failed; promotion blocked");
-            return false;
-        }
-    }
-
-    if (!replication_mgr_->triggerFailover(candidate)) {
-        spdlog::error("Leader election trigger failed for candidate {}", candidate);
+    } catch (const std::exception& exception) {
+        spdlog::error("Fenced promotion adapter threw: {}", exception.what());
+        return false;
+    } catch (...) {
+        spdlog::error("Fenced promotion adapter threw an unknown exception");
         return false;
     }
 
     promoted_id = candidate;
-    emitEvent(FailoverEventType::LEADER_ELECTED, promoted_id, "Replica promoted");
+    emitEvent(FailoverEventType::LEADER_ELECTED, promoted_id,
+              "Replica promotion accepted with fencing epoch " + std::to_string(token.epoch));
 
     return true;
 }
@@ -831,11 +833,13 @@ bool AutoFailoverManager::selectAndPromoteReplica(const std::string& failed_node
  *          diagnostic and blocks completion on failure.
  */
 bool AutoFailoverManager::activateSpareIfNeeded(const std::string& failed_node_id,
+                                                const sharding::EpochToken& token,
                                                 std::string& activated_spare_id) {
-    if (!spare_manager_) {
+    if (!spare_manager_ || !isCurrentFencingToken(token)) {
         emitEvent(FailoverEventType::SPARE_ACTIVATION_FAILED,
                   failed_node_id,
-                  "spare manager is not configured");
+                  !spare_manager_ ? "spare manager is not configured"
+                                  : "fencing token is stale or invalid");
         return false;
     }
 
@@ -855,7 +859,7 @@ bool AutoFailoverManager::activateSpareIfNeeded(const std::string& failed_node_i
 
     const auto& candidate_spare = available_spares.front();
     try {
-        if (!activation_hook(failed_node_id, candidate_spare)) {
+        if (!activation_hook(failed_node_id, candidate_spare, token)) {
             return false;
         }
     } catch (const std::exception& exception) {
@@ -885,16 +889,17 @@ bool AutoFailoverManager::activateSpareIfNeeded(const std::string& failed_node_i
  *          therefore always fails closed.
  */
 bool AutoFailoverManager::updateMetadata(const std::string& old_leader_id,
-                                         const std::string& new_leader_id) {
-    if (!quorum_log_ || !fencing_manager_) {
+                                         const std::string& new_leader_id,
+                                         const sharding::EpochToken& token) {
+    if (!quorum_log_) {
         spdlog::error("Cannot persist failover metadata {} -> {}: metadata log or fencing is not configured",
                       old_leader_id, new_leader_id);
         return false;
     }
 
-    const auto epoch = fencing_manager_->currentEpoch();
-    if (epoch == 0 ||
-        !quorum_log_->append(epoch, new_leader_id, "FAILOVER_METADATA_UPDATED")) {
+    const auto epoch = token.epoch;
+    if (epoch == 0 || !appendFencedDecision(
+            token, new_leader_id, "FAILOVER_METADATA_UPDATED")) {
         return false;
     }
 
@@ -911,49 +916,60 @@ bool AutoFailoverManager::updateMetadata(const std::string& old_leader_id,
  * @return True when the operation succeeds.
  * @details Calls: spdlog::info(), hasQuorum().
  */
-bool AutoFailoverManager::verifyFailoverCompletion(const FailoverTask& task) {
+bool AutoFailoverManager::verifyFailoverCompletion(
+    const FailoverTask& task, const sharding::EpochToken& token) {
     spdlog::info("Verifying failover completion for: {}", task.failed_node_id);
-    if (!replication_mgr_ || !replication_mgr_->hasQuorum() ||
-        !fencing_manager_ || !quorum_log_) {
+    bool quorum_available = false;
+#ifdef THEMIS_TEST_BUILD
+    if (test_quorum_override_) {
+        quorum_available = *test_quorum_override_;
+    } else
+#endif
+    if (replication_mgr_) {
+        quorum_available = replication_mgr_->hasQuorum();
+    }
+
+    if (!quorum_available || !quorum_log_ || !isCurrentFencingToken(token)) {
         return false;
     }
     const auto persisted = quorum_log_->recover();
     return persisted.valid &&
-           persisted.last_epoch == fencing_manager_->currentEpoch() &&
+           persisted.last_epoch == token.epoch &&
            !persisted.last_promoted_node.empty() &&
            persisted.last_decision == "FAILOVER_METADATA_UPDATED";
 }
 
 /**
- * @brief Prevent Split Brain.
+ * @brief Acquire a fencing token for the failover attempt.
  * @param[in] failed_node_id Identifier of the failed node.
- * @return True when the operation succeeds.
- * @details Calls: emitDiagnostic(), spdlog::error(), spdlog::info(), bumpEpoch(), lock().
+ * @return A structurally valid nonzero token, or std::nullopt when fencing is
+ *         unavailable or returns an invalid token.
  */
-bool AutoFailoverManager::preventSplitBrain(const std::string& failed_node_id) {
+std::optional<sharding::EpochToken> AutoFailoverManager::acquireFencingToken(
+    const std::string& failed_node_id) {
     if (!fencing_manager_) {
         // Fail closed: split-brain prevention requires a fencing manager.
-        // Returning true here would be unsafe — we cannot guarantee exclusive leadership.
         emitDiagnostic(FailoverErrorCode::QUORUM_UNAVAILABLE, failed_node_id,
                        "split-brain prevention requires fencing manager: none configured");
         spdlog::error("preventSplitBrain: no EpochFencingManager configured; "
                       "failing closed (node={})", failed_node_id);
-        return false;
+        return std::nullopt;
     }
 
     spdlog::info("Acquiring exclusive lease for node: {}", failed_node_id);
 
-    const auto epoch_token = fencing_manager_->bumpEpoch(
+    auto epoch_token = fencing_manager_->bumpEpoch(
         "automatic failover for failed node " + failed_node_id
     );
 
-    // FO-IMPL-003: epoch 0 is the reserved invalid sentinel — fail closed.
-    if (epoch_token.epoch == 0) {
+    if (epoch_token.epoch == 0 || epoch_token.issuer.empty() ||
+        epoch_token.shard_id.empty() ||
+        epoch_token.shard_id != fencing_manager_->config().shard_id) {
         emitDiagnostic(FailoverErrorCode::SPLIT_BRAIN_DETECTED, failed_node_id,
-                       "fencing returned invalid epoch; failing closed");
-        spdlog::error("preventSplitBrain: bumpEpoch returned invalid epoch for node={}",
+                       "fencing returned invalid or unscoped token; failing closed");
+        spdlog::error("preventSplitBrain: bumpEpoch returned invalid token for node={}",
                       failed_node_id);
-        return false;
+        return std::nullopt;
     }
 
     spdlog::info("preventSplitBrain: epoch {} fenced for node={}",
@@ -962,7 +978,33 @@ bool AutoFailoverManager::preventSplitBrain(const std::string& failed_node_id) {
         std::lock_guard<std::mutex> lock(stats_mutex_);
         stats_.split_brain_preventions++;
     }
-    return true;
+    return epoch_token;
+}
+
+bool AutoFailoverManager::isCurrentFencingToken(
+    const sharding::EpochToken& token) const {
+    if (!fencing_manager_ || token.epoch == 0 || token.issuer.empty() ||
+        token.shard_id.empty()) {
+        return false;
+    }
+    return token.epoch == fencing_manager_->currentEpoch() &&
+           token.shard_id == fencing_manager_->config().shard_id;
+}
+
+bool AutoFailoverManager::appendFencedDecision(
+    const sharding::EpochToken& token,
+    const std::string& node_id,
+    const std::string& decision) {
+    if (!fencing_manager_ || !quorum_log_) {
+        return false;
+    }
+
+    bool appended = false;
+    const auto outcome = fencing_manager_->applyWithToken(
+        token, token.issuer, [&] {
+            appended = quorum_log_->append(token.epoch, node_id, decision);
+        });
+    return outcome == sharding::FencingResult::ALLOWED && appended;
 }
 
 /**

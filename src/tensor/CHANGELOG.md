@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-21"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,6 +24,13 @@ All notable changes to the tensor module are documented here.
 The format is based on Keep a Changelog.
 
 ## [Unreleased]
+
+### Added
+- Dream-Mode manifest finalization with canonical-schema validation, mandatory
+  decision/rationale/approval references, stored-evidence consistency checks,
+  and fail-closed audit rejection (#6850). This does not activate production
+  behavior or authenticate approvers. Run creation now rejects negative seeds
+  so finalized manifests can satisfy the schema's nonnegative seed constraint.
 
 ### Changed
 - `themis_tensor` and tensor test targets now omit source files already compiled into static owners or eligible shared owners. Shared owners require Windows auto-export or non-hidden C++ visibility on other platforms. The module owner link is private; controlled by `THEMIS_TENSOR_DEDUP_OWNER_SOURCES` (default `ON`). CMake Tools built `themis_tensor`, four focused Tensor test targets, and `test_tensor_recompress`; the recompress target now links `tensor_compaction_filter.cpp` directly. CTest execution remained blocked by CMake Tools build-process failures; non-exporting shared-library overlap remains unresolved.

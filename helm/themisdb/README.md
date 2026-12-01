@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -98,16 +98,21 @@ See `values.yaml` for the full list of configurable parameters.
 | `metrics.serviceMonitor.namespace` | Namespace for ServiceMonitor | release namespace |
 | `metrics.serviceMonitor.interval` | Scrape interval | `30s` |
 | `metrics.serviceMonitor.scrapeTimeout` | Scrape timeout | `10s` |
+| `metrics.serviceMonitor.bearerTokenSecret` | Secret containing the `THEMIS_METRICS_TOKEN` bearer token | `{name: "", key: "token"}` |
+| `metrics.prometheusRule.enabled` | Create PrometheusRule alerts (requires Prometheus Operator) | `false` |
+| `metrics.prometheusRule.runbookUrl` | Link attached to alert annotations | chart README monitoring section |
+| `metrics.prometheusRule.alerts.*.threshold` | Availability/error/saturation threshold as applicable | alert-specific |
+| `metrics.prometheusRule.alerts.replicationLag.thresholdMs` | Replication lag threshold in milliseconds | `5000` |
 
 ### NetworkPolicy
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `networkPolicy.enabled` | Enable NetworkPolicy | `false` |
+| `networkPolicy.enabled` | Enable NetworkPolicy | `true` |
 | `networkPolicy.prometheusNamespace` | Namespace allowed to scrape metrics | `"monitoring"` |
 | `networkPolicy.allowAllIngress` | Allow all ingress (no podSelector filter) | `false` |
-| `networkPolicy.storageEgressPorts` | TCP peer ports allowed in egress | `[8766]` |
-| `networkPolicy.storageUdpEgressPorts` | UDP peer ports allowed in egress | `[8769]` |
+| `networkPolicy.storageEgressPorts` | TCP peer ports allowed in both directions between release pods | `[8766]` |
+| `networkPolicy.storageUdpEgressPorts` | UDP peer ports allowed in both directions between release pods | `[8769]` |
 | `networkPolicy.additionalIngressPeers` | Additional NetworkPolicy peers for API ingress | `[]` |
 | `networkPolicy.dnsNamespaceSelector` / `dnsPodSelector` | Cluster DNS destination selectors | `kube-system` / `k8s-app=kube-dns` |
 | `networkPolicy.allowHttpsEgress` | Allow HTTPS (443) egress | `false` |
@@ -151,9 +156,9 @@ image:
 
 ## Production availability and network policy profile
 
-The chart defaults remain suitable for development: one replica, no disruption
-budget or scheduling constraints, and NetworkPolicy disabled. To opt in to the
-production HA/network baseline, use the separate profile:
+The chart defaults use one replica, no disruption budget or scheduling
+constraints, and an enabled NetworkPolicy. To opt in to the production HA
+baseline, use the separate profile:
 
 ```bash
 helm install themisdb ./helm/themisdb \
@@ -162,17 +167,23 @@ helm install themisdb ./helm/themisdb \
 ```
 
 The profile sets three replicas, `minAvailable: 2`, preferred pod anti-affinity,
-and hostname topology spread. The enabled NetworkPolicy permits API traffic
-from pods in the release namespace, metrics traffic from the configured
-monitoring namespace, and health probes on the health port. Add
+and hostname topology spread. It also enables the ServiceMonitor and
+PrometheusRule monitoring resources. Development defaults keep both optional
+Operator resources disabled. Both profiles' NetworkPolicy permits API traffic
+to `service.targetPort` from all pods in the release namespace, metrics traffic from the configured
+monitoring namespace, and traffic from any source on the health port. Add
 `networkPolicy.additionalIngressPeers` for ingress controllers or clients in
-other namespaces. Egress is limited to cluster DNS on TCP/UDP 53 and the
-configured TCP/UDP ports to pods in this release; HTTPS is denied unless
-explicitly enabled. NetworkPolicy selects the ThemisDB pods for both ingress
-and egress, so other ingress and egress traffic is denied by default. The
-health-probe rule is port-scoped because node-originated probe identity varies
-by CNI. Verify the DNS selector labels and required replication ports against
-the target cluster and CNI before rollout.
+other namespaces. Ingress and egress on the configured TCP/UDP peer ports are
+restricted to pods of the same release in the same namespace. Egress also
+permits cluster DNS on TCP/UDP 53; HTTPS is denied unless explicitly enabled.
+Other traffic is denied by this policy, but Kubernetes policies are additive:
+other policies selecting these pods may allow more. The unrestricted health
+rule is port-scoped because node-originated probe identity varies by CNI; the
+base profile probes the API port, while the production profile probes the
+health port. Verify probes, DNS selector labels, client access, and required
+peer ports against the target cluster and CNI before rollout. Setting
+`networkPolicy.enabled=false` omits this chart's policy, relaxing isolation
+unless another policy selects the pods.
 
 Run the chart checks with:
 
@@ -185,18 +196,72 @@ helm/themisdb/tests/smoke-kind.sh
 
 These checks run in the `Gate: Helm Chart` workflow for chart changes on
 supported branches.
+The Kind smoke disables the Operator custom resources because the test cluster
+does not install Prometheus Operator CRDs; their production rendering and
+selectors are covered by the Python chart tests.
 
 The NetworkPolicy tests verify the rendered allow/deny rules; validate actual
 packet enforcement with the CNI used by the target cluster. The Kind smoke test
 checks API-server admission and installed resources; the default Kind CNI does
 not verify NetworkPolicy packet enforcement.
 
-The profile intentionally does not enable ServiceMonitor or PrometheusRule;
-monitoring resources are tracked separately in
-[makr-code/ThemisDB#7532](https://github.com/makr-code/ThemisDB/issues/7532).
 The chart's single `Deployment` storage volume is not converted into per-pod
 storage by this profile. Production operators must provision and validate a
 storage/replication design suitable for multiple replicas before rollout.
+
+## Prometheus Operator integration
+
+The production profile requires the Prometheus Operator CRDs
+(`ServiceMonitor` and `PrometheusRule`) and a Prometheus instance whose
+`serviceMonitorSelector` and `ruleSelector` match the chart or configured
+`metrics.*.labels`. Keep the ServiceMonitor in the monitoring namespace only
+when Prometheus selects that namespace; the chart's `namespaceSelector`
+continues to discover Services in the release namespace. The named Service
+port `metrics` maps to the application HTTP container port, where `/metrics`
+is served, so scrape traffic must reach `service.targetPort` (`8080` by
+default).
+
+The ThemisDB metrics endpoint rejects non-loopback clients unless they provide
+the bearer token configured as `THEMIS_METRICS_TOKEN`. Create that Secret and
+inject it into ThemisDB, then point the ServiceMonitor at the same Secret:
+
+```bash
+kubectl -n production create secret generic themisdb-monitoring \
+  --from-literal=token='<strong-random-token>'
+
+helm upgrade --install themisdb ./helm/themisdb \
+  --namespace production \
+  --values ./helm/themisdb/values-production.yaml \
+  --set metrics.serviceMonitor.bearerTokenSecret.name=themisdb-monitoring \
+  --set-string 'themisdb.env[0].name=THEMIS_METRICS_TOKEN' \
+  --set-string 'themisdb.env[0].valueFrom.secretKeyRef.name=themisdb-monitoring' \
+  --set-string 'themisdb.env[0].valueFrom.secretKeyRef.key=token'
+```
+
+Place the monitoring Secret in the ServiceMonitor namespace because Prometheus
+Operator reads bearer-token references from that namespace. If it differs from
+the release namespace, create an identically named Secret there and use a
+separately managed secret for `THEMIS_METRICS_TOKEN` in the release namespace.
+
+### Monitoring alert response
+
+The production PrometheusRule includes:
+
+| Alert | Meaning | Immediate response |
+|-------|---------|--------------------|
+| `ThemisDBUnavailable` | Fewer than `minAvailable` targets are scrapeable | Check pods, readiness, the ServiceMonitor selection, token, and NetworkPolicy |
+| `ThemisDBHighErrorRate` | `vccdb_errors_total / vccdb_requests_total` exceeds the configured ratio | Inspect 4xx/5xx response causes, deployments, dependencies, and recent configuration |
+| `ThemisDBCPUSaturated` / `ThemisDBMemorySaturated` | Container use exceeds the configured fraction of its Kubernetes limit | Confirm load and throttling/OOM events, then scale or rebalance before changing limits |
+| `ThemisDBReplicationLagHigh` | Replication exceeds the configured millisecond threshold | Check peer health, WAL transport, storage latency, and catch-up; follow the [failover runbook](../../docs/production/RUNBOOKS/FAILOVER_RUNBOOK.md) if lag threatens consistency |
+
+CPU and memory alerts require `cAdvisor`/kubelet container metrics and
+`kube-state-metrics` resource-limit series in the selected Prometheus. Disable
+or customize the replication alert when the deployed topology does not expose
+`themisdb_replication_lag_max_ms`. Alert expressions, durations, severities,
+and thresholds are configurable under
+`metrics.prometheusRule.alerts`. Validate every alert in staging with a real
+scrape and a controlled threshold breach; an enabled endpoint alone is not
+evidence of alert coverage.
 
 ## Upgrading
 
@@ -212,8 +277,19 @@ helm upgrade themisdb themisdb/themisdb
   `values.yaml` accordingly.
 - ServiceMonitor now references the named port `metrics` on the Service.
   Ensure `metrics.serviceMonitor.enabled=true` and the Prometheus Operator is installed.
-- New optional resources: `NetworkPolicy`, `VPA`, Grafana `ConfigMaps`.
-  All are disabled by default — no action needed on upgrade.
+- This version introduced optional `NetworkPolicy`, `VPA`, and Grafana
+  `ConfigMaps`. The current chart enables NetworkPolicy by default.
+
+### NetworkPolicy default change
+
+Fresh installs and upgrades that adopt the current chart defaults create a
+NetworkPolicy even without `values-production.yaml`. Existing values, including
+values retained by `helm upgrade --reuse-values`, may still set
+`networkPolicy.enabled=false`. Review effective values before upgrading.
+Clients outside the release namespace, nonstandard DNS, and external services
+may stop working until their access is configured and validated. For a
+deliberate opt-out set `networkPolicy.enabled=false`; this removes the chart's
+isolation policy and requires an alternative protection or an accepted risk.
 
 ### Production profile upgrade and rollback
 

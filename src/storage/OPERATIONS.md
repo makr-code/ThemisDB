@@ -113,6 +113,10 @@ the whole flush has committed atomically: each RocksDB WriteBatch chunk is
 atomic, and earlier chunks remain committed if a later chunk fails. The failed
 chunk and remaining suffix are retried in order ahead of newer events; inspect
 the error's `failed_offset` and `total`. This PUT retry behavior is idempotent.
+After a WAL I/O error, check the database's health before retrying. The
+regression test retries the retained suffix after closing and reopening
+RocksDB; it does not establish that the same WAL writer can be reused
+immediately or that the path is fsync/crash-safe.
 
 ### Review backup and PITR validation
 

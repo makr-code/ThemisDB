@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -132,11 +132,22 @@ contract unless a specific release or audit task requires them.
 ### Current runtime contract
 
 - `BackendType::AUTO` resolves to `CPU` in the current portable implementation.
+- Only CPU/AUTO are accepted; unsupported provider enums or reload labels fail
+  closed.
+- Successful embeddings from the current implementation set
+  `degraded=true` and expose a non-empty `degradation_reason`; callers must not
+  silently treat them as learned CLIP output.
 - `generateEmbeddingBatch()` preserves request order while processing sub-batches up to `max_batch_size`.
 - `reloadModel()` publishes a validated replacement before draining requests using the old snapshot. A `false` return caused by the 30-second drain timeout does not roll back the already-published replacement.
 - The optional model-hash validation runs only when `model.path` and `model.expected_sha256` are both present.
-- In builds without OpenSSL, an installed `ModelHashFn` performs that check; if no callback is installed, verification is skipped.
+- In builds without OpenSSL, an installed `ModelHashFn` performs that check; if
+  no callback is installed, integrity-requesting initialization/reload fails.
+- Explicitly requested mmap loading fails on a missing path or mapping error;
+  there is no silent fallback.
 - Batch chunking bounds each processing chunk, not the total number of inputs or result allocation.
+- Configuration validation rejects invalid types, dimensions outside 1–16384,
+  batch chunk sizes outside 1–4096, image payloads above 64 MiB, and text
+  payloads above 1 MiB.
 
 ## Runtime Behavior, Error Cases, and Limits
 

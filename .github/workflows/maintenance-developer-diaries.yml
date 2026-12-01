@@ -1,0 +1,446 @@
+name: "Maintenance: Developer Diaries and Issue Preview"
+
+on:
+  schedule:
+    - cron: "15 3 * * 2"
+  workflow_dispatch:
+    inputs:
+      create_docs_pr:
+        description: "Open or refresh the review-only developer diary PR"
+        required: false
+        default: false
+        type: boolean
+      sync_issues:
+        description: "Apply issue updates/creates (requires repository variable opt-in)"
+        required: false
+        default: false
+        type: boolean
+      max_new_issues:
+        description: "Maximum new issues for this run"
+        required: false
+        default: "3"
+        type: choice
+        options: ["0", "1", "2", "3"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-developer-diaries-develop
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: "Analyze: Module Task Sources"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout develop source
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inventory supported Markdown tasks
+        run: |
+          python scripts/developer_diary_sync.py \
+            --repo-root . \
+            --report "$RUNNER_TEMP/diary-input/report.json" \
+            --prompt "$RUNNER_TEMP/diary-input/copilot-prompt.txt" \
+            --output-doc "$RUNNER_TEMP/diary-input/scan-preview.md"
+      - name: Upload source report and bounded Copilot prompt
+        uses: actions/upload-artifact@v5
+        with:
+          name: developer-diary-input
+          path: |
+            ${{ runner.temp }}/diary-input/report.json
+            ${{ runner.temp }}/diary-input/copilot-prompt.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  copilot-summary:
+    name: "Analyze: Optional Copilot Module Summaries"
+    if: vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true'
+    needs: [scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      # Required by the documented Copilot CLI in Actions; actionlint's permission schema may lag GitHub.
+      copilot-requests: write
+    outputs:
+      status: ${{ steps.result.outputs.status }}
+    steps:
+      - name: Download bounded task prompt
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-input
+          path: ${{ runner.temp }}/diary-input
+      - name: Install pinned Copilot CLI
+        run: npm install --global @github/copilot@1.0.117
+      - name: Request constrained summary
+        id: result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/copilot-home"
+          PROMPT="$(cat "$RUNNER_TEMP/diary-input/copilot-prompt.txt")"
+          HOME="$RUNNER_TEMP/copilot-home" copilot \
+            --no-custom-instructions \
+            --disable-builtin-mcps \
+            --available-tools= \
+            --trust-folder \
+            --no-auto-update \
+            --disable-client-telemetry \
+            --no-color \
+            --silent \
+            --prompt "$PROMPT" \
+            > "$RUNNER_TEMP/diary-input/copilot-output.json" \
+            2> "$RUNNER_TEMP/diary-input/copilot-stderr.txt"
+          result=$?
+          if [ "$result" -eq 0 ]; then
+            echo "status=available" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            echo "::warning::Copilot CLI did not complete; the generated diary will report this as unavailable."
+            cat "$RUNNER_TEMP/diary-input/copilot-stderr.txt"
+          fi
+      - name: Upload Copilot result and explicit status
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: developer-diary-copilot
+          path: |
+            ${{ runner.temp }}/diary-input/copilot-output.json
+            ${{ runner.temp }}/diary-input/copilot-stderr.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  render:
+    name: "Build: Source-backed Diary Preview"
+    needs: [scan, copilot-summary]
+    if: always() && needs.scan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout develop source
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Download source report
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-input
+          path: ${{ runner.temp }}/diary-input
+      - name: Download Copilot result when available
+        if: needs.copilot-summary.result == 'success'
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-copilot
+          path: ${{ runner.temp }}/diary-copilot
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Stage existing diary for human-text preservation
+        run: |
+          mkdir -p "$RUNNER_TEMP/diary-rendered/src"
+          if [ -f src/DEVELOPER_DIARIES.md ]; then
+            cp src/DEVELOPER_DIARIES.md "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md"
+          fi
+      - name: Render marked diary and record integration status
+        env:
+          COPILOT_RESULT: ${{ needs.copilot-summary.outputs.status || (vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true' && 'failed' || 'not_configured') }}
+        run: |
+          args=()
+          status="$COPILOT_RESULT"
+          if [ "$status" = "available" ] && [ -f "$RUNNER_TEMP/diary-copilot/copilot-output.json" ]; then
+            args+=(--copilot-output "$RUNNER_TEMP/diary-copilot/copilot-output.json")
+          elif [ "$status" = "available" ]; then
+            status="failed"
+          fi
+          python scripts/developer_diary_sync.py \
+            --repo-root . \
+            --render-report "$RUNNER_TEMP/diary-input/report.json" \
+            --report "$RUNNER_TEMP/diary-rendered/report.json" \
+            --output-doc "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" \
+            --copilot-status "$status" \
+            "${args[@]}"
+          echo "Copilot summary status: **$status**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source: recursive, filename-allowlisted Markdown scan from the \`develop\` checkout; generated diary is review-only." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload rendered diary and complete report
+        uses: actions/upload-artifact@v5
+        with:
+          name: developer-diary-rendered
+          path: |
+            ${{ runner.temp }}/diary-rendered/src/DEVELOPER_DIARIES.md
+            ${{ runner.temp }}/diary-rendered/report.json
+          if-no-files-found: error
+          retention-days: 14
+
+  issue-preview:
+    name: "Preview: Issue Matches and Proposals"
+    needs: [render]
+    if: always() && needs.render.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout develop source
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Download complete source report
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-rendered
+          path: ${{ runner.temp }}/diary-rendered
+      - name: Preserve manual text from staged diary
+        run: |
+          mkdir -p "$RUNNER_TEMP/diary-preview/src"
+          cp "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" "$RUNNER_TEMP/diary-preview/src/DEVELOPER_DIARIES.md"
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Preview issue synchronization without writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '3' }}
+        run: |
+          python scripts/developer_diary_sync.py \
+            --repo-root . \
+            --render-report "$RUNNER_TEMP/diary-rendered/report.json" \
+            --report "$RUNNER_TEMP/diary-preview/issue-source-report.json" \
+            --sync-issues \
+            --issue-result "$RUNNER_TEMP/diary-preview/issues.json" \
+            --max-new-issues "$MAX_NEW_ISSUES"
+      - name: Render diary with bounded issue evidence
+        run: |
+          python scripts/developer_diary_sync.py \
+            --repo-root . \
+            --render-report "$RUNNER_TEMP/diary-rendered/report.json" \
+            --report "$RUNNER_TEMP/diary-preview/report.json" \
+            --output-doc "$RUNNER_TEMP/diary-preview/src/DEVELOPER_DIARIES.md" \
+            --issue-preview "$RUNNER_TEMP/diary-preview/issues.json"
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          result = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "diary-preview/issues.json"), encoding="utf-8"))
+          print(f"Issue preview: {result['candidate_count']} candidates, {result['processed_count']} processed, {result['would_create_count']} would be created (no writes).")
+          for item in result["results"]:
+              if item["status"].startswith(("conflict_", "skipped_")):
+                  print(f"- {item['status']}: {item['source']} — {item['title']}")
+          PY
+      - name: Upload issue preview
+        uses: actions/upload-artifact@v5
+        with:
+          name: developer-diary-issue-preview
+          path: |
+            ${{ runner.temp }}/diary-preview/issues.json
+            ${{ runner.temp }}/diary-preview/report.json
+            ${{ runner.temp }}/diary-preview/src/DEVELOPER_DIARIES.md
+          if-no-files-found: error
+          retention-days: 14
+
+  issue-sync:
+    name: "Sync: Explicitly Enabled Issues"
+    if: >-
+      (github.event_name == 'schedule' &&
+       vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.sync_issues == true &&
+       vars.DEVELOPER_DIARY_ISSUE_SYNC_ENABLED == 'true')
+    needs: [issue-preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout develop source
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Download complete source report
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-issue-preview
+          path: ${{ runner.temp }}/diary-rendered
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Apply bounded issue synchronization
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MAX_NEW_ISSUES: ${{ inputs.max_new_issues || vars.DEVELOPER_DIARY_MAX_NEW_ISSUES || '0' }}
+        run: |
+          python scripts/developer_diary_sync.py \
+            --repo-root . \
+            --render-report "$RUNNER_TEMP/diary-rendered/report.json" \
+            --report "$RUNNER_TEMP/diary-sync/issue-source-report.json" \
+            --apply-issues \
+            --issue-result "$RUNNER_TEMP/diary-sync/issues.json" \
+            --max-new-issues "$MAX_NEW_ISSUES"
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          result = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "diary-sync/issues.json"), encoding="utf-8"))
+          print(f"Issue sync: {result['candidate_count']} candidates, {result['processed_count']} processed, {result['created_count']} created.")
+          for item in result["results"]:
+              if item["status"].startswith(("conflict_", "skipped_")):
+                  print(f"- {item['status']}: {item['source']} — {item['title']}")
+          PY
+      - name: Upload issue synchronization results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: developer-diary-issue-sync
+          path: ${{ runner.temp }}/diary-sync/issues.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  documentation-pr:
+    name: "Publish: Review-only develop Diary PR"
+    if: >-
+      (github.event_name == 'schedule') ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_docs_pr == true)
+    needs: [issue-preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout develop target
+        uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - name: Download rendered diary
+        uses: actions/download-artifact@v5
+        with:
+          name: developer-diary-issue-preview
+          path: ${{ runner.temp }}/diary-rendered
+      - name: Install generated diary
+        run: cp "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" src/DEVELOPER_DIARIES.md
+      - name: Detect diary changes
+        id: diff
+        run: |
+          if [ -z "$(git status --porcelain -- src/DEVELOPER_DIARIES.md)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No diary changes; no PR will be created or updated." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Require narrowly scoped GitHub App credentials
+        id: app
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          APP_ID: ${{ vars.DEVELOPER_DIARY_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.DEVELOPER_DIARY_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$APP_PRIVATE_KEY" ]; then
+            echo "::error::Configure DEVELOPER_DIARY_APP_ID and DEVELOPER_DIARY_APP_PRIVATE_KEY to create a PR that triggers repository review workflows."
+            exit 1
+          fi
+      - name: Create narrowly scoped GitHub App token
+        id: app-token
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.DEVELOPER_DIARY_APP_ID }}
+          private-key: ${{ secrets.DEVELOPER_DIARY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ThemisDB
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Write review context
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          REPORT: ${{ runner.temp }}/diary-rendered/report.json
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/developer-diary-pr-body.md"
+          import json, os
+          report = json.load(open(os.environ["REPORT"], encoding="utf-8"))
+          inventory = report["inventory"]
+          print("## Source-backed developer diary refresh")
+          print()
+          print("This PR updates only the generated region of `src/DEVELOPER_DIARIES.md`; module-local roadmaps remain authoritative.")
+          print()
+          print(f"- Source checkout and PR base: `develop`")
+          print(f"- Modules: {inventory['module_count']}; supported task sources: {len(inventory['supported_sources'])}")
+          print(f"- Extracted tasks: {inventory['task_count']}; open: {inventory['open_count']}; in progress: {inventory['in_progress_count']}; uncertain/blocked: {inventory['uncertain_count']}")
+          print(f"- Copilot integration status: `{report.get('copilot_status', 'unknown')}`")
+          issue_preview = report.get("issue_sync_preview", {})
+          print(f"- Read-only issue preview: {issue_preview.get('processed_count', 0)} of {issue_preview.get('candidate_count', 0)} candidates checked; {issue_preview.get('would_create_count', 0)} possible new issues.")
+          print("- Human review is required; this automation does not merge or close issues.")
+          print()
+          print("## Existing automation and selected boundary")
+          print()
+          print("- `scripts/sync-issues-from-roadmap.py` consumes structured root roadmap tables.")
+          print("- `scripts/sync_soll_ist_gaps.py` and `.github/workflows/maintenance-soll-ist-gap-issues.yml` consume compliance and verified gap reports.")
+          print("- `.github/workflows/maintenance-issues.yml` manages GS3/security triage; `.github/workflows/maintenance-ai-working.yml` maintains working artifacts and wiki context.")
+          print("- Issue review found the older source/documentation audit (#2623, completed by merged #3451) and roadmap-drift issue (#7793, completed by merged #8024) already closed; this recurring workflow does not recreate those audits.")
+          print("- Existing labels include `documentation`, `quality`, and module/status labels; this synchronizer adds or changes no labels.")
+          print("- This change adds a recursive Markdown checkbox scanner and a derived index without replacing module roadmaps or those existing workflows.")
+          print()
+          print("## Admin setup and review")
+          print()
+          print("- Copilot summaries require the organization Copilot CLI policy and `DEVELOPER_DIARY_COPILOT_ENABLED=true`; unavailable integration is reported, not simulated.")
+          print("- Issue writes require `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED=true` plus explicit manual opt-in; new issues are capped at three per run.")
+          print("- PR publication requires the narrowly scoped App ID/private-key configuration documented below; a maintainer reviews and merges through the normal protected-branch process.")
+          print("- No `.github/PULL_REQUEST_TEMPLATE*` is present in this checkout; this body provides the task-specific review context.")
+          print()
+          print("Review source scope, parser limitations, setup requirements, and activation controls in [the operations guide](docs/operations/DEVELOPER_DIARY_SYNC.md).")
+          PY
+      - name: Open or update the review-only PR
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8.1.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          base: develop
+          branch: automation/developer-diaries
+          delete-branch: true
+          add-paths: src/DEVELOPER_DIARIES.md
+          commit-message: "docs: refresh source-backed developer diaries"
+          title: "docs: refresh source-backed developer diaries"
+          body-path: ${{ runner.temp }}/developer-diary-pr-body.md
+          author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+          committer: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+          draft: false
+          update-branch: true
+
+  run-summary:
+    name: "Validate: Run Summary"
+    if: always()
+    needs: [scan, copilot-summary, render, issue-preview, issue-sync, documentation-pr]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: ./.github/actions/write-run-summary
+        with:
+          scope: "Source-backed developer diaries, issue preview, and review-only PR"
+          job-results: ${{ toJSON(needs) }}

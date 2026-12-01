@@ -1,0 +1,247 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-01"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+# Developer Diary and Issue Synchronization
+
+This runbook describes `.github/workflows/maintenance-developer-diaries.yml`,
+`scripts/developer_diary_sync.py`, and the generated
+`src/DEVELOPER_DIARIES.md`. The generated file is a source-backed index, not a
+replacement for module roadmaps or the consolidated `src/ROADMAP.md`.
+
+## Existing mechanisms and chosen boundary
+
+- `src/ROADMAP.md` consolidates module tasks, while module-local roadmaps remain
+  the more authoritative source for their module. The scanner prefers the
+  module-local copy when an identical checkbox task also appears in the root
+  roadmap; unambiguously attributed root tasks are assigned to that module.
+- `scripts/sync-issues-from-roadmap.py` consumes structured root roadmap tables.
+  `scripts/sync_soll_ist_gaps.py` and
+  `.github/workflows/maintenance-soll-ist-gap-issues.yml` consume documentation
+  compliance reports and verified gap-scanner JSON. They are different
+  contracts, so this workflow does not duplicate or silently replace them.
+- `.github/workflows/maintenance-issues.yml` handles GS3 and security triage
+  through the status/issue action; it does not scan module Markdown tasks.
+- `.github/workflows/maintenance-ai-working.yml` compacts and archives working
+  artifacts and refreshes the developer LLM wiki. Per
+  `DOCUMENTATION_GOVERNANCE.md`, `ai_working/` is historical evidence unless
+  promoted; neither it nor the wiki is treated as a module-task source.
+
+The workflow therefore scans module-owned Markdown and creates one derived
+diary index. It does not rewrite module documents, infer implementation
+completion, or modify the existing documentation-compliance and security
+triage workflows.
+
+## Inventory and supported source format
+
+`developer_diary_sync.py` recursively inventories `src/` module directories,
+then parses Markdown checkbox items outside code fences, HTML comments, tables,
+blockquotes, and example/template sections. Supported task-source filenames
+are:
+
+- `ROADMAP.md`, `FUTURE_ENHANCEMENTS.md`, `MODULE_GAPS.md`
+- `MODULE_GAPS_*.md`, `TODO_*.md`, `TASKS_*.md`
+- `TASKS.md`, `DEVELOPMENT_LOG.md`
+
+Checkbox states `[ ]`, `[~]`, `[!]`, `[?]`, `[I]`, `[P]`, and `[x]` are
+recognized. Only open tasks are issue candidates; completed, uncertain,
+blocked, and already-linked entries are not converted into new issues.
+Priority is taken only from explicit `Priority:` / `Severity:` text or a
+matching priority/risk heading. Unspecified tasks remain unranked. Every
+extracted task includes its source path and line, normalized stable source key,
+status, priority, and any explicit issue references. Identical root/module
+entries are merged while retaining both source locations.
+
+Files outside the allowlist are inventoried as Markdown but not interpreted.
+HTML, YAML, JSON, source code, issue comments, historical
+`DEVELOPMENT_STATUS*` / `STATUS.md` reports, and Markdown not matching the
+filename allowlist are not task sources. The parser does not claim that a
+checkbox is current merely because it is syntactically valid; maintainers
+should resolve stale or ambiguous source entries in the owning module roadmap.
+
+The first local preview on 2026-12-01 found 75 module directories, 1,678
+Markdown files, 234 supported task-source files, and 3,549 extracted entries:
+2,871 open, 576 in progress, 97 uncertain/blocked, and 11 issue/PR-linked.
+These are a dated scan result, not a health or completion claim. The generated
+index shows up to three explicit open/in-progress entries per module; the full
+JSON artifact retains the bounded complete scan. After the read-only issue
+preview, the generated region includes issue match/status evidence only for
+candidates actually checked; omitted candidates are labelled as unevaluated
+rather than being assigned an issue state.
+
+## Copilot summaries
+
+Copilot is optional and is invoked through the documented Copilot CLI in
+GitHub Actions, not through a self-hosted model or the separate GitHub Agentic
+Workflows (`gh aw`) framework. The workflow gives the CLI only
+`copilot-requests: write`; it receives a prompt containing at most 150
+truncated task records and is launched with no available tools, no built-in
+MCPs, and no repository checkout in its working directory. Repository text is
+serialized as untrusted data and cannot grant tools or alter workflow
+permissions. Output is accepted only as bounded JSON whose modules and source
+keys match the scan. Invalid output is not presented as a Copilot summary.
+
+To enable the integration, set repository variable
+`DEVELOPER_DIARY_COPILOT_ENABLED` to `true` and ensure the organization allows
+Copilot CLI requests billed to the organization. The job uses the built-in
+workflow token and needs the `copilot-requests: write` permission; no Copilot
+secret is required. If the variable is absent/false, policy denies use, the
+CLI fails, or the response is invalid, the run and generated report state
+`not_configured`, `failed`, or `invalid_output` rather than claiming successful
+AI analysis. The deterministic preview remains available in all cases.
+
+The current job uses the pinned npm package `@github/copilot@1.0.117`. Updating
+that version requires checking the package advisory database and verifying the
+CLI’s no-tools invocation and output contract again.
+
+## Issue preview and synchronization
+
+Manual dispatch defaults to no issue writes and no documentation PR. Issue
+preview reads a paginated repository issue inventory once, then reports the
+first 50 candidates in explicit priority/source order. It checks explicit
+source issue references first, then matches the stable synchronizer marker
+locally, and finally checks for an exact title collision. Ambiguous or
+unmanaged matches are reported as conflicts, not rewritten or duplicated. All
+later candidates and new-issue-limit omissions appear in the result artifact
+and step summary.
+
+To enable writes:
+
+1. Review at least one `issue-preview` artifact and its conflicts.
+2. Set repository variable `DEVELOPER_DIARY_ISSUE_SYNC_ENABLED` to `true`.
+3. For scheduled writes, set `DEVELOPER_DIARY_MAX_NEW_ISSUES` to `0`, `1`,
+   `2`, or `3`. The default when the variable is absent is `0`, so schedules
+   can update existing marked issues without creating issues.
+4. For a manual run, explicitly check `sync_issues`; select a new-issue limit
+   from 0–3. The manual checkbox remains false by default.
+
+GitHub issue inspection found the earlier source/documentation audit (#2623)
+already closed by merged PR #3451, and the roadmap-status-drift issue (#7793)
+closed by merged PR #8024. Historical development-status issues #5654 and
+#5617 are also closed. This recurring scanner does not recreate those audits.
+Existing `documentation`, `quality`, module, priority, and status labels are
+left untouched; exact references, managed markers, and exact-title conflicts
+are checked per source point, and unrelated issues are never rewritten.
+
+New issues include a stable source-key marker and generated managed block.
+Only that block is replaced on a later update; titles, labels, comments, and
+all body text outside the managed markers are preserved. No labels are
+automatically added or changed. Existing issues explicitly referenced by a
+source are linked only; closed issues are not reopened. The workflow never
+closes or reopens issues. A complete source scan and successful GitHub API
+access are required before synchronization.
+
+The hard code limit is three new issues per run, and the candidate scan is
+limited to 50. GitHub reads are paginated; an issue inventory above 10,000
+entries or an API failure fails visibly instead of permitting an incomplete
+match. The workflow serializes runs with one concurrency group. The first run
+cannot write issues unless both the workflow opt-in and the repository
+variable are explicitly enabled.
+
+## Scheduled/manual execution and PR publication
+
+- Schedule: Tuesday at 03:15 UTC. GitHub schedules run only from the default
+  branch, so the workflow file must be present on that branch. Each job
+  explicitly checks out `develop` for source data; any generated PR targets
+  `develop`.
+- Manual preview: run the workflow with the default inputs. It produces the
+  scan, diary, and issue-preview artifacts without creating an issue or PR.
+- Manual documentation PR: explicitly enable `create_docs_pr`. Scheduled runs
+  also prepare a PR. Only `src/DEVELOPER_DIARIES.md` is included, and the PR
+  is opened/updated on the stable `automation/developer-diaries` branch.
+  Concurrency prevents two workflow runs from publishing simultaneously.
+- Review: a maintainer checks the generated region against each linked module
+  source, verifies that no current-status claim was inferred, reviews issue
+  conflicts/artifacts, and then merges the PR through the repository's normal
+  protected-branch process. The workflow never merges, closes, or directly
+  writes to `develop`.
+- Existing open PRs on the stable automation branch are updated rather than
+  creating parallel PRs. The workflow does not close unrelated or previously
+  closed PRs; a maintainer must inspect those before another publication run.
+
+PR creation uses a narrowly scoped GitHub App token so repository PR
+workflows can run on the generated PR. Repository administrators must install
+the App on `makr-code/ThemisDB` with only **Contents: read/write** and
+**Pull requests: read/write**, then configure variable
+`DEVELOPER_DIARY_APP_ID` and secret `DEVELOPER_DIARY_APP_PRIVATE_KEY`. The
+token action is scoped to this repository. No token/private key belongs in
+the repository. The built-in `GITHUB_TOKEN` is read-only in the PR job; the
+setting that permits `GITHUB_TOKEN` to create PRs is not used as a fallback.
+Branch rules must permit the installed App to push the automation branch and
+open a PR against `develop`.
+
+## Permissions, failure handling, and interruption
+
+Workflow permissions are job-scoped:
+
+| Job | Permissions |
+|---|---|
+| Scan | `contents: read` |
+| Optional Copilot | `actions: read`, `copilot-requests: write` |
+| Render | `actions: read`, `contents: read` |
+| Issue preview | `actions: read`, `contents: read`, `issues: read` |
+| Issue synchronization | `actions: read`, `contents: read`, `issues: write` |
+| Documentation PR | `actions: read`, `contents: read`; narrowly scoped App token for PR writes |
+
+Scan/parser errors, invalid/incomplete reports, unavailable Copilot, denied
+GitHub access, malformed managed markers, and issue conflicts are surfaced in
+job output, run summary, or retained artifacts. A failed/partial scan cannot
+apply issues. Failures do not mark source tasks complete or close issues.
+
+To pause Copilot, set `DEVELOPER_DIARY_COPILOT_ENABLED` to `false` or unset it.
+To stop issue writes immediately, unset or set
+`DEVELOPER_DIARY_ISSUE_SYNC_ENABLED` to anything other than `true`; for
+scheduled issue creation, also set the maximum to `0`. To pause PR creation,
+disable the workflow or remove the configured App installation/credentials.
+Artifacts are temporary review aids and are retained for 7 or 14 days as
+configured in the workflow.
+
+## Local verification and review path
+
+Run the read-only preview from the repository root:
+
+```bash
+python3 scripts/developer_diary_sync.py \
+  --repo-root . \
+  --report /tmp/developer-diary-report.json \
+  --prompt /tmp/developer-diary-copilot-prompt.txt \
+  --output-doc /tmp/developer-diary-preview.md
+```
+
+Run focused tests:
+
+```bash
+python3 -m unittest tests.test_developer_diary_sync -v
+python3 -m unittest tests.test_workflow_dry_run_contract -v
+```
+
+For a GitHub-authenticated, read-only issue preview after scanning:
+
+```bash
+GH_TOKEN="$(gh auth token)" python3 scripts/developer_diary_sync.py \
+  --repo-root . \
+  --render-report /tmp/developer-diary-report.json \
+  --sync-issues \
+  --issue-result /tmp/developer-diary-issues.json \
+  --max-new-issues 3
+```
+
+Attach that result to a staged diary render with `--issue-preview
+/tmp/developer-diary-issues.json`; omit `--apply-issues` for all preview-only
+checks. The GitHub Actions workflow runs the preview and final render as
+separate jobs before creating the documentation PR.
+
+GitHub write operations are mocked in tests; no production issue synchronization
+or live PR end-to-end run is part of local verification. Review the
+`developer-diary-input`, `developer-diary-rendered`, and
+`developer-diary-issue-preview` artifacts before enabling writes.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,6 +64,21 @@ to alphanumeric characters, `_`, and `-`.
 the `PluginState` contract vocabulary. Manager lifecycle tracking uses the
 separate `PluginLifecycleState` enum in `plugin_interface.h`; see
 [`MODELING.md`](./MODELING.md) before relying on state labels.
+
+`loadManifest()` is the manifest-backed admission boundary. It rejects malformed
+required fields, unsupported plugin types or visibility values, non-boolean
+capabilities, malformed dependency or edition arrays, invalid SHA-256
+`expected_hash` values, incompatible `compatible_core_abi` identifiers, and
+core-version ranges that exclude the running ThemisDB version. A rejected
+manifest is not registered as a discovered plugin; there is no synthesized
+fallback entry for arbitrary JSON files. The current native ABI identifier is
+`plugin-abi-v2`; an omitted identifier retains the pre-v3 compatibility path.
+
+`hasCapabilityEscalation()` compares all seven declared capability flags,
+including provider-policy capabilities. A manifest snapshot and a live plugin
+snapshot are value objects. `checkCapabilityEscalation()` returns an error and
+marks the loaded entry restricted when the live plugin enables a flag that was
+not present in the frozen snapshot.
 
 ## Other public surfaces
 

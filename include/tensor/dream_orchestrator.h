@@ -37,6 +37,7 @@ enum class DreamRunAuditReasonClass : std::uint8_t {
     generic_failure,
     abort,
     gate_rejected,
+    manifest_rejected,
 };
 
 /**
@@ -192,8 +193,9 @@ public:
      *
      * @param mode Runtime mode. Must be exactly `dream_research`.
      * @param policy_version Policy version string attached to the descriptor.
-     * @param dataset_ref Dataset snapshot reference.
-     * @param seed_set Seed set used for deterministic replay.
+     * @param dataset_ref Nonempty dataset name/reference, bound to manifest.dataset.name.
+     *        Snapshot and split hashes are not captured or authenticated here.
+     * @param seed_set Nonempty, nonnegative seed set used for deterministic replay.
      * @param error Optional text reason returned on rejection.
      * @param reason_class Optional explicit failure class returned on rejection.
      * @return Persisted descriptor on success; std::nullopt on rejection.
@@ -230,6 +232,8 @@ public:
      * @note R0->R1, R1->R2, and R2->R3 require all five gates and the security
      *       outcome to pass. Reaching R3 records lifecycle state only; it does
      *       not authorize or execute promotion transfer.
+     *       Finalized runs reject transitions until abortRun()/failRun() clears
+     *       the manifest and requires fresh validation.
      */
     [[nodiscard]] bool transitionRun(const std::string& run_id,
                                     DreamRunState next_state,
@@ -240,6 +244,7 @@ public:
      * @brief Records a run abort in the audit log and resets to the safe baseline state.
      * @note Any existing gate report remains available for audit but cannot
      *       authorize transitions until fresh validation completes.
+     *       Clears the finalized manifest, if any; finalization must be repeated.
      */
     [[nodiscard]] bool abortRun(const std::string& run_id,
                                 const std::string& reason);
@@ -248,6 +253,7 @@ public:
      * @brief Records an explicit failure reason and preserves the audit trail.
      * @note Any existing gate report remains available for audit but cannot
      *       authorize transitions until fresh validation completes.
+     *       Clears the finalized manifest, if any; finalization must be repeated.
      */
     [[nodiscard]] bool failRun(const std::string& run_id,
                                const std::string& reason,
@@ -259,7 +265,8 @@ public:
      * @param run_id Existing Dream run receiving the validation result.
      * @param evidence Completed evaluation, ethics, and security evidence; absent
      *        measurements remain on hold.
-     * @return Stored report, or std::nullopt when run_id is unknown.
+     * @return Stored report, or std::nullopt when run_id is unknown or the run
+     *         has a finalized manifest (rejection is audited).
      * @note Thread-safe. The report is retained in this orchestrator's in-memory
      *       store for the lifetime of the instance.
      */
@@ -274,6 +281,41 @@ public:
      * @note Thread-safe; reports do not survive orchestrator destruction.
      */
     [[nodiscard]] std::optional<DreamGateReport> getGateReportByRunId(
+        const std::string& run_id) const;
+
+    /**
+     * @brief Validates and stores an unchanged canonical Dream-Mode manifest.
+     * @param run_id Existing run whose identity, mode, dataset name and seeds must match.
+     * @param manifest Complete JSON packet conforming to the embedded canonical
+     *        DREAM_MODE_MANIFEST_SCHEMA.json; fields are never repaired.
+     *        Decision rationale and approved_by must be nonblank for every
+     *        decision. Promotion additionally requires a stored, non-reset,
+     *        passing report keyed by run_id. An optional results.gate_report_ref
+     *        must equal that same report's run_id.
+     * @return Owned copy of the stored manifest, or std::nullopt on rejection.
+     *         All rejections include a reason in the audit trail; no fallback
+     *         manifest is emitted. no_go is always permitted for valid matching
+     *         evidence; research_only requires no failed or reset evidence.
+     * @note Thread-safe and in-memory only. Gate and safety claims must match
+     *       current evidence (hold/false without a fresh report), as must available
+     *       finite report metrics. Snapshot/split hashes, missing metrics and latency
+     *       are caller-supplied, not independently verified. Finalization performs
+     *       no activation or transfer.
+     *       Identical retries return the stored packet; changed packets, validation,
+     *       and transitions are rejected after success. Abort/failure clears the
+     *       trusted packet and invalidates evidence before a new finalization.
+     */
+    [[nodiscard]] std::optional<nlohmann::json> finalizeManifest(
+        const std::string& run_id, const nlohmann::json& manifest);
+
+    /**
+     * @brief Retrieves a previously finalized manifest without exposing mutable storage.
+     * @param run_id Run identifier to look up.
+     * @return Owned copy, or std::nullopt if unknown, not finalized, or reset.
+     * @note Thread-safe; copies cannot mutate the trusted manifest. Storage lasts
+     *       only for this orchestrator's lifetime, until an abort or failure.
+     */
+    [[nodiscard]] std::optional<nlohmann::json> getFinalizedManifestByRunId(
         const std::string& run_id) const;
 
     /**
@@ -304,6 +346,7 @@ private:
 
     std::map<std::string, DreamRunDescriptor> runs_;
     std::map<std::string, DreamGateReport> gate_reports_;
+    std::map<std::string, nlohmann::json> finalized_manifests_;
     std::vector<DreamRunAuditEvent> audit_events_;
     mutable std::mutex mutex_;
     std::uint64_t next_run_number_ = 0;

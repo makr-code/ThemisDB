@@ -305,7 +305,7 @@ protected:
 TEST_F(RAGJudgeIntegrationTest, FullEvaluationAllDimensions) {
     auto judge = createJudgeOrSkip();
     if (!judge) {
-        GTEST_SKIP() << judge_init_error;
+        GTEST_SKIP() << "LLM judge backend unavailable: " << judge_init_error;
     }
     
     std::string query = "What is the capital of France?";
@@ -340,7 +340,7 @@ TEST_F(RAGJudgeIntegrationTest, BalancedMode) {
     config.mode = EvaluationMode::BALANCED;
     auto judge = createJudgeOrSkip();
     if (!judge) {
-        GTEST_SKIP() << judge_init_error;
+        GTEST_SKIP() << "LLM judge backend unavailable: " << judge_init_error;
     }
     
     std::string query = "What is machine learning?";
@@ -360,7 +360,7 @@ TEST_F(RAGJudgeIntegrationTest, FastMode) {
     config.mode = EvaluationMode::FAST;
     auto judge = createJudgeOrSkip();
     if (!judge) {
-        GTEST_SKIP() << judge_init_error;
+        GTEST_SKIP() << "LLM judge backend unavailable: " << judge_init_error;
     }
     
     std::string query = "What is AI?";
@@ -379,7 +379,7 @@ TEST_F(RAGJudgeIntegrationTest, FastMode) {
 TEST_F(RAGJudgeIntegrationTest, EmptyAnswer) {
     auto judge = createJudgeOrSkip();
     if (!judge) {
-        GTEST_SKIP() << judge_init_error;
+        GTEST_SKIP() << "LLM judge backend unavailable: " << judge_init_error;
     }
     
     std::string query = "What is the capital?";
@@ -397,7 +397,7 @@ TEST_F(RAGJudgeIntegrationTest, EmptyAnswer) {
 TEST_F(RAGJudgeIntegrationTest, PerformanceTarget) {
     auto judge = createJudgeOrSkip();
     if (!judge) {
-        GTEST_SKIP() << judge_init_error;
+        GTEST_SKIP() << "LLM judge backend unavailable: " << judge_init_error;
     }
     
     std::string query = "Explain quantum computing in detail.";
@@ -421,5 +421,4 @@ TEST_F(RAGJudgeIntegrationTest, PerformanceTarget) {
 // ============================================================================
 // Main
 // ============================================================================
-
 

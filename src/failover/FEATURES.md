@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-18
-Last Updated: 2026-11-01
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -19,9 +19,9 @@ recovery or a production SLO.
 
 | Surface | Source-backed behavior |
 |---|---|
-| Automatic failover | Health-check outcomes update consecutive-failure tracking. Requests enter a bounded queue; the worker checks quorum and configured fencing, selects a healthy non-witness replica, and asks the replication manager to trigger failover. |
+| Automatic failover | Health-check outcomes update consecutive-failure tracking. Requests enter a bounded queue; the worker requires quorum, issues a nonzero scoped epoch token, selects a healthy non-witness replica, and invokes a required token-aware promotion adapter. Missing/rejecting adapters fail closed; this module has no built-in distributed promotion adapter. |
 | Health behavior | `health_check_call_timeout_ms` bounds the monitoring thread's wait for a health call; adaptive intervals and GC-grace handling are optional configuration paths. A timed-out health task may continue in the background. |
-| Quorum/fencing | Optional local quorum log; append failures block the associated promotion path. Invalid epoch 0 is rejected. Log recovery is not manager-state restoration. |
+| Quorum/fencing | Promotion requires observed quorum, scoped nonzero token, and writable quorum log. The token is passed to promotion and required spare activation; local log appends run under the fencing manager's epoch guard. Log recovery is not manager-state restoration or distributed quorum proof. |
 | Disaster recovery | Plan validation, ordered seven-step coordination, injectable step hooks, per-step results, in-memory result caching for non-empty plan IDs, and aggregate statistics. |
 | Topology snapshot | Captures a version and failure map with sorted node IDs; helpers compare node-set membership. |
 

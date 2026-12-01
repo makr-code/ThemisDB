@@ -61,7 +61,9 @@ std::vector<SpatialJoinPair> spatialJoin(const std::vector<std::pair<std::string
 
     // Build R-tree index on the inner collection for sub-linear candidate lookup.
     GeoRTree index;
-    index.bulkLoad(inner);
+    if (const auto status = index.bulkLoad(inner); status != GeoErrorCode::OK) {
+        throw std::invalid_argument("spatialJoin: invalid inner geometry input");
+    }
 
     // Pre-compute centroids for all inner geometries keyed by position, because
     // the R-tree returns keys (strings) and we need O(1) centroid lookup.
@@ -90,7 +92,11 @@ std::vector<SpatialJoinPair> spatialJoin(const std::vector<std::pair<std::string
         const MBR search_box = geom_a.computeMBR().expand(threshold_m);
 
         // Query R-tree for all inner geometries whose MBR intersects the search box.
-        const std::vector<std::string> candidates = index.intersects(search_box);
+        const auto candidate_result = index.intersects(search_box);
+        if (candidate_result.status != GeoErrorCode::OK) {
+            throw std::runtime_error("spatialJoin: bounded candidate query failed");
+        }
+        const auto& candidates = candidate_result.keys;
 
         for (const auto &key_b : candidates) {
             auto it = inner_key_idx.find(key_b);
@@ -162,7 +168,11 @@ struct SpatialJoinIterator::Impl {
             exhausted = true;
             return;
         }
-        index.bulkLoad(inner);
+        if (const auto status = index.bulkLoad(inner);
+            status != GeoErrorCode::OK) {
+            throw std::invalid_argument(
+                "SpatialJoinIterator: invalid inner geometry input");
+        }
         inner_key_idx.reserve(inner.size());
         for (std::size_t i = 0; i < inner.size(); ++i) {
             inner_key_idx.emplace(inner[i].first, i);
@@ -188,7 +198,12 @@ struct SpatialJoinIterator::Impl {
         }
         const GeometryInfo &geom_a = (*outer_ptr)[outer_idx].second;
         const MBR search_box       = geom_a.computeMBR().expand(threshold_m);
-        candidates                 = index.intersects(search_box);
+        const auto candidate_result = index.intersects(search_box);
+        if (candidate_result.status != GeoErrorCode::OK) {
+            throw std::runtime_error(
+                "SpatialJoinIterator: bounded candidate query failed");
+        }
+        candidates                 = candidate_result.keys;
     }
 
     /**

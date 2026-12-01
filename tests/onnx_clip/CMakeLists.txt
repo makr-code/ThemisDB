@@ -20,6 +20,10 @@ message(STATUS "Configuring ONNX CLIP focused test suite")
 file(GLOB ONNX_CLIP_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*_focused.cpp"
 )
+list(APPEND ONNX_CLIP_TEST_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../test_onnx_clip_plugin.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../test_onnx_clip_plugin_contract_hardening_focused.cpp"
+)
 
 if(NOT ONNX_CLIP_TEST_SOURCES)
     message(WARNING "No ONNX CLIP focused tests found in ${CMAKE_CURRENT_SOURCE_DIR}")
@@ -32,6 +36,11 @@ foreach(_src IN LISTS ONNX_CLIP_TEST_SOURCES)
     set(_ctest "${_stem}_OnnxClipFocused")
     
     add_executable(${_target} "${_src}")
+    if(_stem STREQUAL "test_onnx_clip_plugin_contract_hardening_focused")
+        target_sources(${_target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../test_onnx_clip_model_hash_fn.cpp"
+        )
+    endif()
     
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include

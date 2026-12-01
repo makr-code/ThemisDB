@@ -22,6 +22,11 @@ foreach(_src IN LISTS PROMPT_ENGINEERING_MODULE_TEST_SOURCES)
         )
     endif()
 
+    set(_labels prompt_engineering)
+    if(_stem STREQUAL "test_prompt_engineering_quality_gates_focused")
+        list(APPEND _labels release_critical)
+    endif()
+
     add_executable(${_target} "${_src}" ${_extra_sources})
     # Link against themis_core for prompt_engineering module
     target_link_libraries(${_target} PRIVATE
@@ -43,6 +48,6 @@ foreach(_src IN LISTS PROMPT_ENGINEERING_MODULE_TEST_SOURCES)
         TARGET ${_target}
         TIER unit
         TIMEOUT 120
-        LABELS prompt_engineering
+        LABELS ${_labels}
     )
 endforeach()

@@ -205,11 +205,29 @@ For binary rebuild and host migration steps, see the
 
 ## Concurrency & Threading Model
 
-| Scenario | Behavior | Test |
-|---|---|---|
-| 8 threads calling embed() concurrently | All serve from same CUDA context via queuing; ≤100µs latency P95 | test_llm_concurrent_inference.cpp |
-| generateText() + embed() simultaneous | Serialized (context not multi-callable); embed prioritized | test_llm_mixed_workload.cpp |
-| Model switch during inference | In-flight requests finish with old model; new requests use new | integration test: test_llm_model_switch_during_load.cpp |
+`ILLMPlugin::managedGenerate()`, `managedGenerateRAG()`,
+`managedGenerateDraftTokens()` and `managedEmbed()` acquire the shared
+process-wide non-queueing admission controller. In-tree manager, engine,
+orchestrator and subagent dispatches use these managed entry points. The
+controller permits at most 8 active operations globally and 4 for one resolved
+model identity; rejected calls raise `InferenceAdmissionRejected`. It does not
+queue, retry, evict models or fall back to CPU. Direct external calls to the
+primitive plugin methods are not automatically intercepted.
+
+GPU-backed managed operations require a backend-reported device ID,
+peak-incremental-VRAM reservation and configured device inference budget.
+Reservations aggregate by device across plugin instances and are released with
+RAII on normal return and exceptions. Missing, invalid or exhausted estimates
+fail closed. The `LlamaCppPlugin` configuration keys are
+`inference_vram_device_id`, `inference_vram_budget_mb` and
+`inference_vram_reservation_mb`; the reservation is a conservative configured
+per-call bound, not a measured runtime value, and the budget excludes resident
+model/adapter memory.
+
+Focused source tests cover success, admission rejection, aggregate GPU budget,
+embedding workload selection and exception cleanup. Build/CTest execution,
+real-model, TSan and hardware evidence remain pending; this contract is not
+evidence of a latency or throughput gate.
 
 ## Performance Commitments (Release Gates)
 

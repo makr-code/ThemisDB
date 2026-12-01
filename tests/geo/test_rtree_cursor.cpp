@@ -53,6 +53,11 @@ GeometryInfo makeBox(double lon, double lat, double half = 0.5) {
     return g;
 }
 
+void insertOk(GeoRTreeIndex& index, const std::string& key,
+              const GeometryInfo& geometry) {
+    ASSERT_EQ(index.insert(key, geometry), GeoErrorCode::OK);
+}
+
 } // anonymous namespace
 
 // ---------------------------------------------------------------------------
@@ -70,7 +75,8 @@ TEST(RTreeCursor, RTC01_EmptyIndex) {
 
 TEST(RTreeCursor, RTC02_Insert_RangeCursorFindsEntry) {
     GeoRTreeIndex idx;
-    idx.insert("berlin", makePoint(13.4050, 52.5200));
+    ASSERT_EQ(idx.insert("berlin", makePoint(13.4050, 52.5200)),
+              GeoErrorCode::OK);
     EXPECT_EQ(idx.size(), 1u);
 
     // Query bbox that contains Berlin
@@ -95,7 +101,7 @@ TEST(RTreeCursor, RTC03_BulkLoad_RangeCursorCoversAll) {
         {"p2", makePoint(13.4050, 52.5200)},  // Berlin
         {"p3", makePoint(-0.1276, 51.5074)},  // London
     };
-    idx.bulkLoad(entries);
+    ASSERT_EQ(idx.bulkLoad(entries), GeoErrorCode::OK);
     EXPECT_EQ(idx.size(), 3u);
 
     // World bbox — must catch all
@@ -115,7 +121,7 @@ TEST(RTreeCursor, RTC03_BulkLoad_RangeCursorCoversAll) {
 
 TEST(RTreeCursor, RTC04_RangeCursor_NoOverlap_End) {
     GeoRTreeIndex idx;
-    idx.insert("berlin", makePoint(13.4050, 52.5200));
+    insertOk(idx, "berlin", makePoint(13.4050, 52.5200));
 
     // Bbox somewhere in the Pacific
     MBR pacific{-180.0, -10.0, -100.0, 10.0};
@@ -130,9 +136,9 @@ TEST(RTreeCursor, RTC04_RangeCursor_NoOverlap_End) {
 
 TEST(RTreeCursor, RTC05_RangeCursor_EstimatedResultCount) {
     GeoRTreeIndex idx;
-    idx.insert("a", makePoint(1.0, 1.0));
-    idx.insert("b", makePoint(2.0, 2.0));
-    idx.insert("c", makePoint(10.0, 10.0));
+    insertOk(idx, "a", makePoint(1.0, 1.0));
+    insertOk(idx, "b", makePoint(2.0, 2.0));
+    insertOk(idx, "c", makePoint(10.0, 10.0));
 
     // Bbox that catches a and b but not c
     MBR bbox{0.0, 0.0, 3.0, 3.0};
@@ -156,7 +162,7 @@ TEST(RTreeCursor, RTC05_RangeCursor_EstimatedResultCount) {
 
 TEST(RTreeCursor, RTC06_RangeCursor_Stale_AfterInsert) {
     GeoRTreeIndex idx;
-    idx.insert("a", makePoint(1.0, 1.0));
+    insertOk(idx, "a", makePoint(1.0, 1.0));
 
     MBR world{-180.0, -90.0, 180.0, 90.0};
     auto cursor = idx.openRangeCursor(world);
@@ -166,7 +172,7 @@ TEST(RTreeCursor, RTC06_RangeCursor_Stale_AfterInsert) {
     EXPECT_EQ(cursor->next(e), CursorStatus::OK);
 
     // Mutate the index
-    idx.insert("b", makePoint(2.0, 2.0));
+    insertOk(idx, "b", makePoint(2.0, 2.0));
 
     // Now cursor must be STALE
     EXPECT_EQ(cursor->next(e), CursorStatus::STALE);
@@ -179,10 +185,10 @@ TEST(RTreeCursor, RTC06_RangeCursor_Stale_AfterInsert) {
 TEST(RTreeCursor, RTC07_KNNCursor_Sorted) {
     GeoRTreeIndex idx;
     // Insert 4 points at increasing distances from (0, 0)
-    idx.insert("d1", makePoint(0.0,  1.0));  // closest
-    idx.insert("d2", makePoint(0.0,  2.0));
-    idx.insert("d3", makePoint(0.0,  3.0));
-    idx.insert("d4", makePoint(0.0, 10.0));  // farthest
+    insertOk(idx, "d1", makePoint(0.0,  1.0));  // closest
+    insertOk(idx, "d2", makePoint(0.0,  2.0));
+    insertOk(idx, "d3", makePoint(0.0,  3.0));
+    insertOk(idx, "d4", makePoint(0.0, 10.0));  // farthest
 
     Coordinate origin{0.0, 0.0};
     auto cursor = idx.openKNNCursor(origin, 3);
@@ -205,8 +211,8 @@ TEST(RTreeCursor, RTC07_KNNCursor_Sorted) {
 
 TEST(RTreeCursor, RTC08_KNNCursor_KLargerThanIndex) {
     GeoRTreeIndex idx;
-    idx.insert("a", makePoint(1.0, 1.0));
-    idx.insert("b", makePoint(2.0, 2.0));
+    insertOk(idx, "a", makePoint(1.0, 1.0));
+    insertOk(idx, "b", makePoint(2.0, 2.0));
 
     Coordinate origin{0.0, 0.0};
     auto cursor = idx.openKNNCursor(origin, 100);
@@ -226,7 +232,7 @@ TEST(RTreeCursor, RTC08_KNNCursor_KLargerThanIndex) {
 
 TEST(RTreeCursor, RTC09_KNNCursor_Stale_AfterClear) {
     GeoRTreeIndex idx;
-    idx.insert("a", makePoint(1.0, 1.0));
+    insertOk(idx, "a", makePoint(1.0, 1.0));
 
     Coordinate origin{0.0, 0.0};
     auto cursor = idx.openKNNCursor(origin, 1);
@@ -248,7 +254,7 @@ TEST(RTreeCursor, RTC09_KNNCursor_Stale_AfterClear) {
 
 TEST(RTreeCursor, RTC10_Clear_ResetsIndex) {
     GeoRTreeIndex idx;
-    idx.insert("a", makePoint(1.0, 1.0));
+    insertOk(idx, "a", makePoint(1.0, 1.0));
     EXPECT_EQ(idx.size(), 1u);
     idx.clear();
     EXPECT_EQ(idx.size(), 0u);
@@ -257,4 +263,26 @@ TEST(RTreeCursor, RTC10_Clear_ResetsIndex) {
     auto cursor = idx.openRangeCursor(world);
     GeoIndexEntry e;
     EXPECT_EQ(cursor->next(e), CursorStatus::END);
+}
+
+TEST(RTreeCursor, RTC11_InvalidRangeRequestIsExplicit) {
+    GeoRTreeIndex idx;
+    auto cursor = idx.openRangeCursor(MBR{2.0, 0.0, 1.0, 1.0});
+    GeoIndexEntry entry;
+    EXPECT_EQ(cursor->next(entry), CursorStatus::INVALID);
+}
+
+TEST(RTreeCursor, RTC12_FailedBulkLoadPreservesPublishedSnapshot) {
+    GeoRTreeIndex idx;
+    ASSERT_EQ(idx.insert("valid", makePoint(1.0, 1.0)), GeoErrorCode::OK);
+
+    GeometryInfo invalid(GeometryType::Point);
+    ASSERT_EQ(idx.bulkLoad({{"invalid", invalid}}),
+              GeoErrorCode::GEOMETRY_INVALID);
+    EXPECT_EQ(idx.size(), 1u);
+
+    auto cursor = idx.openRangeCursor(MBR{0.0, 0.0, 2.0, 2.0});
+    GeoIndexEntry entry;
+    ASSERT_EQ(cursor->next(entry), CursorStatus::OK);
+    EXPECT_EQ(entry.key, "valid");
 }

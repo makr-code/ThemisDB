@@ -80,12 +80,27 @@ public:
         size_t max_memory_bytes = 0
     );
 
-    /**
-     * @brief Handle Query.
-     * @param[in] req Input parameter.
-     * @return Return value.
-     */
+    /// @brief Handle a structured query using the legacy unbounded execution path.
+    /// @param req The validated HTTP query request.
+    /// @return HTTP response; validation and query errors retain their existing statuses.
     http::response<http::string_body> handleQuery(const http::request<http::string_body>& req);
+
+    /**
+     * @brief Handle a structured query with server-owned deadline and cancellation.
+     * @param req The validated HTTP query request; an optional body `timeout_ms`
+     *        may impose a stricter per-query bound but cannot extend `request`.
+     * @param request Server-derived deadline and cancellation context. Borrowed probe
+     *        state must remain valid until this synchronous call returns.
+     * @return HTTP 504 when the server deadline/cancellation is observed, HTTP 408
+     *         when the stricter body timeout expires first, or the normal query response.
+     * @note Full-scan fallback execution polls cooperatively and discards partial
+     *       results. Other indexed backend operations are checked at their boundaries
+     *       and may overrun until the synchronous operation returns.
+     */
+    http::response<http::string_body> handleQuery(
+        const http::request<http::string_body>& req,
+        const ::themis::query::RequestContext& request
+    );
 
     /**
      * @brief Handle Query Aql.

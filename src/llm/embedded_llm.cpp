@@ -268,7 +268,7 @@ std::vector<float> EmbeddedLLM::embed(const std::string& text) {
         throw std::runtime_error("Embedding model backend is not configured");
     }
 
-    auto embedding = wrapper_->embed(text);
+    auto embedding = wrapper_->managedEmbed(text);
     validateAndNormalizeEmbedding(embedding);
     {
         std::lock_guard<std::mutex> lk(cache_mutex_);
@@ -306,6 +306,12 @@ std::string EmbeddedLLM::generateStreaming(
     InferenceRequest request = createRequest(prompt, max_tokens);
     request.stream_callback = callback;
     auto response = generateFull(request);
+    if (!response.success) {
+        throw std::runtime_error(
+            response.error_message.empty()
+                ? "LLM streaming generation failed"
+                : response.error_message);
+    }
     return response.text;
 }
 
@@ -315,6 +321,9 @@ std::string EmbeddedLLM::generateStreamingSSE(
     const std::string& request_id,
     int max_tokens
 ) {
+    if (!callback) {
+        throw std::invalid_argument("SSE stream callback must not be empty");
+    }
     // Wrapper callback that formats tokens as SSE
     auto sse_callback = [&callback, &request_id](const std::string& token) {
         std::string sse_event = LlamaWrapper::formatStreamTokenAsSSE(token, request_id);
@@ -383,8 +392,19 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
         std::lock_guard<std::mutex> lock(callback_mutex_);
         if (generate_full_fn_) {
             try {
+                bool callback_invoked = false;
+                if (safe_req.stream_callback) {
+                    auto caller_callback = safe_req.stream_callback;
+                    safe_req.stream_callback =
+                        [caller_callback = std::move(caller_callback),
+                         &callback_invoked](const std::string& token) mutable {
+                            callback_invoked = true;
+                            caller_callback(token);
+                        };
+                }
                 auto response = generate_full_fn_(safe_req);
-                if (safe_req.stream_callback && !response.text.empty()) {
+                if (response.success && safe_req.stream_callback && !callback_invoked &&
+                    !response.text.empty()) {
                     try {
                         safe_req.stream_callback(response.text);
                     } catch (const std::exception& e) {
@@ -396,8 +416,32 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
                 return response;
             } catch (const std::exception& e) {
                 spdlog::warn("EmbeddedLLM generate bridge callback failed: {}", e.what());
+                InferenceResponse resp;
+                resp.request_id = safe_req.request_id;
+                resp.model_id = safe_req.model_id;
+                resp.model_used = safe_req.model_id;
+                resp.trace_id = safe_req.trace_id;
+                resp.span_id = safe_req.span_id;
+                resp.success = false;
+                resp.error_message = e.what();
+                resp.metadata = json{{"llm_enabled", false},
+                                     {"backend", "provider-error"},
+                                     {"model_backend_ready", false}};
+                return resp;
             } catch (...) {
-                spdlog::warn("EmbeddedLLM generate bridge callback threw a non-std exception; falling back to fail-closed path");
+                spdlog::warn("EmbeddedLLM generate bridge callback threw a non-std exception; returning fail-closed response");
+                InferenceResponse resp;
+                resp.request_id = safe_req.request_id;
+                resp.model_id = safe_req.model_id;
+                resp.model_used = safe_req.model_id;
+                resp.trace_id = safe_req.trace_id;
+                resp.span_id = safe_req.span_id;
+                resp.success = false;
+                resp.error_message = "Embedded LLM provider failed with an unknown exception";
+                resp.metadata = json{{"llm_enabled", false},
+                                     {"backend", "provider-error"},
+                                     {"model_backend_ready", false}};
+                return resp;
             }
         }
     }
@@ -416,7 +460,7 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
     }
 
     try {
-        return wrapper_->generate(safe_req);
+        return wrapper_->managedGenerate(safe_req);
     } catch (const std::exception& e) {
         InferenceResponse resp;
         resp.request_id = safe_req.request_id;

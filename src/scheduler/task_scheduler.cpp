@@ -2384,10 +2384,15 @@ nlohmann::json TaskScheduler::executeAqlQuery(const std::string& aql) {
 nlohmann::json TaskScheduler::executeFunction(const std::string& name, const nlohmann::json& params) {
     auto span = Tracer::startSpan("TaskScheduler.executeFunction");
     span.setAttribute("function_name", name);
-    
-    auto it = functions_.find(name);
-    if (it == functions_.end()) {
-        throw std::runtime_error("Function not found: " + name);
+
+    TaskFunction function;
+    {
+        std::lock_guard<std::mutex> lock(tasks_mutex_);
+        auto it = functions_.find(name);
+        if (it == functions_.end()) {
+            throw std::runtime_error("Function not found: " + name);
+        }
+        function = it->second;
     }
 
     if (config_.sandbox_execution) {
@@ -2396,14 +2401,14 @@ nlohmann::json TaskScheduler::executeFunction(const std::string& name, const nlo
         if (!sandbox.launch(name)) {
             THEMIS_WARN("Sandbox launch failed for function '{}': {}; executing without sandbox",
                         name, sandbox.lastError());
-            return it->second(params);
+            return function(params);
         }
-        auto result = it->second(params);
+        auto result = function(params);
         sandbox.shutdown();
         return result;
     }
     
-    return it->second(params);
+    return function(params);
 }
 
 // ===== Scheduling Logic =====

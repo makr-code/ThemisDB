@@ -8,10 +8,10 @@
  * @version 1.0.0
  *
  * @section purpose Purpose
- * The governance module enforces data-residency rules (GDPR, CCPA, LGPD),
- * cross-border transfer controls, compliance reporting, and consent
- * management.  This contract defines observable behaviour, error codes,
- * and threading guarantees for all public interfaces.
+ * This header defines shared contract-level result and error types for
+ * governance consumers. It does not itself enforce policy at an operation
+ * boundary; consuming callers must apply the result returned by the relevant
+ * governance interface.
  *
  * @section contracts API Contracts
  *
@@ -45,8 +45,9 @@
  * | GOV_RULE_CONFLICT           | Conflicting compliance rules detected        |
  *
  * @section threading Threading Guarantees
- * - All public methods are thread-safe via internal shared mutex.
- * - Audit log writes are serialised to prevent interleaving.
+ * Thread-safety is interface-specific. Consult each public header for its
+ * synchronization and lifetime guarantees; this file does not establish a
+ * module-wide lock or a shared audit store.
  *
  * @section contract_freeze Contract Freeze
  * Frozen for ThemisDB v2.x.

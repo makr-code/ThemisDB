@@ -18,7 +18,7 @@
  *   GCH-04  Out-of-bounds latitude (< -90) → COORDINATE_OUT_OF_BOUNDS.
  *
  * ### GCH-05..GCH-08 — Backend Dispatch Contract
- *   GCH-05  GPU unavailable → automatic silent fallback to CPU (no error).
+ *   GCH-05  GPU unavailable → observable CPU fallback (operation succeeds).
  *   GCH-06  CPU always available (even when GPU is present).
  *   GCH-07  GPU and CPU results are consistent within kBackendAccuracyTolerance.
  *   GCH-08  Backend selection latency within kBackendSelectionBudget.
@@ -127,7 +127,7 @@ public:
         if (gpuAvailable_) {
             r.usedBackend = BackendType::GPU;
         } else {
-            // Silent fallback to CPU — no error returned.
+            // CPU fallback is recorded in usedBackend; operation itself succeeds.
             r.usedBackend = BackendType::CPU;
         }
         // Both backends compute the same value.
@@ -273,7 +273,7 @@ TEST(GeoContractValidation, GCH04_OutOfBoundsLatRejected) {
 // ============================================================================
 
 /**
- * @brief GCH-05: GPU unavailable → silent CPU fallback; no error returned.
+ * @brief GCH-05: GPU unavailable → observable CPU fallback; operation succeeds.
  */
 TEST(GeoContractBackend, GCH05_GpuUnavailableFallsToCpu) {
     MockBackendDispatcher dispatcher(/*gpuAvailable=*/false);

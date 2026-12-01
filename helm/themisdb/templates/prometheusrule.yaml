@@ -1,0 +1,109 @@
+{{- if and .Values.metrics.enabled .Values.metrics.prometheusRule.enabled }}
+{{- $service := include "themisdb.fullname" . -}}
+{{- $podSelector := printf "%s-.*" $service -}}
+{{- $ruleNamespace := .Release.Namespace -}}
+{{- $runbookUrl := .Values.metrics.prometheusRule.runbookUrl -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $service }}
+  {{- if .Values.metrics.prometheusRule.namespace }}
+  namespace: {{ .Values.metrics.prometheusRule.namespace }}
+  {{- else }}
+  namespace: {{ .Release.Namespace }}
+  {{- end }}
+  labels:
+    {{- include "themisdb.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: themisdb.availability
+      rules:
+        {{- with .Values.metrics.prometheusRule.alerts.availability }}
+        {{- if .enabled }}
+        - alert: ThemisDBUnavailable
+          expr: sum(up{namespace="{{ $ruleNamespace }}", service="{{ $service }}"}) < {{ .minAvailable }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity | quote }}
+            service: themisdb
+          annotations:
+            summary: ThemisDB has fewer than the configured available scrape targets
+            description: Available ThemisDB targets are below {{ .minAvailable }} in {{ $ruleNamespace }}.
+            runbook_url: {{ $runbookUrl | quote }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.metrics.prometheusRule.alerts.errorRate }}
+        {{- if .enabled }}
+        - alert: ThemisDBHighErrorRate
+          expr: |
+            (
+              sum(rate(vccdb_errors_total{namespace="{{ $ruleNamespace }}", service="{{ $service }}"}[{{ .window }}]))
+              /
+              clamp_min(sum(rate(vccdb_requests_total{namespace="{{ $ruleNamespace }}", service="{{ $service }}"}[{{ .window }}])), 1)
+            ) > {{ .threshold }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity | quote }}
+            service: themisdb
+          annotations:
+            summary: ThemisDB HTTP error rate is above the configured threshold
+            description: The {{ .window }} HTTP error ratio exceeds {{ .threshold }} in {{ $ruleNamespace }}.
+            runbook_url: {{ $runbookUrl | quote }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.metrics.prometheusRule.alerts.cpuSaturation }}
+        {{- if .enabled }}
+        - alert: ThemisDBCPUSaturated
+          expr: |
+            (
+              sum(rate(container_cpu_usage_seconds_total{namespace="{{ $ruleNamespace }}", pod=~"{{ $podSelector }}", container="themisdb"}[{{ .window }}]))
+              /
+              clamp_min(sum(kube_pod_container_resource_limits{namespace="{{ $ruleNamespace }}", pod=~"{{ $podSelector }}", container="themisdb", resource="cpu"}), 0.001)
+            ) > {{ .threshold }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity | quote }}
+            service: themisdb
+          annotations:
+            summary: ThemisDB CPU use is above the configured limit ratio
+            description: The {{ .window }} CPU utilization ratio exceeds {{ .threshold }} in {{ $ruleNamespace }}.
+            runbook_url: {{ $runbookUrl | quote }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.metrics.prometheusRule.alerts.memorySaturation }}
+        {{- if .enabled }}
+        - alert: ThemisDBMemorySaturated
+          expr: |
+            (
+              sum(container_memory_working_set_bytes{namespace="{{ $ruleNamespace }}", pod=~"{{ $podSelector }}", container="themisdb"})
+              /
+              clamp_min(sum(kube_pod_container_resource_limits{namespace="{{ $ruleNamespace }}", pod=~"{{ $podSelector }}", container="themisdb", resource="memory"}), 1)
+            ) > {{ .threshold }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity | quote }}
+            service: themisdb
+          annotations:
+            summary: ThemisDB memory use is above the configured limit ratio
+            description: The working-set to memory-limit ratio exceeds {{ .threshold }} in {{ $ruleNamespace }}.
+            runbook_url: {{ $runbookUrl | quote }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.metrics.prometheusRule.alerts.replicationLag }}
+        {{- if .enabled }}
+        - alert: ThemisDBReplicationLagHigh
+          expr: max_over_time(themisdb_replication_lag_max_ms{namespace="{{ $ruleNamespace }}", service="{{ $service }}"}[{{ .window }}]) > {{ .thresholdMs }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity | quote }}
+            service: themisdb
+          annotations:
+            summary: ThemisDB replication lag is above the configured threshold
+            description: Replication lag exceeded {{ .thresholdMs }} ms for {{ .for }} in {{ $ruleNamespace }}.
+            runbook_url: {{ $runbookUrl | quote }}
+        {{- end }}
+        {{- end }}
+{{- end }}

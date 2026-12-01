@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -16,7 +16,8 @@ Exact model backend not verifiable from final document text alone.
 # Governance Documentation/Source Audit Snapshot
 
 This is a repository inspection snapshot, not a build, security, compliance, or
-release audit. No build, test, linter, or benchmark was run for Issue #7349.
+release audit. Issue #7520 updated source-backed failure semantics and
+registration; current execution evidence remains separate.
 
 ## Current inventory and registration evidence
 
@@ -25,7 +26,7 @@ release audit. No build, test, linter, or benchmark was run for Issue #7349.
 | Implementation files | 35 `.cpp` files directly under `src/governance/` at review time |
 | Public headers | 36 `.h` files directly under `include/governance/` at review time |
 | Focused test sources | 16 `.cpp` files directly under `tests/governance/` at review time |
-| Module-focused test registration | CMake quarantines `test_operational_audit_evidence` and `test_policy_versioning_and_approval` pending canonical project configure/build/run validation; operational audit passed a standalone local run (26/26), while project configuration is blocked by missing RocksDB and versioning/approval has not been linked or run |
+| Module-focused test registration | CMake registers all 16 governance test sources, including operational audit/evidence and policy versioning/approval; operational audit has historical standalone 26/26 evidence, while current canonical build/CTest pass evidence remains required |
 | Benchmarks | Four `.cpp` sources under `benchmarks/governance/`; this directory's CMake registers policy-latency and release-gate targets, while top-level CMake also handles other benchmark sources |
 
 These are source-tree/CMake observations, not proof of successful compilation or

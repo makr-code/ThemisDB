@@ -128,7 +128,8 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     # cases that can only report GTEST_SKIP when the feature is disabled.
     if(NOT THEMIS_ENABLE_LLM
        AND (_stem STREQUAL "test_gpu_lora_integration"
-            OR _stem STREQUAL "test_lora_adapters"))
+            OR _stem STREQUAL "test_lora_adapters"
+            OR _stem STREQUAL "test_llm_inference_admission"))
         message(STATUS "Not registering ${_stem}: THEMIS_ENABLE_LLM is OFF")
         continue()
     endif()
@@ -312,6 +313,14 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_registrar.cpp
             ${THEMIS_ROOT_DIR}/src/rag/rag_context_assembler.cpp
         )
+    endif()
+    if(_stem STREQUAL "test_llama_cpp_real_inference")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/utils/checksum_utils.cpp
+        )
+        if(TARGET OpenSSL::Crypto)
+            target_link_libraries(${_target} PRIVATE OpenSSL::Crypto)
+        endif()
     endif()
     if(_stem STREQUAL "test_llm_federated_failure_envelopes")
         # Keep focused fan-out envelope tests link-stable in modular builds by
@@ -545,6 +554,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_llm_inference_admission" AND TARGET themis_llm)
+        target_link_libraries(${_target} PRIVATE themis_llm)
+    endif()
     if(_stem IN_LIST _llm_legacy_focused_stems)
         target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)
         if(TARGET themis_llm)
@@ -740,6 +752,12 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             FIXTURES_SETUP lora_gradient_validation)
     endif()
 endforeach()
+
+if(TARGET module_llm_test_llama_cpp_real_inference_focused)
+    set_tests_properties(test_llama_cpp_real_inference_LlmFocusedTests PROPERTIES
+        LABELS "llm;autogen;llama_cpp;real_model;release_critical"
+    )
+endif()
 
 # AUTOGEN PREFIX BLOCK: llm
 file(GLOB LLM_AUTOGEN_PREFIX_TEST_SOURCES

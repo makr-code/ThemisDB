@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,7 +28,13 @@ The LLM Wiki module supplies ThemisDB with a typed plugin boundary for wiki-rela
 
 ## Operational value and boundaries
 
-These components give maintainers a concrete contract and workspace format to extend and test. They do not establish tenant authentication, document-level authorization, cryptographic provenance, an audit service, or production performance SLAs. Current plugin ingestion writes a placeholder chunk rather than parsing file contents; query returns in-memory chunks without applying the declared top-k/min-score options; and Wikipedia dump ingestion returns fixed counts.
+These components give maintainers a concrete contract and workspace format to
+extend and test. They do not establish tenant authentication, document-level
+authorization, cryptographic provenance, an audit service, durable retrieval,
+or production performance SLAs. Current core ingestion splits real file
+content; core query applies lexical `top_k`/`min_score` and explicit
+failure/degradation status; and Wikipedia dump ingestion reports itself as
+unsupported instead of fabricating counts.
 
 Before deploying an integration, validate the exact build and request path, enforce authorization and resource limits in the service boundary, and review [`SECURITY.md`](SECURITY.md), [`PRODUCTION_REQUIREMENTS.md`](PRODUCTION_REQUIREMENTS.md), and [`MODULE_GAPS.md`](MODULE_GAPS.md).
 

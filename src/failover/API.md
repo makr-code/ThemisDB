@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,18 +41,41 @@ hot-spare, and epoch-fencing managers.
 
 Defaults include three consecutive failures before action, a queue capacity of
 two pending requests, a 75% queue-pressure threshold, a 5-second health-check
-call timeout, and a 30-second quorum wait. Promotion depends on the injected
-replication and fencing managers. Queue rejection is surfaced to the caller and
-counted; there is no automatic retry of a rejected manual enqueue. A queued
+call timeout, and a 30-second quorum wait. The automatic path requires observed
+quorum, a nonzero scoped epoch token, a writable `quorum_log_path`, and a
+configured `FencedPromotionHook`; it passes the same token to promotion,
+required spare activation, and local decision-log writes. Missing adapters and
+stale-token rejections fail closed. The promotion adapter must validate the
+exact token atomically at the authoritative destination and return success only
+after the real promotion is accepted. A test override can select a candidate
+but cannot bypass that adapter. The local quorum log and the manager's quorum
+observation are not a distributed consensus certificate, and this repository
+supplies no production promotion adapter.
+
+Queue rejection is surfaced to the caller and counted; there is no automatic
+retry of a rejected manual enqueue. A queued
 `target_promote_id` is not currently used to select the promotion candidate.
 When `enable_spare_activation` is true, the failover path requires a configured
 spare manager; absence emits the `SPARE_ACTIVATION_FAILED` diagnostic, notifies
 callbacks with `FAILOVER_DEGRADED`, and blocks completion.
 Setting the option to false explicitly skips spare activation. Otherwise a
-runtime hook and independent `ACTIVE` read-back are required. The metadata
-step requires a quorum log and fencing manager, appends a record and reads it
-back before completion. These local checks do not establish distributed
-durability or end-to-end readiness.
+token-aware runtime hook and independent `ACTIVE` read-back are required. The
+result's `fenced_epoch` is the epoch used for the attempt; success still depends
+on the adapter's authoritative validation. The metadata step appends a fenced
+record and reads it back before completion. These local checks do not establish
+distributed durability or end-to-end readiness.
+
+## DIS-15 API migration
+
+The failover promotion path no longer calls the tokenless
+`ReplicationManager::triggerFailover()` API. Integrations must register a
+`FencedPromotionHook` that performs the authoritative promotion and atomically
+validates the supplied token; without it, promotion fails closed. The
+`SpareActivationHook` callback now receives the same `EpochToken` as a third
+argument and must validate it at the activation authority. Existing two-argument
+spare hooks must be migrated; no un-tokened compatibility fallback is provided.
+The module does not include a production distributed quorum/promotion adapter,
+so deployments must provide one before enabling write-capable failover.
 
 ## Disaster recovery
 

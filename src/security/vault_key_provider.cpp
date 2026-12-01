@@ -21,7 +21,8 @@
 #include <map>
 #include <mutex>
 #include <chrono>
-#include <random>
+#include <cstdint>
+#include <limits>
 #include <thread>
 #include <memory>
 
@@ -807,7 +808,7 @@ std::vector<KeyMetadata> VaultKeyProvider::listKeys() {
  * @param[in] data Input parameter.
  * @return Return value.
  * @throws KeyOperationException if an error occurs.
- * @details Calls: empty(), std::string(), base64_encode(), rng(), rd(), jitter_dist(), httpPost(), dump().
+ * @details Uses OpenSSL RAND_bytes for retry jitter and transit signing requests.
  */
 SigningResult VaultKeyProvider::sign(const std::string& key_id, const std::vector<uint8_t>& data) {
     // Build path for transit sign: /v1/<transit_mount>/sign/<key_id>
@@ -821,10 +822,6 @@ SigningResult VaultKeyProvider::sign(const std::string& key_id, const std::vecto
     // Retry/backoff parameters from config
     int max_retries = impl_->config.transit_max_retries > 0 ? impl_->config.transit_max_retries : 3;
     int base_backoff_ms = impl_->config.transit_backoff_ms > 0 ? impl_->config.transit_backoff_ms : 200;
-
-    std::random_device rd = {};
-    std::mt19937 rng(rd());
-    std::uniform_real_distribution<double> jitter_dist(0.5, 1.5);
 
     int attempt = 0;
     while (true) {
@@ -867,7 +864,13 @@ SigningResult VaultKeyProvider::sign(const std::string& key_id, const std::vecto
         } catch (const KeyOperationException& koe) {
             // If already a KeyOperationException, decide whether to retry based on transient flag
             if (koe.transient() && attempt <= max_retries) {
-                double factor = jitter_dist(rng);
+                std::uint32_t jitter_value = 0;
+                if (RAND_bytes(reinterpret_cast<unsigned char*>(&jitter_value),
+                               static_cast<int>(sizeof(jitter_value))) != 1) {
+                    throw KeyOperationException("Failed to generate Vault retry jitter", -1, {}, false);
+                }
+                const double factor = 0.5 + static_cast<double>(jitter_value) /
+                                                  std::numeric_limits<std::uint32_t>::max();
                 int sleep_ms = static_cast<int>(base_backoff_ms * factor);
                 std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
                 base_backoff_ms *= 2; // exponential base for next attempt
@@ -878,7 +881,13 @@ SigningResult VaultKeyProvider::sign(const std::string& key_id, const std::vecto
             // Treat network/parse errors as transient for retry purposes for a few attempts
             bool is_transient = true;
             if (attempt <= max_retries) {
-                double factor = jitter_dist(rng);
+                std::uint32_t jitter_value = 0;
+                if (RAND_bytes(reinterpret_cast<unsigned char*>(&jitter_value),
+                               static_cast<int>(sizeof(jitter_value))) != 1) {
+                    throw KeyOperationException("Failed to generate Vault retry jitter", -1, {}, false);
+                }
+                const double factor = 0.5 + static_cast<double>(jitter_value) /
+                                                  std::numeric_limits<std::uint32_t>::max();
                 int sleep_ms = static_cast<int>(base_backoff_ms * factor);
                 std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
                 base_backoff_ms *= 2;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,7 +22,11 @@ Changes are recorded here when they are supported by repository evidence. The ro
 - Added the available `llm_wiki` Doxygen artifact findings and the missing system-dependency blockers for a configured focused test run; neither is represented as a passing gate.
 - Synced module navigation and status evidence with the checked-in governance documents, current implementation limits, and available validation artifacts.
 - Replaced stale module descriptions with source-verified API, runtime, security, and performance behavior.
-- Clarified that the current plugin ingestion path uses placeholder chunk content, plugin query does not perform indexed retrieval, and Wikipedia dump ingestion returns fixed counts.
+- Reconciled core runtime evidence: real heading-aware file ingestion,
+  option-aware process-local lexical query ranking, explicit status/degradation
+  signaling, fail-closed defaults, persisted provenance metrics, and explicit
+  unsupported Wikipedia import behavior. Durable indexed retrieval remains a
+  release gap.
 - Reframed test and benchmark statements so inventory and synthetic benchmarks are not presented as proof of production readiness.
 - Documented the static knowledge-sphere artifacts as not integrated into plugin runtime behavior and corrected optional RocksDB discovery wording to match CMake.
 - Recorded the public thread-safety/lock-free-query contract mismatch with observed plugin synchronization as an unresolved gap.

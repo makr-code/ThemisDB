@@ -129,7 +129,21 @@ PromptTemplateValidator::validate(const nlohmann::json& j) const {
         }
     }
 
-    result.valid = result.errors.empty();
+    bool injection_detected = false;
+    if (j.contains("content") && j["content"].is_string()) {
+        auto injection_result =
+            detectInjectionPatterns(j["content"].get<std::string>());
+        result.warnings.insert(result.warnings.end(),
+                               injection_result.warnings.begin(),
+                               injection_result.warnings.end());
+        result.errors.insert(result.errors.end(),
+                             injection_result.errors.begin(),
+                             injection_result.errors.end());
+        injection_detected =
+            !injection_result.warnings.empty() || !injection_result.errors.empty();
+    }
+
+    result.valid = result.errors.empty() && !injection_detected;
     return result;
 }
 
@@ -138,25 +152,7 @@ PromptTemplateValidator::validate(const std::string& json_str) const {
     TemplateValidationResult result;
     try {
         auto j = nlohmann::json::parse(json_str);
-        result = validate(j);
-        
-        // Phase 3 hardening: Check content for injection patterns
-        if (j.contains("content") && j["content"].is_string()) {
-            auto injection_result = detectInjectionPatterns(j["content"].get<std::string>());
-            result.warnings.insert(result.warnings.end(),
-                                   injection_result.warnings.begin(),
-                                   injection_result.warnings.end());
-            if (!injection_result.errors.empty()) {
-                result.errors.insert(result.errors.end(),
-                                     injection_result.errors.begin(),
-                                     injection_result.errors.end());
-            }
-            if (!injection_result.warnings.empty() || !injection_result.errors.empty()) {
-                result.valid = false;
-            }
-        }
-        
-        return result;
+        return validate(j);
     } catch (const nlohmann::json::parse_error& e) {
         result.valid = false;
         result.errors.push_back(std::string("JSON parse error: ") + e.what());

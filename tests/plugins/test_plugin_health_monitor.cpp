@@ -17,6 +17,7 @@
 #include "plugins/self_healing_plugin.h"
 #include <atomic>
 #include <chrono>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -33,6 +34,7 @@ public:
     bool repair_result = true;
     bool cleanup_result = true;
     bool rollback_result = true;
+    bool throw_during_health_check = false;
 
     std::atomic<int> health_check_count{0};
     std::atomic<int> repair_count{0};
@@ -42,6 +44,9 @@ public:
 
     PluginDiagnostics performHealthCheck() override {
         health_check_count++;
+        if (throw_during_health_check) {
+            throw std::runtime_error("health check failed");
+        }
         PluginDiagnostics d;
         d.status = next_status;
         if (next_status != PluginHealthStatus::HEALTHY &&
@@ -201,7 +206,7 @@ TEST_F(PluginHealthMonitorTest, CheckPluginHealth_IncrementsTotalChecks) {
 
 TEST_F(PluginHealthMonitorTest, TriggerRecovery_SuccessfulRecovery) {
     MockSelfHealingPlugin plugin;
-    plugin.next_status = PluginHealthStatus::UNHEALTHY;
+    plugin.next_status = PluginHealthStatus::HEALTHY;
     plugin.cleanup_result = true;
     monitor_->registerPlugin("recover_ok", &plugin);
 
@@ -402,4 +407,83 @@ TEST_F(PluginHealthMonitorTest, AutoDisable_AfterMaxRecoveryAttempts) {
     auto stats = mon->getPluginStats("exhausted");
     ASSERT_TRUE(stats);
     EXPECT_GE(stats->total_recovery_attempts, cfg.max_recovery_attempts);
+}
+
+TEST_F(PluginHealthMonitorTest, SuccessfulRecoveryResetsConsecutiveAttemptBudget) {
+    MockSelfHealingPlugin plugin;
+    plugin.next_status = PluginHealthStatus::HEALTHY;
+    plugin.cleanup_result = true;
+    monitor_->registerPlugin("recovery_budget_reset", &plugin);
+
+    auto result = monitor_->triggerRecovery("recovery_budget_reset");
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->successful);
+
+    auto stats = monitor_->getPluginStats("recovery_budget_reset");
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->total_recovery_attempts, 0u);
+    EXPECT_EQ(stats->successful_recoveries, 1u);
+}
+
+TEST_F(PluginHealthMonitorTest, RecoveryReportsDegradedPostCheckExplicitly) {
+    MockSelfHealingPlugin plugin;
+    plugin.next_status = PluginHealthStatus::DEGRADED;
+    plugin.cleanup_result = true;
+    monitor_->registerPlugin("degraded_recovery", &plugin);
+
+    auto result = monitor_->triggerRecovery("degraded_recovery");
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->successful);
+    EXPECT_EQ(result->status_after_recovery, PluginHealthStatus::DEGRADED);
+    EXPECT_EQ(result->message, "Recovery completed in degraded state");
+
+    auto stats = monitor_->getPluginStats("degraded_recovery");
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->total_recovery_attempts, 0u);
+}
+
+TEST_F(PluginHealthMonitorTest, RecoveryDoesNotSucceedWhenPostCheckThrows) {
+    MockSelfHealingPlugin plugin;
+    plugin.next_status = PluginHealthStatus::HEALTHY;
+    plugin.cleanup_result = true;
+    plugin.throw_during_health_check = true;
+    monitor_->registerPlugin("post_check_failure", &plugin);
+
+    auto result = monitor_->triggerRecovery("post_check_failure");
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(result->successful);
+    EXPECT_EQ(result->status_after_recovery, PluginHealthStatus::DEGRADED);
+    EXPECT_NE(result->message.find("post-check failed"), std::string::npos);
+}
+
+TEST_F(PluginHealthMonitorTest, ManualRecoveryCannotExceedAttemptBudget) {
+    HealthMonitorConfig cfg;
+    cfg.check_interval = std::chrono::seconds{3600};
+    cfg.max_recovery_attempts = 1;
+    cfg.backoff_strategy = "none";
+    cfg.auto_disable_on_failure = true;
+    auto mon = std::make_unique<PluginHealthMonitor>(cfg);
+
+    MockSelfHealingPlugin plugin;
+    plugin.next_status = PluginHealthStatus::UNHEALTHY;
+    plugin.cleanup_result = false;
+    plugin.repair_result = false;
+    plugin.rollback_result = false;
+    mon->registerPlugin("bounded_recovery", &plugin);
+
+    auto first = mon->triggerRecovery("bounded_recovery");
+    ASSERT_TRUE(first);
+    EXPECT_FALSE(first->successful);
+
+    auto blocked = mon->triggerRecovery("bounded_recovery");
+    ASSERT_TRUE(blocked);
+    EXPECT_FALSE(blocked->successful);
+    EXPECT_EQ(blocked->action_taken, RecoveryAction::NONE);
+    EXPECT_EQ(blocked->message, "Recovery attempt limit reached");
+
+    EXPECT_EQ(plugin.cleanup_count.load(), 1);
+    auto stats = mon->getPluginStats("bounded_recovery");
+    ASSERT_TRUE(stats);
+    EXPECT_FALSE(stats->enabled);
+    EXPECT_EQ(stats->total_recovery_attempts, 1u);
 }

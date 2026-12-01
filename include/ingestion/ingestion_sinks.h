@@ -295,10 +295,28 @@ struct IngestionSinkBundle {
     /**
      * @brief Write `entity_set` to all configured (non-null) sinks.
      *
-     * @return First error encountered, or success when all sinks succeed.
+     * Each configured sink is attempted at most once, in graph, vector,
+     * document order. Empty vector chunks skip the vector sink. A failure does
+     * not prevent later sinks from being attempted and does not roll back
+     * writes already completed by another sink.
+     *
+     * @param entity_set Assembled entities, vectors, and source identity to
+     *        publish.
+     * @param collection Target collection for the document sink.
+     * @return Success only when every applicable sink succeeds. On partial
+     *         failure, the result contains the first sink's error code and a
+     *         bounded, per-sink outcome summary (at most 256 bytes per backend
+     *         error message); successful writes remain effective unless the
+     *         concrete backend provides its own rollback.
+     *         A bundle with no applicable sink returns an error instead of
+     *         reporting a successful no-op.
+     * @note `IngestionSinkBundle` is not a cross-sink transaction. Callers must
+     *       treat an error as a potentially partial commit and reconcile by
+     *       the documented source/chunk/document identities.
      */
-    Result<void> writeAll(const BaseEntitySet& entity_set,
-                           const std::string& collection = "ingested") const;
+    [[nodiscard]] Result<void> writeAll(
+        const BaseEntitySet& entity_set,
+        const std::string& collection = "ingested") const;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

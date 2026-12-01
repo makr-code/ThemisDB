@@ -23,7 +23,7 @@
  *
  * ### Synchronous Execution
  * - Callback invoked during consensus commit phase (blocking)
- * - Must return within 5s timeout; otherwise exception caught, LWW fallback applied
+ * - Must return within the configured callback timeout; otherwise LWW fallback is applied
  * - Called once per conflict; result cached for subsequent apply phases
  *
  * ### Exception Handling
@@ -151,7 +151,9 @@ class ProcessConflictResolverCallback {
    * @return ID of winning version (must be either metadata.v1_id or metadata.v2_id)
    *
    * @throws std::exception If resolution fails; caught by consensus layer (LWW fallback)
-   * @note Must complete within 5 seconds; timeout triggers LWW fallback
+   * @note Must complete within ConflictResolverConfig::callback_timeout_ms;
+   *       timeout triggers LWW fallback. The callback itself cannot be forcibly
+   *       cancelled and remains subject to the resolver's single in-flight callback bound.
    * @note Result must be deterministic (same metadata → same result)
    * @invariant Returned ID must equal either metadata.v1_id or metadata.v2_id
    */
@@ -196,7 +198,8 @@ class ConflictResolverManager {
    *
    * @note If no resolver registered, uses LWW fallback
    * @note If resolver throws exception, uses LWW fallback (incident emitted)
-   * @note If resolver timeout (5s), uses LWW fallback (incident emitted)
+   * @note If the configured resolver timeout expires, uses LWW fallback
+   *       (incident emitted)
    */
   virtual std::string ResolveConflict(const ConflictMetadata& metadata) = 0;
 
@@ -286,8 +289,8 @@ class FirstWriteWinsResolver : public ProcessConflictResolverCallback {
  *    - Forbidden: Random choice, external lookups, time-based logic
  *    - Allowed: Deterministic math, version comparison, metadata-based logic
  *
- * 2. **Timeout Compliance:** Must complete within 5 seconds
- *    - Exceeded timeout → exception caught → LWW fallback applied
+ * 2. **Timeout Compliance:** Must complete within the configured timeout
+ *    - Exceeded timeout → LWW fallback applied; callback is not forcibly cancelled
  *    - Timeout enforced by consensus layer (not application responsibility)
  *
  * 3. **Exception Safety:** All exceptions caught; LWW fallback applied
@@ -312,11 +315,10 @@ class FirstWriteWinsResolver : public ProcessConflictResolverCallback {
  *
  * @section performance_expectations Performance Expectations
  *
- * | Operation | P95 | P99 | Budget |
- * |-----------|-----|-----|--------|
- * | Callback latency | 1-2ms | 5-10ms | ≤10ms |
- * | LWW fallback | <1ms | <1ms | ≤5ms |
- * | Total conflict resolution | 5-25ms | 20-100ms | ≤50ms |
+ * No callback latency threshold is established. Validation must measure the
+ * configured timeout path and verify bounded fallback admission on the target
+ * build and hardware. Normal-path performance claims require a raw benchmark
+ * result with source revision and build provenance.
  */
 
 }  // namespace themis::process

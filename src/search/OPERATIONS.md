@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,10 @@ Operationally relevant signals are produced from the code paths in the module:
 - `DistributedHybridSearch` logs remote shard timeout and failure states
 - `LlmReranker` logs backend failures and fallback actions
 - `LayeredRetrievalOrchestrator` records per-layer decisions and latency metadata
+- Generic HTTP `POST /query` returns 504 for an observed server deadline or
+  cancellation and 408 when its body `timeout_ms` expires first. Only the
+  explicit full-scan fallback polls during scanning; indexed operations can
+  overrun until their synchronous calls return.
 
 The hybrid stats struct declares more fields than the current implementation
 populates: only backend status, partial-result, and candidate counts are

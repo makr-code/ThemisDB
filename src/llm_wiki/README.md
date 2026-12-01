@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -72,15 +72,24 @@ The diagram shows current component calls, not production-quality indexed retrie
 
 - Plugin initialization checks `THEMISDB_LLM_WIKI_ENTERPRISE_ENABLED`. The current gate maps that compile-time switch to Enterprise or Community; it does not independently verify a runtime license.
 - A configured process policy is parsed, schema-validated, and checked for invariants. Supplying a policy path is optional, and hot reload is separately opt-in. The current plugin request paths do not implement the policy's full scheduling, extraction, synthesis, or ML rollout model.
-- `ingest()` creates a generic placeholder chunk for a matching path and delegates workspace-file handling. It does not parse the source file into content chunks.
-- `query()` uses a small plugin-local substring filter and returns the current in-memory chunks. It ignores `WikiQueryOptions` and does not perform index retrieval. With `fail_open=true`, a flagged query is allowed to continue.
-- `ingestWikipediaDump()` currently returns fixed result counts without reading the supplied dump.
+- `ingest()` validates each matching regular file, reads its contents, creates
+  heading-aware chunks, and reports per-file failures. It keeps partial-success
+  batches observable through `status`, `degraded`, `errors`, and `failed_files`.
+- `query()` performs bounded lexical overlap scoring over the current process
+  memory, honors `top_k` and `min_score`, and never reports invalid lifecycle,
+  policy, or rejected-input states as a successful empty result. With
+  `fail_open=true`, a flagged query continues only with `degraded=true`.
+- `ingestWikipediaDump()` fails explicitly. It does not claim a fabricated
+  successful count for unimplemented dump processing.
 - Knowledge-sphere schema, policy, and runtime JSON files are static design/configuration artifacts; the plugin and process-policy loader do not currently load or enforce them.
 - The public header and implementation now agree that plugin operations are
   thread-safe but serialized through the plugin mutex; configured concurrency
   evidence remains required before promotion. See [`API.md`](API.md).
 - Workspace pages and state/log files are managed by the workspace orchestrator. `WorkspaceStateManager` is a separate persistence component; its checksum is 64-bit FNV-1a formatted with a `sha256:` prefix and is not cryptographic integrity protection.
-- `RocksDbWikiStore` is an optional low-level store. Its presence does not by itself prove that the plugin's ingest/query path uses RocksDB.
+- Ingested chunks and core retrieval are process-local in this build; restart
+  persistence and RocksDB/WikiIndexStore-backed retrieval are not established.
+  `RocksDbWikiStore` is an optional low-level store, not evidence that the
+  plugin's ingest/query path uses RocksDB.
 
 ## Wissenschaftliche Grundlagen & Einflüsse
 

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -356,6 +357,63 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertNotIn(linux_error, windows_amd64_lane)
         self.assertNotIn("::warning::No Linux package artifacts were produced", workflow_text)
         self.assertNotIn("::warning::No Windows package artifacts were produced", workflow_text)
+
+    def test_non_minimal_release_requires_shard_grpc_stubs_before_packaging(self) -> None:
+        workflow_text = RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'else "-DTHEMIS_ENABLE_GRPC:BOOL=ON -DTHEMIS_REQUIRE_SHARD_GRPC:BOOL=ON "',
+            workflow_text,
+        )
+        self.assertIn('if edition != "minimal":', workflow_text)
+        self.assertIn('"THEMIS_ENABLE_GRPC:BOOL=ON"', workflow_text)
+        self.assertIn('"THEMIS_REQUIRE_SHARD_GRPC:BOOL=ON"', workflow_text)
+        self.assertIn('"$BUILD_DIR/proto_generated/shard_rpc.grpc.pb.h"', workflow_text)
+        self.assertIn(
+            '+ shard_grpc_release_gate\n'
+            '                  + payload_gate\n'
+            '                  + entry["validation_command"]',
+            workflow_text,
+        )
+        flags_match = re.search(
+            r'shard_grpc_flags = \(\s*"([^"]+)"\s*if edition == "minimal"\s*else "([^"]+)"',
+            workflow_text,
+        )
+        self.assertIsNotNone(flags_match)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_dir = Path(temp_dir) / "source"
+            source_dir.mkdir()
+            (source_dir / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(ShardGrpcReleaseGate NONE)\n"
+                "option(THEMIS_ENABLE_GRPC \"Enable shard gRPC\" OFF)\n"
+                "option(THEMIS_REQUIRE_SHARD_GRPC \"Require shard gRPC\" OFF)\n",
+                encoding="utf-8",
+            )
+            for edition, flags, expected_value in (
+                ("minimal", flags_match.group(1), "OFF"),
+                ("community", flags_match.group(2), "ON"),
+            ):
+                with self.subTest(edition=edition):
+                    build_dir = Path(temp_dir) / f"build-{edition}"
+                    result = subprocess.run(
+                        [
+                            "cmake",
+                            "-S",
+                            str(source_dir),
+                            "-B",
+                            str(build_dir),
+                            *shlex.split(flags),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    cache = (build_dir / "CMakeCache.txt").read_text(encoding="utf-8")
+                    self.assertIn(f"THEMIS_ENABLE_GRPC:BOOL={expected_value}", cache)
+                    self.assertIn(f"THEMIS_REQUIRE_SHARD_GRPC:BOOL={expected_value}", cache)
 
     def test_release_matrix_runtime_gate_skips_missing_lane_artifacts(self) -> None:
         workflow_text = RELEASE_BUILD_MATRIX_WORKFLOW.read_text(encoding="utf-8")

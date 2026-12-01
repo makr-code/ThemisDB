@@ -19,7 +19,7 @@ Exact model backend not verifiable from final document text alone.
 # Governance Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Last Updated: 2026-11-06 | v2.5.0/v3.0.0 research and Wave plan, Issue #7422 -->
+<!-- Last Updated: 2026-12-01 | v2.5.0/v3.0.0 evidence plan, Issues #7422 and #7520 -->
 <!--
 AI_Used: true
 AI_Models: unknown
@@ -42,24 +42,22 @@ Evidence and limits:
 - `src/governance/policy_engine.cpp`, `policy_manager*.cpp`, and
   `include/governance/policy_engine.h` provide policy evaluation and lifecycle
   surfaces. `OpaAdapter` supports REST and an injected WASM evaluator; there is
-  no built-in WASM runtime. REST failure may reach native evaluation, which is
-  not equivalent to the external policy. Explicit WASM mode without a working
-  injected evaluator returns strict deny and does not switch evaluator
+  no built-in WASM runtime. REST/WASM failure now returns a strict deny rather
+  than authorizing through a different native policy. Explicit WASM mode still
+  requires a working injected evaluator and never switches evaluator
   ([trust assumptions](TRUST.md)).
 - Compliance, data protection, and model-governance implementations include
   `compliance_framework.cpp`, `data_masker.cpp`, `data_lineage.cpp`, and
   `model_governance.cpp`. These separate APIs are not an automatic enforcement
   pipeline; their callers must consume and enforce the decisions.
-- Focused test sources cover OPA fallback, policy simulation, lineage
+- Focused test sources cover OPA failure handling, policy simulation, lineage
   backpressure, compliance time windows, audit integrity, and lifecycle
-  behavior. `tests/governance/CMakeLists.txt` currently excludes
-  `test_operational_audit_evidence` and
-  `test_policy_versioning_and_approval`; source presence is not runnable-test
-  evidence.
+  behavior. `tests/governance/CMakeLists.txt` registers the audit-evidence and
+  versioning/approval suites; registration is not test-pass or release evidence.
 - The policy-latency benchmark target is optional
-  (`THEMIS_BUILD_BENCHMARKS=ON`). Its YAML-backed cases ignore load failure, so
-  they can benchmark heuristic fallback instead of the configured policy.
-  No current benchmark result or hardware baseline is asserted
+  (`THEMIS_BUILD_BENCHMARKS=ON`). YAML-backed cases now skip on load failure,
+  preventing a heuristic fallback from being reported as configured-policy
+  evidence. No current benchmark result or hardware baseline is asserted
   ([performance expectations](PERFORMANCE_EXPECTATIONS.md),
   [benchmark notes](../../benchmarks/governance/README.md)).
 - Lineage and operational-audit surfaces have bounded in-process data; this does
@@ -91,7 +89,7 @@ These refine Waves 1, 3 and 6; the
 distinguish present behavior from the proposed changes below. Targets remain
 proposed and compatibility-sensitive changes require maintainer approval.
 
-- [ ] **GOV-DATA-01 — Coherent policy publication and identity** (P1;
+- [~] **GOV-DATA-01 — Coherent policy publication and identity** (P1;
   Target: v2.5.0, Wave 1). Owner: governance policy lifecycle;
   [`policy_manager.cpp`](policy_manager.cpp),
   [`policy_manager.h`](../../include/governance/policy_manager.h),
@@ -109,6 +107,11 @@ proposed and compatibility-sensitive changes require maintainer approval.
   concurrent readers/edit/reloads and rollback, decision/mask generation match,
   persisted reload/restart and failure between publication steps. Define
   compatibility for current management callers before changing public results.
+  Direct YAML/JSON rule imports now stage the complete candidate and preserve
+  the prior map on parse, ID, or duplicate failure; generation identity and
+  evaluation/masking snapshot unification remains open. Published manager
+  generation tags now include canonical rule content; they are diagnostic, not
+  integrity digests.
 
 - [ ] **GOV-DATA-02 — Defined decision and classification precedence** (P1;
   Target: v3.0.0, Wave 6). Owner: governance policy evaluation and tenant
@@ -168,10 +171,10 @@ proposed and compatibility-sensitive changes require maintainer approval.
 
 ### v2.5.0 — compatibility-preserving hardening
 
-1. **P0 — close executable contract gaps (Wave 1):** resolve dependencies and
-   register the quarantined audit-evidence and versioning/approval suites;
-   specify behavior across native, REST-OPA, and injected-WASM evaluation and
-   conflict/fallback outcomes.
+1. **P0 — close executable contract gaps (Wave 1):** build and run the registered
+   audit-evidence and versioning/approval suites; retain the explicit strict
+   outcomes across native, REST-OPA, and injected-WASM evaluation and validate
+   conflict/failure cases.
 2. **P1 — make performance evidence trustworthy (Wave 2):** fail or clearly mark
    benchmark cases when configuration loading fails; record reproducible build,
    policy, workload, hardware, and percentile results for policy and audit paths.
@@ -202,7 +205,7 @@ prove that this module meets a regulatory framework or benchmark target.
 
 | Research / technical finding | Current code evidence | Gap and roadmap response |
 |---|---|---|
-| OPA's policy-performance guidance recommends policy profiling, workload-aware measurements, and suitable data structures for latency-sensitive decisions. | `bench_governance_policy_latency.cpp` has policy and permission cases, but best-effort YAML loading can invalidate the intended workload; no current result is recorded. | Wave 2 makes configuration and measured outcome explicit, records a reproducible baseline, then applies regression gates. |
+| OPA's policy-performance guidance recommends policy profiling, workload-aware measurements, and suitable data structures for latency-sensitive decisions. | `bench_governance_policy_latency.cpp` has policy and permission cases and skips YAML-labelled cases when configuration loading fails; no current result is recorded. | Wave 2 records a reproducible baseline and applies regression gates only to verified configured runs. |
 | NIST SP 800-92 treats log management as an organizational lifecycle involving infrastructure, processes, and operational handling, rather than merely generating log records. | `AuditBatchWriter` exposes bounded buffering, checkpoints, and backpressure; lineage/audit APIs may retain in-process data. Persistent sink, retention, and key lifecycle are not established by these declarations. | Wave 3 verifies integration/failure handling; Wave 4 specifies and validates durable evidence and lifecycle boundaries. |
 | NIST AI RMF 1.0 organizes AI risk management around Govern, Map, Measure, and Manage, with governance cross-cutting and documented risk treatment. | `model_governance.cpp` and `AI_ML_IMPACT_ASSESSMENT.md` implement related controls, but the code inventory does not establish a complete, traceable AI lifecycle workflow. | Wave 6 maps lifecycle evidence and tenant boundaries to explicit contracts and tests. |
 
@@ -227,15 +230,14 @@ scope review.
   before implementation changes.
 - **Tasks:** create a behavior matrix for native/REST/WASM, including absent,
   denied, malformed, timed-out, and unavailable evaluators; mark caller
-  enforcement boundaries; resolve the two quarantined test targets' dependency
-  blockers.
+  enforcement boundaries; build and run the two newly registered test targets.
 - **Dependencies:** current module interfaces, `tests/governance/CMakeLists.txt`,
   and maintainer agreement on the intended external-policy semantics.
 - **Risk / trade-off:** resolving linkage may expose wider core dependency
   coupling; avoid hiding it by treating omitted tests as passed.
 - **Success metric / validation:** every evaluation state has a specified
-  structured outcome and an assigned test; both currently excluded suites
-  either build and run or retain a documented, owner-approved blocker.
+  structured outcome and an assigned test; both registered suites build and run
+  in the supported profile.
 
 ### Phase 2 — Core implementation (Wave 1, v2.5.0; 2–3 person-weeks)
 
@@ -246,8 +248,9 @@ scope review.
   versioning/approval coverage; do not enable unapproved evaluator or persistence
   implementations.
 - **Dependencies:** Phase 1 contract and a buildable focused target.
-- **Risk / trade-off:** behavior changes can affect callers that relied on
-  implicit native fallback; preserve explicit selection and release notes.
+- **Risk / trade-off:** strict-deny behavior changes can affect callers that
+  relied on implicit native fallback; retain explicit migration notes and
+  caller-level degraded-operation handling.
 - **Success metric / validation:** all contract-matrix cases return the expected
   structured result; unavailable or failed selected evaluators never grant an
   allow decision.
@@ -329,7 +332,7 @@ sequence.
 
 | Wave | Goal and tasks | Dependencies | Primary risk / trade-off | Validation strategy | Measurable exit criteria |
 |---|---|---|---|---|---|
-| **Wave 1 — Contracts and runnable coverage** (P0; 3–5 person-weeks) | Specify evaluator/fallback and conflict contracts; resolve/build/run quarantined audit and versioning suites; implement only contract-required diagnostics or fixes. | Maintainer semantics decision; focused build dependencies. | Test quarantine may reflect unresolved dependency coupling, not merely CMake configuration. | Build and run the two focused targets plus table-driven native/REST/WASM success, deny, timeout, malformed, and unavailable-evaluator cases. | 100% of contract states have expected results and tests; both excluded suites pass or have an explicit maintained blocker; zero allow on selected-evaluator failure. |
+| **Wave 1 — Contracts and runnable coverage** (P0; 3–5 person-weeks) | Enforce strict evaluator/failure contracts; build/run registered audit and versioning suites; implement only contract-required diagnostics or fixes. | Maintainer semantics review; focused build dependencies. | Registration may still expose unresolved dependency coupling. | Build and run the two focused targets plus table-driven native/REST/WASM success, deny, timeout, malformed, and unavailable-evaluator cases. | 100% of contract states have expected results and tests; both registered suites pass; zero allow on selected-evaluator failure. |
 | **Wave 2 — Measured hot paths** (P1; 2–3 person-weeks) | Correct YAML setup verification; capture policy and audit benchmark baseline and environment manifest; gate regressions. | Wave 1, representative hardware/build, benchmark harness corrections. | Existing 0.5 ms and audit throughput/signing/recovery figures are source-level targets, not verified measurements. | Run every mapped case against a verified policy/configuration; confirm benchmark outcomes and report p50/p95/p99 on the same host/build as baseline. | Every mapped benchmark case records successful setup, outcome, and percentiles; approved same-host policy p99 target and ≤10% regression budget are met. |
 | **Wave 3 — Integration and resilience** (P1; 2–4 person-weeks) | Test caller enforcement, masking/export, lineage bounds, audit pressure/failure, subject rights, and rollback. | Wave 1 contracts; participating caller modules and their fixtures. | Governance unit tests cannot establish universal downstream enforcement or durable retention. | Run focused caller integration tests and deterministic stress/fault cases for rejected, partial, capacity, and sink-failure outcomes. | 100% of identified critical integration/failure cases are covered and pass; no tested protected action is authorized after failed selected evaluation. |
 
@@ -343,10 +346,10 @@ sequence.
 
 ## Risk and Trade-offs
 
-- **Availability vs. policy equivalence:** native fallback after REST failure may
-  preserve availability but does not execute the failed OPA policy. Keep the
-  fallback observable and explicitly selected; do not conflate it with an OPA
-  allow.
+- **Availability vs. policy equivalence:** selected REST evaluation failure
+  now preserves safety through a strict deny and the
+  `governance_opa_fallback_total` diagnostic. Operators must restore the
+  intended evaluator before resuming sensitive traffic.
 - **Fail-closed vs. operability:** strict deny when selected WASM evaluation is
   absent protects authorization, but is not a usable substitute for a real
   evaluator. Block production enablement until Wave 5 passes.
@@ -363,8 +366,8 @@ sequence.
 
 ## Production Readiness Checklist
 
-- [ ] Focused governance tests, including the two currently excluded suites,
-  build and pass in the supported release profile.
+- [ ] Focused governance tests, including the audit-evidence and
+  versioning/approval suites, build and pass in the supported release profile.
 - [ ] Policy, masking, export, OPA selection, and fallback integration evidence
   is reviewed by the owning callers.
 - [ ] Benchmarks use verified configuration and publish reproducible environment
@@ -379,13 +382,13 @@ sequence.
 
 ## Known Issues & Limitations
 
-- A failed OPA REST evaluation can lead to native evaluation, which may have
-  different policy semantics.
+- A failed selected OPA REST evaluation returns a strict deny. Availability is
+  intentionally reduced until the configured evaluator is restored.
 - Explicit WASM mode requires an injected evaluator; a bundle path alone is not
   evaluation, and missing/failed evaluation returns strict deny.
-- Two focused test sources are excluded from `tests/governance/CMakeLists.txt`;
-  current registration is not proof of test execution.
-- YAML-backed policy benchmark cases ignore load failure; no current result,
+- The two formerly quarantined focused tests are registered, but registration
+  and source presence are not proof of passing execution in a release profile.
+- YAML-backed policy benchmark cases reject/skip load failure; no current result,
   release baseline, or target-hardware measurement is asserted.
 - Bounded in-process lineage/audit state does not establish durable evidence,
   retention, or crash recovery.
@@ -397,10 +400,12 @@ sequence.
 
 ## Breaking Changes
 
-No v2.5.0 breaking change is proposed by this plan. v3.0.0 may revise policy
-semantics, tenant-isolation contracts, or public interfaces only after the
-contract and migration work in Wave 6 is approved. No compatibility guarantee
-or removal schedule is asserted before that decision.
+Issue #7520 changes v2.5 failure semantics: selected-evaluator unavailability,
+unknown model classifications, no matching managed rule, invalid configuration,
+and weakening header overrides no longer authorize through a permissive fallback.
+Consumers that depended on those paths must update their operational fallback
+to an explicit deny handling flow. v3.0.0 may further revise tenant-isolation or
+public interfaces through Wave 6 migration work.
 
 ## Research and Source References
 

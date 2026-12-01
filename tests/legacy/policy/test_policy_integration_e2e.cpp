@@ -351,14 +351,13 @@ TEST_F(PolicyIntegrationE2ETest, WildcardPatternMatching) {
     );
     EXPECT_TRUE(decision2.allowed);  // Matches data/public/*
     
-    // Test no match - NOTE: Default behavior is "allow" when no rules match
-    // This is a security policy decision documented in PolicyManager
+    // Test no match - absence of an applicable rule fails closed.
     auto decision3 = policy_manager->evaluatePolicy(
         "data/internal/resource",
         "read",
         {"operator"}
     );
-    EXPECT_TRUE(decision3.allowed);  // Default allow when no rules match
+    EXPECT_FALSE(decision3.allowed);
 }
 
 // Test 6: Multi-rule aggregation with conflicts

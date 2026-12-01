@@ -27,6 +27,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <memory>
+#include <optional>
 
 #ifdef FAILURE
 #undef FAILURE
@@ -143,6 +144,12 @@ public:
         // Memory management
         size_t max_vram_mb = 14336;   // Max VRAM to use (14GB default)
         bool unified_memory = false;  // Use CUDA unified memory
+        // Explicit transient inference headroom. GPU-managed dispatch fails
+        // closed unless all three values are configured; these values exclude
+        // resident model/adapter memory.
+        std::string inference_vram_device_id;
+        size_t inference_vram_budget_mb = 0;
+        size_t inference_vram_reservation_mb = 0;
         
         // Performance optimizations (llama.cpp features)
         bool use_flash_attn = true;   // Flash Attention for 15-25% speedup
@@ -458,6 +465,10 @@ public:
     // ═══════════════════════════════════════════════════════════
     
     LLMCapabilities getCapabilities() const override;
+
+    [[nodiscard]] std::optional<InferenceMemoryEstimate>
+    estimatePeakInferenceVram(const InferenceRequest& request,
+                              InferenceWorkload workload) const override;
     
     json getMemoryStats() const override;
     

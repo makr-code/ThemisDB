@@ -280,6 +280,15 @@ nlohmann::json QueryApiHandler::applyMasking(
 http::response<http::string_body> QueryApiHandler::handleQuery(
     const http::request<http::string_body>& req
 ) {
+    return handleQuery(req, query::RequestContext{});
+}
+
+http::response<http::string_body> QueryApiHandler::handleQuery(
+    const http::request<http::string_body>& req,
+    const query::RequestContext& incoming_context
+) {
+    const auto request_context =
+        incoming_context.withFullScanEntryLimit(full_scan_entry_limit_);
     if (auth_ && auth_->isEnabled()) {
         std::string path_only = std::string(req.target());
         auto qpos = path_only.find('?');
@@ -316,20 +325,36 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
         }
 
-        const auto request_start = std::chrono::steady_clock::now();
+        const auto query_context = timeout_ms == 0
+            ? request_context
+            : request_context.child(std::chrono::milliseconds(timeout_ms));
+        enum class TimeoutSource { None, Server, Body };
+        auto timeout_source = TimeoutSource::None;
         auto isTimedOut = [&]() {
-            if (timeout_ms == 0) {
-                return false;
+            if (request_context.shouldStop()) {
+                timeout_source = TimeoutSource::Server;
+                return true;
             }
-            const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - request_start).count();
-            return elapsed_ms >= static_cast<long long>(timeout_ms);
+            if (timeout_ms != 0 && query_context.isDeadlineExceeded()) {
+                timeout_source = TimeoutSource::Body;
+                return true;
+            }
+            timeout_source = TimeoutSource::None;
+            return false;
         };
         auto timeoutResponse = [&]() {
+            if (timeout_source == TimeoutSource::Server) {
+                span.setStatus(false, "query request deadline or cancellation");
+                return makeErrorResponse(http::status::gateway_timeout,
+                    "query deadline exceeded or request cancelled", req);
+            }
             span.setStatus(false, "query timeout");
             return makeErrorResponse(http::status::request_timeout,
                 "query exceeded timeout of " + std::to_string(timeout_ms) + " ms", req);
         };
+        if (isTimedOut()) {
+            return timeoutResponse();
+        }
 
         if (!body.contains("table")) {
             span.setStatus(false, "Missing table");
@@ -441,6 +466,10 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
           engine.setStatisticsCollector(stats_collector);
         }
 
+        if (isTimedOut()) {
+            return timeoutResponse();
+        }
+
         // Optional plan/explain info
         std::string exec_mode = {};
         nlohmann::json plan_json;
@@ -450,7 +479,22 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
 
             if (allow_full_scan) {
                 exec_mode = "full_scan_fallback";
-                auto result = engine.executeAndKeysWithFallback(q, optimize);
+                query::StopReason stop_reason = query::StopReason::None;
+                auto result = engine.executeAndKeysWithFallback(
+                    q, optimize, query_context, &stop_reason);
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
+                    return timeoutResponse();
+                }
                 if (!result) {
                     res = {make_error_status(result.error().message()), 0};
                 } else {
@@ -460,6 +504,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 if (optimize) {
                     themis::query::QueryOptimizer opt(*secondary_index_);
                     auto plan = opt.chooseOrderForAndQuery(q);
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = opt.executeOptimizedCount(engine, q, plan);
                     if (!result) {
                         res = {make_error_status(result.error().message()), 0};
@@ -483,6 +530,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     }
                 } else {
                     exec_mode = "index_parallel";
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = engine.executeAndCount(q);
                     if (!result) {
                         res = {make_error_status(result.error().message()), 0};
@@ -500,6 +550,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     }
                 }
             }
+            if (isTimedOut()) {
+                return timeoutResponse();
+            }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
                 return makeErrorResponse(http::status::bad_request, res.first.message, req);
@@ -513,12 +566,30 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             if (explain && !plan_json.is_null()) {
               j["plan"] = plan_json;
             }
+            if (isTimedOut()) {
+                return timeoutResponse();
+            }
             return makeResponse(http::status::ok, j.dump(), req);
         } else if (ret == "keys") {
             std::pair<QueryExecStatus, std::vector<std::string>> res;
             if (allow_full_scan) {
                 exec_mode = "full_scan_fallback";
-                auto result = engine.executeAndKeysWithFallback(q, optimize);
+                query::StopReason stop_reason = query::StopReason::None;
+                auto result = engine.executeAndKeysWithFallback(
+                    q, optimize, query_context, &stop_reason);
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
+                    return timeoutResponse();
+                }
                 if (!result) {
                     res = {make_error_status(result.error().message()), std::vector<std::string>{}};
                 } else {
@@ -528,6 +599,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 if (optimize) {
                     themis::query::QueryOptimizer opt(*secondary_index_);
                     auto plan = opt.chooseOrderForAndQuery(q);
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = opt.executeOptimizedKeys(engine, q, plan);
                     if (!result) {
                         res = {make_error_status(result.error().message()), std::vector<std::string>{}};
@@ -551,6 +625,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     }
                 } else {
                     exec_mode = "index_parallel";
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = engine.executeAndKeys(q);
                     if (!result) {
                         res = {make_error_status(result.error().message()), std::vector<std::string>{}};
@@ -567,6 +644,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                         }
                     }
                 }
+            }
+            if (isTimedOut()) {
+                return timeoutResponse();
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
@@ -594,12 +674,30 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 ChunkedWriterConfig cfg = {};
                 return ChunkedResponseWriter::fromJsonVector(req, http::status::ok, key_items, cfg);
             }
+            if (isTimedOut()) {
+                return timeoutResponse();
+            }
             return makeResponse(http::status::ok, j.dump(), req);
         } else {
             std::pair<QueryExecStatus, std::vector<themis::BaseEntity>> res;
             if (allow_full_scan) {
                 exec_mode = "full_scan_fallback";
-                auto result = engine.executeAndEntitiesWithFallback(q, optimize);
+                query::StopReason stop_reason = query::StopReason::None;
+                auto result = engine.executeAndEntitiesWithFallback(
+                    q, optimize, query_context, &stop_reason);
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
+                    return timeoutResponse();
+                }
                 if (!result) {
                     res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
                 } else {
@@ -609,6 +707,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 if (optimize) {
                     themis::query::QueryOptimizer opt(*secondary_index_);
                     auto plan = opt.chooseOrderForAndQuery(q);
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = opt.executeOptimizedEntities(engine, q, plan);
                     if (!result) {
                         res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
@@ -632,6 +733,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     }
                 } else {
                     exec_mode = "index_parallel";
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     auto result = engine.executeAndEntities(q);
                     if (!result) {
                         res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
@@ -648,6 +752,9 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                         }
                     }
                 }
+            }
+            if (isTimedOut()) {
+                return timeoutResponse();
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
@@ -773,10 +880,16 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
 
                 entity_items.reserve(entities.size());
                 for (const auto& e : entities) {
+                    if (isTimedOut()) {
+                        return timeoutResponse();
+                    }
                     entity_items.push_back(e);
                 }
                 ChunkedWriterConfig cfg = {};
                 return ChunkedResponseWriter::fromJsonVector(req, http::status::ok, entity_items, cfg);
+            }
+            if (isTimedOut()) {
+                return timeoutResponse();
             }
             return makeResponse(http::status::ok, j.dump(), req);
         }

@@ -2,7 +2,7 @@
 # Optimized for fast builds without extensive vcpkg compilations
 # EDITION: COMMUNITY (LLM=ON, GPU=ON with CPU fallback)
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 LABEL description="ThemisDB Community Edition - Simplified Build"
 LABEL edition="COMMUNITY"
@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # ============================================================================
 # Phase 2: Build environment setup
 # ============================================================================
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -172,7 +172,7 @@ RUN set -eux && \
 # ============================================================================
 # Phase 10: Runtime image (multi-stage)
 # ============================================================================
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \

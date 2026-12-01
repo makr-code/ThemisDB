@@ -22,6 +22,16 @@ Status: Active
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
   excludes module-local sources from that aggregate, and separately registers
   focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
+- DIS-14's `tests/sharding/test_dis14_async_retry_focused.cpp` is registered as
+  `DIS14AsyncRetryFocusedTests` (unit, 60-second timeout), covering retry
+  exhaustion, deadline-bounded retry, transient local staging recovery, and
+  1,000 failing local staging tasks. Configuration was attempted with
+  `cmake -S /home/runner/work/ThemisDB/ThemisDB -B /tmp/themis-dis14-build
+  -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF
+  -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON -DTHEMIS_DIAGNOSTIC_MODE=ON
+  -DTHEMIS_EDITION=COMMUNITY -DCMAKE_BUILD_TYPE=Debug
+  -DCMAKE_TOOLCHAIN_FILE=`; CMake stopped at `Dependencies.cmake:773` because
+  `fmt` is not installed. The target has not been built or executed.
 - `tests/test_auto_failover_recovery.cpp` has a separate focused target labeled
   `legacy_simulation;not_release_critical`. It exercises in-memory mocks only
   and is not evidence of real multi-node failover.
@@ -470,7 +480,7 @@ Status: Active
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `7e31bfcbd6d42d66`
+- Hash: `33870c809fce9df0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
@@ -530,7 +540,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `34e77f3c44b56550`
+- Hash: `2c882c0d6f89e18a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -575,7 +585,7 @@ Status: Active
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `3258eb1c1a54f8d7`
+- Hash: `d6a6a0a3f9250097`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
@@ -713,6 +723,11 @@ Status: Active
 - Hash: `74e1bb2c4aa30f4f`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-developer-diaries.yml
+- Kategorie: build_test_ci
+- Hash: `d2898956cfb47439`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-docs-db-build.yml
 - Kategorie: build_test_ci
 - Hash: `c902cb537996f423`
@@ -765,7 +780,7 @@ Status: Active
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `520474af229e3280`
+- Hash: `c217352a91d3f5e6`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml
@@ -785,7 +800,7 @@ Status: Active
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `320963947848ceca`
+- Hash: `49b02a18e277dfab`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml
@@ -815,7 +830,7 @@ Status: Active
 
 ## .github/workflows/release-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `848d7791c895a720`
+- Hash: `46b981aa7cbb8c21`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-promote.yml
@@ -826,9 +841,4 @@ Status: Active
 ## .github/workflows/release-rollback.yml
 - Kategorie: build_test_ci
 - Hash: `fa6423b3a69ad992`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distribution.yml
-- Kategorie: build_test_ci
-- Hash: `4c944ec7392aab37`
 - Titel: (binary or unreadable)

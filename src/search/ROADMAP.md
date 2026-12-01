@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,7 +52,7 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
   the two `benchmark_*hybrid_search` targets. No benchmark run or threshold
   pass is asserted here.
 
-### QRY-07 timeout and cancellation status (2026-11-17)
+### QRY-07 timeout and cancellation status (2026-12-01)
 
 - [ ] **P1: Specify search instance ownership across consumers** (Target:
   v2.5.0, proposed). `HybridSearch` borrows its indexes and its public contract
@@ -66,10 +66,23 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
 - [ ] **QRY-07 remains OPEN.** Multiple bounded slices are implemented; several
   backends and legacy transport paths are still not interruptible (see "Remaining gaps").
 
+**HTTP `POST /query` deadline slice (2026-12-01)**
+- `HttpServer` passes a request context derived from its live
+  `request_timeout_ms` and connection peer-disconnect probe to
+  `QueryApiHandler::handleQuery`. An observed server stop maps to HTTP 504;
+  the existing body `timeout_ms` remains a stricter per-query limit and maps
+  to HTTP 408 when it expires first.
+- The explicitly enabled `allow_full_scan` path passes the context into
+  request-aware QueryEngine key/entity scans and discards partial results.
+  Indexed execution and individual storage/index operations remain
+  checkpoint-only and can overrun until they return.
+- Regression coverage is in `tests/api/test_api_query_deadline.cpp`; source is
+  added but build and execution are pending. This slice does not close QRY-07.
+
 **HTTP peer-disconnect polling slice (2026-11-17)**
 - `Session` and `SslSession` supply a borrowed native-socket cancellation probe
   to bounded `/vector/search`, `/search/fulltext`, `/search/fusion`,
-  `/search/hybrid`, and `/query/aql` request contexts. The probe checks peer
+  `/search/hybrid`, `/query`, and `/query/aql` request contexts. The probe checks peer
   reset/error state at cooperative checkpoints. Orderly TCP half-close is not
   treated as cancellation because the client may still receive a response.
   When reset/error is observed, partial results are discarded and the session
@@ -425,7 +438,7 @@ now measures overrun classification, not a hard wall-clock bound.
   candidate lookup and one distance calculation remain synchronous. Parsing
   and other query stages remain checkpoint-only. Other HTTP search routes
   besides `POST /vector/search`, `POST /api/v1/vector-index/{name}/rope/search`,
-  `POST /search/fulltext`,
+  `POST /search/fulltext`, `POST /query`,
   `POST /search/fusion`, `POST /search/hybrid`, and those AQL full-text branches
   remain unbound to a request context. Bounded routes receive a session-scoped
   peer probe, observed only at cooperative poll sites. The HTTP hybrid

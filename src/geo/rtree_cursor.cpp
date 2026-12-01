@@ -16,7 +16,11 @@
 #include "geo/rtree_cursor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <vector>
 
 #include "geo/geo_math.h"
@@ -40,6 +44,12 @@ Coordinate mbrCentroid(const GeometryInfo &geom) noexcept {
     return Coordinate{(mbr.minx + mbr.maxx) * 0.5, (mbr.miny + mbr.maxy) * 0.5};
 }
 
+bool validMbr(const MBR& bbox) noexcept {
+    return std::isfinite(bbox.minx) && std::isfinite(bbox.miny) &&
+           std::isfinite(bbox.maxx) && std::isfinite(bbox.maxy) &&
+           bbox.minx <= bbox.maxx && bbox.miny <= bbox.maxy;
+}
+
 } // anonymous namespace
 
 // ---------------------------------------------------------------------------
@@ -48,11 +58,18 @@ Coordinate mbrCentroid(const GeometryInfo &geom) noexcept {
 
 class RTreeRangeCursor final : public IRTreeCursor {
   public:
-    RTreeRangeCursor(std::vector<GeoIndexEntry> hits, std::size_t index_version, const std::size_t *live_version)
-        : hits_(std::move(hits)), index_version_(index_version), live_version_(live_version), pos_(0) {}
+    RTreeRangeCursor(std::vector<GeoIndexEntry> hits,
+                     std::size_t index_version,
+                     std::shared_ptr<std::atomic<std::size_t>> live_version,
+                     bool invalid = false)
+        : hits_(std::move(hits)), index_version_(index_version),
+          live_version_(std::move(live_version)), pos_(0), invalid_(invalid) {}
 
     CursorStatus next(GeoIndexEntry &entry) override {
-        if (live_version_ && *live_version_ != index_version_) {
+        if (invalid_) {
+            return CursorStatus::INVALID;
+        }
+        if (live_version_ && live_version_->load() != index_version_) {
             return CursorStatus::STALE;
         }
         if (pos_ >= hits_.size()) {
@@ -69,8 +86,9 @@ class RTreeRangeCursor final : public IRTreeCursor {
   private:
     std::vector<GeoIndexEntry> hits_;
     std::size_t index_version_;
-    const std::size_t *live_version_; ///< Points into GeoRTreeIndex::Impl
+    std::shared_ptr<std::atomic<std::size_t>> live_version_;
     std::size_t pos_;
+    bool invalid_;
 };
 
 // ---------------------------------------------------------------------------
@@ -79,12 +97,18 @@ class RTreeRangeCursor final : public IRTreeCursor {
 
 class RTreeKNNCursor final : public IRTreeCursor {
   public:
-    RTreeKNNCursor(std::vector<GeoIndexEntry> hits, std::size_t k, std::size_t index_version,
-                   const std::size_t *live_version)
-        : hits_(std::move(hits)), k_(k), index_version_(index_version), live_version_(live_version), pos_(0) {}
+    RTreeKNNCursor(std::vector<GeoIndexEntry> hits, std::size_t k,
+                   std::size_t index_version,
+                   std::shared_ptr<std::atomic<std::size_t>> live_version,
+                   bool invalid = false)
+        : hits_(std::move(hits)), k_(k), index_version_(index_version),
+          live_version_(std::move(live_version)), pos_(0), invalid_(invalid) {}
 
     CursorStatus next(GeoIndexEntry &entry) override {
-        if (live_version_ && *live_version_ != index_version_) {
+        if (invalid_) {
+            return CursorStatus::INVALID;
+        }
+        if (live_version_ && live_version_->load() != index_version_) {
             return CursorStatus::STALE;
         }
         if (pos_ >= hits_.size()) {
@@ -102,8 +126,9 @@ class RTreeKNNCursor final : public IRTreeCursor {
     std::vector<GeoIndexEntry> hits_;
     std::size_t k_;
     std::size_t index_version_;
-    const std::size_t *live_version_;
+    std::shared_ptr<std::atomic<std::size_t>> live_version_;
     std::size_t pos_;
+    bool invalid_;
 };
 
 // ---------------------------------------------------------------------------
@@ -112,16 +137,18 @@ class RTreeKNNCursor final : public IRTreeCursor {
 
 struct GeoRTreeIndex::Impl {
     GeoRTree rtree;
-    std::size_t version{0};
+    std::shared_ptr<std::atomic<std::size_t>> version =
+        std::make_shared<std::atomic<std::size_t>>(0);
 
     std::vector<std::pair<std::string, GeometryInfo>> entries;
+    mutable std::shared_mutex mutex;
 
     /**
      * @brief Bump Version.
      * @details Implements bumpVersion without additional internal calls.
      */
     void bumpVersion() {
-        ++version;
+        version->fetch_add(1, std::memory_order_release);
     }
 };
 
@@ -136,6 +163,7 @@ GeoRTreeIndex::GeoRTreeIndex(GeoRTreeIndex &&) noexcept            = default;
 GeoRTreeIndex &GeoRTreeIndex::operator=(GeoRTreeIndex &&) noexcept = default;
 
 std::size_t GeoRTreeIndex::size() const noexcept {
+    std::shared_lock lock(impl_->mutex);
     return impl_->rtree.size();
 }
 
@@ -145,16 +173,32 @@ std::size_t GeoRTreeIndex::size() const noexcept {
  * @param[in] geom Input parameter.
  * @details Calls: emplace_back(), bumpVersion().
  */
-void GeoRTreeIndex::insert(const std::string &key, const GeometryInfo &geom) {
-    impl_->rtree.insert(key, geom);
+GeoErrorCode GeoRTreeIndex::insert(
+    const std::string &key, const GeometryInfo &geom) {
+    std::unique_lock lock(impl_->mutex);
     impl_->entries.emplace_back(key, geom);
+    const auto status = impl_->rtree.insert(key, geom);
+    if (status != GeoErrorCode::OK) {
+        impl_->entries.pop_back();
+        return status;
+    }
     impl_->bumpVersion();
+    return GeoErrorCode::OK;
 }
 
-void GeoRTreeIndex::bulkLoad(const std::vector<std::pair<std::string, GeometryInfo>> &entries) {
-    impl_->rtree.bulkLoad(entries);
-    impl_->entries = entries;
+GeoErrorCode GeoRTreeIndex::bulkLoad(
+    const std::vector<std::pair<std::string, GeometryInfo>> &entries) {
+    GeoRTree replacement;
+    const auto status = replacement.bulkLoad(entries);
+    if (status != GeoErrorCode::OK) {
+        return status;
+    }
+    auto replacement_entries = entries;
+    std::unique_lock lock(impl_->mutex);
+    impl_->rtree = std::move(replacement);
+    impl_->entries = std::move(replacement_entries);
     impl_->bumpVersion();
+    return GeoErrorCode::OK;
 }
 
 /**
@@ -162,6 +206,7 @@ void GeoRTreeIndex::bulkLoad(const std::vector<std::pair<std::string, GeometryIn
  * @details Calls: bumpVersion().
  */
 void GeoRTreeIndex::clear() {
+    std::unique_lock lock(impl_->mutex);
     impl_->rtree.clear();
     impl_->entries.clear();
     impl_->bumpVersion();
@@ -174,6 +219,12 @@ void GeoRTreeIndex::clear() {
  * @details Calls: reserve(), size(), computeMBR(), push_back(), std::move().
  */
 std::unique_ptr<IRTreeCursor> GeoRTreeIndex::openRangeCursor(const MBR &bbox) {
+    if (!validMbr(bbox)) {
+        return std::make_unique<RTreeRangeCursor>(
+            std::vector<GeoIndexEntry>{}, impl_->version->load(), impl_->version,
+            true);
+    }
+    std::shared_lock lock(impl_->mutex);
     // Materialise matching entries
     const auto &all = impl_->entries;
     std::vector<GeoIndexEntry> hits = {};
@@ -187,7 +238,8 @@ std::unique_ptr<IRTreeCursor> GeoRTreeIndex::openRangeCursor(const MBR &bbox) {
         }
     }
 
-    return std::make_unique<RTreeRangeCursor>(std::move(hits), impl_->version, &impl_->version);
+    return std::make_unique<RTreeRangeCursor>(
+        std::move(hits), impl_->version->load(), impl_->version);
 }
 
 /**
@@ -198,6 +250,14 @@ std::unique_ptr<IRTreeCursor> GeoRTreeIndex::openRangeCursor(const MBR &bbox) {
  * @details Calls: reserve(), size(), mbrCentroid(), haversineDistanceM(), push_back(), std::min(), std::partial_sort(), begin().
  */
 std::unique_ptr<IRTreeCursor> GeoRTreeIndex::openKNNCursor(const Coordinate &query_point, std::size_t k) {
+    if (!std::isfinite(query_point.x) || !std::isfinite(query_point.y) ||
+        query_point.x < kWgs84LonMin || query_point.x > kWgs84LonMax ||
+        query_point.y < kWgs84LatMin || query_point.y > kWgs84LatMax) {
+        return std::make_unique<RTreeKNNCursor>(
+            std::vector<GeoIndexEntry>{}, 0, impl_->version->load(),
+            impl_->version, true);
+    }
+    std::shared_lock lock(impl_->mutex);
     const auto &all = impl_->entries;
 
     // Build (distance, entry) list
@@ -216,7 +276,8 @@ std::unique_ptr<IRTreeCursor> GeoRTreeIndex::openKNNCursor(const Coordinate &que
                       [](const GeoIndexEntry &a, const GeoIndexEntry &b) { return a.distance_m < b.distance_m; });
     candidates.resize(take);
 
-    return std::make_unique<RTreeKNNCursor>(std::move(candidates), k, impl_->version, &impl_->version);
+    return std::make_unique<RTreeKNNCursor>(
+        std::move(candidates), k, impl_->version->load(), impl_->version);
 }
 
 } // namespace geo

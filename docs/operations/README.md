@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-01"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Operations Documentation
 
 **Version:** 1.8.1  
@@ -22,6 +36,7 @@ This directory contains operational handbooks, runbooks, and specialized guides 
 | [OPERATIONS_RUNBOOK.md](OPERATIONS_RUNBOOK.md) | Phase 5 operational tooling runbook: startup, monitoring, troubleshooting, backup/recovery, scaling |
 | [THEMISCTL_ADMIN_GUIDE.md](THEMISCTL_ADMIN_GUIDE.md) | Admin CLI (`themisctl`) reference: installation, all commands, REPL, configuration |
 | [PIPELINE_E2E_SOPs.md](PIPELINE_E2E_SOPs.md) | Role-based SOPs for the full RAG→Package→Build→Deploy→Recover pipeline (Dev, Operator, Auditor, Data Owner) |
+| [DEVELOPER_DIARY_SYNC.md](DEVELOPER_DIARY_SYNC.md) | Preview-first module diary generation, Copilot configuration, issue synchronization, and review-only PR publication |
 
 ### Access Management
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "unknown (pre-existing document; creation date not recorded)"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,17 @@ Es definiert verbindliche Anforderungen für Transportabsicherung, Authentifizie
 - **MUST:** `auth_token` nicht leer/blank; Startup-Validierung des Wire-Protocol-Servers weist leere Tokens ab.
 - **MUST:** Constant-time Token-Compare (`CRYPTO_memcmp`) in Auth-Validierungspfaden aktiv; kein String-Compare mit Early-Return.
 - **MUST NOT:** Protokoll-Downgrade zu Klartextverbindungen in Produktionsdeployments erlauben.
+- **MUST:** `QUICClient::Config::verify_tls` bleibt in Produktion aktiviert. `verify_tls=false`
+  wird beim Verbindungsaufbau abgelehnt, solange Produktionsmodus aktiv ist; das gilt für alle
+  case-insensitiven Produktivwerte von `THEMIS_PRODUCTION_MODE`
+  (`1|true|yes|on|production`) und `THEMIS_ENVIRONMENT` (`production|prod`).
+- **MUST NOT:** Der Produktionsmodus darf auch durch
+  `allow_insecure_tls_dev=true` nicht umgangen werden. Außerhalb der Produktion benötigt
+  `verify_tls=false` dieses explizite Entwicklungs-Opt-in; Aktivierung wird als
+  `[SECURITY][TLS]`-Warnung mit CWE-295 sichtbar protokolliert. Ohne Opt-in oder bei unbekanntem
+  Moduswert schlägt `connect()` mit `std::runtime_error` fehl, bevor `SSL_VERIFY_NONE` gesetzt wird.
+- **MUST:** Im sicheren Standardpfad werden System-Trust-Store, `SSL_VERIFY_PEER` sowie
+  Hostname-/IP-Identitätsprüfung für den QUIC-Zielserver verwendet.
 
 ## Verbindliche Sicherheitsanforderungen
 

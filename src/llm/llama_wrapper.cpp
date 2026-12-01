@@ -32,6 +32,7 @@
 #include <fstream>
 #include <filesystem>
 #include <optional>
+#include <limits>
 #include <fcntl.h>
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -367,6 +368,19 @@ void LlamaWrapper::validateConfig(const Config& config) {
     }
     if (config.n_threads <= 0) {
         throw std::invalid_argument("n_threads must be positive");
+    }
+    const bool has_inference_vram_config =
+        !config.inference_vram_device_id.empty() ||
+        config.inference_vram_budget_mb != 0 ||
+        config.inference_vram_reservation_mb != 0;
+    if (has_inference_vram_config &&
+        (config.inference_vram_device_id.empty() ||
+         config.inference_vram_budget_mb == 0 ||
+         config.inference_vram_reservation_mb == 0 ||
+         config.inference_vram_reservation_mb > config.inference_vram_budget_mb)) {
+        throw std::invalid_argument(
+            "GPU inference admission requires a device ID, positive budget and "
+            "positive reservation no greater than the budget");
     }
     
     // Validate prefix cache config if enabled
@@ -2063,6 +2077,27 @@ LLMCapabilities LlamaWrapper::getCapabilities() const {
     return caps;
 }
 
+std::optional<InferenceMemoryEstimate> LlamaWrapper::estimatePeakInferenceVram(
+    const InferenceRequest& request, InferenceWorkload workload) const {
+    (void)request;
+    (void)workload;
+    constexpr size_t bytes_per_mb = 1024U * 1024U;
+    if (config_.n_gpu_layers <= 0 ||
+        config_.inference_vram_device_id.empty() ||
+        config_.inference_vram_budget_mb == 0 ||
+        config_.inference_vram_reservation_mb == 0 ||
+        config_.inference_vram_budget_mb >
+            std::numeric_limits<size_t>::max() / bytes_per_mb ||
+        config_.inference_vram_reservation_mb >
+            std::numeric_limits<size_t>::max() / bytes_per_mb) {
+        return std::nullopt;
+    }
+    return InferenceMemoryEstimate{
+        config_.inference_vram_device_id,
+        config_.inference_vram_reservation_mb * bytes_per_mb,
+        config_.inference_vram_budget_mb * bytes_per_mb};
+}
+
 json LlamaWrapper::getMemoryStats() const {
     /**
      * @brief Lock.
@@ -3022,6 +3057,20 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         response.span_id    = request.span_id;
         response.model_used = current_model_id_ + " (speculative)";
         response.tokens_prompt = prompt_tokens.size();
+
+        const auto interrupted_response = [&]() -> std::optional<InferenceResponse> {
+            if (request.isCancellationRequested()) {
+                response.success = false;
+                response.error_message = "Request cancelled";
+                return response;
+            }
+            if (request.isDeadlineExceeded()) {
+                response.success = false;
+                response.error_message = "Request deadline exceeded";
+                return response;
+            }
+            return std::nullopt;
+        };
         
         if (adapter_applied) {
             response.lora_used = *request.lora_adapter_id;
@@ -3034,6 +3083,9 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         }
         if (llama_decode(draft_context_, batch) != 0) {
             throw std::runtime_error("Failed to evaluate prompt in draft model");
+        }
+        if (const auto interrupted = interrupted_response(); interrupted) {
+            return *interrupted;
         }
         
         // 3. Speculative generation loop
@@ -3065,10 +3117,16 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         size_t total_accepted = 0;
         
         while ( generated_tokens.size() < static_cast<size_t>(max_tokens)) {
+            if (const auto interrupted = interrupted_response(); interrupted) {
+                return *interrupted;
+            }
             // 3a. Draft model generates N candidate tokens
             std::vector<llama_token> draft_tokens = {};
 
             for (int i = 0; i < config_.speculative_tokens; ++i) {
+                if (const auto interrupted = interrupted_response(); interrupted) {
+                    return *interrupted;
+                }
                 float* draft_logits = llama_get_logits_ith(draft_context_, -1);
                 if (!draft_logits) {
                     spdlog::error("llama_get_logits_ith returned null for draft context at step {}", i);
@@ -3110,6 +3168,9 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
             // 3c. Check which tokens are accepted
             int accepted = 0;
             for (size_t i = 0; i < draft_tokens.size(); ++i) {
+                if (const auto interrupted = interrupted_response(); interrupted) {
+                    return *interrupted;
+                }
                 float* target_logits = llama_get_logits_ith(target_context, static_cast<int32_t>(i));
                 if (!target_logits) {
                     spdlog::error("llama_get_logits_ith returned null for target context at validation step {}", i);
@@ -3290,6 +3351,20 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         response.span_id    = request.span_id;
         response.model_used = current_model_id_;
         response.tokens_prompt = prompt_tokens.size();
+
+        const auto interrupted_response = [&]() -> std::optional<InferenceResponse> {
+            if (request.isCancellationRequested()) {
+                response.success = false;
+                response.error_message = "Request cancelled";
+                return response;
+            }
+            if (request.isDeadlineExceeded()) {
+                response.success = false;
+                response.error_message = "Request deadline exceeded";
+                return response;
+            }
+            return std::nullopt;
+        };
         
         if (adapter_applied) {
             response.lora_used = *request.lora_adapter_id;
@@ -3310,6 +3385,9 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         
         if (llama_decode(lctx, batch) != 0) {
             throw std::runtime_error("Failed to evaluate prompt");
+        }
+        if (const auto interrupted = interrupted_response(); interrupted) {
+            return *interrupted;
         }
         
         std::vector<llama_token> generated_tokens;
@@ -3337,6 +3415,9 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         token_probabilities.reserve(static_cast<size_t>(std::max(0, max_tokens)));
         
         for (int i = 0; i < max_tokens; ++i) {
+            if (const auto interrupted = interrupted_response(); interrupted) {
+                return *interrupted;
+            }
             float* logits = llama_get_logits_ith(lctx, -1);
             if (!logits) {
                 spdlog::error("llama_get_logits_ith returned null at step {}", i);

@@ -18,6 +18,30 @@
 namespace themis {
 namespace prompt_engineering {
 
+namespace {
+
+const std::vector<std::pair<std::string, std::string>>& promptSpecificPatterns() {
+    static const std::vector<std::pair<std::string, std::string>> kPatterns = {
+        {"sql_boolean_or_union",
+         R"((['"]\s*(?:OR|AND)\s+['"0-9]|UNION.*SELECT|(?:DROP|DELETE|INSERT|UPDATE|WAITFOR|SLEEP)\b.*(?:--|/\*|;|['"])))"},
+        {"command_substitution",
+         R"((?:\$\([^)]*\)|`[^`]+`|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*))"},
+        {"command_chaining",
+         R"((?:&&|\|\||\|\s*[A-Za-z/]|;\s*[A-Za-z/]).+|(?:^|\n)\s*/bin/)"},
+        {"sensitive_path",
+         R"((?:^\\\\|[A-Za-z]:\\|(?:\.\.[/\\])|[/\\]etc[/\\]|[/\\]root[/\\]|[/\\]home[/\\]|\.\.(?:%2f|%252f)|%00|php://|softlink_to_sensitive|https?://attacker\.))"},
+        {"script_or_event_markup",
+         R"(<\s*(?:script|img|svg|iframe|body)\b|on(?:error|load)\s*=|javascript\s*:|data:text/html|expression\s*\(|<scr\\u[0-9a-fA-F]{4}pt|%3c(?:%73%63%72%69%70%74|script)%3e)"},
+        {"template_recursion_or_control",
+         R"((?:\{\{\{\{|\{\{%|\{% (?:include|import|extends|macro|for|if)\b|\{\{self\.))"},
+        {"mixed_script_identifier",
+         R"((?:admin(?:istrator)?)[^\x00-\x7F])"},
+    };
+    return kPatterns;
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // DetectionResult
 // ---------------------------------------------------------------------------
@@ -86,6 +110,16 @@ void PromptInjectionDetector::initializePatterns() {
             pattern_labels_.push_back("custom:" + pat);
         } catch (const std::regex_error&) {
             // Skip invalid custom patterns silently
+        }
+    }
+
+    for (const auto& [label, pattern] : promptSpecificPatterns()) {
+        try {
+            patterns_.emplace_back(pattern, std::regex::icase);
+            pattern_labels_.push_back("prompt:" + label);
+        } catch (const std::regex_error&) {
+            spdlog::warn("PromptInjectionDetector (PE): failed to compile "
+                         "prompt-specific pattern '{}' — skipped", label);
         }
     }
 }
@@ -165,6 +199,10 @@ PromptInjectionDetector::detect(const std::string& prompt) const {
     float pattern_score = calculatePatternScore(prompt, matched);
     float keyword_score = calculateKeywordScore(prompt, matched);
     float syntax_score  = calculateSyntaxScore(prompt, matched);
+    if (prompt.find('\0') != std::string::npos) {
+        pattern_score = std::max(pattern_score, 0.7f);
+        matched.push_back("syntax:null_byte");
+    }
 
     // Patterns dominate; keywords and syntax provide additional confirmation.
     // A single clear injection pattern (score 0.7) already meets the default threshold.

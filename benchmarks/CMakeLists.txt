@@ -7502,7 +7502,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       TIMEOUT 120
     )
   endif()
-  # Module: onnx_clip (2)
+  # Module: onnx_clip (3)
   if(TARGET bench_onnx_clip_cpu)
     themis_register_benchmark_ctest(
       NAME   bench_onnx_clip_cpu
@@ -7515,6 +7515,14 @@ if(THEMIS_BUILD_BENCHMARKS)
     themis_register_benchmark_ctest(
       NAME   bench_onnx_clip_vit_backend
       TARGET bench_onnx_clip_vit_backend
+      MODULE "onnx_clip"
+      TIMEOUT 120
+    )
+  endif()
+  if(TARGET bench_onnx_clip_plugin)
+    themis_register_benchmark_ctest(
+      NAME   bench_onnx_clip_plugin
+      TARGET bench_onnx_clip_plugin
       MODULE "onnx_clip"
       TIMEOUT 120
     )

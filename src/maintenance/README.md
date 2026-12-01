@@ -3,7 +3,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-01
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -55,6 +55,14 @@ Out of scope:
 - Schedule writes are persisted before the corresponding in-memory mutation is published. With no storage engine, schedule definitions are process-local.
 - A missing delegated handler produces a task-level skip; selected index tasks fail if `IndexMaintenanceManager` is unavailable. A skipped task does not necessarily make the aggregate job fail.
 - `triggerNow()` does not require the schedule's `enabled` flag and bypasses cron timing; `force=true` bypasses only the UTC window check.
+- Ad-hoc runs execute on orchestrator-owned `std::jthread` workers. `cancelJob()`
+  and `stop()` request cooperative cancellation; handlers that override the
+  cancellation-aware interface must return promptly.
+- `stop()` closes new-run admission, requests cancellation, deregisters scheduled
+  callbacks, and joins workers and callbacks before destruction. The
+  cooperative drain target is 5 seconds; a handler that ignores its stop token
+  can delay shutdown because the orchestrator never detaches and destroys while
+  work still references it.
 - Cancellation and later task failures do not undo already-completed task effects.
 
 `include/maintenance/maintenance_api_contract.h` contains compatibility helper

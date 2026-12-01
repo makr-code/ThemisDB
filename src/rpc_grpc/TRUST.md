@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "security"
@@ -30,7 +30,7 @@ registered services.
 |---|---|
 | Client to main listener | With `tls_enabled=true`, gRPC SSL credentials are built from configured certificate, key, and CA material. `auth_required=true` requires a client certificate; with it false, the source configures server-side TLS without requesting one. |
 | Client to main listener with TLS disabled | The implementation selects `InsecureServerCredentials()` and logs that traffic is unencrypted. This is an explicit insecure mode, not a secure fallback. |
-| Client to optional admin listener | A valid `extra_config["admin_port"]` creates a second listener on the configured host using insecure credentials. The source provides no listener-level authentication for it. |
+| Client to optional admin listener | With TLS enabled, `extra_config["admin_port"]` creates a second listener using the main listener's server-side TLS or mTLS credentials and certificate-validation policy. With TLS disabled, plaintext is accepted only for a development loopback bind and is rejected in production mode. |
 | Host to registered service | `registerService(void*)` casts to `grpc::Service*`; the caller must provide a valid object and keep it alive until server shutdown. |
 | Plugin to key material | The process reads PEM files by path. Keep the private key in a protected file accessible only to the service identity; never place key bytes in logs or support tickets. |
 | Access-log sink | The host owns the callback and its destination. Method names, status, duration, and optional client common name can be sensitive operational metadata. |
@@ -53,11 +53,14 @@ registration operations.
 - TLS-enabled initialization requires readable certificate, key, and CA
   files. File-read or credential-construction failures reject startup rather
   than changing the main listener to insecure transport.
-- TLS-disabled configuration remains unencrypted and should be limited to
-  controlled test or explicitly isolated environments.
-- The admin listener remains insecure even when the main listener uses TLS.
-  Do not bind it to a reachable interface unless network controls prevent
-  untrusted access.
+- TLS-disabled main-listener configuration remains unencrypted and should be
+  limited to controlled test or explicitly isolated environments.
+- A TLS-enabled admin listener reuses the configured certificate, key, CA,
+  and client-certificate requirement. It is not a downgrade path.
+- A plaintext admin listener is accepted only on `localhost`, `127.0.0.1`,
+  `::1`, or `[::1]` in development. Production mode rejects it, including on
+  loopback. Plaintext admin binds on wildcard, external, or unrecognized hosts
+  are rejected in every environment.
 - `reloadTls` stops and drains the current listener, then starts a replacement
   with the new credentials. This creates downtime. If the replacement fails,
   the old configuration is restarted when possible; if rollback also fails,
@@ -81,8 +84,8 @@ remote health or metrics guarantees.
 
 ## Incident response
 
-For suspected exposure, isolate or remove the insecure admin listener and
-restrict ingress to the main listener while preserving encrypted transport.
+For suspected exposure, remove the admin listener and restrict ingress to the
+TLS or mTLS main listener while preserving certificate validation.
 For key compromise, follow the deployment's secret-rotation procedure, stage
 replacement material with restrictive permissions, use the listener-restart
 reload or a controlled host restart, and verify the certificate from a client

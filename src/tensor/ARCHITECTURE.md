@@ -127,6 +127,14 @@ backend capability, numerical/quality tests and runtime evidence. See
 4. Dream-Mode validation plane
 - `DreamOrchestrator` accepts completed evaluation, ethics, isolation, provenance, and security evidence and emits all five `BRAIN-DREAM-*` statuses in the versioned report schema. It does not execute those external checks; missing evidence maps to `hold`.
 - Reports and run descriptors are keyed in the orchestrator's in-memory maps and are not durable across process restarts. Promotion-candidate lifecycle transitions require passing gate evidence.
+- Manifest finalization consumes the caller's complete manifest and the stored
+  run/report. The build-embedded canonical manifest schema is the validation authority;
+  malformed packets and contradictory run/evidence fields produce an audit
+  rejection, not a partially finalized manifest. Decision rationale and
+  approval references are mandatory. This is an in-process artifact boundary,
+  not approver authentication, durable publication, or production activation.
+  Finalized packets are immutable until abort/failure clears them and
+  invalidates the run's validation evidence.
 
 ## Datenfluss
 
