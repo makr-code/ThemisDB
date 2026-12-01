@@ -53,7 +53,8 @@ public:
     bool loadModel(const std::string& model_path, const json& config) override;
     void unloadModel() override;
     std::optional<llm::ModelInfo> getModelInfo() const override;
-    bool isModelLoaded() const override { return model_loaded_; }
+    /// @copydoc llm::ILLMPlugin::isModelLoaded
+    [[nodiscard]] bool isModelLoaded() const override;
 
     /**
      * @brief Return whether a real llama.cpp wrapper is loaded.
@@ -255,7 +256,7 @@ private:
 #ifdef THEMIS_LLM_ENABLED
     /// Real llama.cpp inference backend, created when a non-empty model path is
     /// provided to loadModel().  Null in stub/CI mode (empty model path).
-    std::unique_ptr<llm::LlamaWrapper> wrapper_;
+    std::shared_ptr<llm::LlamaWrapper> wrapper_;
 #endif
 };
 

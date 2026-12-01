@@ -147,7 +147,8 @@ jobs:
               module_llm_test_llm_adalora_doku_training_focused \
               module_llm_test_real_embeddings_focused \
               module_llm_test_lora_adapters_focused \
-              module_llm_test_wiki_index_store_phase_b_focused
+              module_llm_test_wiki_index_store_phase_b_focused \
+              module_llm_test_llama_cpp_real_inference_focused
 
       - name: Verify test artifact contents
         run: |
@@ -156,7 +157,8 @@ jobs:
           test -f "${LLM_TEST_BIN_DIR}/themisdb_rag_golden_dataset.yaml"
           for target in \
             test_llm_tinyllama_inference test_llm_doku_rag test_llm_adalora_doku_training \
-            test_real_embeddings test_lora_adapters test_wiki_index_store_phase_b; do
+            test_real_embeddings test_lora_adapters test_wiki_index_store_phase_b \
+            test_llama_cpp_real_inference; do
             test -x "${LLM_TEST_BIN_DIR}/module_llm_${target}_focused"
           done
           for label in llm_inference llm_rag_doku adalora_training; do
@@ -308,6 +310,19 @@ jobs:
           bash scripts/ci-check-llm-skip-budget.sh llm 0 "${CONSOLE_LOG}"
           exit "${TEST_EXIT:-0}"
 
+      - name: Run llama.cpp plugin real-runtime contract
+        env:
+          THEMIS_TEST_MODEL_PATH: ${{ env.TINYLLAMA_GGUF }}
+          THEMIS_TEST_MODEL_SHA256: 9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0
+          THEMIS_REQUIRE_REAL_MODEL: '1'
+        run: |
+          set -euo pipefail
+          CONSOLE_LOG="${{ env.CMAKE_BUILD_DIR }}/ctest-llama-cpp-runtime-console.log"
+          "${{ env.LLM_TEST_BIN_DIR }}/module_llm_test_llama_cpp_real_inference_focused" \
+            2>&1 | tee "${CONSOLE_LOG}" || TEST_EXIT=$?
+          bash scripts/ci-check-llm-skip-budget.sh llm 0 "${CONSOLE_LOG}"
+          exit "${TEST_EXIT:-0}"
+
       - name: Run real-model LoRA adapter failure tests
         env:
           THEMIS_TEST_MODEL_PATH: ${{ env.TINYLLAMA_GGUF }}
@@ -338,6 +353,7 @@ jobs:
             ${{ env.CMAKE_BUILD_DIR }}/ctest-inference.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-inference-console.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-real-embeddings-console.log
+            ${{ env.CMAKE_BUILD_DIR }}/ctest-llama-cpp-runtime-console.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-lora-adapters-console.log
             ${{ env.CMAKE_BUILD_DIR }}/ctest-wiki-index-phase-b-console.log
           retention-days: 7

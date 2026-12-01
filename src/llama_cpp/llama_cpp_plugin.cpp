@@ -31,6 +31,44 @@ namespace llamacpp {
 namespace {
 constexpr size_t kDefaultDraftFallbackVocabSize = 32000;
 constexpr size_t kMaxDraftFallbackVocabSize = 65536;
+constexpr size_t kMinContextLength = 128;
+constexpr size_t kMaxContextLength = 131072;
+
+template <typename T>
+bool readBoundedInteger(const json& config, const char* key, T minimum, T maximum,
+                        T& value) {
+    if (!config.contains(key)) {
+        return true;
+    }
+    const auto& entry = config[key];
+    if (!entry.is_number_integer()) {
+        return false;
+    }
+    const auto raw = entry.get<int64_t>();
+    if (raw < static_cast<int64_t>(minimum) ||
+        raw > static_cast<int64_t>(maximum)) {
+        return false;
+    }
+    value = static_cast<T>(raw);
+    return true;
+}
+
+bool validateRuntimeConfig(const json& config) {
+    int ignored_int = 0;
+    size_t ignored_size = 0;
+    return readBoundedInteger(config, "context_length", kMinContextLength,
+                              kMaxContextLength, ignored_size) &&
+           readBoundedInteger(config, "n_ctx", kMinContextLength,
+                              kMaxContextLength, ignored_int) &&
+           readBoundedInteger(config, "n_batch", int{1}, int{16384},
+                              ignored_int) &&
+           readBoundedInteger(config, "n_threads", int{1}, int{256},
+                              ignored_int) &&
+           readBoundedInteger(config, "n_gpu_layers", int{-1}, int{10000},
+                              ignored_int) &&
+           (!config.value("verify_model_digest", false) ||
+            !config.value("expected_model_digest", std::string{}).empty());
+}
 } // namespace
 
 LlamaCppPlugin::LlamaCppPlugin() = default;
@@ -46,6 +84,14 @@ LlamaCppPlugin::~LlamaCppPlugin() { unloadModel(); }
 
 bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!config.is_object() || !validateRuntimeConfig(config)) {
+        return false;
+    }
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
+    if (model_path.empty()) {
+        return false;
+    }
+#endif
     model_loaded_ = false;
     model_path_   = model_path;
     model_id_     = model_path.empty() ? "stub" : model_path;
@@ -171,6 +217,11 @@ bool LlamaCppPlugin::hasRealRuntimeLoaded() const {
 #else
     return false;
 #endif
+}
+
+bool LlamaCppPlugin::isModelLoaded() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return model_loaded_;
 }
 
 /**
@@ -316,6 +367,10 @@ std::vector<llm::LoRAInfo> LlamaCppPlugin::listLoRAs() const {
         result.push_back(std::move(info));
     }
     return result;
+#else
+    throw std::runtime_error(
+        "LlamaCppPlugin draft-token backend is unavailable");
+#endif
 #endif
 }
 
@@ -356,13 +411,13 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
     // Snapshot state under lock; do not hold lock during (potentially long) inference.
     bool loaded = false;
 #ifdef THEMIS_LLM_ENABLED
-    llm::LlamaWrapper* w = nullptr;
+    std::shared_ptr<llm::LlamaWrapper> w;
 #endif
     {
         std::lock_guard<std::mutex> lock(mutex_);
         loaded = model_loaded_;
 #ifdef THEMIS_LLM_ENABLED
-        w = wrapper_.get();
+        w = wrapper_;
 #endif
     }
 
@@ -417,8 +472,10 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
         ++inference_count_;
         try {
             response = w->generate(request);
-            // LlamaWrapper does not set success=true on the happy path.
-            response.success = true;
+            if (!response.success && response.error_message.empty() &&
+                !request.isCancellationRequested()) {
+                response.success = true;
+            }
         } catch (const std::exception& e) {
             ++error_count_;
             response.success       = false;
@@ -620,6 +677,10 @@ std::vector<float> LlamaCppPlugin::embedLocked(const std::string& text) {
         throw std::runtime_error("Embedding backend returned an empty or zero vector");
     }
     return result;
+#else
+    throw std::runtime_error(
+        "LlamaCppPlugin draft-token backend is unavailable");
+#endif
 }
 
 /**
@@ -791,8 +852,12 @@ bool LlamaCppPlugin::importLoRA(const std::string& lora_id,
 #else
     (void)lora_id;
 #endif
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
     // Stub mode: validation passed, no real adapter to load.
     return true;
+#else
+    return false;
+#endif
 }
 
 /**
@@ -862,6 +927,7 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
     
 #ifdef THEMIS_LLM_ENABLED
     if (!wrapper_) {
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
         // Fallback path: provide a structurally valid result when the live wrapper is
         // absent, but keep the result clearly non-model-grounded for tests only.
         constexpr float kPeak      =  5.0f;
@@ -901,8 +967,9 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
         spdlog::warn("LlamaCppPlugin::generateDraftTokens failed: {}", e.what());
     }
 
-    // Fallback path: if the real wrapper result is invalid, return a deterministic
+    // Test-only fallback path: if the real wrapper result is invalid, return a deterministic
     // synthetic token/logit matrix so callers can still inspect the API contract.
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
     constexpr float kPeak      =  5.0f;
     constexpr float kBaseline  = -5.0f;
     for (size_t i = 0; i < k; ++i) {
@@ -914,6 +981,10 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
         result.logits.push_back(std::move(logits));
     }
 #else
+    throw std::runtime_error("LlamaCppPlugin draft-token backend returned an invalid result");
+#endif
+#else
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
     // Build without llama.cpp linkage: use a deterministic synthetic fallback so
     // the API remains structurally valid while callers provision a real backend.
     constexpr float kPeak      =  5.0f;
@@ -927,6 +998,11 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
         logits[token_id] = kPeak;
         result.logits.push_back(std::move(logits));
     }
+#else
+    (void)result;
+    throw std::runtime_error(
+        "LlamaCppPlugin draft-token backend is unavailable without THEMIS_LLM_ENABLED");
+#endif
 #endif
     
     return result;

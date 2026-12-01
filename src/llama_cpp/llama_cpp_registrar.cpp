@@ -19,9 +19,17 @@ std::unique_ptr<LlamaCppPlugin> LlamaCppPluginRegistrar::createPlugin(
     if (config.contains("model_path") && config["model_path"].is_string()) {
         const std::string path = config["model_path"].get<std::string>();
         if (!path.empty()) {
-            plugin->loadModel(path, config);
+            if (!plugin->loadModel(path, config)) {
+                return nullptr;
+            }
         }
     }
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
+    if (config.contains("model_path") && config["model_path"].is_string() &&
+        config["model_path"].get<std::string>().empty()) {
+        return nullptr;
+    }
+#endif
     return plugin;
 }
 
@@ -35,6 +43,9 @@ std::unique_ptr<LlamaCppPlugin> LlamaCppPluginRegistrar::createPlugin(
 std::unique_ptr<llm::LLMPluginAdapter> LlamaCppPluginRegistrar::createAdapter(
         const json& config) {
     auto plugin = createPlugin(config);
+    if (!plugin) {
+        return nullptr;
+    }
     return std::make_unique<llm::LLMPluginAdapter>(std::move(plugin));
 }
 
@@ -53,6 +64,9 @@ bool LlamaCppPluginRegistrar::registerWithLLMManager(
         const json& config) {
     try {
         auto plugin = createPlugin(config);
+        if (!plugin) {
+            return false;
+        }
         manager.registerPlugin(plugin_name, std::move(plugin));
         return true;
     } catch (...) {
@@ -106,4 +120,3 @@ bool LlamaCppPluginRegistrar::initFromServerConfig(const json& server_config) {
 
 } // namespace llamacpp
 } // namespace themis
-

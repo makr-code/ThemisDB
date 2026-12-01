@@ -3325,6 +3325,20 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         response.span_id    = request.span_id;
         response.model_used = current_model_id_;
         response.tokens_prompt = prompt_tokens.size();
+
+        const auto interrupted_response = [&]() -> std::optional<InferenceResponse> {
+            if (request.isCancellationRequested()) {
+                response.success = false;
+                response.error_message = "Request cancelled";
+                return response;
+            }
+            if (request.isDeadlineExceeded()) {
+                response.success = false;
+                response.error_message = "Request deadline exceeded";
+                return response;
+            }
+            return std::nullopt;
+        };
         
         if (adapter_applied) {
             response.lora_used = *request.lora_adapter_id;
@@ -3345,6 +3359,9 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         
         if (llama_decode(lctx, batch) != 0) {
             throw std::runtime_error("Failed to evaluate prompt");
+        }
+        if (const auto interrupted = interrupted_response(); interrupted) {
+            return *interrupted;
         }
         
         std::vector<llama_token> generated_tokens;
@@ -3372,6 +3389,9 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         token_probabilities.reserve(static_cast<size_t>(std::max(0, max_tokens)));
         
         for (int i = 0; i < max_tokens; ++i) {
+            if (const auto interrupted = interrupted_response(); interrupted) {
+                return *interrupted;
+            }
             float* logits = llama_get_logits_ith(lctx, -1);
             if (!logits) {
                 spdlog::error("llama_get_logits_ith returned null at step {}", i);
