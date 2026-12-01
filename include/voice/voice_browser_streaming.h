@@ -43,7 +43,8 @@
  * ## Thread Safety
  * - VoiceStreamingSession calls must be serialized by the owner
  * - VoiceStreamingManager is thread-safe for concurrent session creation
- * - Callbacks (onPartialTranscript, onFinalTranscript) run on internal worker threads
+ * - Callbacks run synchronously on the caller thread; manager-routed calls
+ *   currently execute while the manager mutex is held
  */
 
 
@@ -314,7 +315,8 @@ public:
      * @param fn Function `(final_transcript) -> encoded audio bytes`; passing
      *        null removes the backend.
      * @note When TTS is enabled without a backend, synthesis is suppressed and
-     *       degradation is observable through `onError`.
+     *       degradation is observable through `onError`. Audio delivery also
+     *       requires an installed TTS callback.
      */
     using SynthesizeFn = std::function<std::vector<uint8_t>(const FinalTranscript&)>;
     void setSynthesisBackend(SynthesizeFn fn);

@@ -251,6 +251,33 @@ TEST(VoiceStreamingSession, MissingTtsBackendIsObservableAndDoesNotEmitAudio) {
     EXPECT_FALSE(tts_called);
 }
 
+TEST(VoiceStreamingSession, MissingTtsCallbackIsObservable) {
+    auto cfg = makeConfig();
+    cfg.enable_tts = true;
+    auto session = VoiceStreamingSession::create(cfg);
+    session->start();
+    session->setTranscribeBackend(
+        [](const std::vector<uint8_t>&, bool, uint32_t) {
+            PartialTranscript transcript;
+            transcript.text = "recognized";
+            transcript.confidence = 0.95f;
+            return transcript;
+        });
+    session->setSynthesisBackend([](const FinalTranscript&) {
+        return std::vector<uint8_t>{0x01, 0x02};
+    });
+
+    bool error_called = false;
+    session->onError([&error_called](const std::string& message) {
+        error_called = error_called ||
+            message.find("no TTS callback") != std::string::npos;
+    });
+
+    session->sendAudioChunk(std::vector<uint8_t>(64, 0x01));
+    session->endOfUtterance();
+    EXPECT_TRUE(error_called);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // VoiceStreamingManager
 // ─────────────────────────────────────────────────────────────────────────────

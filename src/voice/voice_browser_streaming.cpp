@@ -542,11 +542,18 @@ void VoiceStreamingSession::endOfUtterance() {
       }
     }
 
-    if (impl_->config.enable_tts && impl_->on_tts) {
+    if (impl_->config.enable_tts) {
         if (ft.degraded || !impl_->synthesize_fn) {
             if (impl_->on_error) {
                 impl_->on_error(
                     "VoiceStreamingSession: TTS suppressed because no authoritative transcript/backend is available (degraded)");
+            }
+            return;
+        }
+        if (!impl_->on_tts) {
+            if (impl_->on_error) {
+                impl_->on_error(
+                    "VoiceStreamingSession: synthesis output suppressed because no TTS callback is registered");
             }
             return;
         }
