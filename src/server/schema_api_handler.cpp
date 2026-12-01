@@ -564,9 +564,28 @@ http::response<http::string_body> SchemaApiHandler::handlePutSchema(
             return res;
         }
 
+        if (!schema_json.is_object()) {
+            json error_resp;
+            error_resp["status"] = "error";
+            error_resp["message"] = "Schema body must be a JSON object";
+            res.body() = error_resp.dump();
+            res.result(http::status::bad_request);
+            res.prepare_payload();
+            return res;
+        }
+
         // Ensure name matches URL
-        if (schema_json.contains("name") && schema_json["name"].is_string()) {
-            std::string schema_name = schema_json["name"].get<std::string>();
+        if (schema_json.contains("name")) {
+            if (!schema_json["name"].is_string()) {
+                json error_resp;
+                error_resp["status"] = "error";
+                error_resp["message"] = "Schema name in body must be a string";
+                res.body() = error_resp.dump();
+                res.result(http::status::bad_request);
+                res.prepare_payload();
+                return res;
+            }
+            const std::string schema_name = schema_json["name"].get<std::string>();
             if (schema_name != table_name) {
                 json error_resp;
                 error_resp["status"] = "error";
@@ -596,18 +615,16 @@ http::response<http::string_body> SchemaApiHandler::handlePutSchema(
         }
 
         // Store schema
-        bool success = schema_mgr_->setTableSchema(table_name, schema);
+        const auto mutation = schema_mgr_->setTableSchemaWithResult(table_name, schema);
         
-        if (!success) {
-            // Get validation error
-            std::string validation_error = schema_mgr_->validateSchema(schema);
-            
+        if (!mutation.succeeded()) {
             json error_resp;
             error_resp["status"] = "error";
-            error_resp["message"] = validation_error.empty() ? 
-                "Failed to store schema" : validation_error;
+            error_resp["message"] = mutation.message;
             res.body() = error_resp.dump();
-            res.result(http::status::bad_request);
+            res.result(mutation.error == SchemaManager::SchemaMutationError::storage_failure
+                ? http::status::internal_server_error
+                : http::status::bad_request);
             res.prepare_payload();
             return res;
         }
@@ -704,14 +721,16 @@ http::response<http::string_body> SchemaApiHandler::handlePatchSchema(
         }
 
         // Apply patch
-        bool success = schema_mgr_->patchTableSchema(table_name, updates);
+        const auto mutation = schema_mgr_->patchTableSchemaWithResult(table_name, updates);
         
-        if (!success) {
+        if (!mutation.succeeded()) {
             json error_resp;
             error_resp["status"] = "error";
-            error_resp["message"] = "Failed to patch schema. Table may not exist or updates are invalid.";
+            error_resp["message"] = mutation.message;
             res.body() = error_resp.dump();
-            res.result(http::status::bad_request);
+            res.result(mutation.error == SchemaManager::SchemaMutationError::storage_failure
+                ? http::status::internal_server_error
+                : http::status::bad_request);
             res.prepare_payload();
             return res;
         }

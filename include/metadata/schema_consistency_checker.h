@@ -37,7 +37,8 @@ using json = nlohmann::json;
 /// A single consistency issue discovered during a schema check
 struct ConsistencyIssue {
     /// The category of problem
-    std::string issue_type;    ///< "orphan_key", "stale_stats", "missing_constraint", "schema_mismatch"
+    std::string issue_type;    ///< "orphan_key", "stale_stats", "missing_constraint",
+                               ///< "scan_truncated", "scan_failed", or "schema_mismatch"
     std::string table_name;    ///< Affected table (may be empty for global issues)
     std::string column_name;   ///< Affected column (may be empty)
     std::string detail;        ///< Human-readable description of the problem
@@ -94,8 +95,10 @@ public:
     // ========================================================================
 
     /// Run a single synchronous consistency check and return all issues found.
-    /// This method is thread-safe and can be called while the background thread
-    /// is also running.
+    /// A bounded orphan-key scan can report `scan_truncated`; storage errors can
+    /// report `scan_failed`. These are degraded results, not a healthy empty
+    /// result. This method is thread-safe and can be called while the background
+    /// thread is also running.
     std::vector<ConsistencyIssue> runCheck() const;
 
     /// Start a background thread that calls runCheck() every @p interval.

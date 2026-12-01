@@ -559,7 +559,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `2c882c0d6f89e18a`
+- Hash: `23ad360f32759a2e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml

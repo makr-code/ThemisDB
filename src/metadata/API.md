@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 **Source level:** level1 — module-local
 **SOT domain:** api-contract
 **Canonical source references:** [metadata public headers](../../include/metadata/), [catalog exporter API](../../include/metadata/catalog_exporter.h), [AQL schema adapter](../../include/metadata/aql_schema_bridge.h)
-**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133) · DOC-WEEKLY-2026-W44
+**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · v2.5.0/v3.0.0 hardening
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -34,6 +34,46 @@ definition of signatures.
 | `ColumnLineageTracker` | Record derivations, traverse lineage, export JSON. | In-memory, append-only entries; all public methods are thread-safe. |
 | `CatalogExporter` | Publish one table or a table set to Atlas or DataHub. | `PublishResult` exposes success/error; HTTP transport is replaceable in tests. Its constructor/API does not accept `IMetadataExportPolicy`. |
 | `DistributedMetadataCatalog` | Publish, sync, fetch, list, and remove distributed schema records. | Router is a non-owning reference; failures are explicit boolean/optional results. |
+
+## Schema mutation and degraded-state contract
+
+- `setTableSchema()` validates that the schema descriptor name matches the
+  caller's table key and acknowledges success only after the RocksDB write
+  succeeds. A failed write leaves the prior in-memory custom schema and cache
+  entry unchanged.
+- Existing boolean C++ mutation methods remain available. Callers that need to
+  distinguish rejection causes can use `setTableSchemaWithResult()` and
+  `patchTableSchemaWithResult()`, whose outcomes distinguish invalid input,
+  missing PATCH targets, and storage failure.
+- `patchTableSchema()` prepares a local candidate, rejects malformed JSON kinds,
+  validates the complete candidate, and acknowledges only after persistence.
+  A failed patch does not promote a discovered schema or publish the candidate.
+- On startup, persisted overrides are loaded only when their JSON shape and
+  schema semantics validate and the descriptor name equals the
+  `config:schema:<table>` key suffix. Invalid or mismatched records are logged
+  and ignored; discovery may still provide a schema for that table.
+- Cache rebuild/refresh reloads the complete persisted override set. Schema
+  mutations lock the authoritative table key inside the durable transaction,
+  so separate managers merge PATCH data and perform DELETE against current
+  storage state. Reads in another manager converge on TTL expiry or explicit
+  refresh rather than immediately.
+- `deleteTableSchema()` deletes the persisted override before changing local
+  state. A failed storage deletion returns `false` and retains the live schema.
+  Successful schema writes and deletes use a synchronous-WAL RocksDB
+  transaction, so acknowledgement follows durable WAL commit rather than the
+  wrapper's default asynchronous-WAL configuration.
+- A consistency check containing `scan_failed` is failed/degraded and must not
+  be interpreted as healthy. A check containing `scan_truncated` is partial:
+  the orphan scan stopped at its 5,000-key bound and is not a full
+  reconciliation. Both conditions remain observable in the returned issues,
+  the last-result snapshot, and JSON output.
+- Optional collaborators remain optional. Omitting statistics or constraints
+  means those checks were not performed; an empty result is not evidence of
+  those omitted checks.
+- HTTP schema PUT/PATCH return 400 for malformed or invalid input (and for a
+  missing PATCH target), while checked persistence failures return 500. A
+  disconnected client does not cancel an in-progress mutation; after commit,
+  its outcome is unknown to that client.
 
 ## Stale contract artifact and integration boundaries
 

@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 **Source level:** level1 — module-local
 **SOT domain:** module-behavior
 **Canonical source references:** [statistics lifecycle](../../include/metadata/statistics_collector.h), [schema cache API](../../include/metadata/schema_manager.h), [module roadmap](./ROADMAP.md)
-**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133) · DOC-WEEKLY-2026-W44
+**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · v2.5.0/v3.0.0 hardening
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -47,7 +47,9 @@
 ### Consistency checks
 
 - `SchemaConsistencyChecker::runCheck()` performs a synchronous check and
-  updates the last result snapshot.
+  updates the last result snapshot. `scan_failed` requires escalation as a
+  storage/availability failure; `scan_truncated` means the 5,000-key orphan
+  scan was intentionally incomplete. Neither state is a clean-health result.
 - A positive `startBackgroundCheck()` interval starts periodic checks; zero
   disables them. `stopBackgroundCheck()` waits for the thread to exit and is
   called by destruction.
@@ -72,6 +74,22 @@
 
 ## Operational guardrails
 
+- Treat a successful schema PUT/PATCH/DELETE result as storage-acknowledged,
+  but verify the same table identity after restart when commissioning a new
+  deployment. Storage failures return false without cache publication or a
+  schema-change event. HTTP PUT/PATCH report invalid requests with 400 and
+  checked persistence failures with 500; a client disconnect is not
+  cancellation or proof that the write did not commit.
+- On startup, an override with malformed JSON shape, invalid schema semantics,
+  or a key/name mismatch is logged and ignored. If data exists for that table,
+  discovery may expose an inferred schema instead; inspect startup warnings
+  and correct or remove the persisted `config:schema:<table>` record rather
+  than interpreting discovery as recovery of the custom descriptor.
+- Acknowledged schema PUT/PATCH/DELETE operations use a synchronous RocksDB WAL
+  transaction. If a process stops after acknowledgement, reopen/reload the
+  database and confirm the descriptor before retrying a mutation; clients that
+  disconnected before receiving the response may not know whether commit
+  occurred.
 - Configure external catalog timeouts and credentials at the deployment
   boundary. Never commit secrets or place them in examples/log attachments.
 - Treat exporter success/failure outcomes and consistency findings as
