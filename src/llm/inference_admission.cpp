@@ -153,7 +153,7 @@ InferenceResponse ILLMPlugin::managedGenerate(const InferenceRequest& request) {
 
 ILLMPlugin::DraftTokensResult ILLMPlugin::managedGenerateDraftTokens(
     const InferenceRequest& request, size_t k, size_t vocab_size_hint) {
-    InferenceAdmissionLease lease(*this, request, InferenceWorkload::Generation);
+    InferenceAdmissionLease lease(*this, request, InferenceWorkload::DraftGeneration);
     return generateDraftTokens(request, k, vocab_size_hint);
 }
 

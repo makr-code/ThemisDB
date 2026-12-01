@@ -202,7 +202,7 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
     }
 
     InferenceAdmissionLease lease(
-        *plugin, request, InferenceWorkload::Generation);
+        *plugin, request, InferenceWorkload::TargetVerification);
     if (const auto llama_wrapper = std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         out_target_logits =
             llama_wrapper->computeTargetLogitsForTokens(request, draft_tokens);

@@ -353,16 +353,24 @@ struct RAGContext {
     int response_budget_tokens = 512;
 };
 
-/// @brief Conservative peak incremental VRAM reservation reported by a backend.
-/// @note The budget is the device's configured inference headroom and must
-///       exclude resident model and adapter memory.
+/**
+ * @brief Conservative peak incremental VRAM reservation reported by a backend.
+ * @param device_id Stable identifier shared by plugins using the same physical device.
+ * @param peak_incremental_vram_bytes Per-operation upper bound; must be positive.
+ * @param device_vram_budget_bytes Configured transient inference headroom; must be positive.
+ * @note The budget excludes resident model and adapter memory and is not a
+ *       measurement of all device users.
+ */
 struct InferenceMemoryEstimate {
     std::string device_id;
     size_t peak_incremental_vram_bytes = 0;
     size_t device_vram_budget_bytes = 0;
 };
 
-/// @brief Kind of backend work covered by an inference-memory estimate.
+/**
+ * @brief Kind of backend work covered by an inference-memory estimate.
+ * @note Backends may use the workload to return different conservative bounds.
+ */
 enum class InferenceWorkload {
     Generation,
     RagGeneration,

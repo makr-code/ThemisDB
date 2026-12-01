@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 
 ## Curated module contexts
@@ -30,7 +30,7 @@ Status: Active
 - The [training functional backlog](../../src/training/ROADMAP.md) (`TRN-DATA-01`, `TRN-OBJECTIVE-02`, `TRN-RECOVERY-03`) and [training architecture](../../src/training/ARCHITECTURE.md) distinguish dataset reselection, incremental feature-MSE versus native token objectives, checkpoint warm starts and artifact activation. A RAG retraining counter or existing adapter deployment is not evidence that selected samples reached a trainer.
 - The [projects architecture](../../src/projects/ARCHITECTURE.md) and [PRJ-CONTRACT-01–04 backlog](../../src/projects/ROADMAP.md) track template definitions versus provisioned effects, lifecycle/audit publication, document-key snapshot integration and collaboration outcome/restart state. The [functional inventory](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#training-artifacts-and-project-state-contracts) connects these identity/effect boundaries without claiming transactional workspace or production training guarantees.
 - The [acceleration architecture](../../src/acceleration/ARCHITECTURE.md) and [ACC-DISPATCH-01–04 backlog](../../src/acceleration/ROADMAP.md) track actual device attribution, CPU/GPU metric and result-shape parity, geo units/precision and safe/future buffer completion. Registry availability or requested precision does not establish the executed backend or full results.
-- The [LLM architecture](../../src/llm/ARCHITECTURE.md) and [INF-C1–4 backlog](../../src/llm/ROADMAP.md) track effective prompt/sampling settings, preserved provider failure/finish reasons, async lifetime and request/model-generation deduplication. `LLMPluginManager` additionally rejects manager-dispatched generation, RAG and embeddings above 8 process-wide or 4 per resolved model; direct plugin/engine paths and GPU-memory admission remain open in the module roadmap. The [functional inventory](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#compute-backend-and-inference-result-contracts) connects these actual consumer assumptions without inferring model/runtime or hardware evidence from API declarations.
+- The [LLM architecture](../../src/llm/ARCHITECTURE.md) and [INF-C1–4 backlog](../../src/llm/ROADMAP.md) track effective prompt/sampling settings, preserved provider failure/finish reasons, async lifetime and request/model-generation deduplication. Source changes route in-tree manager, direct engine/orchestrator/subagent, speculative draft, target-logit, generation, RAG and embedding dispatches through shared 8-process-wide/4-per-model non-queueing admission. GPU work requires explicit configured per-device transient VRAM bounds; missing/exhausted estimates reject. A focused regression source exists, but configuration/build, real-model, TSan and hardware evidence remain unverified; raw primitive plugin calls from external consumers can bypass the managed wrappers.
 - [Analytics module context](../../src/analytics/ARCHITECTURE.md) — OLAP, streaming/CEP, process mining, forecasting, anomaly detection and model serving as typed provider/consumer planes. The [API contract](../../src/analytics/API.md) distinguishes aggregate status, partial distributed results, optional backend capability and bounded execution. The bounded internal RocksDB store persists each immutable tenant/kind/model/version artifact as one canonical `BaseEntity` with a binary payload field, digest-verified reads and tombstones. An authenticated HTTP list/read/immutable-put/tombstone adapter now derives tenant identity from token context and enforces artifact scopes; it stores opaque bytes only, does not validate model formats, and has no per-tenant storage quota. AutoML serialization omits trained weights and preprocessing state; the serving registry rejects these metadata-only snapshots and untrained instances. Lineage, aliases, blob recovery, MCP/AQL/Skill integration and serving activation remain open. Source-verified gaps also remain in AQL process-mining registration/completeness and ML-serving queue/cancellation semantics; the [analytics roadmap](../../src/analytics/ROADMAP.md) makes these acceptance cases explicit. Focused store and HTTP adapter tests are added, but their configured build/CTest results are unverified. This entry is not evidence that benchmarks or representative hardware gates have passed.
 - Analytics serving uses exact `(name, version)` pairs for its in-memory registry; the colon-joined display helper is not a unique identity key. This does not add tenant-scoped serving authorization.
 - The Excerpt [build and ownership inventory](../../docs/architecture/ADR-excerpt-knowledge-entities.md#build-plugin-and-test-ownership-observed-snapshot) records a tracked-file versus documented private-submodule mismatch and source-level core/plugin test coupling. Ownership, supported plugin placement and actual configured build evidence remain open; the inventory does not relocate sources or refresh this wiki snapshot.

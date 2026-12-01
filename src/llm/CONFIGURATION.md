@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,11 @@ Exact model backend not verifiable from final document text alone.
 
 # LLM Module - Configuration Guide
 
-<!-- Status: audit preview | managed inference limits are enforced independently -->
+<!-- Status: audit preview | managed inference limits include configured transient GPU-VRAM admission -->
 <!-- Links: README.md · ARCHITECTURE.md · OPERATIONS.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-11-19
+Last Updated: 2026-12-01
 Module Path: src/llm/
 
 ---
@@ -327,6 +327,32 @@ if (!status.ok()) {
 
 ## GPU Memory Tuning
 
+### Managed inference VRAM admission
+
+For GPU-backed `LlamaCppPlugin` models, configure transient inference headroom
+in the plugin's model configuration:
+
+```json
+{
+  "n_gpu_layers": 32,
+  "inference_vram_device_id": "gpu-0",
+  "inference_vram_budget_mb": 4096,
+  "inference_vram_reservation_mb": 1024
+}
+```
+
+The device ID must match across plugins sharing one physical device so their
+active reservations aggregate. The budget is the device's configured
+inference-only headroom and excludes resident model and adapter memory. The
+reservation is a conservative per-request peak incremental upper bound for
+the supported request envelope; it is not measured at runtime. All three
+values must be positive, and the reservation cannot exceed the budget.
+Missing or invalid values, an individual estimate above budget, or insufficient
+remaining aggregate headroom rejects the request immediately. There is no
+queue, CPU fallback, retry or model eviction. These checks do not account for
+unmanaged external device users, so operators must retain additional headroom
+and monitor actual GPU memory use.
+
 ### Understanding GPU Memory
 
 **Memory Breakdown:**
@@ -442,7 +468,7 @@ cache:
 inference:
   batch_size: 1024    # Large batches
   batch_timeout_ms: 500  # Wait to fill batch
-  max_concurrent_requests: 8  # scheduler setting; manager admission is separately capped at 8 total / 4 per model
+  max_concurrent_requests: 8  # scheduler setting; managed admission is separately capped at 8 total / 4 per model
   
 gpu:
   memory_fraction: 0.9  # Use more VRAM for larger batches
@@ -514,7 +540,7 @@ inference:
   default_model: large-model
   batch_size: 2048
   batch_timeout_ms: 1000
-  max_concurrent_requests: 8  # scheduler setting; manager admission is separately capped at 8 total / 4 per model
+  max_concurrent_requests: 8  # scheduler setting; managed admission is separately capped at 8 total / 4 per model
   
 models:
   max_total_size_mb: 64000  # Large quota
@@ -597,5 +623,5 @@ systemctl restart themis-llm
 
 ---
 
-**Last Updated:** 2026-11-02
+**Last Updated:** 2026-12-01
 **Status:** AUDIT PREVIEW (not GA; no real-model, TSan, or hardware validation evidence asserted)

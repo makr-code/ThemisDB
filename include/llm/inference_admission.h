@@ -8,6 +8,10 @@ namespace themis::llm {
 
 /**
  * @brief RAII reservation shared by all managed in-process LLM dispatch paths.
+ * @param plugin Backend whose logical model and hardware capabilities define the reservation.
+ * @param request Effective operation request forwarded to the backend estimator.
+ * @param workload Operation category used to obtain its incremental-memory bound.
+ * @throws InferenceAdmissionRejected when shared count or device-memory capacity is unavailable.
  * @note Acquires process-wide and per-model call capacity and, for GPU backends,
  *       a per-device incremental-VRAM reservation. Construction rejects rather
  *       than queues; destruction releases every acquired reservation.

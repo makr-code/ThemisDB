@@ -492,15 +492,18 @@ if (!lock) {
 
 ### Scalability
 
-- **Concurrent Requests:** Calls through `LLMPluginManager` admit at most 8
-  in-flight requests process-wide and at most 4 per resolved model across
-  manager instances. Generation, RAG generation, and manager embedding calls
-  share these non-queueing limits; rejected calls raise
-  `InferenceAdmissionRejected`. Direct plugin and other engine entry points do
-  not automatically use this manager admission boundary. These count limits
-  are not per-model GPU-memory admission, a wall-clock deadline, or a hardware
-  throughput claim. The plugin API has no enforceable per-request memory
-  requirement contract, so GPU-memory-based admission is not claimed.
+- **Concurrent Requests:** All in-tree managed plugin dispatches admit at most
+  8 in-flight requests process-wide and at most 4 per resolved model across
+  managers and direct engine/orchestrator/subagent paths. Generation, RAG,
+  speculative draft generation, target-logit verification and embeddings use
+  the same non-queueing controller; rejected calls raise
+  `InferenceAdmissionRejected`. GPU-backed calls also require an explicit
+  per-device peak incremental VRAM reservation and inference budget; active
+  reservations are aggregated by device and released through RAII on success
+  or exception. Missing or exhausted estimates reject the call. These limits
+  do not measure other processes' VRAM use, provide a deadline, or establish
+  hardware throughput or TSan evidence. External consumers calling primitive
+  plugin methods without the managed dispatch wrappers are outside this bound.
 - Inference throughput, model-switching impact, and streaming overhead depend on
   the backend and deployment hardware; no benchmark measurements are asserted here.
 
