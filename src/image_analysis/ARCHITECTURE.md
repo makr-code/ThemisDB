@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -19,13 +19,13 @@ Exact model backend not verifiable from final document text alone.
 
 ## Kontext
 
-The image-analysis source directory contains two plugin implementations against the shared contract in `include/plugins/image_analysis_interface.h`. Its local `CMakeLists.txt` defines optional plugin targets, but the root CMake files do not currently add `src/image_analysis/` or declare its `THEMIS_PLUGIN_IMAGE_YOLOV8` / `THEMIS_PLUGIN_IMAGE_TESSERACT` options. The manager API is declared in `include/plugins/image_analysis_manager.h`; the module CMake file does not build an `ImageAnalysisManager` implementation.
+The image-analysis source directory contains two plugin implementations against the shared contract in `include/plugins/image_analysis_interface.h`. Root CMake declares `THEMIS_PLUGIN_IMAGE_YOLOV8` / `THEMIS_PLUGIN_IMAGE_TESSERACT` (default `OFF`) and adds this directory when either option is enabled. The manager API remains declaration-only.
 
 ## Design Principles
 
 1. **Plugin abstraction:** backend implementations use `IImageAnalysisBackend`; manager APIs are declared separately in `image_analysis_manager.h`.
 2. **Optional dependency gating:** the plugin targets are optional; Tesseract and ONNX Runtime support is compiled only when found.
-3. **OpenCV is independently optional:** without OpenCV, input bytes are not decoded as encoded images (OCR expects raw grayscale bytes; YOLO uses a zero-filled tensor).
+3. **OpenCV is required for encoded inference:** without it, requests fail explicitly rather than fabricating pixels.
 4. **Structured outcomes:** unsupported operations and missing-runtime inference paths return structured failure results.
 5. **Source-first validation:** the checked-in performance benchmarks are synthetic and do not establish OCR/detection performance.
 
@@ -76,8 +76,8 @@ When configured directly with its plugin options, `src/image_analysis/CMakeLists
 
 **Behavior:**
 - when `HAVE_TESSERACT` is defined, real OCR runs with Tesseract API
-- without the dependency, return a well-formed failure result with an explanatory error message
-- without OpenCV, the input vector is interpreted as raw grayscale pixel bytes rather than decoded from JPEG/PNG
+- without the dependency, initialization and health remain false and calls return a well-formed failure
+- without OpenCV, inference returns a decoder-unavailable failure
 
 ### Object Detection Backend (YOLOv8 ONNX)
 
@@ -90,7 +90,7 @@ When configured directly with its plugin options, `src/image_analysis/CMakeLists
 **Behavior:**
 - when `HAVE_ONNXRUNTIME` is defined, model inference runs with ONNX Runtime
 - otherwise, the plugin reports a controlled failure rather than failing the process
-- with ONNX Runtime but without OpenCV, preprocessing supplies a zero-filled tensor and does not use the encoded image bytes
+- with ONNX Runtime but without OpenCV, preprocessing rejects the input
 
 ## Schnittstellen
 
@@ -302,7 +302,7 @@ The numerical values in `PERFORMANCE_EXPECTATIONS.md` are unverified proposals. 
 
 Source-derived costs, not measured gates: YOLO preprocessing writes `3HW`
 floats plus decoded/resized/RGB buffers; the copied output adds `O(output
-elements)` memory. Candidate scoring is `O(8400 × min(labels,80))`, sorting
+elements)` memory. Candidate scoring is `O(anchors × classes)`, sorting
 `O(K log K)` and greedy NMS worst-case `O(K²)` with `O(K)` candidate state.
 The result cap does not cap candidate allocation or decoding. OCR retains a
 transcript/word cache and copies words into detections and accessor snapshots;
@@ -314,9 +314,9 @@ named images/models rather than recycle mock benchmark numbers.
 
 ### Graceful Degradation
 
-1. **Tesseract unavailable** → plugin inference reports a structured error
-2. **ONNX Runtime unavailable** → detection reports a structured error
-3. **OpenCV unavailable** → OCR expects raw grayscale bytes; YOLO's preprocessing uses a zero tensor, not the supplied encoded image
+1. **Tesseract unavailable** → initialization and health fail; calls return a structured error
+2. **ONNX Runtime unavailable** → initialization and health fail; calls return a structured error
+3. **OpenCV unavailable** → inference returns an explicit decoder failure
 4. **Invalid/undecodable image with OpenCV** → empty decode reports failure; thrown decode/allocation/output-inspection exceptions are not uniformly caught
 5. **Backend startup failure** → plugin initialization can return false; manager recovery is not established by this module build
 

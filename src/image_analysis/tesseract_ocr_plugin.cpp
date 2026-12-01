@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <sstream>
@@ -55,6 +56,17 @@ namespace themis {
 namespace plugins {
 namespace image {
 
+namespace {
+
+constexpr std::size_t kDefaultMaxImageBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxSupportedImageBytes = 256U * 1024U * 1024U;
+
+bool isValidConfidence(float value) {
+    return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
+
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Implementation struct
 // ---------------------------------------------------------------------------
@@ -66,10 +78,12 @@ struct TesseractOCRPlugin::Impl {
     int  page_seg_mode       = 3; // PSM_AUTO
     int  dpi                 = 70;
     std::string whitelist;
-    float min_confidence_cfg = 0.0f;  // 0–100 Tesseract scale stored as 0–1
+    float min_confidence_cfg = 0.0f;
+    std::size_t max_image_bytes = kDefaultMaxImageBytes;
 
     BackendType backend = BackendType::CPU;
     std::atomic<bool> ready{false};
+    std::string initialization_error;
 
     // Metrics
     std::atomic<int64_t> inference_total{0};
@@ -94,13 +108,34 @@ struct TesseractOCRPlugin::Impl {
      * @details Calls: empty(), c_str(), Init(), reset(), SetPageSegMode(), SetVariable(), store().
      */
     bool init(const PluginConfig& config, BackendType /*requested*/) {
-        tessdata_path    = config.get<std::string>("tessdata_path", "");
-        language         = config.get<std::string>("language", "eng");
-        page_seg_mode    = config.get<int>("page_seg_mode", 3);
-        dpi              = config.get<int>("dpi", 70);
-        whitelist        = config.get<std::string>("whitelist_chars", "");
-        min_confidence_cfg = config.get<float>("min_confidence", 0.0f);
+        bool config_valid = true;
+        tessdata_path =
+            config.getValidated<std::string>("tessdata_path", "", config_valid);
+        language =
+            config.getValidated<std::string>("language", "eng", config_valid);
+        page_seg_mode =
+            config.getValidated<int>("page_seg_mode", 3, config_valid);
+        dpi = config.getValidated<int>("dpi", 70, config_valid);
+        whitelist =
+            config.getValidated<std::string>("whitelist_chars", "", config_valid);
+        min_confidence_cfg =
+            config.getValidated<float>("min_confidence", 0.0f, config_valid);
+        max_image_bytes = config.getValidated<std::size_t>(
+            "max_image_bytes", kDefaultMaxImageBytes, config_valid);
         backend = BackendType::CPU; // OCR is always CPU
+        ready.store(false);
+        initialization_error.clear();
+
+        if (!config_valid ||
+            page_seg_mode < 0 || page_seg_mode > 13 || dpi <= 0 ||
+            !isValidConfidence(min_confidence_cfg) ||
+            max_image_bytes == 0 ||
+            max_image_bytes > kMaxSupportedImageBytes) {
+            initialization_error =
+                "Invalid Tesseract OCR configuration: page_seg_mode, dpi, "
+                "min_confidence, or max_image_bytes is out of range";
+            return false;
+        }
 
 #ifdef HAVE_TESSERACT
         api = std::make_unique<tesseract::TessBaseAPI>();
@@ -108,6 +143,8 @@ struct TesseractOCRPlugin::Impl {
             tessdata_path.empty() ? nullptr : tessdata_path.c_str();
         if (api->Init(data_dir, language.c_str()) != 0) {
             api.reset();
+            initialization_error =
+                "Tesseract OCR initialization failed; verify tessdata_path and language";
             return false;
         }
         api->SetPageSegMode(
@@ -118,10 +155,9 @@ struct TesseractOCRPlugin::Impl {
         ready.store(true);
         return true;
 #else
-        // No Tesseract: initialise "ready" so callers can query the plugin
-        // state without errors; inference returns explanatory error.
-        ready.store(true);
-        return true;
+        initialization_error =
+            "TesseractOCRPlugin: built without Tesseract support";
+        return false;
 #endif
     }
 
@@ -159,14 +195,11 @@ struct TesseractOCRPlugin::Impl {
         const int img_w = img.cols;
         const int img_h = img.rows;
 #else
-        // Without OpenCV: interpret raw bytes as a flat grayscale buffer.
-        // Only useful when the caller guarantees raw pixel data.
-        const int est_side = static_cast<int>(
-            std::sqrt(static_cast<double>(image_data.size())));
-        api->SetImage(image_data.data(), est_side, est_side, 1, est_side);
-        api->SetSourceResolution(dpi);
-        const int img_w = est_side;
-        const int img_h = est_side;
+        (void)effective_conf_01;
+        ocr.success = false;
+        ocr.error_message =
+            "TesseractOCRPlugin requires OpenCV support to decode image input";
+        return ocr;
 #endif
 
         // Extract full text
@@ -296,11 +329,34 @@ DetectionResult TesseractOCRPlugin::detectObjects(
     const std::vector<uint8_t>& image_data,
     const ImageMetadata* /*metadata*/,
     float confidence_threshold) {
+    auto failure = [this](const std::string& message) {
+        OcrResult ocr;
+        ocr.error_message = message;
+        {
+            std::lock_guard<std::mutex> lk(last_result_mtx_);
+            last_ocr_result_ = ocr;
+        }
+        DetectionResult result;
+        result.error_message = message;
+        return result;
+    };
+
     if (!impl_->ready.load()) {
-        DetectionResult err;
-        err.success = false;
-        err.error_message = "TesseractOCRPlugin not initialised";
-        return err;
+        return failure(impl_->initialization_error.empty()
+            ? "TesseractOCRPlugin not initialised"
+            : impl_->initialization_error);
+    }
+
+    if (image_data.empty()) {
+        return failure("Image data is empty");
+    }
+    if (image_data.size() > impl_->max_image_bytes) {
+        return failure("Image data exceeds configured max_image_bytes");
+    }
+    if (!std::isfinite(confidence_threshold) ||
+        confidence_threshold < 0.0f || confidence_threshold > 1.0f) {
+        return failure(
+            "confidence_threshold must be finite and within [0, 1]");
     }
 
     const float eff_conf = (confidence_threshold > 0.0f)
@@ -375,7 +431,7 @@ bool TesseractOCRPlugin::healthCheck() const {
 #ifdef HAVE_TESSERACT
     return impl_->ready.load() && impl_->api != nullptr;
 #else
-    return impl_->ready.load();
+    return false;
 #endif
 }
 

@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -18,7 +18,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Module Purpose
 
-The source tree contains optional OCR and object-detection plugin implementations. Their shared contract is `include/plugins/image_analysis_interface.h`; concrete plugin headers are under `include/plugins/`. `include/plugins/image_analysis_manager.h` declares manager APIs, but this module has no manager implementation. `src/image_analysis/CMakeLists.txt` defines plugin targets behind `THEMIS_PLUGIN_IMAGE_YOLOV8` and `THEMIS_PLUGIN_IMAGE_TESSERACT`; the [root CMakeLists.txt](../../CMakeLists.txt) and [CMake orchestration](../../cmake/CMakeLists.txt) do not currently add that source directory or declare those two options. The module CMake file is therefore local build wiring, not evidence that these plugin targets are part of the standard root build.
+The source tree contains optional OCR and object-detection plugin implementations. Their shared contract is `include/plugins/image_analysis_interface.h`; concrete plugin headers are under `include/plugins/`. `include/plugins/image_analysis_manager.h` declares manager APIs, but this module has no manager implementation. `src/image_analysis/CMakeLists.txt` defines plugin targets behind `THEMIS_PLUGIN_IMAGE_YOLOV8` and `THEMIS_PLUGIN_IMAGE_TESSERACT`; the root CMake orchestration adds the directory when either explicit option is enabled. The options default to `OFF`, so these backends are available build paths, not default runtime dependencies.
 
 The current source-backed implementation focuses on:
 - OCR via the Tesseract plugin (`src/image_analysis/tesseract_ocr_plugin.cpp`)
@@ -55,8 +55,9 @@ Out of scope:
 ## Runtime Behavior and Limits
 
 - OCR and detection operate as optional plugins and succeed only when their supporting dependency is enabled.
-- When Tesseract or ONNX Runtime is absent, the corresponding plugin can initialize but inference returns an explicit failure result.
-- OpenCV is optional too. Without it, Tesseract interprets the input byte vector as raw grayscale data and YOLO preprocessing supplies a zero-filled tensor without decoding the image. Encoded-image inference therefore requires the OpenCV path.
+- Missing Tesseract or ONNX Runtime, missing required configuration, and invalid types/ranges fail initialization. `isReady()` and `healthCheck()` do not advertise an unusable degraded backend.
+- OpenCV is required for encoded-image decoding. Without it, OCR and YOLO inference return an explicit preprocessing error instead of fabricating image pixels.
+- Empty or oversized encoded input, invalid confidence values, and incompatible YOLO output tensors return structured failures.
 - The plugin metadata reports batch processing and thread safety as unsupported for both backends.
 - Numeric values in `PERFORMANCE_EXPECTATIONS.md` are unverified proposals, not measured release gates. The available benchmarks use mock/synthetic plugins.
 
@@ -71,7 +72,7 @@ Out of scope:
 - Verified behavior surfaces:
   - OCR text extraction and confidence scoring when `HAVE_TESSERACT` is enabled
   - Object detection with bounding boxes when `HAVE_ONNXRUNTIME` is enabled
-  - Structured error results when the optional inference runtimes are unavailable
+  - Fail-closed initialization and structured errors for unavailable runtimes, invalid configuration, malformed input, and incompatible outputs
   - No manager implementation or real-backend test/benchmark execution is asserted here
   - Plugin lifecycle and configuration in the two backend implementations
 - Note:

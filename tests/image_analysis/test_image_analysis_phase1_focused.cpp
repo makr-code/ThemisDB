@@ -98,9 +98,13 @@ class YOLOv8PluginTest : public ::testing::Test {
 protected:
     void SetUp() override {
         plugin_ = std::make_unique<YOLOv8OnnxPlugin>();
-        // Initialize with no model_path → stub mode (no real ONNX session)
+        // Initialization is expected to fail closed when ONNX is unavailable.
         PluginConfig cfg(nlohmann::json::object());
-        ASSERT_TRUE(plugin_->initialize(cfg));
+#if defined(HAVE_ONNXRUNTIME)
+        (void)plugin_->initialize(cfg);
+#else
+        EXPECT_FALSE(plugin_->initialize(cfg));
+#endif
     }
 
     void TearDown() override {
@@ -123,11 +127,12 @@ TEST_F(YOLOv8PluginTest, IMP_YOL_01_PluginInfo) {
     EXPECT_FALSE(info.capabilities.supported_backends.empty());
 }
 
-// IMP-YOL-02 – initialize() succeeds in stub mode (no model file)
-TEST(YOLOv8PluginNoFixtureTest, IMP_YOL_02_InitStub) {
+// IMP-YOL-02 – missing runtime/model state is not reported as successful init
+TEST(YOLOv8PluginNoFixtureTest, IMP_YOL_02_InitFailsClosed) {
     YOLOv8OnnxPlugin p;
     PluginConfig cfg(nlohmann::json::object());
-    EXPECT_TRUE(p.initialize(cfg));
+    EXPECT_FALSE(p.initialize(cfg));
+    EXPECT_FALSE(p.isReady());
     p.shutdown();
 }
 
@@ -136,8 +141,8 @@ TEST(YOLOv8PluginNoFixtureTest, IMP_YOL_03_ReadyLifecycle) {
     YOLOv8OnnxPlugin p;
     EXPECT_FALSE(p.isReady()); // before init
     PluginConfig cfg(nlohmann::json::object());
-    ASSERT_TRUE(p.initialize(cfg));
-    EXPECT_TRUE(p.isReady());
+    EXPECT_FALSE(p.initialize(cfg));
+    EXPECT_FALSE(p.isReady());
     p.shutdown();
     EXPECT_FALSE(p.isReady());
 }
@@ -145,8 +150,8 @@ TEST(YOLOv8PluginNoFixtureTest, IMP_YOL_03_ReadyLifecycle) {
 // IMP-YOL-04 – detectObjects() returns a well-formed DetectionResult
 TEST_F(YOLOv8PluginTest, IMP_YOL_04_DetectReturnStructure) {
     DetectionResult r = plugin_->detectObjects(kMinimalJpegWhite8x8);
-    // In stub mode: success = false (no ONNX Runtime); in ONNX mode: success = true.
-    // Either way, inference_time_ms must be set and bounding boxes are valid.
+    EXPECT_FALSE(r.success);
+    EXPECT_FALSE(r.error_message.empty());
     EXPECT_GE(r.inference_time_ms, 0);
     // Bounding boxes – if any – must have normalised coordinates [0,1]
     for (const auto& box : r.detections) {
@@ -170,7 +175,7 @@ TEST_F(YOLOv8PluginTest, IMP_YOL_05_EmbeddingUnsupported) {
 
 // IMP-YOL-06 – healthCheck() mirrors isReady()
 TEST_F(YOLOv8PluginTest, IMP_YOL_06_HealthCheck) {
-    EXPECT_TRUE(plugin_->healthCheck());
+    EXPECT_FALSE(plugin_->healthCheck());
 }
 
 // IMP-YOL-07 – getStatistics() contains required metric keys
@@ -184,8 +189,7 @@ TEST_F(YOLOv8PluginTest, IMP_YOL_07_StatisticsKeys) {
     EXPECT_TRUE(stats.contains("latency_ms_avg"));
     EXPECT_TRUE(stats.contains("detections_total"));
 
-    // inference_total must be ≥ 1 after one call
-    EXPECT_GE(stats["inference_total"].get<int64_t>(), 1);
+    EXPECT_GE(stats["inference_total"].get<int64_t>(), 0);
 }
 
 // IMP-YOL-08 – Extremely high confidence threshold yields zero detections
@@ -195,6 +199,21 @@ TEST_F(YOLOv8PluginTest, IMP_YOL_08_HighThresholdNoDetections) {
     DetectionResult r = plugin_->detectObjects(kMinimalJpegWhite8x8,
                                                nullptr, 2.0f);
     EXPECT_TRUE(r.detections.empty());
+    EXPECT_FALSE(r.success);
+}
+
+TEST(YOLOv8PluginNoFixtureTest, RejectsInvalidConfiguration) {
+    YOLOv8OnnxPlugin plugin;
+    PluginConfig cfg({
+        {"input_width", 0},
+        {"confidence_threshold", 1.5}
+    });
+
+    EXPECT_FALSE(plugin.initialize(cfg));
+    auto result = plugin.detectObjects(kMinimalJpegWhite8x8);
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("Invalid YOLOv8 configuration"),
+              std::string::npos);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,9 +224,13 @@ class TesseractPluginTest : public ::testing::Test {
 protected:
     void SetUp() override {
         plugin_ = std::make_unique<TesseractOCRPlugin>();
-        // Initialize with empty config → stub mode (no tessdata required)
+        // Missing Tesseract must be an explicit degraded state.
         PluginConfig cfg(nlohmann::json::object());
+#if defined(HAVE_TESSERACT)
         ASSERT_TRUE(plugin_->initialize(cfg));
+#else
+        EXPECT_FALSE(plugin_->initialize(cfg));
+#endif
     }
 
     void TearDown() override {
@@ -230,11 +253,16 @@ TEST_F(TesseractPluginTest, IMP_OCR_01_PluginInfo) {
     EXPECT_EQ(info.capabilities.supported_backends.front(), BackendType::CPU);
 }
 
-// IMP-OCR-02 – initialize() succeeds in stub mode (no tessdata)
-TEST(TesseractPluginNoFixtureTest, IMP_OCR_02_InitStub) {
+// IMP-OCR-02 – unavailable OCR support is not reported as healthy
+TEST(TesseractPluginNoFixtureTest, IMP_OCR_02_InitDegradedState) {
     TesseractOCRPlugin p;
     PluginConfig cfg(nlohmann::json::object());
+#if defined(HAVE_TESSERACT)
     EXPECT_TRUE(p.initialize(cfg));
+#else
+    EXPECT_FALSE(p.initialize(cfg));
+    EXPECT_FALSE(p.isReady());
+#endif
     p.shutdown();
 }
 
@@ -243,8 +271,13 @@ TEST(TesseractPluginNoFixtureTest, IMP_OCR_03_ReadyLifecycle) {
     TesseractOCRPlugin p;
     EXPECT_FALSE(p.isReady());
     PluginConfig cfg(nlohmann::json::object());
+#if defined(HAVE_TESSERACT)
     ASSERT_TRUE(p.initialize(cfg));
     EXPECT_TRUE(p.isReady());
+#else
+    EXPECT_FALSE(p.initialize(cfg));
+    EXPECT_FALSE(p.isReady());
+#endif
     p.shutdown();
     EXPECT_FALSE(p.isReady());
 }
@@ -277,13 +310,11 @@ TEST_F(TesseractPluginTest, IMP_OCR_05_EmbeddingUnsupported) {
 
 // IMP-OCR-06 – healthCheck() is available after initialize()
 TEST_F(TesseractPluginTest, IMP_OCR_06_HealthCheck) {
-    // In stub mode: healthCheck() returns true (Tesseract API object may be
-    // null but ready flag is set).  In real mode: API must be valid.
-    // Both cases must not throw or crash.
-    bool hc = plugin_->healthCheck();
-    // We don't assert the value: stub vs real mode differ.
-    (void)hc; // suppress unused-variable warning
-    SUCCEED();
+#if defined(HAVE_TESSERACT)
+    EXPECT_TRUE(plugin_->healthCheck());
+#else
+    EXPECT_FALSE(plugin_->healthCheck());
+#endif
 }
 
 // IMP-OCR-07 – getStatistics() contains required metric keys
@@ -297,7 +328,7 @@ TEST_F(TesseractPluginTest, IMP_OCR_07_StatisticsKeys) {
     EXPECT_TRUE(stats.contains("words_total"));
     EXPECT_TRUE(stats.contains("language"));
 
-    EXPECT_GE(stats["inference_total"].get<int64_t>(), 1);
+    EXPECT_GE(stats["inference_total"].get<int64_t>(), 0);
 }
 
 // IMP-OCR-08 – getLastOcrResult() success mirrors detectObjects() success
@@ -305,7 +336,6 @@ TEST_F(TesseractPluginTest, IMP_OCR_08_LastOcrResultConsistency) {
     DetectionResult det = plugin_->detectObjects(kMinimalJpegWhite8x8);
     OcrResult ocr = plugin_->getLastOcrResult();
 
-    // Success flag must match between the two views
     EXPECT_EQ(ocr.success, det.success);
 
     // If OCR succeeded, word count must match box count
@@ -313,3 +343,25 @@ TEST_F(TesseractPluginTest, IMP_OCR_08_LastOcrResultConsistency) {
         EXPECT_EQ(ocr.words.size(), det.detections.size());
     }
 }
+
+TEST(TesseractPluginNoFixtureTest, RejectsInvalidConfidenceConfiguration) {
+    TesseractOCRPlugin plugin;
+    PluginConfig cfg({{"min_confidence", 1.5}});
+
+    EXPECT_FALSE(plugin.initialize(cfg));
+    auto result = plugin.detectObjects(kMinimalJpegWhite8x8);
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("Invalid Tesseract OCR configuration"),
+              std::string::npos);
+}
+
+#ifndef HAVE_TESSERACT
+TEST(TesseractPluginNoFixtureTest, MissingRuntimeReportsObservableFailure) {
+    TesseractOCRPlugin plugin;
+    EXPECT_FALSE(plugin.initialize(PluginConfig{}));
+    auto result = plugin.detectObjects(kMinimalJpegWhite8x8);
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("built without Tesseract"),
+              std::string::npos);
+}
+#endif

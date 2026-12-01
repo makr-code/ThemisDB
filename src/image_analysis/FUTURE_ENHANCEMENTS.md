@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -94,5 +94,7 @@ Items below are proposals, not committed delivery dates, current features, or re
 ## Security / Reliability
 - All new backends must return explicit structured errors for unsupported operations and failed inference.
 - Any custom model path must validate integrity before activation.
-- Video and file-based processing must reject unsafe paths or malformed payloads before invocation; current code has no explicit input-size limit or model-path integrity check.
+- Video and file-based processing must reject unsafe paths or malformed
+  payloads before invocation. Encoded byte and model-dimension limits now
+  exist, but model-path integrity and request deadlines remain open.
 - New features must remain within the same resource model as the existing plugin life cycle.

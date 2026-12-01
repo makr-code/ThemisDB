@@ -35,8 +35,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <numeric>
 #include <sstream>
@@ -61,6 +63,15 @@ namespace image {
 // COCO 80-class label table (default)
 // ---------------------------------------------------------------------------
 namespace {
+
+constexpr int kDefaultMaxDimension = 4096;
+constexpr std::size_t kDefaultMaxImageBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxSupportedImageBytes = 256U * 1024U * 1024U;
+constexpr int kMaxDetectionsLimit = 10000;
+
+bool isUnitInterval(float value) {
+    return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
 
 static const std::vector<std::string> kCocoLabels = {
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train",
@@ -141,12 +152,14 @@ struct YOLOv8OnnxPlugin::Impl {
     float conf_threshold  = 0.25f;
     float nms_iou_threshold = 0.45f;
     int max_detections = 100;
+    std::size_t max_image_bytes = kDefaultMaxImageBytes;
     BackendType backend = BackendType::CPU;
 
     std::vector<std::string> labels = kCocoLabels;
 
     // State
     std::atomic<bool> ready{false};
+    std::string initialization_error;
 
     // Metrics (atomic for lock-free updates in detectObjects)
     std::atomic<int64_t> inference_total{0};
@@ -174,24 +187,57 @@ struct YOLOv8OnnxPlugin::Impl {
      * @details Calls: empty(), loadLabels(), std::move(), SetGraphOptimizationLevel(), SetIntraOpNumThreads(), AppendExecutionProvider_CUDA(), wpath(), begin().
      */
     bool init(const PluginConfig& config, BackendType requested_backend) {
-        model_path  = config.get<std::string>("model_path", "");
-        labels_path = config.get<std::string>("labels_path", "");
-        input_width  = config.get<int>("input_width", 640);
-        input_height = config.get<int>("input_height", 640);
-        conf_threshold    = config.get<float>("confidence_threshold", 0.25f);
-        nms_iou_threshold = config.get<float>("nms_iou_threshold", 0.45f);
-        max_detections    = config.get<int>("max_detections", 100);
+        bool config_valid = true;
+        model_path =
+            config.getValidated<std::string>("model_path", "", config_valid);
+        labels_path =
+            config.getValidated<std::string>("labels_path", "", config_valid);
+        input_width =
+            config.getValidated<int>("input_width", 640, config_valid);
+        input_height =
+            config.getValidated<int>("input_height", 640, config_valid);
+        conf_threshold =
+            config.getValidated<float>("confidence_threshold", 0.25f,
+                                       config_valid);
+        nms_iou_threshold =
+            config.getValidated<float>("nms_iou_threshold", 0.45f,
+                                       config_valid);
+        max_detections =
+            config.getValidated<int>("max_detections", 100, config_valid);
+        max_image_bytes = config.getValidated<std::size_t>(
+            "max_image_bytes", kDefaultMaxImageBytes, config_valid);
         backend = requested_backend;
+        ready.store(false);
+        initialization_error.clear();
+
+        if (!config_valid ||
+            input_width <= 0 || input_height <= 0 ||
+            input_width > kDefaultMaxDimension ||
+            input_height > kDefaultMaxDimension ||
+            !isUnitInterval(conf_threshold) ||
+            !isUnitInterval(nms_iou_threshold) ||
+            max_detections <= 0 || max_detections > kMaxDetectionsLimit ||
+            max_image_bytes == 0 ||
+            max_image_bytes > kMaxSupportedImageBytes) {
+            initialization_error =
+                "Invalid YOLOv8 configuration: dimensions, thresholds, "
+                "max_detections, or max_image_bytes is out of range";
+            return false;
+        }
 
         if (!labels_path.empty()) {
             auto loaded = loadLabels(labels_path);
-            if (!loaded.empty()) {
-                labels = std::move(loaded);
+            if (loaded.empty()) {
+                initialization_error =
+                    "YOLOv8 labels_path did not contain readable labels";
+                return false;
             }
+            labels = std::move(loaded);
         }
 
 #ifdef HAVE_ONNXRUNTIME
         if (model_path.empty()) {
+            initialization_error = "YOLOv8 model_path is required";
             return false;
         }
 
@@ -207,6 +253,11 @@ struct YOLOv8OnnxPlugin::Impl {
                 session_opts.AppendExecutionProvider_CUDA(cuda_opts);
                 backend = BackendType::CUDA;
             } catch (...) {
+                if (requested_backend == BackendType::CUDA) {
+                    initialization_error =
+                        "Requested CUDA execution provider is unavailable";
+                    return false;
+                }
                 backend = BackendType::CPU;
             }
         }
@@ -221,7 +272,8 @@ struct YOLOv8OnnxPlugin::Impl {
                                                      session_opts);
 #endif
         } catch (const Ort::Exception& e) {
-            (void)e; // logged via error result in detectObjects
+            initialization_error =
+                std::string("ONNX model initialization failed: ") + e.what();
             return false;
         }
 
@@ -231,11 +283,10 @@ struct YOLOv8OnnxPlugin::Impl {
         ready.store(true);
         return true;
 #else
-        // Without ONNX Runtime: mark ready so callers can proceed; actual
-        // inference returns an informative error.
         (void)model_path;
-        ready.store(true);
-        return true;
+        initialization_error =
+            "YOLOv8OnnxPlugin: built without ONNX Runtime support";
+        return false;
 #endif
     }
 
@@ -274,12 +325,11 @@ struct YOLOv8OnnxPlugin::Impl {
         }
         return true;
 #else
-        // Without OpenCV: fill a black tensor so the session can still run.
         (void)image_data;
-        orig_w = input_width;
-        orig_h = input_height;
-        tensor_out.assign(static_cast<std::size_t>(3) * static_cast<std::size_t>(input_height) * static_cast<std::size_t>(input_width), 0.0f);
-        return true;
+        (void)tensor_out;
+        orig_w = 0;
+        orig_h = 0;
+        return false;
 #endif
     }
 
@@ -289,15 +339,18 @@ struct YOLOv8OnnxPlugin::Impl {
     // -----------------------------------------------------------------------
     DetectionResult postprocess(const std::vector<float>& raw,
                                 int orig_w, int orig_h,
-                                float effective_conf) const {
+                                float effective_conf,
+                                int num_classes,
+                                int num_anchors) const {
         DetectionResult result;
         result.success = true;
         result.model_name = "yolov8";
 
-        const int num_classes = labels.size();
-        const int num_anchors = 8400; // standard for 640×640
-        // raw layout: channel-major [84, 8400] – stride = num_anchors
-        if (raw.size() < static_cast<size_t>(84) * num_anchors) {
+        const size_t expected_size =
+            static_cast<size_t>(num_classes + 4) *
+            static_cast<size_t>(num_anchors);
+        if (num_classes <= 0 || num_anchors <= 0 ||
+            raw.size() != expected_size) {
             result.success = false;
             result.error_message = "Unexpected output tensor size";
             return result;
@@ -323,8 +376,14 @@ struct YOLOv8OnnxPlugin::Impl {
             // Find best class
             float best_conf = 0.0f;
             int   best_cls  = 0;
-            for (int c = 0; c < num_classes && c < 80; ++c) {
+            for (int c = 0; c < num_classes; ++c) {
                 const float s = raw[(4 + c) * num_anchors + a];
+                if (!std::isfinite(s)) {
+                    result.success = false;
+                    result.error_message =
+                        "ONNX output contains non-finite class confidence";
+                    return result;
+                }
                 if (s > best_conf) {
                     best_conf = s;
                     best_cls  = c;
@@ -333,6 +392,15 @@ struct YOLOv8OnnxPlugin::Impl {
 
             if (best_conf < effective_conf) {
               continue;
+            }
+
+            if (!std::isfinite(cx) || !std::isfinite(cy) ||
+                !std::isfinite(bw) || !std::isfinite(bh) ||
+                bw <= 0.0f || bh <= 0.0f) {
+                result.success = false;
+                result.error_message =
+                    "ONNX output contains invalid bounding-box coordinates";
+                return result;
             }
 
             Candidate cand;
@@ -364,13 +432,13 @@ struct YOLOv8OnnxPlugin::Impl {
             box.width      = ci.x2 - ci.x1;
             box.height     = ci.y2 - ci.y1;
             box.confidence = ci.conf;
-            box.label = (ci.cls < labels.size())
+            box.label = (static_cast<std::size_t>(ci.cls) < labels.size())
                             ? labels[ci.cls]
                             : std::to_string(ci.cls);
             result.detections.push_back(box);
 
             if (result.detections.size() >=
-                max_detections) {
+                static_cast<std::size_t>(max_detections)) {
                 break;
             }
 
@@ -408,6 +476,10 @@ struct YOLOv8OnnxPlugin::Impl {
     DetectionResult runInference(const std::vector<uint8_t>& image_data,
                                  float effective_conf) {
         DetectionResult result;
+#ifndef HAVE_ONNXRUNTIME
+        (void)image_data;
+        (void)effective_conf;
+#endif
 
 #ifdef HAVE_ONNXRUNTIME
         if (!session) {
@@ -421,7 +493,8 @@ struct YOLOv8OnnxPlugin::Impl {
 
         if (!preprocess(image_data, input_tensor, orig_w, orig_h)) {
             result.success = false;
-            result.error_message = "Image preprocessing failed";
+            result.error_message =
+                "Image preprocessing failed (invalid image or decoder unavailable)";
             return result;
         }
 
@@ -447,15 +520,36 @@ struct YOLOv8OnnxPlugin::Impl {
             return result;
         }
 
-        const float* raw = outputs[0].GetTensorData<float>();
-        const auto& shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();
+        auto tensor_info = outputs[0].GetTensorTypeAndShapeInfo();
+        const auto& shape = tensor_info.GetShape();
+        if (tensor_info.GetElementType() !=
+                ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+            shape.size() != 3 || shape[0] != 1 || shape[1] <= 4 ||
+            shape[2] <= 0 ||
+            shape[1] > static_cast<int64_t>(labels.size() + 4)) {
+            result.success = false;
+            result.error_message =
+                "ONNX output tensor is incompatible with the configured labels";
+            return result;
+        }
+        const int num_classes = static_cast<int>(shape[1] - 4);
+        const int num_anchors = static_cast<int>(shape[2]);
         size_t total = 1;
         for (auto d : shape) {
-          total *= static_cast<size_t>(d);
+            if (d <= 0 ||
+                static_cast<uint64_t>(d) >
+                    std::numeric_limits<size_t>::max() / total) {
+                result.success = false;
+                result.error_message = "ONNX output tensor dimensions are invalid";
+                return result;
+            }
+            total *= static_cast<size_t>(d);
         }
+        const float* raw = outputs[0].GetTensorData<float>();
         std::vector<float> raw_vec(raw, raw + total);
 
-        result = postprocess(raw_vec, orig_w, orig_h, effective_conf);
+        result = postprocess(raw_vec, orig_w, orig_h, effective_conf,
+                             num_classes, num_anchors);
 #else
         result.success = false;
         result.error_message =
@@ -511,6 +605,9 @@ bool YOLOv8OnnxPlugin::initialize(const PluginConfig& config,
     std::lock_guard<std::mutex> lk(impl_swap_mtx_);
     auto new_impl = std::make_shared<Impl>();
     if (!new_impl->init(config, backend)) {
+        if (!impl_ || !impl_->ready.load()) {
+            impl_ = std::move(new_impl);
+        }
         return false;
     }
     impl_ = std::move(new_impl);
@@ -572,7 +669,30 @@ DetectionResult YOLOv8OnnxPlugin::detectObjects(
     if (!local || !local->ready.load()) {
         DetectionResult err;
         err.success = false;
-        err.error_message = "YOLOv8OnnxPlugin not initialised";
+        err.error_message = local && !local->initialization_error.empty()
+            ? local->initialization_error
+            : "YOLOv8OnnxPlugin not initialised";
+        return err;
+    }
+
+    if (image_data.empty()) {
+        DetectionResult err;
+        err.success = false;
+        err.error_message = "Image data is empty";
+        return err;
+    }
+    if (image_data.size() > local->max_image_bytes) {
+        DetectionResult err;
+        err.success = false;
+        err.error_message = "Image data exceeds configured max_image_bytes";
+        return err;
+    }
+    if (!std::isfinite(confidence_threshold) ||
+        confidence_threshold < 0.0f || confidence_threshold > 1.0f) {
+        DetectionResult err;
+        err.success = false;
+        err.error_message =
+            "confidence_threshold must be finite and within [0, 1]";
         return err;
     }
 

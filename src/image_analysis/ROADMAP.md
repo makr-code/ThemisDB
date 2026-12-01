@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -20,13 +20,19 @@ Exact model backend not verifiable from final document text alone.
 
 ## Current Status
 
-The source-tracked Phase 1–6 delivery is recorded complete in the root `ROADMAP.md`. This is distinct from current release acceptance: real-runtime tests and performance evidence remain outstanding. The shared contract is under `include/plugins/`; the module-local CMake file defines two optional backend targets, but the [root CMakeLists.txt](../../CMakeLists.txt) and [CMake orchestration](../../cmake/CMakeLists.txt) do not currently add `src/image_analysis/` or declare its plugin options.
+The historical Phase 1–6 delivery is distinct from current release acceptance:
+real-runtime tests and performance evidence remain outstanding. The shared
+contract is under `include/plugins/`; root CMake now adds the module only when
+one of its two explicit, default-off plugin options is enabled.
 
-**Current status:** Tesseract OCR and YOLOv8 ONNX detection plugin sources exist. Missing inference runtimes return structured errors, but OpenCV is a separate optional dependency: without it, OCR does not decode encoded image bytes and YOLO preprocessing uses a zero-filled tensor. The module is not release-validated by this documentation review.
+**Current status:** Tesseract OCR and YOLOv8 ONNX detection plugin sources
+exist. Missing runtimes, invalid configuration, unavailable decoding, and
+incompatible model state fail explicitly; no pixel fabrication fallback is
+used. The module remains unvalidated against native runtime performance.
 
 - [x] Tesseract OCR plugin source exists; a target is defined in the module-local CMake file (`src/image_analysis/tesseract_ocr_plugin.cpp`)
 - [x] YOLOv8 ONNX plugin source exists; a target is defined in the module-local CMake file (`src/image_analysis/yolov8_onnx_plugin.cpp`)
-- [ ] Integrate or explicitly keep the two plugin targets outside the standard root build; no root `add_subdirectory(src/image_analysis)` or declarations for `THEMIS_PLUGIN_IMAGE_TESSERACT` / `THEMIS_PLUGIN_IMAGE_YOLOV8` were found
+- [x] Integrate the two plugin targets as explicit opt-in root CMake paths (`THEMIS_PLUGIN_IMAGE_TESSERACT` / `THEMIS_PLUGIN_IMAGE_YOLOV8`)
 - [x] Plugin lifecycle and missing-runtime error paths are present in source
 - [ ] Validate the runtime/dependency combinations, including OpenCV-enabled encoded-image inference
 - [ ] Capture real-plugin benchmark and release-gate evidence; current benchmark sources use mock/synthetic plugins
@@ -35,7 +41,7 @@ The source-tracked Phase 1–6 delivery is recorded complete in the root `ROADMA
 
 - [x] align module docs with the live plugin interface and resolve legacy path drift (Target: Q4 2026)
 - [~] validate optional-dependency fallback paths under the real build configuration used by tests and CI (Target: Q4 2026)
-- [ ] add focused regression coverage for Tesseract and YOLOv8 graceful-failure paths (Target: Q4 2026)
+- [x] add focused regression coverage for Tesseract and YOLOv8 unavailable-runtime and invalid-configuration paths (Target: Q4 2026)
 - [ ] refresh representative benchmark evidence for OCR and detection latency against release profile (Target: Q4 2026)
 
 ## Source-traced functional action packets
@@ -228,8 +234,9 @@ simulation, stub or legacy test change is made by this documentation update.
 
 - [x] Implement graceful-failure behavior when `HAVE_TESSERACT` or `HAVE_ONNXRUNTIME` is absent (source-reviewed; execution pending)
 - [x] Implement structured error results for missing-runtime paths (source-reviewed; execution pending)
-- [ ] Add direct negative tests for malformed input and unsupported image payloads
-- [ ] Add malformed/oversized input and timeout/resource-bound tests; no explicit image-size limit or request timeout was found in the inspected plugin sources
+- [x] Add direct negative coverage for unavailable runtime and invalid configuration state
+- [ ] Extend native-runtime coverage for malformed and oversized encoded payloads
+- [ ] Add an execution timeout/cancellation boundary; encoded input and model dimensions are now bounded
 
 ### Phase 4: Tests
 
@@ -260,7 +267,7 @@ registered under benchmark module `image_analysis` are
 - [x] Shared plugin contract is present and source-backed
 - [x] Core OCR and detection plugin implementations exist
 - [x] Missing-runtime inference paths return structured failure results
-- [ ] Encoded-image behavior without OpenCV is safe and explicit
+- [x] Encoded-image behavior without OpenCV is safe and explicit
 - [x] Module governance docs are present and aligned with the source tree
 - [ ] Focused release benchmark evidence is complete for the current build environment
 - [ ] Final GA sign-off remains pending until representative validation is recorded
@@ -285,7 +292,10 @@ None known at the current source baseline. The active contract remains the share
 
 ## Program Execution Model — Wave Context
 
-This module remains a contributing image-vision capability within ThemisDB's broader multi-wave execution model. The root roadmap's `PRODUCTION_CANDIDATE` classification and Phase 1–6 history do not establish that the image-analysis release checks listed here have passed.
+This module remains a contributing image-vision capability within ThemisDB's
+broader multi-wave execution model. The root roadmap classifies it as
+`HARDENING`; the release checks listed here still require native-backend
+evidence.
 
 See [`../../ROADMAP.md`](../../ROADMAP.md) for the broader wave model and exit criteria.
 
@@ -307,8 +317,8 @@ This plan is a proposed module delivery sequence, not a release commitment or ev
 
 | Area | Current evidence | Gap and consequence |
 |---|---|---|
-| Build and usability | `src/image_analysis/CMakeLists.txt` defines optional Tesseract and YOLOv8 targets. The module roadmap records that the root build does not currently add this directory or declare its feature options. The public contracts are under `include/plugins/`; no `include/image_analysis/` directory was found. | Users cannot infer standard-build availability from the module-local targets; actual deployment combinations need a documented, repeatable build path. |
-| Input safety | The OCR and YOLOv8 implementations accept byte vectors; security notes find no explicit byte/dimension bounds, request timeout, or cancellation. Without OpenCV, OCR interprets bytes as raw grayscale and YOLO uses a zero tensor. | Encoded-image behavior can be surprising and malformed or large inputs lack a defined resource budget. |
+| Build and usability | Root CMake now exposes explicit, default-off Tesseract and YOLOv8 options. | Native dependency combinations still need a repeatable release-profile build and run. |
+| Input safety | Encoded input bytes, model dimensions, configuration types/ranges, and tensor shape are validated; no-OpenCV paths fail. Request timeout/cancellation is still absent. | Untrusted workloads still lack an execution deadline. |
 | Model governance | YOLO loads configured model and labels paths; current security review found no path allowlist or model-integrity check. | Deployment provenance and trust of model artifacts are not established. |
 | Correctness and coverage | Focused tests cover lifecycle, metadata, result structure, and unsupported operations; real runtime branches depend on optional build definitions. Stress tests use local stubs. | Current test success cannot establish OCR accuracy, detection quality, dependency-enabled correctness, or production resilience. |
 | Performance and scale | Three benchmark sources are synthetic/mock; only two are registered in benchmark module `image_analysis`. `PERFORMANCE_EXPECTATIONS.md` explicitly marks former latency/throughput numbers unverified. Plugins report batch support as unsupported. | No real-backend baseline, scalability result, or defensible numerical release threshold exists. |

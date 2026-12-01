@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -28,20 +28,19 @@ detection—not every capability declared in the shared interface.
 [`src/image_analysis/CMakeLists.txt`](CMakeLists.txt) uses
 `THEMIS_PLUGIN_IMAGE_YOLOV8` and `THEMIS_PLUGIN_IMAGE_TESSERACT` to decide
 whether to create each shared plugin target when that CMake file is configured.
-The root CMake files do not currently add `src/image_analysis/` or declare
-those two options, so this is not integration into the standard root build.
+The root CMake orchestration declares both options (default `OFF`) and adds
+`src/image_analysis/` when either is enabled.
 ONNX Runtime and Tesseract are
 searched optionally. When a plugin target is enabled but its native runtime
-is absent, CMake still creates the library and warns that it is in stub mode;
+is absent, CMake still creates the library but initialization fails explicitly;
 it does not enable real inference. `HAVE_ONNXRUNTIME` and `HAVE_TESSERACT` are
 private compile definitions set only when their respective packages are
 found. OpenCV (`core`, `imgproc`, `imgcodecs`) is also optional and enables
 `HAVE_OPENCV` for either plugin. A static test library is added when tests are
 enabled.
 
-Do not treat “plugin initialized” or “ready” as evidence that inference is
-available: both implementations intentionally set ready in no-runtime builds
-so the host can query state, then return explicit inference errors.
+“Plugin initialized” and “ready” are usable-state signals. Failed native
+runtime, model, decoder, or configuration activation remains unready.
 
 ## Runtime invariants and edge cases
 
@@ -49,24 +48,18 @@ so the host can query state, then return explicit inference errors.
   null path to `TessBaseAPI::Init`, which relies on Tesseract's environment or
   system configuration. Inference serializes access to one API instance with
   a mutex. With OpenCV, input bytes are decoded as grayscale. Without OpenCV,
-  the bytes are interpreted as raw grayscale pixels and a square side is
-  estimated from byte count; compressed JPEG/PNG bytes are not decoded by
-  this path. Do not deploy encoded image input on the no-OpenCV path as if it
-  were decoded.
+  inference returns an explicit decoder-unavailable error.
 * **YOLOv8:** with ONNX Runtime, `model_path` is required and session creation
-  failure makes initialization fail. With no ONNX Runtime, initialization
-  succeeds even with an empty model path, but inference returns a
+  failure makes initialization fail. With no ONNX Runtime, initialization also
+  fails and inference returns a
   `success=false` result. With OpenCV, images are decoded and resized. Without
-  OpenCV, preprocessing supplies an all-zero tensor rather than decoding or
-  rejecting the input; this can produce misleading model output if paired
-  with a real ONNX session and must not be used as a valid image-inference
-  path.
+  OpenCV, preprocessing rejects the request rather than supplying fabricated
+  pixels.
 * Both plugins return unsupported-operation errors for `generateEmbedding()`.
-  YOLO output postprocessing assumes the fixed standard 80-class/8,400-anchor
-  layout; see [MODELING.md](MODELING.md).
-* Error results are structured, but this code does not establish an input-size
-  cap, execution timeout, model integrity policy, or request admission limit.
-  Callers/deployment must impose appropriate resource controls.
+  YOLO validates the float rank-3 output layout against configured labels.
+* Error results are structured. Encoded input bytes and model dimensions are
+  bounded, but execution timeout, model integrity, and request admission remain
+  deployment responsibilities.
 
 ## Configuration and integration checklist
 
