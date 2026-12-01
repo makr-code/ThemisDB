@@ -36,6 +36,10 @@ TEST(DualReadValidatorTest, DetectsRegressionAndAcceptsSmallVariance) {
   current.ndcg_at_10 = 0.77;
   current.mrr_at_10 = 0.91;
   EXPECT_FALSE(current.HasRegression(previous, 2.0));
+
+  RetrievalMetrics exact_boundary{0.83, 0.76, 0.90, 0, 0};
+  RetrievalMetrics exact_baseline{0.85, 0.78, 0.92, 0, 0};
+  EXPECT_FALSE(exact_boundary.HasRegression(exact_baseline, 2.0));
 }
 
 TEST(DualReadValidatorTest, ComputesBothSidesAndSignedDeltas) {
@@ -172,6 +176,24 @@ TEST(DualReadValidatorTest, HonorsTopKAndNeverRetries) {
   EXPECT_DOUBLE_EQ(validation.metrics.recall_at_10, 0.5);
 }
 
+TEST(DualReadValidatorTest, CountsRelevantResultsWithinMetricCutoff) {
+  DualReadValidator validator(
+      "current", "previous",
+      [](const std::string&, const std::string&, size_t) {
+        std::vector<RetrievalResult> results;
+        for (int rank = 1; rank <= 11; ++rank) {
+          results.push_back(Result("doc" + std::to_string(rank), rank));
+        }
+        return Complete(std::move(results));
+      });
+  validator.SetGroundTruth({{"query1", {"doc11"}}});
+
+  const auto validation = validator.ValidateQuery("query1", 11);
+  ASSERT_EQ(validation.state, ValidationState::kComplete);
+  EXPECT_EQ(validation.metrics.relevant_count, 0u);
+  EXPECT_DOUBLE_EQ(validation.metrics.recall_at_10, 0.0);
+}
+
 TEST(DualReadValidatorTest, BatchStopsOnFailureWithoutPartialAggregate) {
   int calls = 0;
   DualReadValidator validator(
@@ -193,6 +215,10 @@ TEST(DualReadValidatorTest, BatchStopsOnFailureWithoutPartialAggregate) {
   EXPECT_EQ(batch.completed_query_count, 1u);
   EXPECT_EQ(calls, 4);
   EXPECT_DOUBLE_EQ(batch.aggregate_metrics.recall_at_10, 0.0);
+  EXPECT_DOUBLE_EQ(batch.aggregate_metrics.ndcg_at_10, 0.0);
+  EXPECT_DOUBLE_EQ(batch.aggregate_metrics.mrr_at_10, 0.0);
+  EXPECT_EQ(batch.aggregate_metrics.relevant_count, 0u);
+  EXPECT_EQ(batch.aggregate_metrics.total_relevant, 0u);
 }
 
 TEST(DualReadValidatorTest, EmptyAndOversizedBatchesFailClosed) {
@@ -203,6 +229,37 @@ TEST(DualReadValidatorTest, EmptyAndOversizedBatchesFailClosed) {
                                    "query");
   EXPECT_EQ(validator.ValidateQueryBatch(queries).state,
             ValidationState::kInvalid);
+}
+
+TEST(DualReadValidatorTest, StopsWhenRetainedResultsReachSafetyBound) {
+  DualReadValidator validator(
+      "current", "previous",
+      [](const std::string&, const std::string&, size_t top_k) {
+        std::vector<RetrievalResult> results;
+        results.reserve(top_k);
+        for (size_t index = 0; index < top_k; ++index) {
+          results.push_back(
+              Result("doc" + std::to_string(index), static_cast<int>(index + 1)));
+        }
+        return Complete(std::move(results));
+      });
+
+  std::map<std::string, std::vector<std::string>> judgments;
+  std::vector<std::string> queries;
+  for (size_t index = 0; index < 101; ++index) {
+    const auto query = "query" + std::to_string(index);
+    queries.push_back(query);
+    judgments[query] = {"doc0"};
+  }
+  validator.SetGroundTruth(judgments);
+
+  const auto batch = validator.ValidateQueryBatch(queries, 1000);
+  EXPECT_EQ(batch.state, ValidationState::kDegraded);
+  EXPECT_EQ(batch.failed_query_index, 100u);
+  EXPECT_EQ(batch.completed_query_count, 100u);
+  EXPECT_EQ(batch.query_results.size(), 100u);
+  EXPECT_NE(batch.diagnostic.find("retained result limit"), std::string::npos);
+  EXPECT_DOUBLE_EQ(batch.aggregate_metrics.recall_at_10, 0.0);
 }
 
 TEST(DualReadValidatorTest, InvalidMetricInputsAreRejected) {

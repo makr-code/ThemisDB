@@ -86,9 +86,10 @@ bool RetrievalMetrics::HasRegression(const RetrievalMetrics& other,
   }
 
   const double tolerance = tolerance_pp / 100.0;
-  return other.recall_at_10 - recall_at_10 > tolerance ||
-         other.ndcg_at_10 - ndcg_at_10 > tolerance ||
-         other.mrr_at_10 - mrr_at_10 > tolerance;
+  constexpr double kComparisonEpsilon = 1e-12;
+  return other.recall_at_10 - recall_at_10 > tolerance + kComparisonEpsilon ||
+         other.ndcg_at_10 - ndcg_at_10 > tolerance + kComparisonEpsilon ||
+         other.mrr_at_10 - mrr_at_10 > tolerance + kComparisonEpsilon;
 }
 
 std::vector<double> RetrievalMetrics::ComputeDeltas(
@@ -197,7 +198,9 @@ RetrievalMetrics DualReadValidator::ComputeMetrics(
 
   const std::unordered_set<std::string> relevant(ground_truth.begin(),
                                                   ground_truth.end());
-  for (const auto& result : results) {
+  const auto cutoff = std::min(static_cast<size_t>(10), results.size());
+  for (size_t index = 0; index < cutoff; ++index) {
+    const auto& result = results[index];
     if (relevant.contains(result.document_id)) {
       ++metrics.relevant_count;
     }
