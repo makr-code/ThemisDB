@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,9 +33,9 @@ Exact model backend not verifiable from final document text alone.
 |---|---|
 | Implementation | `ONNXClipPlugin` implements the shared `IImageAnalysisBackend` contract, but generates deterministic hash/PRNG reference vectors. It does not decode image pixels, load CLIP weights, create an ONNX Runtime session, or produce a learned image/text space. |
 | API and lifecycle | Initialization, readiness, statistics, sequential sub-batching, and reload/drain behavior exist. `AUTO` resolves to CPU; other backend labels do not activate an inference provider. A reload drain timeout can return `false` after the new state has already been published. |
-| Resource and integrity boundaries | `max_batch_size` limits sequential chunk size, not total batch allocation; image bytes, text length, and positive embedding dimensions have no upper bounds in the plugin. Digest checking requires both a path and expected digest; in non-OpenSSL builds it is skipped when no hash callback is installed. |
-| Tests | Three focused executables are conditionally registered when the ONNX image plugin option is enabled. Their generated inputs and mock files validate reference behavior and lifecycle properties, not real model output, retrieval quality, or provider execution. The high-cardinality stress source is not selected by the focused-test glob. |
-| Benchmarks | The two benchmark programs use synthetic/mock implementations rather than `ONNXClipPlugin` or ONNX Runtime. `baselines.json` is a historical mock artifact, not measured module performance or an enforced release gate. |
+| Resource and integrity boundaries | Configurable image, text, embedding, chunk, and total-batch bounds reject invalid requests. Integrity requests fail closed without a path/verifier; requested mmap loading does not silently fall back. |
+| Tests | Five focused executables are conditionally registered when the ONNX image plugin option is enabled. They validate degraded-reference lifecycle, invalid state, limits, counters, mmap/integrity, and reload behavior—not real model output, retrieval quality, or provider execution. |
+| Benchmarks | `bench_onnx_clip_plugin` executes the actual degraded reference plugin for single/batch/text/init timing. The two older benchmark programs remain synthetic. Neither provides model-backed performance, and `baselines.json` is a historical mock artifact. |
 | Public include directory | `include/onnx_clip/` contains documentation, not C++ headers; the declaration is source-local in `src/onnx_clip/onnx_clip_plugin.h`. |
 
 **Maturity assessment:** contract/reference implementation only. API and lifecycle
@@ -53,6 +53,26 @@ as evidence of loaded weights or semantic quality.
 - [ ] Complete v3.0.0 Waves 5–7: add only validated acceleration/optimization,
   operational and supply-chain controls, and release acceptance evidence
   (Target: v3.0.0).
+
+### Issue #7533 hardening closure
+
+- [x] Explicitly identify the executable image/text path as a degraded reference
+  mode in `EmbeddingResult` and statistics.
+- [x] Reject unsupported provider labels, invalid configuration types/ranges,
+  partial/unverifiable integrity requests, and requested mmap failures.
+- [x] Publish initialization/reload state atomically, preserve the active
+  generation after candidate rejection, and expose reload drain timeouts.
+- [x] Add focused normal, invalid, degraded, resource-limit, integrity, and
+  failed-reload checks and register the root-level contract tests.
+- [x] Define reproducible safety and bounded-recovery gates in
+  `PERFORMANCE_EXPECTATIONS.md`.
+- [x] Add configurable pre-allocation request bounds and separate
+  attempt/success/error evidence.
+- [x] Add an actual-plugin reference benchmark and a curated developer wiki
+  context; neither is represented as model or provider evidence.
+- [ ] Replace reference vectors with approved learned ONNX image/text inference
+  and record model-backed correctness/retrieval/performance evidence. This item
+  remains open and blocks any semantic CLIP claim.
 
 ## Bounded Functional Contract Packets
 
@@ -411,11 +431,11 @@ See [`../../VERSIONING.md`](../../VERSIONING.md) and
 |---|---|---|
 | API and semantic behavior | Not production-ready for semantic retrieval | Wave 1 contract and Wave 2 model-backed reference parity |
 | Model, tokenizer, preprocessing | Not selected or executed by current source | Pinned artifact and parity fixtures |
-| Input and resource bounds | Incomplete in plugin | Wave 3 boundary/adversarial tests |
-| Integrity and provenance | Optional digest; verifier can be absent | Fail-closed integrity mode and provenance review |
+| Input and resource bounds | Reference-path limits and tests implemented | Model-aware decoded dimensions/pixels and adversarial decoder tests |
+| Integrity and provenance | Digest requests fail closed without a verifier/path; provenance remains open | Trusted immutable artifact/provenance review |
 | Provider support | CPU `AUTO` reference label only; no inference provider runs | Verified provider placement and lane-specific tests |
 | Retrieval quality | No model-backed benchmark | Bidirectional fixed-set metrics and accepted threshold |
-| Performance and memory | No production-plugin measurements | Reproducible, hardware-labelled benchmark baseline |
+| Performance and memory | Actual reference-plugin timing path exists; no model measurements | Reproducible, model-backed, hardware-labelled benchmark baseline |
 | Operations and governance | Host owns several controls; model operations not established | Waves 6–7 runbook, monitoring, privacy, license, provenance sign-off |
 
 ## Known Issues & Limitations

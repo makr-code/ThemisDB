@@ -91,11 +91,16 @@ struct ImageMetadata {
 };
 
 /**
- * @brief Image Embedding Result
+ * @brief Image embedding result, including explicit degradation information.
+ * @note A successful result may have degraded=true when a backend provides a
+ *       usable non-production reference vector rather than model inference.
+ *       Callers must check both fields before admitting semantic outputs.
  */
 struct EmbeddingResult {
     bool success = false;
     std::string error_message;
+    bool degraded = false;              ///< Valid output, but not production-model inference
+    std::string degradation_reason;     ///< Non-empty explanation when degraded is true
     
     std::vector<float> embedding;      // Embedding vector
     int dimension = 0;                 // Embedding dimension

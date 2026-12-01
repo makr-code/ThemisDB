@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -92,17 +92,15 @@ with the selected image model before claiming joint image-text similarity.
 ## 3. Hardened ONNX Artifact Integrity
 
 ### Scope
-The current source optionally compares a configured digest when both
-`model.path` and `model.expected_sha256` are present. OpenSSL builds compute
-SHA-256; non-OpenSSL builds use `ModelHashFn` when installed and otherwise skip
-the check. Harden this policy so integrity-required deployments cannot
-initialize or reload without an active verifier, and bind the digest to a
-trusted artifact provenance mechanism before any future model session uses the
-file.
+The current source fails closed when `model.expected_sha256` is configured
+without a path, a verifier, or a valid/readable digest match. OpenSSL builds
+compute SHA-256; non-OpenSSL builds require an installed `ModelHashFn`.
+Remaining work is to bind the verified bytes/digest to trusted provenance and
+immutability before a future model session consumes them.
 
 ### Design Constraints
-- Keep current explicit `model.path` and `model.expected_sha256` inputs backward-compatible unless a migration is approved.
-- Missing verifier in an integrity-required mode must fail closed.
+- Keep explicit `model.path` and `model.expected_sha256` inputs stable unless a migration is approved.
+- Preserve fail-closed behavior when the verifier is unavailable.
 - A mismatch or read failure must reject initialization/reload and surface an actionable diagnostic.
 
 ### Required Interfaces
@@ -111,7 +109,7 @@ file.
 
 ### Test Strategy
 - Unit: correct digest succeeds; tampered/unreadable file fails.
-- Security test: absent verifier fails in integrity-required mode and never silently proceeds.
+- Security test: absent verifier fails and never silently proceeds.
 
 ---
 

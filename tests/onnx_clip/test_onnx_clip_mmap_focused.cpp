@@ -211,12 +211,12 @@ TEST_F(OnnxClipMmapTest, OCP_MM_01_InitSucceedsWithValidConfig) {
 }
 
 /**
- * @brief OCP-MM-02: Mmap gracefully falls back to traditional loading
+ * @brief OCP-MM-02: Requested mmap failure is rejected
  * 
  * Verifies that:
- * - Plugin initializes even with invalid mmap path (graceful fallback)
- * - Plugin is ready (using traditional loading)
- * - No error is returned (fallback is silent)
+ * - Plugin fails when an explicitly requested mmap cannot be created
+ * - Plugin remains not ready
+ * - The diagnostic is observable in statistics
  */
 TEST_F(OnnxClipMmapTest, OCP_MM_02_FallbackWorks) {
     ONNXClipPlugin plugin;
@@ -229,14 +229,10 @@ TEST_F(OnnxClipMmapTest, OCP_MM_02_FallbackWorks) {
     
     PluginConfig config(config_json);
     
-    // Should succeed even though mmap will fail (graceful fallback)
-    ASSERT_TRUE(plugin.initialize(config, BackendType::CPU))
-        << "OCP-MM-02: Plugin must initialize with fallback behavior";
-    
-    EXPECT_TRUE(plugin.isReady())
-        << "OCP-MM-02: Plugin must be ready after fallback";
-    
-    plugin.shutdown();
+    EXPECT_FALSE(plugin.initialize(config, BackendType::CPU));
+    EXPECT_FALSE(plugin.isReady());
+    EXPECT_EQ("requested memory-mapped model loading failed",
+              plugin.getStatistics()["last_error"].get<std::string>());
 }
 
 /**
@@ -257,14 +253,10 @@ TEST_F(OnnxClipMmapTest, OCP_MM_03_InvalidPathHandled) {
     
     PluginConfig config(config_json);
     
-    // Should still initialize (mmap skipped due to empty path)
-    ASSERT_TRUE(plugin.initialize(config, BackendType::CPU))
-        << "OCP-MM-03: Plugin must initialize with graceful degradation";
-    
-    EXPECT_TRUE(plugin.isReady())
-        << "OCP-MM-03: Plugin must be ready";
-    
-    plugin.shutdown();
+    EXPECT_FALSE(plugin.initialize(config, BackendType::CPU));
+    EXPECT_FALSE(plugin.isReady());
+    EXPECT_EQ("enable_mmap_loading requires model.path",
+              plugin.getStatistics()["last_error"].get<std::string>());
 }
 
 /**
@@ -713,4 +705,3 @@ TEST_F(OnnxClipMmapTest, OCP_MM_12_MemoryTrackingCorrect) {
     
     plugin.shutdown();
 }
-
