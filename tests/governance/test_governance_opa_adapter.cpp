@@ -21,6 +21,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -248,6 +249,24 @@ TEST(GovernanceOpaEngineTest, OpaUnavailable_FailsClosedInsteadOfNativeAllow) {
     EXPECT_EQ(d.mode, "enforce");
     EXPECT_FALSE(d.export_allowed)
         << "Selected-evaluator failure must not authorize through native policy";
+}
+
+TEST(GovernanceOpaEngineTest, OpaException_FailsClosed) {
+    struct ThrowingEvaluator : PolicyEngine::IPolicyEvaluator {
+        std::optional<PolicyDecision> evaluate(
+            const std::unordered_map<std::string, std::string>&,
+            const std::string&) const override {
+            throw std::runtime_error("evaluator failed");
+        }
+    } evaluator;
+
+    PolicyEngine engine;
+    engine.setOpaEvaluator(&evaluator);
+    const auto decision = engine.evaluate(
+        {{"X-Classification", "offen"}}, "/public");
+
+    EXPECT_EQ(decision.classification, "streng-geheim");
+    EXPECT_FALSE(decision.export_allowed);
 }
 
 TEST(GovernanceOpaEngineTest, OpaUnavailable_FallsBackToNativeStrict) {

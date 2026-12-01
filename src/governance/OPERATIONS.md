@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -21,7 +21,7 @@ This page covers routine deployment, monitoring, policy rollout, and evidence re
 
 ## Before enabling a deployment
 
-- Load the intended policy file and verify `PolicyEngine::loadFromYAML()` succeeds. Review profile, route mapping, mode, and masking configuration from the deployed artifact.
+- Load the intended policy file and verify `PolicyEngine::loadFromYAML()` succeeds. Review profile, route mapping, mode, and masking configuration from the deployed artifact; invalid semantic configuration leaves the prior policy active.
 - Confirm each production request path supplies trusted classification/identity context and consumes export/cache/ANN/masking decisions.
 - Configure audit and lineage sinks where evidence forwarding is required. Understand that lineage is bounded in-memory state, not durable storage.
 - Verify OPA endpoint, policy path, timeout, and response contract. Confirm the
@@ -44,7 +44,7 @@ Do not edit policy files directly during an incident in a way that bypasses revi
 
 | Signal | Operational meaning | Response |
 |---|---|---|
-| `governance_opa_fallback_total` | An evaluator returned no decision and `PolicyEngine` used native evaluation (for example, REST `nullopt`). | Check endpoint, policy path, timeout, and response format; verify the native result is acceptable. Explicit WASM failures return a strict deny instead of incrementing this native-fallback path. |
+| `governance_opa_fallback_total` | A selected evaluator returned no decision and `PolicyEngine` converted the failure to strict deny. | Check endpoint, policy path, timeout, and response format; keep sensitive traffic stopped until the selected evaluator is restored. |
 | `governance_lineage_events_total` | Locally recorded lineage event volume by event type. | Compare with expected ingest/export activity and configured retention bounds. |
 | `governance_fields_masked_total` | Masked string-field count by strategy. | Compare with the expected output path and policy; absence can mean no matching fields or an unapplied/disabled policy. |
 | OPA diagnostics and error counters | Timeout, connection, HTTP, or response-parse failures. | Use the diagnostic component/context to distinguish service failure from invalid policy output. |

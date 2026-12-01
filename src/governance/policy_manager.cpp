@@ -17,6 +17,7 @@
 #include <functional>
 #include <numeric>
 #include <shared_mutex>
+#include <stdexcept>
 #include <yaml-cpp/yaml.h>
 
 #include "governance/policy_validator.h"
@@ -186,7 +187,7 @@ bool PolicyRule::appliesTo(const std::string &resource, const std::string &actio
             break;
         }
         // Simple wildcard matching: "data/*" matches "data/anything"
-        if (pattern.back() == '*' && pattern.size() > 1) {
+        if (pattern.size() > 1 && pattern.back() == '*') {
             std::string prefix = pattern.substr(0, pattern.size() - 1);
             if (resource.find(prefix) == 0) {
                 resource_match = true;
@@ -214,6 +215,62 @@ bool PolicyRule::appliesTo(const std::string &resource, const std::string &actio
 // ========== PolicyManager Implementation ==========
 
 PolicyManager::PolicyManager() = default;
+
+namespace {
+
+void validatePolicyRuleForImport(const PolicyRule& rule) {
+    if (rule.id.empty()) {
+        throw std::invalid_argument("policy rule is missing a non-empty id");
+    }
+    if (rule.retention_days < 0) {
+        throw std::invalid_argument(
+            "policy rule '" + rule.id + "' has negative retention_days");
+    }
+    if (rule.redaction_level != "none"
+        && rule.redaction_level != "standard"
+        && rule.redaction_level != "strict") {
+        throw std::invalid_argument(
+            "policy rule '" + rule.id + "' has invalid redaction_level");
+    }
+    for (const auto& pattern : rule.resources) {
+        if (pattern.empty()) {
+            throw std::invalid_argument(
+                "policy rule '" + rule.id + "' has an empty resource pattern");
+        }
+    }
+    for (const auto& pattern : rule.actions) {
+        if (pattern.empty()) {
+            throw std::invalid_argument(
+                "policy rule '" + rule.id + "' has an empty action pattern");
+        }
+    }
+}
+
+std::shared_ptr<PolicySet> makePolicySet(
+    const std::unordered_map<std::string, PolicyRule>& rules) {
+    auto result = std::make_shared<PolicySet>();
+    result->rules = rules;
+
+    std::vector<std::string> ids;
+    ids.reserve(result->rules.size());
+    for (const auto& entry : result->rules) {
+        ids.push_back(entry.first);
+    }
+    std::sort(ids.begin(), ids.end());
+    std::string concat;
+    for (const auto& id : ids) {
+        concat += id;
+        concat += '|';
+    }
+    result->version_hash = std::to_string(std::hash<std::string>{}(concat));
+    result->loaded_at
+        = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::system_clock::now().time_since_epoch())
+              .count();
+    return result;
+}
+
+} // namespace
 
 /**
  * @brief Load Rules.
@@ -308,18 +365,19 @@ bool PolicyManager::loadRules(const std::string &path) {
                     rule.updated_at = rule_node["updated_at"].as<int64_t>();
                 }
 
-                if (rule.id.empty()) {
-                    throw std::invalid_argument("policy rule is missing a non-empty id");
-                }
+                validatePolicyRuleForImport(rule);
                 if (!new_rules.emplace(rule.id, std::move(rule)).second) {
                     throw std::invalid_argument("duplicate policy rule id");
                 }
             }
 
+            auto new_set = makePolicySet(new_rules);
             size_t loaded_count = 0;
             {
+                std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
                 std::lock_guard<std::mutex> lock(mutex_);
                 rules_.swap(new_rules);
+                active_policy_set_ = new_set;
                 loaded_count = rules_.size();
             }
             THEMIS_INFO("Loaded {} policy rules from YAML: {}", loaded_count, path);
@@ -649,18 +707,19 @@ bool PolicyManager::importRules(const nlohmann::json &j) {
         std::unordered_map<std::string, PolicyRule> new_rules;
         for (const auto &rule_json : j["rules"]) {
             PolicyRule rule = PolicyRule::fromJson(rule_json);
-            if (rule.id.empty()) {
-                throw std::invalid_argument("policy rule is missing a non-empty id");
-            }
+            validatePolicyRuleForImport(rule);
             if (!new_rules.emplace(rule.id, std::move(rule)).second) {
                 throw std::invalid_argument("duplicate policy rule id");
             }
         }
 
+        auto new_set = makePolicySet(new_rules);
         size_t imported_count = 0;
         {
+            std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
             std::lock_guard<std::mutex> lock(mutex_);
             rules_.swap(new_rules);
+            active_policy_set_ = new_set;
             imported_count = rules_.size();
         }
 
@@ -681,7 +740,7 @@ bool PolicyManager::matchPattern(const std::string &pattern, const std::string &
         return true;
     }
     // Simple wildcard matching
-    if (pattern.back() == '*' && pattern.size() > 1) {
+    if (pattern.size() > 1 && pattern.back() == '*') {
         std::string prefix = pattern.substr(0, pattern.size() - 1);
         return value.find(prefix) == 0;
     }
@@ -947,30 +1006,12 @@ bool PolicyManager::reloadPolicies(const std::string &path, std::string *err) {
     }
 
     // 4. Build the new PolicySet snapshot via the public listRules() API.
-    auto new_set = std::make_shared<PolicySet>();
+    std::unordered_map<std::string, PolicyRule> staged_rules;
     for (const auto &rule : staging->listRules()) {
-        new_set->rules[rule.id] = rule;
+        staged_rules[rule.id] = rule;
     }
-    // Derive a deterministic version identifier from sorted rule IDs.
-    // Note: std::hash is not cryptographically secure; this hash is used
-    // only as a stable version tag for logging and audit entries, not for
-    // integrity verification.
-    std::vector<std::string> ids = {};
-
-    ids.reserve(new_set->rules.size());
-    for (const auto &[id, rule] : new_set->rules) {
-        ids.push_back(id);
-    }
-    std::sort(ids.begin(), ids.end());
-    std::string concat = {};
-    for (const auto &id : ids) {
-        concat += id;
-        concat += '|';
-    }
-    new_set->version_hash = std::to_string(std::hash<std::string>{}(concat));
-    new_set->loaded_at
-        = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
-              .count();
+    // std::hash is a stable version tag for diagnostics, not integrity.
+    auto new_set = makePolicySet(staged_rules);
 
     // 5. Atomically promote the new PolicySet (double-buffer swap).
     //    Readers that already hold a shared_ptr snapshot to the old PolicySet
@@ -978,11 +1019,8 @@ bool PolicyManager::reloadPolicies(const std::string &path, std::string *err) {
     //    holders release it.
     {
         std::unique_lock<std::shared_mutex> wlock(policy_set_mutex_);
-        active_policy_set_ = new_set; // implicit conversion to shared_ptr<const PolicySet>
-    }
-    // Also update rules_ so management operations (addRule, etc.) remain consistent.
-    {
         std::lock_guard<std::mutex> lock(mutex_);
+        active_policy_set_ = new_set; // implicit conversion to shared_ptr<const PolicySet>
         rules_ = new_set->rules;
     }
 

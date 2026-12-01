@@ -227,6 +227,42 @@ TEST_F(Phase23Test, DuplicateJsonRulesKeepPreviousRules) {
     EXPECT_FALSE(manager.getRule("duplicate").has_value());
 }
 
+TEST_F(Phase23Test, EmptyRulePatternsKeepPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "empty-pattern"},
+             {"resources", nlohmann::json::array({""})}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+}
+
+TEST_F(Phase23Test, ImportedRulesAreUsedForEvaluationImmediately) {
+    PolicyManager manager;
+    nlohmann::json imported = {
+        {"rules", nlohmann::json::array({
+            {{"id", "public-read"},
+             {"resources", nlohmann::json::array({"data/public/*"})},
+             {"actions", nlohmann::json::array({"read"})},
+             {"required_roles", nlohmann::json::array()}}
+        })}
+    };
+
+    ASSERT_TRUE(manager.importRules(imported));
+    const auto decision = manager.evaluatePolicy(
+        "data/public/item", "read", {});
+    EXPECT_TRUE(decision.allowed);
+    ASSERT_EQ(decision.applied_rules.size(), 1u);
+    EXPECT_EQ(decision.applied_rules.front(), "public-read");
+}
+
 TEST_F(Phase23Test, P2304_ActivateNonExistentRule) {
     PolicyManager pm;
     

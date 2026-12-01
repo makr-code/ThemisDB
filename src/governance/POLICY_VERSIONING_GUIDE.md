@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,9 +64,9 @@ provided by this summary.
    preserve records according to the deployment's own retention policy.
 
 Do not treat example code from earlier revisions as a complete runbook.
-`test_policy_versioning_and_approval.cpp` remains quarantined from the
-governance module-focused CMake loop pending canonical project configure,
-build, and run validation. The focused target now lists its change-manager and
+`test_policy_versioning_and_approval.cpp` is registered by the governance
+module-focused CMake loop. Canonical build and passing CTest evidence are still
+required. The focused target lists its change-manager and
 approval implementation units explicitly, and stale source API references
 were reconciled, but the suite has not been linked or run in this environment.
 The project configure currently stops because RocksDB is unavailable.

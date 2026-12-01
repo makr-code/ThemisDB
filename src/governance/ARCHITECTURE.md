@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -60,9 +60,9 @@ OperationalAuditLogger ──> bounded event storage / export / correlation help
 The diagram represents independent module surfaces, not an automatic pipeline.
 In particular, calling `PolicyEngine::checkQueryPermission()` does not itself
 mask a response or execute/cancel a query. OPA REST failure can produce
-`std::nullopt`, after which `PolicyEngine` uses native evaluation. Explicit
-WASM mode uses only an injected evaluator and otherwise returns an explicit
-strict deny, preventing native fallback; see
+`std::nullopt`, after which `PolicyEngine` returns an explicit strict deny.
+Explicit WASM mode uses only an injected evaluator and also returns strict deny
+when unavailable, preventing evaluator substitution; see
 [`TRUST.md`](TRUST.md).
 
 ## Component ownership
@@ -99,13 +99,13 @@ call graph.
 
 ## Failure and storage boundaries
 
-- `PolicyEngine::loadFromYAML` stages before publication, and
-  `PolicyManager::reloadPolicies` stages in another manager; a failed staged
-  reload retains the published state. Direct `PolicyManager::loadRules` and
-  `importRules` instead clear and populate the management map during parsing:
-  a later conversion failure can leave a partial map.
-- OPA REST failures can fall back to native evaluation. This is not equivalent
-  to evaluating the external policy.
+- `PolicyEngine::loadFromYAML`, `PolicyManager::reloadPolicies`, direct
+  `PolicyManager::loadRules`, and `importRules` stage candidates before
+  publication. Parse, semantic, duplicate-ID, and conversion failures retain
+  the previously published state.
+- Selected OPA REST failure returns strict deny through `PolicyEngine`. This is
+  availability degradation, not native approval and not external-policy
+  evaluation.
 - Without an injected WASM evaluator, explicit WASM mode returns an enforced
   strict deny. Bundle-file presence does not produce an allow, and the adapter
   does not fall back to REST or native evaluation in this mode.
@@ -128,7 +128,7 @@ incremental snapshot, not proof of the current worktree.
 string ID, resources/prefix patterns, actions, roles, classification string,
 effects, priority, and per-rule version. There is no tenant in this rule key.
 [`PolicyManager`](policy_manager.cpp) loads YAML or JSON into an in-memory
-ID-keyed map; duplicate IDs replace earlier entries. YAML does not load the
+ID-keyed map; duplicate IDs reject the candidate. YAML does not load the
 per-rule `version` fields that JSON reads. `saveRules` writes JSON rather than
 RocksDB, and its result is not a storage transaction. `listRules` reads the
 management map; [`ComplianceReporter::generatePolicySummary`](compliance_reporting.cpp)
@@ -143,7 +143,9 @@ mismatch removes a rule rather than yielding denial. Results are priority-sorted
 but all matching effects aggregate: requirements/audit flags OR, export/cache
 AND, minimum retention against the 365-day default, strictest recognized
 redaction against `standard`, and **lexicographic** classification maximum.
-No match returns `allowed=true`; the aggregation never changes that field.
+No match now returns strict denial. Role mismatch therefore cannot silently
+become permission, while a matched rule set retains the existing aggregation
+semantics.
 [`CrossTenantPolicyInheritance`](cross_tenant_policy_inheritance.cpp) snapshots
 shared manager pointers for the ancestor chain and merges their decisions; it
 uses a different explicit classification ranking, skips absent managers, and
@@ -156,8 +158,9 @@ remain alive, but concurrent reload/management operations can see or produce
 different generations. After the first reload evaluation uses the snapshot,
 while add/update/remove and reporting use the management map. Its version tag
 hashes only sorted IDs, not effects or per-rule versions, and is not an
-integrity digest. Direct load/import failures can leave partial management
-state. See [GOV-DATA-01 and GOV-DATA-02](ROADMAP.md#governance-data-contract-follow-ups).
+integrity digest. Direct load/import failures retain prior management state;
+the generation is still not shared atomically with the evaluation snapshot.
+See [GOV-DATA-01 and GOV-DATA-02](ROADMAP.md#governance-data-contract-follow-ups).
 
 ### Classification and masking policy → JSON helper
 
@@ -165,7 +168,8 @@ state. See [GOV-DATA-01 and GOV-DATA-02](ROADMAP.md#governance-data-contract-fol
 profiles, resource mappings, mode and `data_masking` rules and swaps them
 under its mutex. A masking rule holds only a leaf field name, strategy,
 truncate length and collection secret: no tenant, resource, path, scalar type,
-or policy generation. Unknown strategy becomes REDACT. `checkQueryPermission`
+or policy generation. Unknown strategy or invalid truncate/tokenize
+configuration rejects the candidate. `checkQueryPermission`
 evaluates first and copies the masking policy under a separate lock, so a reload
 can mix decision and masking generations. The returned policy is descriptive
 until a consumer applies it.
@@ -203,8 +207,9 @@ delegates to a shared pointer snapshot. The policy snapshots its restricted
 collection set and optional shared audit/lineage pointers; it denies the two
 named classifications or any restricted collection, otherwise permits. Field
 selectors and purpose are recorded metadata, not per-field decisions or JSON
-transforms. Without that policy, the engine's existing classification-only
-fallback has no restricted-collection or lineage decision.
+transforms. Without that policy, the engine's classification-only fallback
+permits only the recognized `offen` and `vs-nfd` values and has no
+restricted-collection or lineage decision.
 
 On permit, the policy records a `MODEL_TRAINING` lineage event **before** the
 consumer completes export/training, ignores `recordEvent`'s outcome, then reads

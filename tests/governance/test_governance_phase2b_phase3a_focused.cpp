@@ -11,6 +11,7 @@
 #include "governance/compliance_reporting.h"
 #include "governance/policy_manager.h"
 #include "governance/policy_engine.h"
+#include "governance/model_governance.h"
 
 #include <algorithm>
 #include <chrono>
@@ -300,6 +301,16 @@ TEST_F(Phase2B3ATest, P3A03_HeaderCannotWeakenConfiguredControls) {
     EXPECT_EQ(decision.mode, "enforce");
     EXPECT_TRUE(decision.encrypt_logs);
     EXPECT_EQ(decision.redaction, "strict");
+}
+
+TEST_F(Phase2B3ATest, P3A03_MissingModelClassificationFailsClosed) {
+    PolicyEngine engine;
+    ModelTrainingExportRequest request;
+    request.export_job_id = "missing-classification";
+
+    const auto decision = engine.checkExportPermission(request);
+    EXPECT_FALSE(decision.is_permitted);
+    EXPECT_FALSE(decision.denial_reason.empty());
 }
 
 // ========== P3B-01: Conflict Detection Helper ==========

@@ -166,18 +166,21 @@ bool PolicyEngine::loadFromYAML(const std::string &yaml_path) {
                     if (r["field"]) {
                         rule.field_name = r["field"].as<std::string>();
                     }
-                    if (r["strategy"]) {
-                        const std::string strat = normalize(r["strategy"].as<std::string>());
-                        if (strat == "tokenize") {
-                            rule.strategy = MaskingStrategy::TOKENIZE;
-                        } else if (strat == "truncate") {
-                            rule.strategy = MaskingStrategy::TRUNCATE;
-                        } else if (strat == "hash") {
-                            rule.strategy = MaskingStrategy::HASH;
-                        } else {
-                            throw std::invalid_argument(
-                                "data_masking rule uses unsupported strategy '" + strat + "'");
-                        }
+                    if (!r["strategy"]) {
+                        throw std::invalid_argument("data_masking rule is missing strategy");
+                    }
+                    const std::string strat = normalize(r["strategy"].as<std::string>());
+                    if (strat == "tokenize") {
+                        rule.strategy = MaskingStrategy::TOKENIZE;
+                    } else if (strat == "truncate") {
+                        rule.strategy = MaskingStrategy::TRUNCATE;
+                    } else if (strat == "hash") {
+                        rule.strategy = MaskingStrategy::HASH;
+                    } else if (strat == "redact") {
+                        rule.strategy = MaskingStrategy::REDACT;
+                    } else {
+                        throw std::invalid_argument(
+                            "data_masking rule uses unsupported strategy '" + strat + "'");
                     }
                     if (r["truncate_length"]) {
                         rule.truncate_length = r["truncate_length"].as<int>();
@@ -227,6 +230,10 @@ bool PolicyEngine::loadFromYAML(const std::string &yaml_path) {
                     "vs_classification profile '" + level
                     + "' has negative retention_days");
             }
+        }
+        if (new_profiles.empty() && new_mapping.empty() && !config["data_masking"]) {
+            throw std::invalid_argument(
+                "governance configuration contains no recognized policy state");
         }
 
         // Capture mtime before taking the lock to minimise lock hold time
@@ -443,10 +450,14 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
     }
 
     // ---- OPA evaluation (alternative policy engine) -----------------------
-    // If an OPA evaluator is configured, try it first.  Fall back to native
-    // evaluation when OPA is unavailable (returns nullopt) and emit counter.
+    // If an OPA evaluator is configured, selected evaluator failure is strict deny.
     if (evaluator) {
-        auto opa_result = evaluator->evaluate(headers, route);
+        std::optional<PolicyDecision> opa_result;
+        try {
+            opa_result = evaluator->evaluate(headers, route);
+        } catch (...) {
+            opa_result = std::nullopt;
+        }
         if (opa_result.has_value()) {
             PolicyDecision d = *opa_result;
             if (!isValidMode(d.mode) || !isValidRedaction(d.redaction)
@@ -578,9 +589,10 @@ PolicyDecision PolicyEngine::evaluate(const std::unordered_map<std::string, std:
     auto redact = normalize(get("X-Redaction-Level"));
     if (!redact.empty()) {
         if (redact == "strict"
-            || (redact == "standard" && d.redaction == "none")
             || (redact != "none" && redact != "standard" && redact != "strict")) {
             d.redaction = "strict";
+        } else if (redact == "standard" && d.redaction == "none") {
+            d.redaction = "standard";
         }
     }
 
@@ -660,7 +672,12 @@ SimulationResult PolicyEngine::simulateDecision(const SimulationRequest &request
     // accurately reflects what evaluate() would return.  Audit logging is
     // intentionally suppressed (side-effect-free requirement).
     if (evaluator) {
-        auto opa_result = evaluator->evaluate(headers, route);
+        std::optional<PolicyDecision> opa_result;
+        try {
+            opa_result = evaluator->evaluate(headers, route);
+        } catch (...) {
+            opa_result = std::nullopt;
+        }
         if (opa_result.has_value()) {
             result.decision        = *opa_result;
             if (!isValidMode(result.decision.mode)
@@ -760,9 +777,10 @@ SimulationResult PolicyEngine::simulateDecision(const SimulationRequest &request
     auto redact = normalize(get("X-Redaction-Level"));
     if (!redact.empty()) {
         if (redact == "strict"
-            || (redact == "standard" && d.redaction == "none")
             || (redact != "none" && redact != "standard" && redact != "strict")) {
             d.redaction = "strict";
+        } else if (redact == "standard" && d.redaction == "none") {
+            d.redaction = "standard";
         }
     }
 

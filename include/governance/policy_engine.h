@@ -177,9 +177,12 @@ class PolicyEngine {
     void setModelGovernancePolicy(std::shared_ptr<ModelGovernancePolicy> policy);
 
     /**
-     * @brief Check Export Permission.
-     * @param[in] request Input parameter.
-     * @return Return value.
+     * @brief Checks model-training export permission.
+     * @param[in] request Job, collection, user, and classification context.
+     * @return Permit only from the configured policy or a recognized
+     *         `offen`/`vs-nfd` fallback classification; otherwise deny with a
+     *         reason. Lineage/caller side effects are owned by the active
+     *         `ModelGovernancePolicy`.
      */
     ModelGovernanceDecision checkExportPermission(const ModelTrainingExportRequest &request) const;
 

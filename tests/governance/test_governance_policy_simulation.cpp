@@ -216,6 +216,16 @@ TEST_F(PolicySimulationTest, SimulateDecision_HeaderOverride_RedactionLevel) {
     EXPECT_EQ(result.decision.redaction, "strict");
 }
 
+TEST_F(PolicySimulationTest, SimulateDecision_StandardRedactionStrengthensNone) {
+    SimulationRequest req;
+    req.headers["X-Classification"] = "offen";
+    req.headers["X-Redaction-Level"] = "standard";
+    req.route = "/public";
+
+    const auto result = engine_.simulateDecision(req);
+    EXPECT_EQ(result.decision.redaction, "standard");
+}
+
 TEST_F(PolicySimulationTest, SimulateDecision_HeaderOverride_EncryptLogs_True) {
     SimulationRequest req;
     req.headers["X-Classification"] = "offen";  // offen profile: log_encryption=false
