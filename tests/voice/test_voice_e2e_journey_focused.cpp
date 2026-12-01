@@ -390,8 +390,9 @@ TEST_F(E2EJourneyFixture, NoSessionCrosstalk) {
     auto response1 = simulator_.getResponse(session1);
     auto response2 = simulator_.getResponse(session2);
     
-    // Sessions should not interfere
-    EXPECT_TRUE(true) << "Sessions should remain isolated";
+    // Both sessions should produce their own response without cross-talk.
+    EXPECT_EQ(response1, "response_to_command");
+    EXPECT_EQ(response2, "response_to_command");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
