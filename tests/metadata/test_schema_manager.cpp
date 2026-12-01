@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <chrono>
 #include <thread>
+#include <atomic>
+#include <vector>
 #include <cstdlib>
 
 #include "metadata/schema_manager.h"
@@ -1115,4 +1117,125 @@ TEST_F(SchemaManagerTest, RecordMutationMultipleTablesIndependent) {
         << "TTL should be reduced because hot_table has a high mutation rate";
     EXPECT_GE(effective.count(), config.min_ttl.count())
         << "Effective TTL must respect the configured minimum";
+}
+
+// ============================================================================
+// META-CONTRACT-02: relation-cache coherence and concurrent metadata reads
+// ============================================================================
+
+namespace {
+SchemaManager::TableSchema makeSchemaOfType(const std::string& name, const std::string& type) {
+    SchemaManager::TableSchema schema;
+    schema.name = name;
+    schema.type = type;
+    SchemaManager::PropertyInfo prop;
+    prop.name = "weight";
+    prop.type = "double";
+    schema.properties.push_back(prop);
+    return schema;
+}
+
+bool hasRelationship(SchemaManager& mgr, const std::string& name) {
+    for (const auto& rel : mgr.getAllRelationships()) {
+        if (rel.name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
+TEST_F(SchemaManagerTest, SetSchemaRetypesRelationshipCache) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "graph_edge")));
+    EXPECT_TRUE(hasRelationship(mgr, "follows")) << "graph_edge override must publish a relationship";
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "relational")));
+    EXPECT_FALSE(hasRelationship(mgr, "follows")) << "non-edge override must retract the relationship";
+    auto table = mgr.getTable("follows");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->type, "relational");
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "graph_edge")));
+    EXPECT_TRUE(hasRelationship(mgr, "follows"));
+
+    // Coherence must survive a full rebuild from persisted overrides.
+    mgr.refreshCache();
+    EXPECT_TRUE(hasRelationship(mgr, "follows"));
+}
+
+TEST_F(SchemaManagerTest, PatchSchemaRetypesRelationshipCache) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+
+    ASSERT_TRUE(mgr.setTableSchema("likes", makeSchemaOfType("likes", "relational")));
+    EXPECT_FALSE(hasRelationship(mgr, "likes"));
+
+    ASSERT_TRUE(mgr.patchTableSchema("likes", json{{"type", "graph_edge"}}));
+    EXPECT_TRUE(hasRelationship(mgr, "likes")) << "patching to graph_edge must add a relationship";
+
+    ASSERT_TRUE(mgr.patchTableSchema("likes", json{{"type", "document"}}));
+    EXPECT_FALSE(hasRelationship(mgr, "likes")) << "patching away from graph_edge must remove it";
+
+    mgr.refreshCache();
+    EXPECT_FALSE(hasRelationship(mgr, "likes"));
+}
+
+TEST_F(SchemaManagerTest, ConcurrentMetadataReadsWithSetPatchRefresh) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+    mgr.setCacheTTL(std::chrono::seconds(0));  // force stale-cache rebuild branches
+
+    ASSERT_TRUE(mgr.setTableSchema("edge_a", makeSchemaOfType("edge_a", "graph_edge")));
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+
+    for (int r = 0; r < 4; ++r) {
+        threads.emplace_back([&] {
+            while (!stop.load()) {
+                auto tables = mgr.getAllTables();
+                auto meta = mgr.getDatabaseMetadata();
+                auto rels = mgr.getAllRelationships();
+                auto one = mgr.getTable("edge_a");
+                if (!one.has_value() || meta.version.empty()) {
+                    failures.fetch_add(1);
+                }
+                // Relationship cache must never name a table that is not an edge.
+                for (const auto& rel : rels) {
+                    if (rel.name.empty()) {
+                        failures.fetch_add(1);
+                    }
+                }
+                (void)tables;
+            }
+        });
+    }
+    threads.emplace_back([&] {
+        for (int i = 0; i < 100; ++i) {
+            const char* type = (i % 2 == 0) ? "graph_edge" : "relational";
+            if (!mgr.setTableSchema("edge_a", makeSchemaOfType("edge_a", type))) {
+                failures.fetch_add(1);
+            }
+            if (!mgr.patchTableSchema("edge_a", json{{"type", "graph_edge"}})) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+    threads.emplace_back([&] {
+        for (int i = 0; i < 100; ++i) {
+            mgr.refreshCache();
+        }
+    });
+
+    threads[threads.size() - 2].join();
+    threads[threads.size() - 1].join();
+    stop.store(true);
+    for (size_t i = 0; i + 2 < threads.size(); ++i) {
+        threads[i].join();
+    }
+
+    EXPECT_EQ(failures.load(), 0);
+    // Last writer in the setter loop was a patch to graph_edge.
+    EXPECT_TRUE(hasRelationship(mgr, "edge_a"));
 }

@@ -141,8 +141,19 @@ pending; no runtime reproduction or performance result is claimed.
     persisted key/name mismatches with warning diagnostics; the invalid
     override is not published and normal discovery remains available. Focused
     tests cover HTTP response categories, invalid-patch and unavailable-storage
-    mutations, and invalid persisted-override fallback. Process-stop crash
-    windows and concurrent real-writer coverage remain open.
+    mutations, and invalid persisted-override fallback.
+  - **Delivered 2026-12-01 (follow-up):** set/patch now keep `rel_cache_`
+    coherent with the published override (graph_edge adds/replaces, non-edge
+    erases); `getAllTables` and `getDatabaseMetadata` read under the write lock
+    after a stale-cache rebuild. Real SchemaManager/RocksDB tests in
+    `tests/metadata/test_schema_manager.cpp`
+    (`SetSchemaRetypesRelationshipCache`, `PatchSchemaRetypesRelationshipCache`,
+    `ConcurrentMetadataReadsWithSetPatchRefresh`) cover relationship
+    add/retype/removal across refresh and concurrent reads with set/patch/
+    refresh. The changed translation units were syntax-checked; the focused
+    ctest target was not run in this environment (no configured build tree).
+    **Remaining:** process-stop-after-persistence crash windows, representative
+    (TSan/high-cardinality) stress evidence, and cross-manager coherence.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

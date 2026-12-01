@@ -216,11 +216,11 @@ disconnect does not cancel an in-progress mutation and leaves the client
 outcome unknown if the write was committed. The per-instance cache mutex
 serializes these methods, but does not coordinate separate managers or undo
 an accepted storage write if the process stops before local publication.
-Table mutations do not update `rel_cache_` until rebuild; rebuild creates
-`node -> node` relationships for graph-edge types, and a non-edge custom
-override does not remove a relationship already inferred earlier in that
-rebuild. This remains a single-manager publication boundary, not cross-manager
-coherence.
+`setTableSchema`/`patchTableSchema` publish `rel_cache_` together with
+`table_cache_` under the write lock: a `graph_edge` override adds or replaces a
+`node -> node` relationship, and a non-edge override erases it. A full rebuild
+produces the same result from persisted overrides. This remains a
+single-manager publication boundary, not cross-manager coherence.
 
 The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
 trigger the optional continuous-learning loop after a successful response.
@@ -279,12 +279,13 @@ metadata service, result envelope, or implicit DDL/reindex path is proposed.
 ## Fehlerpfade und Resilienz
 
 Thread-safety is per interface, not a module-wide guarantee. `SchemaManager`
-uses a shared mutex for cache access, but [`getAllTables` and
-`getDatabaseMetadata`](schema_manager.cpp) release their shared lock for a
-stale cache and leave the write-lock scope before copying cache data. A
-concurrent refresh can therefore modify that data while it is being read.
-This is a source-based race risk, not a reproduced failure; the fix and
-concurrency evidence are tracked in [ROADMAP.md](ROADMAP.md).
+uses a shared mutex for cache access. After a stale-cache rebuild,
+`getTable`, `getAllTables`, `getAllRelationships` and `getDatabaseMetadata`
+copy cache data while still holding the write lock, so a concurrent refresh
+cannot modify the data being read. A focused real SchemaManager/RocksDB test
+exercises concurrent readers with set/patch/refresh (see
+[ROADMAP.md](ROADMAP.md)); it is a regression check, not a representative
+stress or sanitizer result.
 `toJSON()` obtains tables, relationships and metadata in separate calls, so a
 refresh or mutation between them can produce a mixed-generation result; an
 atomic snapshot is not established. Concurrent TTL reconfiguration is also

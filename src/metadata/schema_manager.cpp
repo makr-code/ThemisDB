@@ -220,6 +220,14 @@ std::vector<SchemaManager::TableSchema> SchemaManager::getAllTables() {
         if (!isCacheValid()) {
             buildCache();
         }
+        // Read under the write lock — no unlocked read after rebuild.
+        std::vector<TableSchema> tables = {};
+        tables.reserve(table_cache_.size());
+        for (const auto& [name, schema] : table_cache_) {
+            tables.push_back(schema);
+        }
+        spdlog::debug("SchemaManager: getAllTables() returned {} tables",tables.size());
+        return tables;
     }
     
     // Extract tables from cache
@@ -314,13 +322,14 @@ std::vector<SchemaManager::RelationshipSchema> SchemaManager::getAllRelationship
  */
 SchemaManager::DatabaseMetadata SchemaManager::getDatabaseMetadata() {
     std::shared_lock<std::shared_mutex> lock(cache_mutex_);
+    std::unique_lock<std::shared_mutex> write_lock(cache_mutex_, std::defer_lock);
     if (!isCacheValid()) {
         lock.unlock();
-        std::unique_lock<std::shared_mutex> write_lock(cache_mutex_);
+        write_lock.lock();
         if (!isCacheValid()) {
             buildCache();
         }
-        // Fall through: write_lock still held; read cache below under unique_lock.
+        // write_lock stays held for the cache reads below.
     }
     
     DatabaseMetadata metadata;
@@ -968,6 +977,25 @@ std::string SchemaManager::determineTableType(std::string_view table_name) {
     return "relational";
 }
 
+/// Keep the relationship cache coherent with a published override.
+/// Caller must hold the cache write lock.
+static void publishRelationLocked(
+    std::map<std::string, SchemaManager::RelationshipSchema>& rel_cache,
+    std::string_view table_name,
+    const SchemaManager::TableSchema& schema) {
+    const std::string key(table_name);
+    if (schema.type == "graph_edge") {
+        SchemaManager::RelationshipSchema rel;
+        rel.name = key;
+        rel.from_table = "node";
+        rel.to_table = "node";
+        rel.properties = schema.properties;
+        rel_cache[key] = std::move(rel);
+    } else {
+        rel_cache.erase(key);
+    }
+}
+
 bool SchemaManager::isCacheValid() const {
     if (table_cache_.empty()) {
         return false;
@@ -1159,6 +1187,7 @@ SchemaManager::SchemaMutationResult SchemaManager::setTableSchemaWithResult(
     
     // Also update the cache so it's immediately available
     table_cache_[std::string(table_name)] = schema;
+    publishRelationLocked(rel_cache_, table_name, schema);
     lock.unlock();
     
     spdlog::info("SchemaManager: Stored custom schema for table '{}'", table_name);
@@ -1352,6 +1381,7 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
 
     custom_schemas_[std::string(table_name)] = schema;
     table_cache_[std::string(table_name)] = schema;
+    publishRelationLocked(rel_cache_, table_name, schema);
     lock.unlock();
     
     spdlog::info("SchemaManager: Patched schema for table '{}'", table_name);
