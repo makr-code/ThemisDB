@@ -558,6 +558,19 @@ public:
     [[nodiscard]] InferenceResponse managedGenerate(const InferenceRequest& request);
 
     /**
+     * @brief Dispatch speculative draft generation through shared admission.
+     * @param request Effective request used to produce draft tokens.
+     * @param k Maximum draft-token count.
+     * @param vocab_size_hint Optional vocabulary-size hint.
+     * @return Draft tokens and logits.
+     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full.
+     */
+    [[nodiscard]] DraftTokensResult managedGenerateDraftTokens(
+        const InferenceRequest& request,
+        size_t k,
+        size_t vocab_size_hint);
+
+    /**
      * @brief Dispatch RAG generation through shared process/model/VRAM admission.
      * @param rag_context Retrieved context forwarded unchanged to generateRAG().
      * @param request Request forwarded unchanged to generateRAG().

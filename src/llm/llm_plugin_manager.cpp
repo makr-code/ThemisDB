@@ -13,6 +13,7 @@
 #include "llm/grafana_metrics.h"
 #include "llm/context_window_budget.h"
 #include "llm/inference_input_limits.h"
+#include "llm/inference_admission.h"
 #include "llm/llama_wrapper.h"
 #include "llm/embedded_llm.h"
 #include "llm/ssm_state_rocksdb_store.h"
@@ -40,68 +41,6 @@ namespace themis {
 namespace llm {
 
 namespace {
-
-struct ManagedInferenceAdmissionState {
-    std::mutex mutex;
-    std::size_t active_calls = 0;
-    std::unordered_map<std::string, std::size_t> active_calls_by_model;
-};
-
-ManagedInferenceAdmissionState& managedInferenceAdmissionState() {
-    static ManagedInferenceAdmissionState state;
-    return state;
-}
-
-class InferenceAdmissionSlot {
-public:
-    explicit InferenceAdmissionSlot(std::string model_id)
-        : state_(managedInferenceAdmissionState()), model_id_(std::move(model_id)) {
-        std::lock_guard<std::mutex> lock(state_.mutex);
-        const auto model = state_.active_calls_by_model.find(model_id_);
-        const auto active_for_model = model == state_.active_calls_by_model.end()
-            ? 0
-            : model->second;
-        if (state_.active_calls >= kMaxConcurrentInferenceRequests ||
-            active_for_model >= kMaxConcurrentInferenceRequestsPerModel) {
-            throw InferenceAdmissionRejected();
-        }
-
-        if (model == state_.active_calls_by_model.end()) {
-            state_.active_calls_by_model.emplace(model_id_, 1);
-        } else {
-            ++model->second;
-        }
-        ++state_.active_calls;
-    }
-
-    ~InferenceAdmissionSlot() {
-        std::lock_guard<std::mutex> lock(state_.mutex);
-        --state_.active_calls;
-        const auto model = state_.active_calls_by_model.find(model_id_);
-        if (model != state_.active_calls_by_model.end() && --model->second == 0) {
-            state_.active_calls_by_model.erase(model);
-        }
-    }
-
-    InferenceAdmissionSlot(const InferenceAdmissionSlot&) = delete;
-    InferenceAdmissionSlot& operator=(const InferenceAdmissionSlot&) = delete;
-
-private:
-    ManagedInferenceAdmissionState& state_;
-    std::string model_id_;
-};
-
-std::string admissionModelId(const ILLMPlugin& plugin) {
-    if (const auto model = plugin.getModelInfo()) {
-        if (!model->model_id.empty()) {
-            return model->model_id;
-        }
-        if (!model->name.empty()) {
-            return model->name;
-        }
-    }
-    return "plugin:" + std::to_string(reinterpret_cast<std::uintptr_t>(&plugin));
-}
 
 } // namespace
 
@@ -445,8 +384,7 @@ InferenceResponse LLMPluginManager::generate(const InferenceRequest& request) {
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    InferenceAdmissionSlot slot(admissionModelId(*plugin));
-    return plugin->generate(request);
+    return plugin->managedGenerate(request);
 }
 
 /**
@@ -498,8 +436,7 @@ InferenceResponse LLMPluginManager::generateRAG(
         throw std::runtime_error("Requested LLM model/plugin is not registered: " + request.model_id);
     }
 
-    InferenceAdmissionSlot slot(admissionModelId(*plugin));
-    auto response = plugin->generateRAG(rag_context, request);
+    auto response = plugin->managedGenerateRAG(rag_context, request);
     spdlog::info(
         "LLMPluginManager::generateRAG complete: success={} tokens_generated={} inference_time_ms={:.2f} cache_hit={} error_len={}",
         response.success,
@@ -558,8 +495,7 @@ std::vector<float> LLMPluginManager::embed(const std::string& text) {
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
-    InferenceAdmissionSlot slot(admissionModelId(*plugin));
-    return plugin->embed(text);
+    return plugin->managedEmbed(text);
 }
 
 IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
@@ -570,7 +506,9 @@ IdentifiedEmbedding LLMPluginManager::embedIdentified(const std::string& text) {
     if (!plugin) {
         throw std::runtime_error("No default LLM plugin available");
     }
-    InferenceAdmissionSlot slot(admissionModelId(*plugin));
+    InferenceRequest request;
+    request.prompt = text;
+    InferenceAdmissionLease lease(*plugin, request, InferenceWorkload::Embedding);
     if (auto* wrapper = dynamic_cast<LlamaWrapper*>(plugin.get())) {
         return wrapper->embedIdentified(text);
     }

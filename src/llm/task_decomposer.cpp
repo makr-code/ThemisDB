@@ -991,7 +991,7 @@ TaskDecompositionResult TaskDecomposer::decompose(
             "You are a structured planning assistant.  "
             "Always output valid JSON arrays as instructed.");
 
-        InferenceResponse resp = plugin->generate(req);
+        InferenceResponse resp = plugin->managedGenerate(req);
         ++attempts;
 
         final_result = parseResponse(resp.success ? resp.text : "", prompt);

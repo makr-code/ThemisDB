@@ -265,7 +265,7 @@ public:
                 return result;
             }
 
-            InferenceResponse response = plugin_->generate(plugin_request);
+            InferenceResponse response = plugin_->managedGenerate(plugin_request);
             if (!response.success) {
                 result.success = false;
                 result.error = response.error_message.empty()

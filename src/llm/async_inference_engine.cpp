@@ -1125,7 +1125,7 @@ InferenceResponse AsyncInferenceEngine::processRequest(
     // structured failed response rather than throwing across the async boundary.
     InferenceResponse response;
     try {
-        response = plugin_snapshot->generate(effective_request);
+        response = plugin_snapshot->managedGenerate(effective_request);
     } catch (const std::exception& e) {
         const std::string err = std::string("Plugin generate failed: ") + e.what();
         spdlog::error("AsyncInferenceEngine: request {} plugin generate failed: {}",

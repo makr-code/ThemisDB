@@ -201,6 +201,8 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
         return false;
     }
 
+    InferenceAdmissionLease lease(
+        *plugin, request, InferenceWorkload::Generation);
     if (const auto llama_wrapper = std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         out_target_logits =
             llama_wrapper->computeTargetLogitsForTokens(request, draft_tokens);
@@ -1872,9 +1874,9 @@ void InferenceEngineEnhanced::processBatch(
 
             if (!used_speculative) {
                 if (self_rag.rag_context.has_value()) {
-                    response = plugin->generateRAG(*self_rag.rag_context, effective_request);
+                    response = plugin->managedGenerateRAG(*self_rag.rag_context, effective_request);
                 } else {
-                    response = plugin->generate(effective_request);
+                    response = plugin->managedGenerate(effective_request);
                 }
             }
 
@@ -2163,7 +2165,7 @@ std::vector<float> InferenceEngineEnhanced::computeEmbeddingForCache(const std::
     }
 
     try {
-        return plugin->embed(text);
+        return plugin->managedEmbed(text);
     } catch (const std::exception& e) {
         spdlog::warn("Embedding computation failed for cache lookup: {}", e.what());
         return {};
@@ -2659,6 +2661,8 @@ bool InferenceEngineEnhanced::trySpeculativeGeneration(
                     InferenceRequest gen_req = req;
                     gen_req.max_tokens      = static_cast<int>(k);
                     gen_req.stream_callback = nullptr;
+                    // The enclosing managedGenerateDraftTokens lease covers
+                    // this nested draft generation dispatch.
                     const auto resp = local_draft_plugin->generate(gen_req);
 
                     // Step 2: tokenize draft text.
@@ -2705,7 +2709,7 @@ bool InferenceEngineEnhanced::trySpeculativeGeneration(
         }
 
         try {
-            draft_result = draft_plugin->generateDraftTokens(
+            draft_result = draft_plugin->managedGenerateDraftTokens(
                 draft_request, K, vocab_size);
         } catch (const std::exception& e) {
             // Always clear the injected fn even on failure.
@@ -2834,7 +2838,7 @@ bool InferenceEngineEnhanced::trySpeculativeGeneration(
     // In a production llama.cpp integration this would re-use the KV cache
     // built during draft verification; here we generate from scratch.
     try {
-        response = target_plugin->generate(request);
+        response = target_plugin->managedGenerate(request);
         response.metadata["speculative_accepted"] =
             static_cast<uint64_t>(verify_result.num_accepted);
         response.metadata["speculative_all_accepted"] = verify_result.all_accepted;
