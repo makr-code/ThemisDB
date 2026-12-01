@@ -139,7 +139,8 @@ class DualReadValidator {
    * @param current_index_path Identity/path supplied unchanged to the adapter.
    * @param previous_index_path Baseline identity/path; it is never a serving
    *        fallback.
-   * @param query_executor Owning adapter. An empty function configures a
+   * @param query_executor Owning adapter. It must be safe for any concurrency
+   *        used by the composing service. An empty function configures a
    *        degraded validator and is never treated as successful empty output.
    */
   explicit DualReadValidator(const std::string& current_index_path,

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,6 +26,13 @@ Exact model backend not verifiable from final document text alone.
 No production retrieval latency, throughput, memory, CPU, GPU, p95, or p99
 baseline is established by the current module.
 
+The dual-read helper now has deterministic safety gates, not performance gates:
+`top_k <= 1000`, batch size `<= 10000`, retained current/baseline results
+`<= 200000`, one adapter call per side, zero retries, and no automatic fallback.
+Focused tests reproduce complete, invalid, and degraded states. These limits are
+resource-safety bounds; their timing and memory cost on a production adapter
+remain unmeasured.
+
 The only benchmark source under `benchmarks/retrieval/` measures synthetic
 key-to-shard hashing and in-process vector-summing functions. The function
 named as a GPU path is explicitly a stub and performs no GPU work. These
@@ -46,3 +53,16 @@ are identified, do not publish numerical performance expectations or infer
 hardware break-even, scaling, or operational capacity from the synthetic
 gates. The required workload and owner for future production measurements are
 not established by the current code.
+
+## Release evidence gates
+
+A production-quality claim requires all of the following reproducible evidence:
+
+1. an owner-approved adapter with immutable current/baseline/judgment identities;
+2. normal, unavailable, timeout, cancellation, denied, malformed, missing-judgment,
+   and judged-empty cases with `ValidationState` asserted;
+3. Recall@K, nDCG@10, MRR@10, p50/p95/p99 latency, throughput, peak retained
+   results, and resource use from the same corpus and query set;
+4. at least five repeated runs with raw dispersion, revision, corpus/query hashes,
+   judgment version, hardware, configuration, and warm/cold state; and
+5. owner-ratified quality and latency thresholds before release sign-off.

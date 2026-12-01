@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,7 +60,7 @@ The types distinguish source-package metadata from product metadata; no runtime 
 - `mrr_at_10`
 - aggregate counts and regressions
 
-`DualReadValidator` accepts current/previous index path strings and map-supplied ground truth. Its current query executor returns no results, and `ValidateQuery()` does not return a comparison delta; the type does not currently evaluate real index drift.
+`DualReadValidator` accepts current/previous index identities, a typed adapter, and map-supplied ground truth. Complete comparisons return both metric sets and signed deltas; failed or insufficient evidence is explicit. The repository does not supply a live production index adapter.
 
 ## Data relationships
 

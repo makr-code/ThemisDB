@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-18"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,11 +33,12 @@ search, vector, or RAG capabilities.
 
 ## Present but incomplete
 
-- `DualReadValidator::ExecuteQuery()` is a placeholder returning no results.
-  `ValidateQuery()` returns current/previous result vectors and current
-  metrics, logs the previous recall, and does not return deltas.
-- `include/retrieval/retrieval.h` is a placeholder umbrella with no includes
-  or declarations.
+- `DualReadValidator` accepts a typed caller-owned adapter and publishes
+  complete current/previous metrics plus signed deltas.
+- Missing evidence, failed sides, malformed results, or invalid limits are
+  explicitly degraded/invalid; no retry or serving fallback occurs.
+- `include/retrieval/retrieval.h` exposes that validator contract, not a
+  general retrieval execution API.
 - Tests and benchmarks with retrieval-related names use local mocks, stubs,
   or synthetic routing loops; they are not production hybrid retrieval or GPU
   execution.

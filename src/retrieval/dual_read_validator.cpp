@@ -213,6 +213,10 @@ DualReadValidator::ValidateQueryWithGroundTruth(
     const std::map<std::string, std::vector<std::string>>& ground_truth,
     const std::string& query, size_t top_k) {
   ValidationResult result;
+  if (current_index_path_.empty() || previous_index_path_.empty()) {
+    result.diagnostic = "current and previous index identities must be non-empty";
+    return result;
+  }
   if (query.empty()) {
     result.diagnostic = "query must not be empty";
     return result;
@@ -245,6 +249,17 @@ DualReadValidator::ValidateQueryWithGroundTruth(
 
   result.current = ExecuteQuery(current_index_path_, query, top_k);
   result.previous = ExecuteQuery(previous_index_path_, query, top_k);
+  if (result.current.state == QueryState::kMalformed ||
+      result.previous.state == QueryState::kMalformed) {
+    result.state = ValidationState::kInvalid;
+    result.diagnostic =
+        result.current.state == QueryState::kMalformed
+            ? "current query returned malformed state: " +
+                  result.current.diagnostic
+            : "previous query returned malformed state: " +
+                  result.previous.diagnostic;
+    return result;
+  }
   if (result.current.state != QueryState::kComplete ||
       result.previous.state != QueryState::kComplete) {
     result.state = ValidationState::kDegraded;

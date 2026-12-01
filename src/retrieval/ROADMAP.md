@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,10 +55,10 @@ dual-read contracts; it does not re-audit the separate signed-artifact path.
 
 | Area | Source-backed state | Evidence and limitation |
 |---|---|---|
-| Build/API boundary | `themis_retrieval` is a C++20 static library. Its CMake source list contains the LoRA package/configuration and RAG deployment-gate controller, not `dual_read_validator.cpp`. `include/retrieval/retrieval.h` is an empty umbrella header. | `src/retrieval/CMakeLists.txt`, `include/retrieval/retrieval.h` |
+| Build/API boundary | `themis_retrieval` is a C++20 static library containing the LoRA package/configuration, RAG deployment-gate controller, and dual-read validator. `include/retrieval/retrieval.h` exposes the validator contract. | `src/retrieval/CMakeLists.txt`, `include/retrieval/retrieval.h` |
 | Artifact lifecycle | Configured RocksDB storage validates manifest hashes, pinned Ed25519 signer IDs and signatures on production writes/imports and on reopen. Deployment requires separate quality, evidence, authorization, lifecycle and persisted-state integrations; there is no repository-backed application composition supplying them. | `src/retrieval/README.md`, `src/retrieval/SECURITY.md`, `src/retrieval/src/lora_package_config.cc`, `src/retrieval/src/lora_package.cc` |
-| Dual-read validation | `DualReadValidator::ExecuteQuery()` returns an empty vector; validation therefore cannot compare live indexes. `ValidateQuery()` returns current metrics and result lists but no current-versus-previous delta. Its binary judgments and metric helpers are not a live index integration. | `include/retrieval/dual_read_validator.h`, `src/retrieval/dual_read_validator.cpp` |
-| Tests | Five focused sources exist. The artifact tests exercise `themis_retrieval`; hybrid retrieval, shard routing/failover and trust-boundary tests use local mocks/stubs. The dual-read test intentionally asserts empty query results. | `tests/retrieval/CMakeLists.txt`, `tests/retrieval/README.md`, `tests/retrieval/test_dual_read_validator.cpp` |
+| Dual-read validation | An injected `QueryExecutor` returns explicit per-side completion/failure, and complete comparisons return both metrics plus signed deltas. Missing evidence or adapter failure is degraded; invalid requests/results are invalid. No retry or serving fallback is performed. No production live-index adapter is wired. | `include/retrieval/dual_read_validator.h`, `src/retrieval/dual_read_validator.cpp` |
+| Tests | Five focused sources exist. The artifact tests exercise `themis_retrieval`; hybrid retrieval, shard routing/failover and trust-boundary tests use local mocks/stubs. The dual-read suite deterministically covers complete, invalid, unavailable, timeout, judged-empty, bounded batch, and no-retry behavior. | `tests/retrieval/CMakeLists.txt`, `tests/retrieval/README.md`, `tests/retrieval/test_dual_read_validator.cpp` |
 | Benchmarks | The only benchmark exercises synthetic key hashing and CPU/GPU-labelled vector-summing stubs; it does not call this library, a production index, router, or GPU backend. | `benchmarks/retrieval/README.md`, `benchmarks/retrieval/bench_retrieval_dedicated_gates.cpp` |
 
 No production retrieval latency, throughput, quality, memory, or scaling
@@ -117,9 +117,9 @@ search, RAG, embedding or shard execution.
 
 - **Goal:** make the existing validator query real current and previous indexes through the approved owner interface, and return meaningful comparisons.
 - **Tasks:**
-  - [ ] **RET-FUNC-01:** Replace the empty `ExecuteQuery()` behavior with the approved query interface; preserve query/index identity and explicit per-side unavailable, timeout, cancellation, denied and malformed outcomes rather than successful empty comparisons (Target: TBD).
-  - [ ] **RET-FUNC-02:** Return current/previous metric values and signed deltas with valid distinct-ID/ranking/cutoff and evidence semantics; preserve `top_k` without treating unknown judgments as measured zero quality (Target: TBD).
-  - [ ] **RET-FUNC-03:** Define pinned batch judgments, supported concurrency, aggregation and resource limits; add deterministic provider integration tests for those contracts and their failure cases (Target: TBD).
+  - [~] **RET-FUNC-01:** The typed adapter and explicit per-side states now fail closed; an owner-approved production index adapter and immutable generation/corpus identity remain open (Target: TBD).
+  - [x] **RET-FUNC-02:** Current/previous metrics and signed deltas now use valid distinct judgments, strict result shape, bounded `top_k`, and explicit missing-evidence degradation (Completed: 2026-12-01).
+  - [~] **RET-FUNC-03:** Batch judgment snapshots, stop-on-first-failure, count limits, and retained-result bounds are implemented and tested; live-provider concurrency/resource evidence remains open (Target: TBD).
 - **Dependencies:** Wave 1 API, owner, and metric contract; real test index/provider.
 - **Effort:** 3–6 person-weeks, depending on adapter availability.
 - **Risks and trade-offs:** query fan-out can add load and tail latency; production dual reads must have bounded timeouts, cancellation, sampling and an explicit policy for a failed side.
@@ -130,9 +130,9 @@ search, RAG, embedding or shard execution.
 
 **Scope / source evidence:** [validator header](../../include/retrieval/dual_read_validator.h),
 [implementation](dual_read_validator.cpp), lines 129-183, and
-[library registration](CMakeLists.txt). Index path strings are not pinned
-generations; the empty executor returns neither read status nor an actual
-provider/corpus/model identity. Returned metrics cover only the current side.
+[library registration](CMakeLists.txt). The typed adapter now reports both
+side states and metrics. Remaining risk: index path strings are not pinned
+generations and do not carry provider/corpus/model identity.
 
 **Work / acceptance:** refine the Wave 1 owner-approved interface rather than
 adding another retrieval layer. Carry an immutable request and current,
@@ -144,13 +144,12 @@ results versus unavailable reads, and propagated deadline/cancellation.
 
 ##### RET-FUNC-02 — valid metric input and evidence
 
-**Scope / source evidence:** [metric implementation](dual_read_validator.cpp),
-lines 24-40 and 58-160, and
-[current tests](../../tests/retrieval/test_dual_read_validator.cpp).
-Repeated relevant results inflate recall/nDCG; vector order, not supplied
-rank/score, defines position. Missing and judged-empty ground truth collapse
-to the same representation. Public regression helpers accept arbitrary
-metrics/tolerance; delta signs are baseline minus current, not magnitudes.
+**Scope / source evidence:** [metric implementation](dual_read_validator.cpp)
+and [current tests](../../tests/retrieval/test_dual_read_validator.cpp).
+The 2026-12-01 implementation rejects repeated result IDs, canonicalizes
+duplicate judgments, validates ranks/scores and metric ranges, and keeps
+missing/judged-empty evidence separate from measured zero. Deltas are signed
+baseline-minus-current.
 
 **Work / acceptance:** specify rejection or canonicalization of duplicate IDs,
 rank/order and judgment multiplicity; valid normalized metrics must stay in
@@ -163,10 +162,11 @@ negative tolerance and both improvement/regression delta signs.
 
 ##### RET-FUNC-03 — batch snapshot and resource contract
 
-**Scope / source evidence:** [batch and judgment methods](dual_read_validator.cpp),
-lines 185-243. Map replacement/read has no synchronization or revision;
-sequential queries can observe different judgment sets. Batches retain all
-result lists, average all query metrics and leave aggregate counts zero.
+**Scope / source evidence:** [batch and judgment methods](dual_read_validator.cpp).
+Replacement is synchronized and batches copy one judgment snapshot. Processing
+stops on failure, has bounded query/result counts, and publishes no partial
+aggregate. Remaining risk is production-provider cancellation and byte-level
+resource evidence.
 
 **Work / acceptance:** pin a judgment snapshot for a batch or enforce an
 explicit immutable-use lifetime; document the selected concurrency contract.
@@ -180,11 +180,11 @@ configured limit, and cancellation must stop further provider calls.
 
 These are refinements of the existing three Wave 2 tasks, not extra parallel
 query implementations. [Focused registration](../../tests/retrieval/CMakeLists.txt)
-explicitly compiles `dual_read_validator.cpp` into
+links `dual_read_validator.cpp` through `themis_retrieval` into
 `module_retrieval_test_dual_read_validator_focused`, registered as
-`test_dual_read_validator_retrieval_FocusedTests`. The existing test proves
-empty placeholder outputs, not the new acceptance cases. Configured build,
-live-index and resource/concurrency results remain unverified.
+`test_dual_read_validator_retrieval_FocusedTests`. The focused suite covers
+normal, invalid, degraded, no-retry, and batch-stop contracts. Live-index and
+production cancellation/resource results remain unverified.
 
 #### Wave 3 — representative retrieval quality and performance baseline
 
@@ -263,11 +263,16 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 - [ ] Complete Wave 1 ownership, query contract, dataset provenance and acceptance-gate decisions before adding a runtime adapter (Target: TBD).
 
 ### Phase 2 — Core Implementation
-- [ ] Implement only the approved live dual-read adapter and explicit comparison result contract from Wave 2 (Target: TBD).
+- [~] The explicit comparison contract and adapter injection are implemented;
+  production live-adapter composition remains open (Target: TBD).
 - [ ] Implement a v3 index/filter/fusion capability only under a separate owner-approved ADR (Target: TBD).
 
 ### Phase 3 — Error Handling & Edge Cases
-- [ ] Define and test empty judgments, duplicate results, invalid top-k, query errors, deadlines, cancellation, authorization failure and partial dual-read behavior (Target: TBD).
+- [x] Define and test missing/judged-empty judgments, duplicate/malformed
+  results, invalid top-k, failed sides, and no-partial-aggregate behavior
+  (Completed: 2026-12-01).
+- [ ] Define owner adapter deadlines, cancellation and authorization failure
+  propagation against a production provider (Target: TBD).
 
 ### Phase 4 — Tests
 - [ ] Replace mock-only acceptance claims with focused integration tests against the owning API and deterministic exact ground truth (Target: TBD).
@@ -283,7 +288,7 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 
 ## Production Readiness Checklist
 
-- [ ] Owning query/index and deployment-service interfaces are approved and composed; no placeholder executor is counted as a production path (Target: TBD).
+- [ ] Owning query/index and deployment-service interfaces are approved and composed; the default unconfigured adapter remains degraded (Target: TBD).
 - [ ] Quality thresholds, workload, service SLOs, hardware and dataset provenance are approved and reproducibly measured (Target: TBD).
 - [ ] Query-time authorization, tenant isolation, key lifecycle, audit and rollback controls pass integration/security checks (Target: TBD).
 - [ ] Production-backed benchmarks and failure/soak results are archived; synthetic/mock tests are labelled as such (Target: TBD).
@@ -291,18 +296,22 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 
 ## Known Issues & Limitations
 
-- There is no live retrieval query implementation in this module; the dual-read executor returns empty results.
-- The public umbrella header does not currently expose a retrieval API. Existing hybrid and shard tests do not exercise production implementations.
+- There is no live retrieval query implementation in this module; the validator requires an external adapter and performs no retry or serving fallback.
+- The public umbrella exposes validation only. Existing hybrid and shard tests do not exercise production implementations.
 - Existing benchmark names and historical phase labels are not evidence of retrieval-engine performance, GPU execution, multi-shard routing, soak coverage, or production readiness.
 - The checked-in retrieval YAML has no pinned keys; production artifact-store initialization requires administrator-provisioned pins. Key provisioning/rotation, owner/RBAC policy and application callback composition are outside this module today.
 - No workload owner, relevance judgments, supported index contract, representative hardware, service SLO or approved release thresholds are identified in the module sources.
 - Root `ROADMAP.md` currently contains a source-inventory row reporting retrieval as zero LOC/tests, while `MODULE_INDEX.md` claims p95/p99 and memory gates are locked. These claims conflict with the inspected module source and `PERFORMANCE_EXPECTATIONS.md`; this module roadmap does not silently promote or reconcile root release status. Reconcile those aggregates before using them as release evidence.
-- Duplicate-result arithmetic, missing-evidence status and unsynchronized judgment replacement remain helper-level risks; the current empty executor is not evidence that these future live-input contracts are correct.
+- Duplicate-result and judgment semantics, invalid metric values, and synchronized
+  batch snapshots are covered at helper level. Production adapter cancellation,
+  immutable generation identity, and byte-level resource bounds remain open.
 - The Developer LLM Wiki snapshot does not attest the current worktree; module sources are authoritative for this plan.
 
 ## Breaking Changes
 
-- No API or compatibility change is approved by this roadmap.
+- The 2026-12-01 validator contract is additive for normal construction but
+  changes default validation behavior from placeholder zero metrics to explicit
+  degraded state. It is not production retrieval compatibility approval.
 - A production query adapter will require an owner-approved public contract. Any incompatible API change, new retrieval ownership boundary, or v3 index contract must be reviewed and versioned under root release governance before implementation.
 
 ## Success Metrics and Validation Summary

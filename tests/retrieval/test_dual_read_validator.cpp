@@ -114,6 +114,15 @@ TEST(DualReadValidatorTest, RejectsInvalidScoresRanksAndTopK) {
   EXPECT_EQ(rank_validator.ValidateQuery(
                 "query1", DualReadValidator::kMaxTopK + 1).state,
             ValidationState::kInvalid);
+
+  DualReadValidator invalid_paths(
+      "", "previous",
+      [](const std::string&, const std::string&, size_t) {
+        return Complete({});
+      });
+  invalid_paths.SetGroundTruth({{"query1", {"doc1"}}});
+  EXPECT_EQ(invalid_paths.ValidateQuery("query1").state,
+            ValidationState::kInvalid);
 }
 
 TEST(DualReadValidatorTest, DistinguishesMissingJudgedEmptyAndUnavailable) {
@@ -136,6 +145,14 @@ TEST(DualReadValidatorTest, DistinguishesMissingJudgedEmptyAndUnavailable) {
   const auto timed_out = unavailable.ValidateQuery("query1");
   EXPECT_EQ(timed_out.state, ValidationState::kDegraded);
   EXPECT_TRUE(timed_out.metric_deltas.empty());
+
+  DualReadValidator malformed(
+      "current", "previous",
+      [](const std::string&, const std::string&, size_t) {
+        return QueryOutcome{QueryState::kMalformed, {}, "bad provider output"};
+      });
+  malformed.SetGroundTruth({{"query1", {"doc1"}}});
+  EXPECT_EQ(malformed.ValidateQuery("query1").state, ValidationState::kInvalid);
 }
 
 TEST(DualReadValidatorTest, HonorsTopKAndNeverRetries) {
