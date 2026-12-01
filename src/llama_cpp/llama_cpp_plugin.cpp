@@ -9,6 +9,7 @@
 #include <exception>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 #ifndef THEMIS_NO_SPDLOG
@@ -48,6 +49,9 @@ bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config
     model_loaded_ = false;
     model_path_   = model_path;
     model_id_     = model_path.empty() ? "stub" : model_path;
+    gpu_accelerated_ = !config.contains("n_gpu_layers") ||
+        !config["n_gpu_layers"].is_number() ||
+        config["n_gpu_layers"].get<int>() > 0;
 
     // Read context window size from config (keys: "context_length" or "n_ctx").
     // Fall back to 4 096 when neither key is present or the value is 0.
@@ -77,6 +81,33 @@ bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config
                 wrapper_cfg.n_batch = config["n_batch"].get<int>();
             if (config.contains("n_threads") && config["n_threads"].is_number())
                 wrapper_cfg.n_threads = config["n_threads"].get<int>();
+            wrapper_cfg.inference_vram_device_id =
+                config.value("inference_vram_device_id", std::string{});
+            const auto readVramMegabytes = [&config](const char* key) -> size_t {
+                if (!config.contains(key)) {
+                    return 0;
+                }
+                const auto& value = config[key];
+                if (value.is_number_unsigned()) {
+                    const auto amount = value.get<uint64_t>();
+                    if (amount > std::numeric_limits<size_t>::max()) {
+                        throw std::invalid_argument(std::string(key) + " is too large");
+                    }
+                    return static_cast<size_t>(amount);
+                }
+                if (value.is_number_integer()) {
+                    const auto amount = value.get<int64_t>();
+                    if (amount < 0) {
+                        throw std::invalid_argument(std::string(key) + " cannot be negative");
+                    }
+                    return static_cast<size_t>(amount);
+                }
+                throw std::invalid_argument(std::string(key) + " must be an integer");
+            };
+            wrapper_cfg.inference_vram_budget_mb =
+                readVramMegabytes("inference_vram_budget_mb");
+            wrapper_cfg.inference_vram_reservation_mb =
+                readVramMegabytes("inference_vram_reservation_mb");
             // Disable the response cache to avoid an unconditional RocksDB
             // initialisation during startup (matches LlamaWrapper default comment).
             wrapper_cfg.enable_response_cache = false;
@@ -636,7 +667,29 @@ llm::LLMCapabilities LlamaCppPlugin::getCapabilities() const {
     cap.supports_rag          = true;
     cap.supports_function_call = true;
     cap.plugin_version        = "2.1.0";
+    std::lock_guard<std::mutex> lock(mutex_);
+    cap.gpu_accelerated = gpu_accelerated_;
+#ifdef THEMIS_LLM_ENABLED
+    if (wrapper_) {
+        cap.gpu_accelerated = wrapper_->getCapabilities().gpu_accelerated;
+    }
+#endif
     return cap;
+}
+
+std::optional<llm::InferenceMemoryEstimate> LlamaCppPlugin::estimatePeakInferenceVram(
+    const llm::InferenceRequest& request,
+    llm::InferenceWorkload workload) const {
+#ifdef THEMIS_LLM_ENABLED
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (wrapper_) {
+        return wrapper_->estimatePeakInferenceVram(request, workload);
+    }
+#else
+    (void)request;
+    (void)workload;
+#endif
+    return std::nullopt;
 }
 
 json LlamaCppPlugin::getMemoryStats() const {

@@ -23,6 +23,7 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,15 @@ namespace themis {
 namespace llm {
 
 using json = nlohmann::json;
+
+/// @brief Indicates a managed inference request was rejected by shared admission control.
+/// @note Callers must not transparently queue or retry rejected requests.
+class InferenceAdmissionRejected : public std::runtime_error {
+public:
+    explicit InferenceAdmissionRejected(
+        const std::string& reason = "LLM inference capacity is full")
+        : std::runtime_error(reason) {}
+};
 
 struct LLMCapabilities {
     // Model capabilities
@@ -343,6 +353,32 @@ struct RAGContext {
     int response_budget_tokens = 512;
 };
 
+/**
+ * @brief Conservative peak incremental VRAM reservation reported by a backend.
+ * @param device_id Stable identifier shared by plugins using the same physical device.
+ * @param peak_incremental_vram_bytes Per-operation upper bound; must be positive.
+ * @param device_vram_budget_bytes Configured transient inference headroom; must be positive.
+ * @note The budget excludes resident model and adapter memory and is not a
+ *       measurement of all device users.
+ */
+struct InferenceMemoryEstimate {
+    std::string device_id;
+    size_t peak_incremental_vram_bytes = 0;
+    size_t device_vram_budget_bytes = 0;
+};
+
+/**
+ * @brief Kind of backend work covered by an inference-memory estimate.
+ * @note Backends may use the workload to return different conservative bounds.
+ */
+enum class InferenceWorkload {
+    Generation,
+    RagGeneration,
+    Embedding,
+    DraftGeneration,
+    TargetVerification
+};
+
 class ILLMPlugin {
 public:
     /**
@@ -502,6 +538,66 @@ public:
     ) = 0;
     
     [[nodiscard]] virtual std::vector<float> embed(const std::string& text) = 0;
+
+    /**
+     * @brief Report a conservative peak incremental VRAM upper bound for one operation.
+     * @param request Effective inference request; embedding callers set prompt to the text.
+     * @param workload Operation whose transient device memory must be reserved.
+     * @return Device identity, request peak reservation, and configured inference headroom;
+     *         nullopt means the backend cannot safely estimate the operation.
+     * @note GPU-backed dispatch fails closed when this estimate is unavailable or invalid.
+     *       The budget excludes resident model/adapter memory.
+     */
+    [[nodiscard]] virtual std::optional<InferenceMemoryEstimate>
+    estimatePeakInferenceVram(const InferenceRequest& request,
+                              InferenceWorkload workload) const {
+        (void)request;
+        (void)workload;
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Dispatch generation through shared process/model/VRAM admission.
+     * @param request Request forwarded unchanged to generate().
+     * @return Backend response.
+     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full,
+     *         or a GPU backend cannot provide a valid estimate.
+     */
+    [[nodiscard]] InferenceResponse managedGenerate(const InferenceRequest& request);
+
+    /**
+     * @brief Dispatch speculative draft generation through shared admission.
+     * @param request Effective request used to produce draft tokens.
+     * @param k Maximum draft-token count.
+     * @param vocab_size_hint Optional vocabulary-size hint.
+     * @return Draft tokens and logits.
+     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full.
+     */
+    [[nodiscard]] DraftTokensResult managedGenerateDraftTokens(
+        const InferenceRequest& request,
+        size_t k,
+        size_t vocab_size_hint);
+
+    /**
+     * @brief Dispatch RAG generation through shared process/model/VRAM admission.
+     * @param rag_context Retrieved context forwarded unchanged to generateRAG().
+     * @param request Request forwarded unchanged to generateRAG().
+     * @return Backend response.
+     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full,
+     *         or a GPU backend cannot provide a valid estimate.
+     */
+    [[nodiscard]] InferenceResponse managedGenerateRAG(
+        const RAGContext& rag_context,
+        const InferenceRequest& request);
+
+    /**
+     * @brief Dispatch embedding through shared process/model/VRAM admission.
+     * @param text Input passed unchanged to embed().
+     * @return Backend embedding.
+     * @throws InferenceAdmissionRejected when shared count or GPU-memory capacity is full,
+     *         or a GPU backend cannot provide a valid estimate.
+     */
+    [[nodiscard]] std::vector<float> managedEmbed(const std::string& text);
     
     // ═══════════════════════════════════════════════════════════
     // Capabilities

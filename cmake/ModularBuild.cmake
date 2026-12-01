@@ -1261,6 +1261,7 @@ endif()
 
 set(THEMIS_LLM_SOURCES
     # LLM core components
+    ../src/llm/inference_admission.cpp
     ../src/llm/llm_interaction_store.cpp
     ../src/llm/llm_response_cache.cpp
     ../src/llm/subagent_factory_impl.cpp

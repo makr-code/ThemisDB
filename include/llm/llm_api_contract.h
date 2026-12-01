@@ -74,6 +74,10 @@ inline constexpr int kMaxInferenceTokens = 4096;
 /// instances; excess calls are rejected immediately rather than queued.
 inline constexpr std::size_t kMaxConcurrentInferenceRequests = 8;
 
+/// Maximum in-flight managed inference calls for one model across manager
+/// instances; excess calls are rejected immediately rather than queued.
+inline constexpr std::size_t kMaxConcurrentInferenceRequestsPerModel = 4;
+
 /// Maximum batch size for generateBatch() / embedBatch().
 inline constexpr std::size_t kMaxBatchSize = 256;
 

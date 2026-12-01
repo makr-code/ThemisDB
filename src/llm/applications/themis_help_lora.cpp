@@ -251,7 +251,7 @@ public:
                 }
                 
                 // Generate response
-                auto llm_response = llama_wrapper->generate(request);
+                auto llm_response = llama_wrapper->managedGenerate(request);
                 response = llm_response.text;
                 
                 spdlog::debug("LLM inference completed: {} tokens in {:.2f}ms",

@@ -131,6 +131,9 @@ public:
     );
 
     llm::LLMCapabilities getCapabilities() const override;
+    [[nodiscard]] std::optional<llm::InferenceMemoryEstimate>
+    estimatePeakInferenceVram(const llm::InferenceRequest& request,
+                              llm::InferenceWorkload workload) const override;
     json getMemoryStats() const override;
     json getPerformanceStats() const override;
 
@@ -218,6 +221,7 @@ public:
 
 private:
     bool        model_loaded_ = false;
+    bool gpu_accelerated_ = false;
     std::string model_path_;
     std::string model_id_;
     size_t      context_length_ = 4096; ///< Model context window (tokens); set by loadModel()

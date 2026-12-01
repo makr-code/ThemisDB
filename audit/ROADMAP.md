@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -546,11 +546,17 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Wiki-Phase-B-, RAG- und AdaLoRA-Tests mit Skip-Budget 0 aus und muss bei übersprungenen Jobs fehlschlagen.
   - Weiter offen: erfolgreicher CI-Lauf samt Artefakt, echte Vision-/Whisper-Modelltests und der Modul-Gesamtwert
     `GTEST_SKIP` ≤ 20. Diese Änderung allein schließt AI-03 nicht.
-- [ ] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
-  - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
-    a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
-    Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: validate overload and input-boundary behavior; do not infer real-model, TSan, or hardware results.
+- [~] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
+  - Source implementation now routes in-tree manager, engine, orchestrator, subagent, speculative draft, target-logit,
+    generation, RAG and embedding dispatches through one non-queueing controller (8 process-wide / 4 per resolved model).
+    GPU operations require a configured backend peak incremental VRAM reservation and per-device inference budget;
+    reservations aggregate by device and release through RAII. Missing or exhausted estimates reject. Count/memory
+    rejection remains `InferenceAdmissionRejected`; applicable HTTP handlers return 429 with `Retry-After: 1`.
+  - Focused regression source covers manager/direct shared per-model admission, the global limit, missing/valid/over-budget
+    GPU estimates, same-device aggregation, embedding workload classification and exception cleanup. The focused CMake
+    configure was attempted on 2026-12-01 but stopped because `fmt` is not installed; no build or CTest result is claimed.
+    Real-model, TSan, platform, hardware and 2×-capacity OOM evidence remain open. Raw primitive plugin methods called by
+    external consumers can bypass the managed wrappers; no hardware measurement or general production-readiness claim follows.
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung
