@@ -37,6 +37,51 @@ namespace themis { namespace tensor { namespace test {
 
 namespace {
 
+class PayloadCompressionStrategy final : public ICompressionStrategy {
+public:
+    explicit PayloadCompressionStrategy(bool provide_payload)
+        : provide_payload_(provide_payload) {}
+
+    [[nodiscard]] std::string name() const noexcept override {
+        return "TEST_PAYLOAD";
+    }
+
+    [[nodiscard]] CompressionResult compress(
+        const float*,
+        std::size_t,
+        const std::vector<size_t>&,
+        const CompressionConfig&) const override {
+        return makeResult();
+    }
+
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain&,
+        const CompressionConfig&) const override {
+        return makeResult();
+    }
+
+    [[nodiscard]] float estimateRatio(
+        const float*,
+        std::size_t,
+        const CompressionConfig&) const override {
+        return 1.0f;
+    }
+
+private:
+    [[nodiscard]] CompressionResult makeResult() const {
+        CompressionResult result;
+        result.success = true;
+        result.compression_metadata = "test";
+        if (provide_payload_) {
+            result.compressed_data = "payload";
+            result.compressed_size = result.compressed_data.size();
+        }
+        return result;
+    }
+
+    bool provide_payload_;
+};
+
 TensorTrainCore makeValidTensorTrain(std::size_t mode_size = 2, float seed = 1.0f) {
     TensorTrainCore core;
     core.train.mode_sizes = {mode_size, mode_size, mode_size};
@@ -234,19 +279,72 @@ TEST_F(TensorMidLayerIntegrationTest, RedundancyDetection) {
 // ============================================================================
 
 TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackChain) {
-    // Setup: Create fallback compression strategy
-    auto fallback = std::make_shared<FallbackCompressionStrategy>();
-    
-    // Configure fallback chain: TT-SVD → Quantization → Sampling → NoOp
-    fallback->pushStrategy(std::make_shared<CompressionStrategy>());
-    
-    // Execute: Apply compression with fallback
+    FallbackCompressionStrategy fallback;
+    fallback.pushStrategy(std::make_shared<PayloadCompressionStrategy>(true));
+    const float data[] = {1.0f, 2.0f};
     CompressionConfig config;
-    config.algorithm = CompressionAlgorithm::TT_SVD;
-    config.target_rank = 2;
-    
-    // Verify: Fallback chain is attempted in order
-    EXPECT_NE(fallback, nullptr);
+
+    const auto result = fallback.compress(data, 2, {2}, config);
+    EXPECT_TRUE(result.success);
+    EXPECT_EQ(result.compressed_data, "payload");
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
+    EXPECT_NE(result.compression_metadata.find("(via TEST_PAYLOAD)"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload) {
+    FallbackCompressionStrategy fallback;
+    fallback.pushStrategy(std::make_shared<PayloadCompressionStrategy>(false));
+    const float data[] = {1.0f, 2.0f};
+    CompressionConfig config;
+
+    const auto result = fallback.compress(data, 2, {2}, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_NE(result.error_message.find("reported success without a serialized payload"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult) {
+    FallbackCompressionStrategy fallback;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+
+    const auto result = fallback.compress(data, 4, {2, 2}, config);
+    EXPECT_TRUE(result.success);
+    EXPECT_FALSE(result.compressed_data.empty());
+    EXPECT_EQ(result.compressed_size, result.compressed_data.size());
+    EXPECT_NE(result.compression_metadata.find("(via TT_DECOMPOSITION)"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsSyntheticBuiltInResults) {
+    FallbackCompressionStrategy fallback;
+    const float data[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    CompressionConfig config;
+    config.tt_epsilon = 1e-8f;
+    config.max_tt_rank = 1;
+
+    const auto result = fallback.compress(data, 4, {2, 2}, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_NE(result.error_message.find("exceeds configured tolerance"),
+              std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackDoesNotClaimTTTrainSuccess) {
+    FallbackCompressionStrategy fallback;
+    storage::TTTrain train;
+    train.mode_sizes = {2, 2};
+    CompressionConfig config;
+
+    const auto result = fallback.compressTTTrain(train, config);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.compressed_data.empty());
+    EXPECT_EQ(result.original_size, 0u);
+    EXPECT_EQ(result.compressed_size, 0u);
+    EXPECT_NE(result.error_message.find("No compression strategy produced a TTTrain payload"),
+              std::string::npos);
 }
 
 // ============================================================================

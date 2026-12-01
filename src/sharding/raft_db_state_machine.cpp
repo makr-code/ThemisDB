@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -28,6 +29,8 @@ namespace {
 
 using Json = nlohmann::json;
 constexpr std::string_view kCommandPrefix = "themisdb.db.entity.v1:";
+constexpr std::string_view kOwnerCommandPrefix = "themisdb.lora.owner.v1:";
+constexpr std::string_view kOwnerKeyPrefix = "themisdb.raft.owner-state.v1:";
 constexpr uint32_t kCommandSchemaVersion = 1;
 constexpr uint32_t kWatermarkSchemaVersion = 1;
 constexpr std::size_t kMaxIdentityBytes = 256;
@@ -43,6 +46,19 @@ struct ParsedCommand {
     std::string table;
     std::string primary_key;
     std::string entity_json;
+};
+
+struct OwnerCommand {
+    std::string group_id;
+    RaftDbStateMachine::OwnerKey key;
+    uint64_t expected_epoch = 0;
+    std::string expected_owner;
+    std::string new_owner;
+};
+
+struct OwnerData {
+    RaftDbStateMachine::OwnerState state;
+    std::string last_transition_sha256;
 };
 
 std::string_view byteStringView(const std::vector<uint8_t>& bytes) {
@@ -80,6 +96,169 @@ bool isSha256Hex(std::string_view digest) {
                return (value >= '0' && value <= '9') ||
                       (value >= 'a' && value <= 'f');
            });
+}
+
+bool validOwnerIdentity(std::string_view value) {
+    if (value.empty() || value.size() > kMaxIdentityBytes ||
+        std::any_of(value.begin(), value.end(), [](unsigned char ch) {
+            return ch < 0x20 || ch == 0x7f;
+        })) {
+        return false;
+    }
+    try {
+        (void)Json(std::string(value)).dump();
+        return true;
+    } catch (const Json::exception&) {
+        return false;
+    }
+}
+
+bool validOwnerKey(const RaftDbStateMachine::OwnerKey& key) {
+    return validOwnerIdentity(key.tenant_id) && validOwnerIdentity(key.domain) &&
+           isSha256Hex(key.base_model_digest);
+}
+
+bool validOwnerCommand(const OwnerCommand& command) {
+    return validOwnerIdentity(command.group_id) && validOwnerKey(command.key) &&
+           command.expected_epoch < std::numeric_limits<uint64_t>::max() &&
+           ((command.expected_epoch == 0 && command.expected_owner.empty()) ||
+            (command.expected_epoch != 0 && validOwnerIdentity(command.expected_owner))) &&
+           validOwnerIdentity(command.new_owner);
+}
+
+Json parseStrictObject(std::string_view bytes) {
+    bool duplicate = false;
+    std::set<std::string> keys;
+    const Json::parser_callback_t callback =
+        [&keys, &duplicate](int, Json::parse_event_t event, Json& value) {
+            if (event == Json::parse_event_t::key &&
+                !keys.insert(value.get<std::string>()).second) {
+                duplicate = true;
+            }
+            return true;
+        };
+    auto parsed = Json::parse(bytes.begin(), bytes.end(), callback, false);
+    if (duplicate || parsed.is_discarded() || !parsed.is_object()) {
+        return Json{};
+    }
+    return parsed;
+}
+
+bool parseOwnerCommand(std::string_view bytes, OwnerCommand& command) {
+    if (!bytes.starts_with(kOwnerCommandPrefix) ||
+        bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        return false;
+    }
+    const auto json = parseStrictObject(bytes.substr(kOwnerCommandPrefix.size()));
+    if (!json.is_object() || json.size() != 8 ||
+        !json.contains("schema_version") || !json["schema_version"].is_number_unsigned() ||
+        json["schema_version"].get<uint64_t>() != 1 ||
+        !json.contains("group_id") || !json["group_id"].is_string() ||
+        !json.contains("tenant_id") || !json["tenant_id"].is_string() ||
+        !json.contains("domain") || !json["domain"].is_string() ||
+        !json.contains("base_model_digest") || !json["base_model_digest"].is_string() ||
+        !json.contains("expected_epoch") || !json["expected_epoch"].is_number_unsigned() ||
+        !json.contains("expected_owner") || !json["expected_owner"].is_string() ||
+        !json.contains("new_owner") || !json["new_owner"].is_string()) {
+        return false;
+    }
+    command.group_id = json["group_id"].get<std::string>();
+    command.key = {json["tenant_id"].get<std::string>(),
+                   json["domain"].get<std::string>(),
+                   json["base_model_digest"].get<std::string>()};
+    command.expected_epoch = json["expected_epoch"].get<uint64_t>();
+    command.expected_owner = json["expected_owner"].get<std::string>();
+    command.new_owner = json["new_owner"].get<std::string>();
+    return validOwnerCommand(command);
+}
+
+std::string ownerStorageKey(std::string_view group_id,
+                            const RaftDbStateMachine::OwnerKey& key) {
+    std::string result(kOwnerKeyPrefix);
+    for (const std::string_view part :
+         {group_id, std::string_view(key.tenant_id), std::string_view(key.domain),
+          std::string_view(key.base_model_digest)}) {
+        result += std::to_string(part.size()) + ":";
+        result.append(part);
+    }
+    return result;
+}
+
+std::string_view ownerOutcomeName(RaftDbStateMachine::OwnerOutcome outcome) {
+    switch (outcome) {
+        case RaftDbStateMachine::OwnerOutcome::TRANSITIONED: return "transitioned";
+        case RaftDbStateMachine::OwnerOutcome::DUPLICATE: return "duplicate";
+        case RaftDbStateMachine::OwnerOutcome::STALE: return "stale";
+    }
+    throw std::logic_error("invalid owner outcome");
+}
+
+std::string encodeOwnerData(std::string_view group_id,
+                            const RaftDbStateMachine::OwnerKey& key,
+                            const OwnerData& data) {
+    return Json{{"schema_version", 1},
+                {"group_id", group_id},
+                {"tenant_id", key.tenant_id},
+                {"domain", key.domain},
+                {"base_model_digest", key.base_model_digest},
+                {"epoch", data.state.epoch},
+                {"owner", data.state.owner},
+                {"last_transition_sha256", data.last_transition_sha256},
+                {"command_index", data.state.command_index},
+                {"command_term", data.state.command_term},
+                {"outcome", ownerOutcomeName(data.state.outcome)}}.dump();
+}
+
+bool decodeOwnerData(std::string_view bytes, std::string_view group_id,
+                     const RaftDbStateMachine::OwnerKey& key,
+                     const RaftDbStateMachine::AppliedWatermark& watermark,
+                     OwnerData& data) {
+    const auto json = parseStrictObject(bytes);
+    if (!json.is_object() || json.size() != 11 ||
+        !json.contains("schema_version") || !json["schema_version"].is_number_unsigned() ||
+        json["schema_version"].get<uint64_t>() != 1 ||
+        !json.contains("group_id") || !json["group_id"].is_string() ||
+        json["group_id"].get<std::string>() != group_id ||
+        !json.contains("tenant_id") || !json["tenant_id"].is_string() ||
+        json["tenant_id"].get<std::string>() != key.tenant_id ||
+        !json.contains("domain") || !json["domain"].is_string() ||
+        json["domain"].get<std::string>() != key.domain ||
+        !json.contains("base_model_digest") || !json["base_model_digest"].is_string() ||
+        json["base_model_digest"].get<std::string>() != key.base_model_digest ||
+        !json.contains("epoch") || !json["epoch"].is_number_unsigned() ||
+        !json.contains("owner") || !json["owner"].is_string() ||
+        !json.contains("last_transition_sha256") || !json["last_transition_sha256"].is_string() ||
+        !json.contains("command_index") || !json["command_index"].is_number_unsigned() ||
+        !json.contains("command_term") || !json["command_term"].is_number_unsigned() ||
+        !json.contains("outcome") || !json["outcome"].is_string()) {
+        return false;
+    }
+    data.state.epoch = json["epoch"].get<uint64_t>();
+    data.state.owner = json["owner"].get<std::string>();
+    data.last_transition_sha256 = json["last_transition_sha256"].get<std::string>();
+    data.state.command_index = json["command_index"].get<uint64_t>();
+    data.state.command_term = json["command_term"].get<uint64_t>();
+    const auto outcome = json["outcome"].get<std::string>();
+    if (outcome == "transitioned") {
+        data.state.outcome = RaftDbStateMachine::OwnerOutcome::TRANSITIONED;
+    } else if (outcome == "duplicate") {
+        data.state.outcome = RaftDbStateMachine::OwnerOutcome::DUPLICATE;
+    } else if (outcome == "stale") {
+        data.state.outcome = RaftDbStateMachine::OwnerOutcome::STALE;
+    } else {
+        return false;
+    }
+    return data.state.command_index != 0 && data.state.command_term != 0 &&
+           data.state.command_index <= watermark.index &&
+           data.state.command_term <= watermark.term &&
+           (data.state.command_index != watermark.index ||
+            data.state.command_term == watermark.term) &&
+           data.state.epoch <= data.state.command_index &&
+           ((data.state.epoch == 0 && data.state.owner.empty() &&
+             data.last_transition_sha256.empty() &&
+             data.state.outcome == RaftDbStateMachine::OwnerOutcome::STALE) ||
+            (data.state.epoch != 0 && validOwnerIdentity(data.state.owner) &&
+             isSha256Hex(data.last_transition_sha256)));
 }
 
 std::string encodeWatermark(const WatermarkData& watermark) {
@@ -305,6 +484,10 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntry(const LogEntr
 RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntries(
     const RaftLog& raft_log) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (!raft_log.hasDurableJournal() || !raft_log.isPersistenceHealthy()) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Raft DB replay requires a healthy durable Raft journal");
+    }
     std::string applied_command_digest;
     auto watermark_result = getAppliedWatermarkLocked(&applied_command_digest);
     if (watermark_result.status != Status::READY ||
@@ -396,11 +579,19 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
     }
 
     const bool is_database_command = entry.command.starts_with(kCommandPrefix);
+    const bool is_owner_command = entry.command.starts_with(kOwnerCommandPrefix);
     ParsedCommand command;
+    OwnerCommand owner_command;
     std::string parse_error;
     if (is_database_command) {
         if (!parseCommand(entry.command, command, parse_error)) {
             return makeResult(Status::REJECTED, std::move(parse_error));
+        }
+    } else if (is_owner_command) {
+        if (!parseOwnerCommand(entry.command, owner_command) ||
+            owner_command.group_id != config_.shard_id) {
+            return makeResult(Status::REJECTED,
+                              "Raft owner command is malformed or belongs to a different group");
         }
     } else if (themis::sharding::detail::hasRaftTwoPhaseCommitDecisionPrefix(
                    entry.command)) {
@@ -521,6 +712,49 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
                               "Raft DB entity/index mutation failed: " + mutation_status.message,
                               current.value);
         }
+    } else if (is_owner_command) {
+        const auto key = ownerStorageKey(config_.shard_id, owner_command.key);
+        if (!transaction->getForUpdate(key)) {
+            transaction->rollback();
+            return makeResult(Status::STORAGE_ERROR, "Unable to lock Raft owner state",
+                              current.value);
+        }
+        const auto stored = transaction->getChecked(key);
+        if (!stored) {
+            transaction->rollback();
+            return makeResult(Status::STORAGE_ERROR,
+                              "Unable to read Raft owner state: " + stored.error().message(),
+                              current.value);
+        }
+        OwnerData owner;
+        if (stored.value() &&
+            !decodeOwnerData(byteStringView(*stored.value()), config_.shard_id,
+                             owner_command.key, current.value, owner)) {
+            transaction->rollback();
+            return makeResult(Status::STORAGE_ERROR, "Raft owner state is corrupt",
+                              current.value);
+        }
+        if (owner.state.epoch == owner_command.expected_epoch &&
+            owner.state.owner == owner_command.expected_owner) {
+            owner.state.epoch = owner_command.expected_epoch + 1;
+            owner.state.owner = owner_command.new_owner;
+            owner.state.outcome = OwnerOutcome::TRANSITIONED;
+            owner.last_transition_sha256 = command_digest;
+        } else if (owner.state.epoch == owner_command.expected_epoch + 1 &&
+                   owner.state.owner == owner_command.new_owner &&
+                   owner.last_transition_sha256 == command_digest) {
+            owner.state.outcome = OwnerOutcome::DUPLICATE;
+        } else {
+            owner.state.outcome = OwnerOutcome::STALE;
+        }
+        owner.state.command_index = entry.index;
+        owner.state.command_term = entry.term;
+        const auto encoded_owner = encodeOwnerData(config_.shard_id, owner_command.key, owner);
+        if (!transaction->put(key, std::vector<uint8_t>(encoded_owner.begin(), encoded_owner.end()))) {
+            transaction->rollback();
+            return makeResult(Status::STORAGE_ERROR, "Unable to stage Raft owner state",
+                              current.value);
+        }
     }
 
     WatermarkData updated{
@@ -547,6 +781,53 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
 RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermark() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return getAppliedWatermarkLocked();
+}
+
+RaftDbStateMachine::OwnerReadResult RaftDbStateMachine::getOwnerState(
+    const OwnerKey& key) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!validOwnerKey(key)) {
+        return {Status::REJECTED, std::nullopt, std::nullopt, "Invalid Raft owner key"};
+    }
+    if (!storage_->isOpen()) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt, "RocksDB is not open"};
+    }
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                "Unable to begin Raft owner read transaction"};
+    }
+    const auto marker = transaction->getChecked(watermarkKey());
+    const auto stored = transaction->getChecked(ownerStorageKey(config_.shard_id, key));
+    transaction->rollback();
+    if (!marker || !stored) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                "Unable to read Raft owner state or DB watermark"};
+    }
+    if (!marker.value()) {
+        return {Status::REJECTED, std::nullopt, std::nullopt,
+                "Raft DB genesis watermark is not initialized"};
+    }
+    WatermarkData watermark;
+    std::string error;
+    if (!decodeWatermark(byteStringView(*marker.value()), watermark, error)) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt, std::move(error)};
+    }
+    if (watermark.value.database_generation != config_.database_generation) {
+        return {Status::REJECTED, std::nullopt, watermark.value,
+                "Configured database generation does not match persisted watermark"};
+    }
+    if (!stored.value()) {
+        return {Status::READY, std::nullopt, watermark.value, {}};
+    }
+    OwnerData owner;
+    if (!decodeOwnerData(byteStringView(*stored.value()), config_.shard_id,
+                         key, watermark.value, owner)) {
+        return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
+                "Raft owner state is corrupt"};
+    }
+    return {Status::READY, owner.state, watermark.value, {}};
 }
 
 RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermarkLocked(
@@ -585,6 +866,29 @@ RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermarkLocked(
         *command_digest = std::move(watermark.last_command_sha256);
     }
     return makeResult(Status::READY, {}, watermark.value);
+}
+
+std::string RaftDbStateMachine::encodeOwnerTransitionCommand(
+    std::string_view group_id, const OwnerKey& key, uint64_t expected_epoch,
+    std::string_view expected_owner, std::string_view new_owner) {
+    const OwnerCommand command{std::string(group_id), key, expected_epoch,
+                               std::string(expected_owner), std::string(new_owner)};
+    if (!validOwnerCommand(command)) {
+        throw std::invalid_argument("Invalid Raft owner transition");
+    }
+    const auto bytes = std::string(kOwnerCommandPrefix) +
+        Json{{"schema_version", 1},
+             {"group_id", command.group_id},
+             {"tenant_id", key.tenant_id},
+             {"domain", key.domain},
+             {"base_model_digest", key.base_model_digest},
+             {"expected_epoch", expected_epoch},
+             {"expected_owner", command.expected_owner},
+             {"new_owner", command.new_owner}}.dump();
+    if (bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        throw std::invalid_argument("Raft owner command exceeds the Raft per-command size limit");
+    }
+    return bytes;
 }
 
 std::string RaftDbStateMachine::encodeEntityPutCommand(

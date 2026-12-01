@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-01
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -41,6 +41,7 @@ was run, passed in CI, or represents end-to-end distributed performance.
 | `bench_sharding_performance.cpp` | `BM_PercolatorCommitLatency`, `BM_ConcurrentShardAccess` | See source for implementation and configuration |
 | Other sharding benchmark files | Coordinator, gossip/config, locality-router, and resource-manager cases | These are component microbenchmarks; no universal deployment SLO is asserted here |
 | `bench_sharding_dedicated_gates.cpp`: SH-BM-01..04 diagnostic | Local route hash, atomic-counter commit stub, no-op migration stub, and CPU-loop anti-entropy stub; ordinary CTest process-completion check `ShardingDedicatedGateDiagnostic`, not a Google Benchmark case | Thresholds remain warning-only; no production sharding components, RPC, storage, or durable WAL are exercised, so this is not performance evidence |
+| `main_server.cpp`: configured `ShardRepairEngine` document-list provider | Full RocksDB `scanAll()` followed by per-key ring ownership checks and `vector<string>` materialization for each requested shard | O(total keys) per shard inventory by source inspection; SH-BM-04 does not measure this path. Production-scale duration, peak memory and completeness are unmeasured; tracked by [SH-REPAIR-02](ROADMAP.md#repair-worker-lifetime-and-inventory) |
 
 The local benchmark build is gated by `THEMIS_BUILD_BENCHMARKS` (default `OFF` in the root
 `CMakeLists.txt`). `benchmarks/sharding/CMakeLists.txt` discovers `bench_*.cpp`; CMake may also

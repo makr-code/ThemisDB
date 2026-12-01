@@ -1,0 +1,36 @@
+{
+  "fixture_version": "retrieval-dual-read-v1",
+  "judgment_version": "retrieval-judgments-v1",
+  "queries": [
+    {
+      "text": "vector cancellation semantics",
+      "relevant": ["doc-cancel", "doc-request-context"],
+      "current": ["doc-cancel", "doc-request-context", "doc-timeout"],
+      "previous": ["doc-timeout", "doc-cancel"]
+    },
+    {
+      "text": "retrieval degraded evidence",
+      "relevant": ["doc-evidence"],
+      "current": ["doc-evidence", "doc-fallback"],
+      "previous": ["doc-fallback"]
+    },
+    {
+      "text": "adapter generation identity",
+      "relevant": ["doc-generation", "doc-corpus"],
+      "current": ["doc-corpus", "doc-generation"],
+      "previous": ["doc-generation", "doc-corpus"]
+    },
+    {
+      "text": "bounded result limits",
+      "relevant": ["doc-topk"],
+      "current": ["doc-topk"],
+      "previous": []
+    },
+    {
+      "text": "signed retrieval delta",
+      "relevant": ["doc-delta", "doc-quality"],
+      "current": ["doc-delta", "doc-quality"],
+      "previous": ["doc-quality", "doc-delta"]
+    }
+  ]
+}

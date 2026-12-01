@@ -15,6 +15,25 @@ foreach(_src IN LISTS SCHEDULER_PREFIX_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    if(NOT THEMIS_ENABLE_HTTP_SERVER AND
+       (_stem STREQUAL "test_scheduler_integration" OR
+        _stem STREQUAL "test_scheduler_coordination_failures"))
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/scheduler/task_scheduler.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/task_audit_event.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/task_audit_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/task_result_store.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/task_anomaly_detector.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/hybrid_retention_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/event_trigger.cpp
+            ${THEMIS_ROOT_DIR}/src/scheduler/external_scheduler_adapter.cpp
+        )
+        if(_stem STREQUAL "test_scheduler_coordination_failures")
+            target_sources(${_target} PRIVATE
+                ${THEMIS_ROOT_DIR}/src/scheduler/distributed_task_coordinator.cpp
+            )
+        endif()
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
@@ -44,13 +63,4 @@ foreach(_src IN LISTS SCHEDULER_PREFIX_TEST_SOURCES)
         TIMEOUT 120
         LABELS ${_labels}
     )
-    if(_stem STREQUAL "test_scheduler_integration" AND THEMIS_ENABLE_HTTP_SERVER)
-        add_test(NAME SchedulerIntegrationFocusedTests
-            COMMAND $<TARGET_FILE:${_target}>
-        )
-        set_tests_properties(SchedulerIntegrationFocusedTests PROPERTIES
-            LABELS "scheduler;integration;persistence;retention;lifecycle;unit"
-            TIMEOUT 180
-        )
-    endif()
 endforeach()

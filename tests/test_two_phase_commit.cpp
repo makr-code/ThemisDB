@@ -3738,6 +3738,67 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, RejectsOversizedLogicalEntries) {
     EXPECT_EQ(wal.getStatistics().total_entries, 0u);
 }
 
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     StorageCheckpointKeepsNextAppendLSNStableAcrossReopen) {
+    TemporaryTransactionLog log("wal_checkpoint_lsn");
+    const auto directory = log.logPath().parent_path().string();
+    LSN expected_next;
+    {
+        WALManagerConfig config;
+        config.wal_directory = directory;
+        config.sync_on_write = false;
+        WALManager wal(config);
+        wal.checkpoint();
+        expected_next = wal.getCurrentLSN();
+    }
+
+    WALManagerConfig config;
+    config.wal_directory = directory;
+    config.sync_on_write = false;
+    WALManager reopened(config);
+    EXPECT_EQ(reopened.getCurrentLSN(), expected_next);
+    WALEntry entry;
+    entry.type = WALEntryType::CHECKPOINT;
+    entry.data = nlohmann::json::object();
+    EXPECT_EQ(reopened.append(entry), expected_next);
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     FailedPhysicalCheckpointPermanentlyInvalidatesRecoveryReplay) {
+    TemporaryTransactionLog log("wal_failed_checkpoint_replay");
+    const auto directory = log.logPath().parent_path();
+    {
+        WALManagerConfig config;
+        config.wal_directory = directory.string();
+        config.sync_on_write = false;
+        WALManager wal(config);
+        WALEntry entry;
+        entry.type = WALEntryType::CHECKPOINT;
+        entry.data = nlohmann::json::object();
+        wal.append(entry);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+
+    const auto first_segment = directory / themis::WALStorage::segmentName(1);
+    const auto segment_size = std::filesystem::file_size(first_segment);
+    ASSERT_TRUE(std::filesystem::create_directory(
+        directory / themis::WALStorage::segmentName(2)));
+
+    WALManagerConfig config;
+    config.wal_directory = directory.string();
+    config.segment_size = segment_size + 1;
+    config.sync_on_write = false;
+    WALManager wal(config);
+    EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
+
+    ASSERT_GT(wal.checkpoint().offset, 0u);
+    EXPECT_FALSE(wal.hasCompleteRecoveryReplay());
+    EXPECT_FALSE(wal.flushDurable())
+        << "a missing active segment cannot confirm durability";
+    EXPECT_FALSE(wal.hasCompleteRecoveryReplay())
+        << "a maintenance-checkpoint failure remains irreversible by flush";
+}
+
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, RecoverWithWALReplaysDurableCommitDecision) {
     const auto wal_dir = (std::filesystem::temp_directory_path() /
                           ("2pc_coord_wal_replay_" +

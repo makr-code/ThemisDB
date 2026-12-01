@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -845,6 +845,36 @@ open/in-progress work here.
 
 ## In Progress
 
+### Repair worker lifetime and inventory
+
+- [ ] **SH-REPAIR-01 — Keep repair workers and dependencies alive until quiescent**
+  (Owner: sharding with server; Target: v2.5.0). `ShardRepairEngine::start()`
+  launches worker lambdas capturing `this`. `stop()` clears the run flag, then
+  calls `joinThreadWithin`; that helper can return after five seconds while a
+  detached watcher continues joining the worker. The caller can then destroy
+  the engine while the worker still accesses it. The current
+  [`main_server.cpp`](../main_server.cpp) shutdown also closes/resets database
+  owners before stopping the repair engine. Define a truthful stop contract:
+  no worker may outlive the state it uses, and timeout/failure must not be
+  reported as quiescence. Make blocked callbacks cancellable or retain shared
+  worker state/ownership until completion; coordinate the host ordering with
+  [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown).
+  Test a blocked scan and repair callback across stop, timeout and destruction;
+  assert no access to destroyed engine/database state, no detached worker
+  after successful stop, and explicit failure when a deadline cannot safely
+  complete.
+- [ ] **SH-REPAIR-02 — Make anti-entropy inventory complete, bounded and measurable**
+  (Target: Q1 2027). The `main_server.cpp` document-list provider performs a
+  full `scanAll()` and filters every key for each shard, materializing
+  `vector<string>` results; source comments identify O(total keys) work per
+  shard cycle. Missing weak providers return an empty list and caught scan
+  exceptions return partial keys through the same vector contract. Replace
+  ambiguous empty/partial success with an explicit inventory outcome and
+  bounded or incremental enumeration. Preserve key ownership correctness
+  across writes and ring changes. Add production-path benchmarks over declared
+  key counts and shard counts, recording scan duration, peak retained bytes,
+  completeness and failure behavior; choose numeric latency/memory gates from
+  an isolated baseline. Existing SH-BM-04 measures a CPU loop, not this path.
 - [ ] **P0: Make cloud backup and shard restore truthful**
   (Target: v2.5.0). `CloudBackupCoordinator::createBackup` creates one local
   `BackupManager` full backup and uploads that same snapshot path under each

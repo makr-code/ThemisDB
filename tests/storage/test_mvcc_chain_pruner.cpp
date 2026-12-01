@@ -155,6 +155,14 @@ TEST_F(MVCCChainPrunerTest, PruneKeyRetainsPinnedVersionWhileMigratingOthers) {
     EXPECT_TRUE(pins->release(pin->lease_id));
 }
 
+TEST_F(MVCCChainPrunerTest, UnavailableStorageFailsBeforeArchiving) {
+    const auto timestamps = writeVersions("key", {"old", "new"});
+    rocksdb_->close();
+    EXPECT_THROW(pruner_->pruneKey("key", timestamps.back()), std::runtime_error);
+    EXPECT_THROW(pruner_->pruneAll(timestamps.back()), std::runtime_error);
+    EXPECT_EQ(countTierVersions("mvcc", "key"), 0u);
+}
+
 TEST_F(MVCCChainPrunerTest, PruneKeyDoesNotArchiveBinaryKeyExtension) {
     auto pins = std::make_shared<MVCCSnapshotPinRegistry>(rocksdb_);
     mvcc_->setSnapshotPinRegistry(pins);

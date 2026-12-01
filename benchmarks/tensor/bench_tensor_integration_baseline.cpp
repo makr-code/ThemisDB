@@ -273,21 +273,6 @@ static void BM_CompressionStrategy_TTSVDDecomposition(benchmark::State& state) {
 }
 BENCHMARK(BM_CompressionStrategy_TTSVDDecomposition)->Unit(benchmark::kMicrosecond);
 
-static void BM_CompressionStrategy_Quantization(benchmark::State& state) {
-    QuantizationStrategy strategy(8);
-    storage::TTTrain train;
-    train.cores.resize(4);
-
-    CompressionConfig config;
-    config.quantization_bits = 8;
-
-    for (auto _ : state) {
-        auto result = strategy.compressTTTrain(train, config);
-        benchmark::DoNotOptimize(result);
-    }
-}
-BENCHMARK(BM_CompressionStrategy_Quantization)->Unit(benchmark::kMicrosecond);
-
 // ============================================================================
 // BENCH-007: Routing Strategy Selection
 // ============================================================================

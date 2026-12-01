@@ -22,9 +22,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Scope
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
-- Laufmodus: INCREMENTAL
-- Quellen gesamt: 8142
-- Quellen-Hash: `5b9e143a9bd25206aa0021969ab59ead34f011da0c77938a0bda1d5d8c4de65a`
+- Laufmodus: FULL_SYNC
+- Quellen gesamt: 9608
+- Quellen-Hash: `f46607515d9ef77274e2c9c375352577ca0f730bae7d15bfcd931ef03a5f85fd`
 
 ## Status And Source-of-Truth Governance
 
@@ -43,20 +43,18 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
-- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
-- [LLM Wiki context](LLM_WIKI.md) — runtime contract, bounded lexical path, explicit degradation, provenance, tests, and evidence gaps.
-- [ONNX CLIP context](ONNX_CLIP.md) — degraded reference contract, bounded lifecycle, actual-plugin benchmark boundary, and model-evidence blockers.
 - [IMPORTERS.md](IMPORTERS.md) — curated importer module context
 - [UPDATES.md](UPDATES.md) — curated updates module context
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context
 - [TENSOR_DREAM_MODE.md](TENSOR_DREAM_MODE.md) — Dream-Mode candidate persistence, atomic duplicate rejection, logical isolation, and evidence boundaries
 - [PROCESS.md](PROCESS.md) — curated Process module context
 - [TEMPORAL.md](TEMPORAL.md) — temporal runtime/API boundaries, test and benchmark evidence limits
-- [GEO.md](GEO.md) — validated spatial-index contract, degraded paths, and release evidence gates
 - [STORAGE.md](STORAGE.md) — curated storage API boundaries, test evidence, and contract gaps
+- [RETRIEVAL.md](RETRIEVAL.md) — fail-closed dual-read evidence, bounded failure semantics, and open live-adapter gates
 - [USER_STORAGE_ENCRYPTED.md](USER_STORAGE_ENCRYPTED.md) — encrypted user-storage architecture, configuration, and evidence boundaries
 - [MAINTENANCE.md](MAINTENANCE.md) — maintenance runtime API, CRUD churn enforcement, persistence, and unverified benchmark gates
 - [SCRAPER.md](SCRAPER.md) — evidence-first scraper validation, degradation, bounded failure, and remaining release gates
+- [PROJECTS.md](PROJECTS.md) — lifecycle atomicity, explicit degraded audit state, configuration/trust boundaries, and release evidence gates
 - [AI_WORKING.md](AI_WORKING.md) — working-artifact authority boundaries, compaction/archive semantics, tests, and current workflow evidence
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [SOURCE_MANIFEST.json](SOURCE_MANIFEST.json)
@@ -65,9 +63,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Source Distribution
 
-- modules_and_api: 2418
+- modules_and_api: 3871
 - build_test_ci: 214
-- governance_and_docs: 5510
+- governance_and_docs: 5523
 - misc: 0
 
 ## Source-Priority / Konfliktregel

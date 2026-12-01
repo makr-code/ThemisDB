@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Removed - LoRA HTTP push receiver
+
+- `POST /api/v1/lora/receive` is no longer handled by `LoRAApiHandler`.
+  The remaining `AdapterSyncManager` sender cannot deliver to upgraded
+  receivers; Raft-bound adapter distribution is not implemented yet.
+
+### Fixed - Tensor compression strategy result validity
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Tensor quantization, sampling, and hashing strategies no longer report
+  compression success, sizes, ranks, or error metrics without producing a
+  payload. Their dense and TTTrain compression methods now return explicit
+  failures with zero metrics until real encoders and payload formats exist;
+  `estimateRatio()` remains an estimate only. The placeholder quantization
+  benchmark was removed.
+
+### Fixed - Tensor fallback compression result validity
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `FallbackCompressionStrategy` no longer returns synthetic success for
+  TTTrain inputs or when all dense candidates fail. It accepts only results
+  that include a serialized payload, honors explicitly pushed strategy order,
+  uses only the built-in TT-SVD serializer by default, and preserves
+  per-strategy failure diagnostics. Candidate exceptions now propagate instead
+  of being silently swallowed.
+
 ### Fixed - Tensor TT compression payload metrics
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

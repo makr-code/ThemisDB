@@ -272,6 +272,12 @@ nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
   confirmed its owner PID was gone, and only `current.lease` was removed before
   the successful rerun. This run validates CTest passability for W8/W9; it does
   not replace target-specific threshold and hardware evidence.
+- A confirmation rerun also passed 10/10 cases. Its setup was 0.56 s,
+  W8A-W8D took 223.97 s, 348.66 s, 103.22 s, and 298.72 s, W9A-W9D took
+  2.97 s, 2.40 s, 3.08 s, and 1.52 s, and postprocessing took 2.31 s.
+  Aggregate benchmark process time was 984.52 s and CTest wall time was
+  988.44 s. The W8/W9 differences between the two passing samples confirm
+  host/load sensitivity rather than a deterministic timing baseline.
 
 ### Projektstruktur
 

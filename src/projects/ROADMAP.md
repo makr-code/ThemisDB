@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,7 +28,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 | Area | Verified implementation / contract | Current evidence and gap |
 |---|---|---|
-| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; validation-gated transitions persisted through RocksDB | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; failed transition-audit writes are currently best-effort after the state write, so state and audit are not atomic |
+| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, locked RocksDB state/audit transaction, and persisted monotonic fencing tokens | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; FENCED mode rejects released/superseded owners, supports audited force-acquire, legacy mode remains explicitly single-writer, and stores outside the authoritative TransactionDB still require an external consensus boundary |
 | Snapshot/versioning | `src/projects/project_versioning.cpp`, `include/projects/project_versioning.h`; scans project document keys, serializes metadata, stores snapshot data and SHA-256 checksum, verifies before restore | Focused tests cover snapshot creation and corruption rejection; no scale, crash-recovery, or runtime benchmark evidence |
 | Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and the registered runtime cases do not establish an ordering guarantee |
 | Collaboration | `src/projects/collaboration_manager.cpp`, `include/projects/collaboration_manager.h`; RocksDB-backed share/change records, in-process locks, bounded in-memory feed, synchronous subscriber callbacks | Tests cover permissions, locks, callbacks, and contention; no cross-process lock semantics or sustained-load evidence |
@@ -40,6 +40,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 - [ ] Establish project-runtime benchmark baselines and repeatable release gates (Target: v2.5.0 / Wave 1)
 - [ ] Define deterministic behavior and storage-failure outcomes for existing operations (Target: v2.5.0 / Wave 2)
+- [x] Make lifecycle state/audit acceptance atomic, expose degraded audit reads, and add explicit fencing-token ownership (Target: v2.5.0 / Wave 2)
 
 ## Planned Features
 
@@ -74,10 +75,14 @@ See the [source-traced paths](ARCHITECTURE.md#source-traced-project-contracts-20
   (Target: v2.5.0 / Wave 2). Owner: projects lifecycle and storage maintainers;
   files: [`project_lifecycle.cpp`](project_lifecycle.cpp#L122),
   [`project_lifecycle.h`](../../include/projects/project_lifecycle.h), focused
-  project tests. Invariant: accepted transition and its audit outcome must not
-  silently diverge, and competing instances must not both validate stale state.
-  Use storage-supported conditional/atomic mutation or explicitly expose a
-  recoverable conflict/outcome; correct header claims and clarify actor,
+  project tests. Status: state and audit now commit atomically, empty actors
+  fail closed, and degraded audit reads are explicit. Remaining invariant:
+  authoritative-store instances must not both validate stale state. A
+  persisted project lease with a monotonic epoch is now validated in the same
+  transaction as the mutation; explicit force-acquire records actor/reason and
+  supersedes the prior epoch without wall-clock expiry. Remaining work is crash-restart/lock-timeout
+  execution evidence and defining any external consensus boundary for
+  unaffiliated stores. Clarify actor,
   nonexistent project, archive write policy and logical deletion versus
   foreign-record retention. Input `(project_id,actor,reason,target state)`;
   output identifies committed state/log or failure. Exercise missing/invalid
@@ -164,7 +169,7 @@ No public API or persisted-format break is planned for this release. Any newly d
 - **Tasks:**
   - [ ] Define and test stable ordering for diff/merge results (Target: v2.5.0 / Wave 2).
   - [ ] Add deterministic seeded stress tests for snapshot churn, conflicting merges, and concurrent collaboration calls (Target: v2.5.0 / Wave 2).
-  - [ ] Add storage-failure injection around snapshot metadata/content/index writes and lifecycle state/audit writes (Target: v2.5.0 / Wave 2).
+  - [~] Add storage-failure injection around snapshot metadata/content/index writes and lifecycle state/audit writes (Target: v2.5.0 / Wave 2). Lifecycle closed-storage and concurrent-manager cases are covered; snapshot cases remain open.
   - [ ] Specify which partial states are rolled back or surfaced and ensure diagnostics identify the failed stage (Target: v2.5.0 / Wave 2).
 - **Estimate:** 3–5 engineer-weeks.
 - **Dependencies:** Wave 1 fixtures and agreed deterministic output contract; storage fault injection must not introduce test-only production behavior.
@@ -304,12 +309,24 @@ These are strategic design proposals. Persisted schema changes, new concurrency 
 - Diff result ordering is not currently a documented deterministic guarantee.
 - Locks and provided audit storage are manager-local/in-memory; the in-memory audit implementation evicts entries when its capacity is exceeded.
 - Collaboration subscribers execute synchronously; callback stalls can delay notification processing.
-- Lifecycle state persistence and its audit entry are not atomic when the audit write fails.
+- Historical actor-less or unfenced lifecycle audit records remain readable
+  only as degraded evidence; callers must migrate or explicitly accept that
+  state before compliance use.
+- FENCED mode coordinates writers through the authoritative RocksDB store; it
+  is not a substitute for consensus between independent database replicas.
 - The module does not supply general authentication/authorization middleware or a concrete project-bundle implementation.
 
 ## Breaking Changes
 
-No breaking change is planned for v2.5.0. v3.0.0 may introduce versioned persisted records and revised concurrency/event APIs only after Wave 4 design approval. Any accepted break requires a migration and rollback plan, compatibility tests, and release notes under `VERSIONING.md`.
+The v3.0.0 lifecycle contract removes optional actor arguments: new
+initialization and transitions require an explicit non-empty actor at compile
+time and reject empty runtime values. This is a source break relative to the
+v2.x convenience defaults. Historical actor-less persisted records are retained
+and labeled degraded rather than silently discarded. Before promoting this
+branch to a release target, release governance must classify the break, update
+migration guidance, and run caller compatibility checks under `VERSIONING.md`.
+Other persisted record and concurrency/event API breaks remain subject to Wave
+4 approval and migration/rollback plans.
 
 ## Research References
 

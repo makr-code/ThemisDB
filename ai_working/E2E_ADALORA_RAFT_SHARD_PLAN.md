@@ -28,6 +28,50 @@ tenant/domain training lease. Static per-node configuration rollout likewise
 does not fence an old owner during a split or partial rollout. The owner
 transition must be backed by an authoritative committed epoch that both
 training and publication validate; failover tests must prove this property.
+Existing local snapshot and job APIs are not tenant-isolated: the snapshot key
+and signed selector contain only a collection, and the handler authorizer does
+not return a trusted tenant. The server's training/job routes currently return
+503; no production writer for `lora_ds` snapshot keys was found. A secured
+server/owner integration and authorized writer are prerequisites to binding
+tenant identity through capture, regeneration, jobs and adapters. Request
+headers alone must not establish that identity.
+Kerberos authorization now rejects an ungranted required scope even when no
+role mapping exists; its result still has no authenticated tenant. Five
+isolated decision tests passed, but no real-ticket or HTTP integration test ran.
+The configured Raft DB applier accepts entity commands, validated 2PC
+decisions and the owner-transition command below; it rejects other command
+types. Additional LoRA committed entries cannot be added merely by attaching
+a second consumer: WP-R1 must coordinate validation, durable watermarks and
+replay for every active applier without accepting unknown commands or
+weakening existing DB/2PC recovery.
+The existing DB committed-prefix drain now rejects volatile or unhealthy Raft
+journals before replay or a caught-up result. Journal health is sampled, not
+locked across apply, and direct single-entry apply still trusts its caller;
+neither check establishes an owner lease, quorum nor coordinated snapshots.
+The DB applier now projects group-scoped tenant/domain/base-digest owner
+transitions, with epoch CAS and its outcome committed atomically with the DB
+watermark. This is not yet a cluster-wide authority: a unique authoritative
+group, quorum-bound reads, trainer/publisher enforcement and coordinated
+snapshots remain required. An isolated MSVC run passed 28 selected Raft DB
+tests against existing archives, not a clean build or CTest. One Windows
+compaction test previously failed with access denied; later runs passed and
+the cause remains unconfirmed.
+The proposed quorum-read barrier is not implemented: outstanding consensus
+handles can outlive shard removal, `stop()` does not itself prevent proposals,
+and the committed-entry callback is replaceable. A read must bind the live
+group, committed barrier and DB applier safely before it can be used as an
+authority check. Even that check would not fence a later training or publish.
+An isolated diagnostic reproduced proposals committing after `stop()`, both
+with and without a prior `start()`, and an in-flight proposal committing after
+`stop()` returns. Waiting for in-flight callbacks while holding the shard-manager
+mutex risks a reentrant deadlock; bounded worker joins also do not guarantee
+quiescence. Lifecycle and callback ownership must be resolved together before
+using this path as a read barrier. The diagnostic probes were temporary, not
+retained regression tests; no lifecycle fix has been implemented.
+Invalidating an in-flight local proposal cannot revoke an already replicated
+log entry: a later leader or current-term proposal may commit that prefix.
+Owner fencing therefore must validate committed state rather than treating a
+failed or cancelled proposal as proof that its entry can never take effect.
 
 The current safety batch rejects unavailable HTTP job routes and wrapper
 response-cache enablement, propagates snapshot storage failures, checks
@@ -49,6 +93,41 @@ after a NUL; a real RocksDB regression test reproduces the previous wrong
 snapshot/GC behavior. With isolated compiled objects and existing libraries,
 33 snapshot tests and 10 pruner tests pass. This does not constitute a clean
 build or CTest run.
+MVCC version writes now throw when direct writes or transaction staging fail;
+callers must roll back earlier staged work. The native AdaLoRA adapter now
+computes the full-factor orthogonality penalty and analytic gradients, but the
+existing trainer does not apply them; the rest of WP-T1 remains open.
+The adapter also computes an exact cubic rank-budget schedule, but neither
+training nor rank allocation consumes it. Configured schedules cannot be saved
+in the existing v2 checkpoint; checkpoint v3 and resume semantics remain open.
+Native pipeline checkpoint reuse now compares ordered shard names, dimensions,
+maximum ranks and alpha with the model-derived layout before training. An
+isolated adapter run passed 58 tests; the model-backed pipeline regression was
+syntax-checked but not run. The public layer-statistics layout changed, so
+dependent binaries require rebuilding.
+Latest-value MVCC reads no longer use a per-store write cache that missed
+commits from other transactions or stores. This changes object layout and
+requires rebuilding dependent binaries. These live reads still do not provide
+a durable snapshot barrier or distinguish absent values from storage errors.
+MVCC version/base-key scans and GC now surface incomplete scans and delete
+errors. An incomplete per-key selection does not delete versions; previously
+completed deletions and pruner archive side effects are not rolled back.
+Snapshot selection now fails when accounted key-scan or selected-record bytes
+exceed their respective 64 MiB defaults. The key budget covers the whole
+prefix; neither budget includes allocator, RocksDB or JSON overhead. Object
+size accounting is platform-dependent. Selection additionally limits scanned
+physical entries to 10 million by default, but does not bound blocking I/O.
+An isolated MSVC test run passed all 36 MVCC tests, including exact byte and
+scan-count boundaries and snapshot/tombstone selection; `training_snapshot.cpp`
+also compiled against the new signature.
+These checks use existing libraries, not a clean build or CTest.
+The LLM snapshot consumer and orchestrator were subsequently recompiled and
+relinked against the current store: 34 snapshot/pin/job tests passed. A separate
+provenance run reproduced a Windows safetensors replacement failure caused by
+the still-open input stream; closing and checking both streams fixed the failure.
+All 44 snapshot, job and provenance tests then passed with freshly compiled
+provenance code and existing libraries. Callers must serialize rewrites of a
+file and its `.tmp`.
 A prior intermittent pin-release failure with a shared corrupted backend was
 not reproduced after separating the test's pin backend; its root cause remains
 unconfirmed. A clean CMake build and standard CTest runs remain required.

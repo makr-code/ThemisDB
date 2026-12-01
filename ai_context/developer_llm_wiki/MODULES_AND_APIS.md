@@ -19,27 +19,11 @@ Status: Active
 
 ## Curated module contexts
 
-### Plugins extension contract (2026-12-01)
-
-Manifest-backed discovery rejects malformed type, visibility, dependency,
-edition, capability, hash, ABI, and version-range state before registry
-insertion. The native v2 contract uses `plugin-abi-v2`; compatibility metadata
-is optional for unchanged pre-v3 manifests. Capability escalation checks all
-seven public flags, including VRAM and shard policy grants. Health recovery has
-a finite manual/automatic attempt budget and explicit degraded outcomes, but
-its synchronous callbacks do not yet enforce configured timeout fields.
-Explicit-path and OCI activation remain separate from manifest policy. Sources:
-`include/plugins/plugin_interface.h`, `include/plugins/plugins_api_contract.h`,
-`src/plugins/plugin_manager.cpp`, `src/plugins/plugin_health_monitor.cpp`,
-`tests/plugins/`, and `src/plugins/ROADMAP.md`.
-
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
-- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
-- [ONNX CLIP context](ONNX_CLIP.md) — fail-closed degraded reference mode, lifecycle/resource bounds, benchmark evidence boundary, and blocked model contract.
 - [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits.
 - [Updates module context](UPDATES.md) — update lifecycle, rollout and patch contracts, diagnostic evidence, and operator boundaries.
 - [Distributed tensor module context](DISTRIBUTED_TENSOR.md) — tensor artifact contracts, planning boundaries, C++ requirements, and verified test/benchmark evidence.
@@ -49,19 +33,9 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - [Storage module context](STORAGE.md) — component boundaries, contract-vs-evidence gaps, and focused test/benchmark limits.
 - [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
+- [Projects module context](PROJECTS.md) — lifecycle state/audit atomicity, checked degradation, configuration ownership, and remaining cross-instance evidence gaps.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
-
-- **Ingestion sink bundle (2026-12-01):**
-  `IngestionSinkBundle::writeAll()` attempts each configured graph, vector, and
-  document sink once without internal retries. Its error retains the first
-  failing code and reports all three per-sink outcomes with backend error text
-  capped at 256 bytes per sink; earlier successful writes are not rolled back.
-  A bundle with no applicable sink fails instead of reporting a successful
-  no-op. This is explicit partial-state evidence, not a cross-sink atomicity
-  or compensation guarantee. See
-  `include/ingestion/ingestion_sinks.h`, `src/ingestion/API.md`, and the focused
-  fault-injection tests in `tests/ingestion/test_ingestion_assembler_sinks.cpp`.
 
 ### MCP runtime and interoperability
 
@@ -177,90 +151,148 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - Modular builds register the audit integrity suite as separate focused and
   `soak` CTests. The latter runs concurrent and high-volume cases.
 
+#### MCP tool-group implementation status (2026-12-01)
+
+- Group 1 registers `kg_neighbours`, `kg_shortest_path` and
+  `kg_node_properties`, but not the planned `kg_subgraph`. `max_nodes` is
+  applied after the full query result returns; `max_hops` does not bound
+  shortest-path execution. Focused graph-tool tests lack successful mapped
+  results and positive work-limit coverage. See
+  [SVR-MCP-GRAPH-01](../../src/server/ROADMAP.md#short-term-3-6-months);
+  raw-key access in `kg_node_properties` remains a separate P0.
+- Group 2 tools are registered but have no successful default retrieval path:
+  semantic search passes bindings rejected by `toolQuery` (or fails without
+  LLM support), so hybrid and RAG fail through their semantic dependency.
+  Hybrid uses `CONTAINS` with a constant score rather than BM25; RAG does not
+  call a reranker, and vector-index status is hardcoded `ready`. The 19 search
+  unit cases are local calculations/JSON fixtures, not handler tests. See
+  [SVR-MCP-VECTOR-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Cross-cutting dispatch currently advertises each `inputSchema` but does not
+  validate tool arguments against it: only the top-level object shape is
+  checked before calling the handler. Tests verify that shape and schema
+  advertisement, not required/type/range constraints. See
+  [SVR-MCP-TOOL-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Prompt argument schemas are transport-inconsistent: stdio/SSE/standalone
+  WebSocket use `handleRequest`, while HTTP and HTTP-hosted WebSocket convert
+  registered JSON-Schema objects into prompt descriptors. `prompts/get` does
+  not validate declarations; `simple_query.limit` is integer-typed internally
+  although prompt arguments are strings, and two other default prompts ignore
+  their declared arguments. See
+  [SVR-MCP-PROMPT-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Default MCP resource metadata lists raw operations removed from network MCP;
+  resource reads wrap error-shaped schema output as successful content, and
+  documented schema/stats URIs differ from registered URIs. The schema
+  resource must share the HTTP metadata-authorization contract. See
+  [SVR-MCP-RES-01](../../src/server/ROADMAP.md#short-term-3-6-months) and the
+  server schema-authorization P0.
+- Group 3 plugin/model management tools are absent from default registration.
+  `attachOrchestrator` adds only `llm_orchestrate` and `llm_list_modes`, has no
+  inspected host call site, and the proposed MCP test file is absent. See
+  [SVR-MCP-EXT-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 4 operations/monitoring tools are absent. HTTP monitoring, health and
+  shard-repair surfaces are not MCP providers; proposed generic scopes do not
+  match shard-repair scopes, and the planned test file is absent. See
+  [SVR-MCP-OPS-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 5 update and backup tools are absent. `UpdateApiHandler` serves
+  `UpdateChecker` status/check/configuration, not migration apply/rollback;
+  storage and sharding restore-safety gates remain open. See
+  [SVR-MCP-UPD-01 and SVR-MCP-BKP-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 6 audit/security tools are absent. The HTTP audit route does not bind
+  request filters to caller identity, returns sensitive fields and reads the
+  full log before paging; MCP handlers receive JSON, not trusted caller
+  context. The proposed MCP audit test file and a `security_scan_status`
+  provider are absent. See
+  [SVR-MCP-SEC-01](../../src/server/ROADMAP.md#mid-term-6-12-months).
+- Group 7 schema tools are registered but partial: schema diff returns empty
+  deltas, validation checks required/null fields only, and explain returns an
+  empty zero-cost plan. The separate schema-version/diff and AQL explain APIs
+  are not connected. See
+  [SVR-MCP-SCHEMA-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+
 
 ## include/acceleration/ai_hardware_dispatcher.h
 - Kategorie: modules_and_api
-- Hash: `8bc387f785588675`
+- Hash: `9ded277956ff475c`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/batch_validator.h
 - Kategorie: modules_and_api
-- Hash: `55efab38ef468cf7`
+- Hash: `c5acdfb907f27ed0`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/break_even_validator.h
 - Kategorie: modules_and_api
-- Hash: `50fb6d0e555a21cf`
+- Hash: `b9cfca072b47a842`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_backend.h
 - Kategorie: modules_and_api
-- Hash: `5ff2ba20ae8a3aed`
+- Hash: `3d2015eecd4b6cf6`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_future.h
 - Kategorie: modules_and_api
-- Hash: `eafdc8fd81b007c6`
+- Hash: `bf0a8d611a6da167`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/compute_graph.h
 - Kategorie: modules_and_api
-- Hash: `e97a1a68c4a61ee8`
+- Hash: `f790afc3b77f058d`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/cpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `989b540fc9d84f03`
+- Hash: `b862b4b7d05faa81`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/cuda_backend.h
 - Kategorie: modules_and_api
-- Hash: `e17c1f5159d5f551`
+- Hash: `a2e219e7f4790fc5`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/device_manager.h
 - Kategorie: modules_and_api
-- Hash: `cf1580b0e35c0489`
+- Hash: `09ff17cb8fa48e05`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/error_codes.h
 - Kategorie: modules_and_api
-- Hash: `ca96dc5e6789dd4d`
+- Hash: `8e9f401a9bd61216`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/error_context.h
 - Kategorie: modules_and_api
-- Hash: `c81193b4ff3bbfb4`
+- Hash: `b51c0f986b3c38bd`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/faiss_gpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `aa540c54d4b05d73`
+- Hash: `68b037b67ecd9946`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/fp16_vector_kernels.h
 - Kategorie: modules_and_api
-- Hash: `ea6049fe6eed8ea6`
+- Hash: `d967fab8304c8466`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/geo_acceleration_bridge.h
 - Kategorie: modules_and_api
-- Hash: `3fa350950dde91c3`
+- Hash: `f9d309c844153744`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/graph_kernel_classification.h
 - Kategorie: modules_and_api
-- Hash: `feda34dbfecf9d8b`
+- Hash: `004baf5766ec8eda`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/graphics_backends.h
 - Kategorie: modules_and_api
-- Hash: `7e70645e9125c044`
+- Hash: `dc29daf9e967a577`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/hip_backend.h
 - Kategorie: modules_and_api
-- Hash: `077e8bbae5119e50`
+- Hash: `f450cfb7a8f77e9f`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/kernel_fallback_dispatcher.h
@@ -270,7 +302,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/acceleration/kernel_invocation.h
 - Kategorie: modules_and_api
-- Hash: `a0a2fbd3c390290b`
+- Hash: `e6f0c563429353e5`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/kernel_registry.h
@@ -280,27 +312,27 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/acceleration/metrics/backend_metrics.h
 - Kategorie: modules_and_api
-- Hash: `dc88679841bcaec1`
+- Hash: `d4cb5774193a7833`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/metrics/metrics_collector.h
 - Kategorie: modules_and_api
-- Hash: `1087181861acc594`
+- Hash: `4983ccefff0c28b8`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/multi_gpu_backend.h
 - Kategorie: modules_and_api
-- Hash: `85b547a905748ccb`
+- Hash: `79bbd889ea4fc42d`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/nccl_vector_backend.h
 - Kategorie: modules_and_api
-- Hash: `072faea9d9c9b871`
+- Hash: `b5f0a349f28550d3`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/opencl_backend.h
 - Kategorie: modules_and_api
-- Hash: `1e9c5ab8e79b440a`
+- Hash: `75013ffd8fb584af`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/plugin_loader.h
@@ -315,62 +347,62 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/acceleration/quantized_backend.h
 - Kategorie: modules_and_api
-- Hash: `9c965a8cfb3f82f6`
+- Hash: `27add24a15f75b3e`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/cuda_raii.h
 - Kategorie: modules_and_api
-- Hash: `20d9c2af7b431376`
+- Hash: `aeb6eb52140c845b`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/hip_raii.h
 - Kategorie: modules_and_api
-- Hash: `4c314569215de785`
+- Hash: `cf0c721b1563be9a`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/opencl_raii.h
 - Kategorie: modules_and_api
-- Hash: `6135da1115dd7ec5`
+- Hash: `030f0ba838c178dc`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/raii/vulkan_raii.h
 - Kategorie: modules_and_api
-- Hash: `1d2433f6fd5c4c5a`
+- Hash: `c69316917e378897`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/rccl_vector_backend.h
 - Kategorie: modules_and_api
-- Hash: `2bf57c8792690e8b`
+- Hash: `e26bc97cdb5c33a0`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/shader_integrity.h
 - Kategorie: modules_and_api
-- Hash: `3af1ff3d9ee801a8`
+- Hash: `2b551446cd8a622f`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/tensor_core_matmul.h
 - Kategorie: modules_and_api
-- Hash: `c30446d271b0d574`
+- Hash: `cb373064a51b6e73`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vec_knn.h
 - Kategorie: modules_and_api
-- Hash: `b3d25d6e233f95b4`
+- Hash: `f883a9f705f215f3`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vllm_resource_manager.h
 - Kategorie: modules_and_api
-- Hash: `4ba45e95cf2fba44`
+- Hash: `d263fca11564dccc`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/vulkan_backend.h
 - Kategorie: modules_and_api
-- Hash: `2781ec30c3c6f292`
+- Hash: `225aa9d1b6a1df23`
 - Titel: (binary or unreadable)
 
 ## include/acceleration/zluda_backend.h
 - Kategorie: modules_and_api
-- Hash: `8e1f7364c1de4788`
+- Hash: `87f78bd45bceb0c8`
 - Titel: (binary or unreadable)
 
 ## include/access_model/access_coordinator.h
@@ -410,7 +442,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `26c6c06a31f3db16`
+- Hash: `a6cba02fa91bb776`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h
@@ -425,7 +457,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/aggregation.h
 - Kategorie: modules_and_api
-- Hash: `b2e467444085e683`
+- Hash: `849a2e1ad977cd5e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/analytics_api_contract.h
@@ -440,37 +472,37 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/analytics_export.h
 - Kategorie: modules_and_api
-- Hash: `71a4e1b6b3187a41`
+- Hash: `06195b731a43f68b`
 - Titel: (binary or unreadable)
 
 ## include/analytics/anomaly_detection.h
 - Kategorie: modules_and_api
-- Hash: `3595a3c7c52fc182`
+- Hash: `df30ab9f72cfe3f2`
 - Titel: (binary or unreadable)
 
 ## include/analytics/arrow_export.h
 - Kategorie: modules_and_api
-- Hash: `b0849764e05947a7`
+- Hash: `6388988c127d80c9`
 - Titel: (binary or unreadable)
 
 ## include/analytics/arrow_flight.h
 - Kategorie: modules_and_api
-- Hash: `67caf72c8c3c872e`
+- Hash: `3aca4b0d04e35ce6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/automl.h
 - Kategorie: modules_and_api
-- Hash: `9e240721c1ee7c7a`
+- Hash: `db9e5ca2e6b23283`
 - Titel: (binary or unreadable)
 
 ## include/analytics/cep_engine.h
 - Kategorie: modules_and_api
-- Hash: `de9fac3c60e491c0`
+- Hash: `f6bd2b0a2e239e4d`
 - Titel: (binary or unreadable)
 
 ## include/analytics/columnar_execution.h
 - Kategorie: modules_and_api
-- Hash: `36a4f45cfe2a6c81`
+- Hash: `03fde147aeac6c39`
 - Titel: (binary or unreadable)
 
 ## include/analytics/connection_guard.h
@@ -480,7 +512,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/detail/lru_cache.h
 - Kategorie: modules_and_api
-- Hash: `cd53dc43990ac809`
+- Hash: `fa20c9fdc1cb6a30`
 - Titel: (binary or unreadable)
 
 ## include/analytics/detail/memory_pool.h
@@ -490,17 +522,17 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/detail/ring_buffer.h
 - Kategorie: modules_and_api
-- Hash: `e6b43e78f0d2c504`
+- Hash: `23447572ceeabdba`
 - Titel: (binary or unreadable)
 
 ## include/analytics/detail/stats.h
 - Kategorie: modules_and_api
-- Hash: `e747288d4e30b7be`
+- Hash: `61120425903874a6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/diff_engine.h
 - Kategorie: modules_and_api
-- Hash: `f3cfb745250625af`
+- Hash: `87ac07d7fb7425a6`
 - Titel: (binary or unreadable)
 
 ## include/analytics/distributed_analytics.h
@@ -510,27 +542,27 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/expert_system_engine.h
 - Kategorie: modules_and_api
-- Hash: `24abe1f6a0038d12`
+- Hash: `78121c564dd71def`
 - Titel: (binary or unreadable)
 
 ## include/analytics/forecasting.h
 - Kategorie: modules_and_api
-- Hash: `fc922e99bdee835a`
+- Hash: `839be65d1e032360`
 - Titel: (binary or unreadable)
 
 ## include/analytics/incremental_view.h
 - Kategorie: modules_and_api
-- Hash: `65cce7e6e2821602`
+- Hash: `d2a9d078af8a1270`
 - Titel: (binary or unreadable)
 
 ## include/analytics/jit_aggregation.h
 - Kategorie: modules_and_api
-- Hash: `654de7eca31b74b2`
+- Hash: `44e0ab6c6374258a`
 - Titel: (binary or unreadable)
 
 ## include/analytics/knowledge_base.h
 - Kategorie: modules_and_api
-- Hash: `69ebd1b4ad5d1749`
+- Hash: `3175752c4f7a0b6e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/llm_process_analyzer.h
@@ -540,37 +572,37 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/lora_pattern_classifier.h
 - Kategorie: modules_and_api
-- Hash: `7338f63565917698`
+- Hash: `b745144de43a1310`
 - Titel: (binary or unreadable)
 
 ## include/analytics/ml_serving.h
 - Kategorie: modules_and_api
-- Hash: `17a3cd230258673f`
+- Hash: `9c3f5abc96a99b08`
 - Titel: (binary or unreadable)
 
 ## include/analytics/model_serving.h
 - Kategorie: modules_and_api
-- Hash: `9c70c12c0a43a483`
+- Hash: `86ca9c81190459c9`
 - Titel: (binary or unreadable)
 
 ## include/analytics/nlp_text_analyzer.h
 - Kategorie: modules_and_api
-- Hash: `8fc404cddd329061`
+- Hash: `7cf645626f75630c`
 - Titel: (binary or unreadable)
 
 ## include/analytics/olap.h
 - Kategorie: modules_and_api
-- Hash: `b8827cbf54e486cf`
+- Hash: `73b84887e37722c1`
 - Titel: (binary or unreadable)
 
 ## include/analytics/process_mining.h
 - Kategorie: modules_and_api
-- Hash: `d96c1880492d7a8a`
+- Hash: `eaa1f7ecbcb09b3e`
 - Titel: (binary or unreadable)
 
 ## include/analytics/process_pattern_matcher.h
 - Kategorie: modules_and_api
-- Hash: `2c6f18783b3a0ac5`
+- Hash: `6f1474086e2a0fde`
 - Titel: (binary or unreadable)
 
 ## include/analytics/result_aggregator.h

@@ -30,6 +30,22 @@
 using namespace themis;
 using namespace std::chrono_literals;
 
+namespace {
+
+template <typename Predicate>
+bool waitUntil(Predicate predicate, std::chrono::milliseconds timeout = 1000ms) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (predicate()) {
+            return true;
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+    return predicate();
+}
+
+}  // namespace
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared fixture
 // ─────────────────────────────────────────────────────────────────────────────
@@ -364,6 +380,227 @@ TEST_F(SchedulerIntegrationTest, ConcurrentTasksExecuteInParallel) {
 
     // With max_concurrent_tasks = 4 and 3 tasks launched, peak should be ≥ 2
     EXPECT_GE(concurrent_peak.load(), 1);
+}
+
+TEST_F(SchedulerIntegrationTest, PriorityDispatchWinsBeforeCapacityGate) {
+    std::vector<std::string> dispatch_order;
+    std::mutex order_mutex;
+    scheduler_->stop();
+
+    TaskScheduler::Config cfg;
+    cfg.max_concurrent_tasks = 1;
+    cfg.check_interval = 5ms;
+    cfg.enable_audit_logging = false;
+    cfg.enable_anomaly_detection = false;
+    scheduler_ = std::make_unique<TaskScheduler>(engine_.get(), cfg);
+    scheduler_->registerFunction(
+        "ordered_fn",
+        [&dispatch_order, &order_mutex](const nlohmann::json& params) -> nlohmann::json {
+            std::lock_guard<std::mutex> lock(order_mutex);
+            dispatch_order.push_back(params.value("name", ""));
+            return {};
+        });
+
+    const auto due = std::chrono::system_clock::now();
+    ScheduledTask low;
+    low.id = "a_low";
+    low.name = "low";
+    low.type = ScheduledTask::TaskType::FUNCTION;
+    low.function_name = "ordered_fn";
+    low.parameters = {{"name", "low"}};
+    low.trigger_type = ScheduledTask::TriggerType::INTERVAL;
+    low.interval = 1h;
+    low.next_run = due;
+    low.priority = ScheduledTask::Priority::LOW;
+    scheduler_->registerTask(low);
+
+    ScheduledTask high = low;
+    high.id = "z_high";
+    high.name = "high";
+    high.parameters = {{"name", "high"}};
+    high.priority = ScheduledTask::Priority::HIGH;
+    scheduler_->registerTask(high);
+
+    scheduler_->start();
+    ASSERT_TRUE(waitUntil([&] {
+        std::lock_guard<std::mutex> lock(order_mutex);
+        return !dispatch_order.empty();
+    }));
+    scheduler_->stop();
+
+    std::lock_guard<std::mutex> lock(order_mutex);
+    ASSERT_FALSE(dispatch_order.empty());
+    EXPECT_EQ(dispatch_order.front(), "high");
+}
+
+TEST_F(SchedulerIntegrationTest, AgingPreventsSustainedHighPriorityStarvation) {
+    std::atomic<int> low_runs{0};
+    std::atomic<int> high_runs{0};
+    scheduler_->stop();
+
+    TaskScheduler::Config cfg;
+    cfg.max_concurrent_tasks = 1;
+    cfg.check_interval = 5ms;
+    cfg.aging_threshold = 1;
+    cfg.enable_audit_logging = false;
+    cfg.enable_anomaly_detection = false;
+    scheduler_ = std::make_unique<TaskScheduler>(engine_.get(), cfg);
+    scheduler_->registerFunction("aged_high_fn", [&](const nlohmann::json&) {
+        ++high_runs;
+        return nlohmann::json{};
+    });
+    scheduler_->registerFunction("aged_low_fn", [&](const nlohmann::json&) {
+        ++low_runs;
+        return nlohmann::json{};
+    });
+
+    ScheduledTask high;
+    high.id = "aged_high";
+    high.name = "aged_high";
+    high.type = ScheduledTask::TaskType::FUNCTION;
+    high.function_name = "aged_high_fn";
+    high.trigger_type = ScheduledTask::TriggerType::INTERVAL;
+    high.interval = 1ms;
+    high.next_run = std::chrono::system_clock::now();
+    high.priority = ScheduledTask::Priority::HIGH;
+    scheduler_->registerTask(high);
+
+    ScheduledTask low = high;
+    low.id = "aged_low";
+    low.name = "aged_low";
+    low.function_name = "aged_low_fn";
+    low.interval = 1h;
+    low.priority = ScheduledTask::Priority::LOW;
+    scheduler_->registerTask(low);
+
+    scheduler_->start();
+    EXPECT_TRUE(waitUntil([&] { return low_runs.load() > 0; }, 1000ms));
+    scheduler_->stop();
+    EXPECT_GT(high_runs.load(), 0);
+}
+
+TEST_F(SchedulerIntegrationTest, CapacityAndQueueDepthRemainBounded) {
+    std::atomic<int> active{0};
+    std::atomic<int> peak{0};
+    std::atomic<int> calls{0};
+    std::atomic<bool> release{false};
+    scheduler_->stop();
+
+    TaskScheduler::Config cfg;
+    cfg.max_concurrent_tasks = 2;
+    cfg.check_interval = 5ms;
+    cfg.enable_audit_logging = false;
+    cfg.enable_anomaly_detection = false;
+    scheduler_ = std::make_unique<TaskScheduler>(engine_.get(), cfg);
+    scheduler_->registerFunction("capacity_fn", [&](const nlohmann::json&) {
+        ++calls;
+        const int current = ++active;
+        int observed = peak.load();
+        while (observed < current &&
+               !peak.compare_exchange_weak(observed, current)) {
+        }
+        while (!release.load()) {
+            std::this_thread::yield();
+        }
+        --active;
+        return nlohmann::json{};
+    });
+
+    for (int i = 0; i < 6; ++i) {
+        ScheduledTask task;
+        task.id = "capacity_" + std::to_string(i);
+        task.name = task.id;
+        task.type = ScheduledTask::TaskType::FUNCTION;
+        task.function_name = "capacity_fn";
+        task.trigger_type = ScheduledTask::TriggerType::INTERVAL;
+        task.interval = 1h;
+        task.next_run = std::chrono::system_clock::now();
+        scheduler_->registerTask(task);
+    }
+
+    scheduler_->start();
+    ASSERT_TRUE(waitUntil([&] { return calls.load() == 2; }));
+    std::this_thread::sleep_for(20ms);
+    EXPECT_EQ(peak.load(), 2);
+    EXPECT_EQ(scheduler_->getQueueDepth(), 4u);
+
+    release.store(true);
+    scheduler_->stop();
+    EXPECT_LE(peak.load(), 2);
+}
+
+TEST_F(SchedulerIntegrationTest, StopCancelsRetryDelayPromptly) {
+    std::atomic<int> calls{0};
+    scheduler_->stop();
+
+    TaskScheduler::Config cfg;
+    cfg.max_concurrent_tasks = 1;
+    cfg.check_interval = 5ms;
+    cfg.enable_audit_logging = false;
+    cfg.enable_anomaly_detection = false;
+    scheduler_ = std::make_unique<TaskScheduler>(engine_.get(), cfg);
+    scheduler_->registerFunction("cancel_retry_fn",
+                                 [&](const nlohmann::json&) -> nlohmann::json {
+        ++calls;
+        throw std::runtime_error("transient failure");
+    });
+
+    ScheduledTask task;
+    task.id = "cancel_retry";
+    task.name = task.id;
+    task.type = ScheduledTask::TaskType::FUNCTION;
+    task.function_name = "cancel_retry_fn";
+    task.trigger_type = ScheduledTask::TriggerType::INTERVAL;
+    task.interval = 1h;
+    task.next_run = std::chrono::system_clock::now();
+    task.retry_policy = ScheduledTask::RetryPolicy{
+        ScheduledTask::RetryStrategy::FIXED_DELAY,
+        3,
+        5s,
+        5s,
+        2.0,
+        0.0,
+        {}};
+    scheduler_->registerTask(task);
+    scheduler_->start();
+    ASSERT_TRUE(waitUntil([&] { return calls.load() == 1; }));
+
+    const auto start = std::chrono::steady_clock::now();
+    scheduler_->stop();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    EXPECT_LT(elapsed, 500ms);
+    auto stored = scheduler_->getTask(task.id);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(stored->last_error_category,
+              ScheduledTask::ErrorCategory::CANCELLED);
+    EXPECT_EQ(calls.load(), 1);
+}
+
+TEST_F(SchedulerIntegrationTest, RuntimeTimeoutIsObservableAndNotRetried) {
+    std::atomic<int> calls{0};
+    scheduler_->registerFunction("timeout_fn", [&](const nlohmann::json&) {
+        ++calls;
+        std::this_thread::sleep_for(1050ms);
+        return nlohmann::json{{"ok", true}};
+    });
+
+    ScheduledTask task;
+    task.name = "timeout_task";
+    task.type = ScheduledTask::TaskType::FUNCTION;
+    task.function_name = "timeout_fn";
+    task.trigger_type = ScheduledTask::TriggerType::MANUAL;
+    task.timeout = 1s;
+    task.max_retries = 3;
+    const auto id = scheduler_->registerTask(task);
+
+    const auto result = scheduler_->executeTaskNow(id);
+    EXPECT_TRUE(result.contains("error"));
+    EXPECT_EQ(calls.load(), 1);
+    auto stored = scheduler_->getTask(id);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_EQ(stored->last_error_category,
+              ScheduledTask::ErrorCategory::TIMEOUT);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

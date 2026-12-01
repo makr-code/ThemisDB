@@ -1,3 +1,17 @@
+---
+Author: unknown
+Created: 2026-01-12
+Last Updated: 2026-12-01
+Status: review
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: unknown
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Kerberos/GSSAPI Authentication Guide
 
 ## Overview
@@ -168,6 +182,13 @@ principal_mappings:
   - principal_pattern: "*@AD.COMPANY.COM"
     role: "analyst"
 ```
+
+For a nonempty required scope, the middleware requires an exact match to a
+principal role or a scope granted by the configured role-to-scope mapping.
+An empty mapping does not grant arbitrary scopes. An empty required scope
+performs no scope check. Successful Kerberos authorization returns the mapped
+roles as groups and an empty tenant ID; a scope grant does not establish a
+trusted tenant binding.
 
 ### Fallback Authentication
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-18"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,8 +38,9 @@ remain external or unestablished.
 - `deployProduct()` applies quality-only gating and requires separate evidence,
   authorization, and persisted-lifecycle verification callbacks. These are
   application integration boundaries, not local access-control policy.
-- `DualReadValidator::ExecuteQuery()` returns an empty vector. The validator
-  does not connect to indexes or provide production dual-read execution.
+- `DualReadValidator` provides bounded, fail-closed evaluation of an
+  application-supplied adapter. It has no concrete index composition or
+  production serving fallback.
 - The runtime config at `config/ai_ml/retrieval.yaml` supplies the RocksDB path
   and Ed25519 public-key pins. It does not configure application callbacks;
   flags such as `THEMIS_PRODUCTION_MODE` and `THEMIS_ENVIRONMENT` are not

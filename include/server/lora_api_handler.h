@@ -205,14 +205,6 @@ private:
     http::response<http::string_body> handleHotLoadStatus(
         const http::request<http::string_body>& req);
     
-    /**
-     * @brief Handle Receive Adapter.
-     * @param[in] req Input parameter.
-     * @return Return value.
-     */
-    http::response<http::string_body> handleReceiveAdapter(
-        const http::request<http::string_body>& req);
-    
     // Inference endpoint
     /**
      * @brief Handle Lo RAQuery.
