@@ -95,8 +95,8 @@ using CostEstimate = double;
 
 /// @brief Computed cache hit-rate value with explicit availability semantics.
 struct CacheHitRateResult {
-    double valuePercent{0.0};
-    bool available{false};
+    double valuePercent{0.0}; ///< Computed percentage in [0, 100] when available.
+    bool available{false};   ///< False when the hit/miss sample count is zero.
 };
 
 /**
@@ -148,23 +148,23 @@ enum class BottleneckKind {
 
 /// @brief Explicit threshold inputs for bottleneck classification.
 struct BottleneckThresholds {
-    double cacheMissRatePercent{0.0};
-    double poolWaitRatePercent{0.0};
-    double tailAmplificationRatio{0.0};
+    double cacheMissRatePercent{0.0};  ///< Maximum acceptable cache miss rate.
+    double poolWaitRatePercent{0.0};   ///< Maximum acceptable pool wait rate.
+    double tailAmplificationRatio{0.0}; ///< Maximum acceptable p99/p95 ratio.
 };
 
 /// @brief Optional measured signals; an unavailable channel remains degraded.
 struct BottleneckSignals {
-    std::optional<double> cacheMissRatePercent;
-    std::optional<double> poolWaitRatePercent;
-    std::optional<double> p95LatencyUs;
-    std::optional<double> p99LatencyUs;
+    std::optional<double> cacheMissRatePercent; ///< Missing means unobserved.
+    std::optional<double> poolWaitRatePercent;  ///< Missing means unobserved.
+    std::optional<double> p95LatencyUs;         ///< Requires a matching p99.
+    std::optional<double> p99LatencyUs;         ///< Requires a matching p95.
 };
 
 /// @brief A classification result and whether operation is degraded.
 struct BottleneckAssessment {
-    BottleneckKind kind{BottleneckKind::kInsufficientData};
-    bool degraded{true};
+    BottleneckKind kind{BottleneckKind::kInsufficientData}; ///< Classification.
+    bool degraded{true}; ///< True for a bottleneck, invalid, or partial state.
 };
 
 /**

@@ -125,6 +125,8 @@ def validate(
             counter = metric.get("field")
             maximum = finite_number(metric.get("maximum"), f"{benchmark}.maximum")
             value = finite_number(row.get(counter), f"{benchmark}.{counter}")
+            if value < 0.0 or maximum < 0.0:
+                raise ValueError(f"{benchmark}.{counter} must be non-negative")
             if value > maximum:
                 raise ValueError(
                     f"{benchmark}.{counter}={value} exceeds maximum {maximum}"
@@ -139,8 +141,10 @@ def validate(
                 f"{benchmark}.max_regression_percent",
             )
             value = finite_number(row.get("cpu_time"), f"{benchmark}.cpu_time")
-            if baseline <= 0.0 or tolerance < 0.0:
-                raise ValueError(f"{benchmark}: baseline and tolerance must be positive")
+            if value < 0.0 or baseline <= 0.0 or tolerance < 0.0:
+                raise ValueError(
+                    f"{benchmark}: cpu time and baseline must be non-negative/positive"
+                )
             limit = baseline * (1.0 + tolerance / 100.0)
             if row.get("time_unit") != "ns":
                 raise ValueError(f"{benchmark}: cpu_time must be reported in ns")
