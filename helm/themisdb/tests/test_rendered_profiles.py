@@ -174,6 +174,9 @@ class RenderedProfileTests(unittest.TestCase):
             policy_allows(policy, "egress", "outside", dns_labels, "UDP", 53, namespace)
         )
         self.assertFalse(
+            policy_allows(policy, "egress", "kube-system", {}, "UDP", 53, namespace)
+        )
+        self.assertFalse(
             policy_allows(policy, "egress", "outside", {}, "TCP", 443, namespace)
         )
         self.assertFalse(
@@ -196,6 +199,7 @@ class RenderedProfileTests(unittest.TestCase):
             self.assertTrue(policy_allows(policy, "ingress", namespace, selector, protocol, port, namespace))
             self.assertFalse(policy_allows(policy, "ingress", namespace, {"role": "client"}, protocol, port, namespace))
             self.assertFalse(policy_allows(policy, "ingress", "outside", selector, protocol, port, namespace))
+        self.assertFalse(policy_allows(policy, "ingress", namespace, selector, "TCP", 8769, namespace))
 
     def test_policy_can_be_explicitly_disabled(self):
         resources = resources_by_kind(render("development", overrides=["--set", "networkPolicy.enabled=false"]))
@@ -222,6 +226,22 @@ class RenderedProfileTests(unittest.TestCase):
         for direction in ("ingress", "egress"):
             for protocol, port in (("TCP", 8766), ("UDP", 8769)):
                 self.assertFalse(policy_allows(policy, direction, "production", selector, protocol, port, "production"))
+
+    def test_custom_pod_and_peer_ports_and_unrestricted_api_ingress(self):
+        resources = resources_by_kind(render("production", overrides=[
+            "--set", "service.port=80,service.targetPort=8181,networkPolicy.allowAllIngress=true",
+            "--set-json", "networkPolicy.storageEgressPorts=[9000]",
+            "--set-json", "networkPolicy.storageUdpEgressPorts=[9001]",
+        ]))
+        policy = resources["NetworkPolicy"]
+        selector = resources["Deployment"]["spec"]["selector"]["matchLabels"]
+        self.assertTrue(policy_allows(policy, "ingress", "outside", {}, "TCP", 8181, "production"))
+        self.assertFalse(policy_allows(policy, "ingress", "outside", {}, "TCP", 80, "production"))
+        for direction in ("ingress", "egress"):
+            for protocol, port in (("TCP", 9000), ("UDP", 9001)):
+                self.assertTrue(policy_allows(policy, direction, "production", selector, protocol, port, "production"))
+                self.assertFalse(policy_allows(policy, direction, "outside", selector, protocol, port, "production"))
+            self.assertFalse(policy_allows(policy, direction, "production", selector, "TCP", 8766, "production"))
 
 
 if __name__ == "__main__":

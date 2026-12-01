@@ -16,7 +16,7 @@ spec:
   ingress:
     # Allow HTTP API traffic from this namespace and explicitly listed peers.
     - ports:
-        - port: {{ .Values.service.port }}
+        - port: {{ .Values.service.targetPort }}
           protocol: TCP
       {{- if not .Values.networkPolicy.allowAllIngress }}
       from:
