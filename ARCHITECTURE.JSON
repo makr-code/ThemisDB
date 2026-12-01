@@ -38,8 +38,8 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "0919caf6ee75c85d",
-      "size_bytes": "127737",
+      "sha256_prefix": "44a82f42ef60b134",
+      "size_bytes": "128060",
       "type": "design"
     },
     {
@@ -805,12 +805,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "aca101268e3e3ca4"
+      "sha256_prefix": "71eb19bf583f6488"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "38fdf988854d9bcc"
+      "sha256_prefix": "981930e4f563af3d"
     },
     {
       "category": "governance",
@@ -835,7 +835,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "509253f02e55f877"
+      "sha256_prefix": "62d9309a963a265c"
     },
     {
       "category": "governance",
@@ -2585,7 +2585,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "f211c223a1116dd0"
+      "sha256_prefix": "98f1cf767b98443c"
     },
     {
       "category": "docs",
@@ -5395,7 +5395,7 @@
     {
       "category": "docs",
       "path": "docs/packaging/runtime-layout.md",
-      "sha256_prefix": "dbd68a25a3a87cdc"
+      "sha256_prefix": "3505e55f5e1b01bb"
     },
     {
       "category": "docs",
@@ -5435,7 +5435,7 @@
     {
       "category": "docs",
       "path": "docs/performance/BENCHMARK_RUNBOOK.md",
-      "sha256_prefix": "b1139e01d14a30eb"
+      "sha256_prefix": "9f85c51e9596e223"
     },
     {
       "category": "docs",
@@ -7113,7 +7113,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-11-30T19:45:50.169684+00:00",
+  "generated_at": "2026-12-01T07:19:28.267192+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "llm_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-11-30\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
@@ -9048,15 +9048,15 @@
   ],
   "schema_version": "1.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "aca101268e3e3ca4",
+    "ARCHITECTURE.md": "71eb19bf583f6488",
     "FUTURE_ENHANCEMENTS.md": "d9f033e9da09b940",
-    "ROADMAP.md": "38fdf988854d9bcc",
+    "ROADMAP.md": "981930e4f563af3d",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "bf42dba44a39f8cb",
-    "ai_context/api_contracts/": "33cb9fc12553c408",
-    "ai_context/developer_llm_wiki/": "929354bb94cec2a8",
-    "ai_working/": "6390884c49345afd",
-    "docs/": "b34cd84d900a4180"
+    "ai_context/api_contracts/": "3ec13a60e1308720",
+    "ai_context/developer_llm_wiki/": "85443876f19c192c",
+    "ai_working/": "f3d2d81a8b14bf61",
+    "docs/": "864b828758fbdc03"
   },
   "statistics": {
     "ai_working_artifact_count": 38,
