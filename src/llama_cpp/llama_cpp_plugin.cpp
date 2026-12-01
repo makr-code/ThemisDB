@@ -6,6 +6,7 @@
 #include "llm/rag_helpers.h"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -54,20 +55,25 @@ bool readBoundedInteger(const json& config, const char* key, T minimum, T maximu
 }
 
 bool validateRuntimeConfig(const json& config) {
-    int ignored_int = 0;
-    size_t ignored_size = 0;
-    return readBoundedInteger(config, "context_length", kMinContextLength,
-                              kMaxContextLength, ignored_size) &&
-           readBoundedInteger(config, "n_ctx", kMinContextLength,
-                              kMaxContextLength, ignored_int) &&
-           readBoundedInteger(config, "n_batch", int{1}, int{16384},
-                              ignored_int) &&
-           readBoundedInteger(config, "n_threads", int{1}, int{256},
-                              ignored_int) &&
-           readBoundedInteger(config, "n_gpu_layers", int{-1}, int{10000},
-                              ignored_int) &&
-           (!config.value("verify_model_digest", false) ||
-            !config.value("expected_model_digest", std::string{}).empty());
+    try {
+        int ignored_int = 0;
+        size_t ignored_size = 0;
+        return readBoundedInteger(config, "context_length", kMinContextLength,
+                                  kMaxContextLength, ignored_size) &&
+               readBoundedInteger(
+                   config, "n_ctx", static_cast<int>(kMinContextLength),
+                   static_cast<int>(kMaxContextLength), ignored_int) &&
+               readBoundedInteger(config, "n_batch", int{1}, int{16384},
+                                  ignored_int) &&
+               readBoundedInteger(config, "n_threads", int{1}, int{256},
+                                  ignored_int) &&
+               readBoundedInteger(config, "n_gpu_layers", int{-1}, int{10000},
+                                  ignored_int) &&
+               (!config.value("verify_model_digest", false) ||
+                !config.value("expected_model_digest", std::string{}).empty());
+    } catch (const nlohmann::json::exception&) {
+        return false;
+    }
 }
 } // namespace
 
@@ -367,10 +373,6 @@ std::vector<llm::LoRAInfo> LlamaCppPlugin::listLoRAs() const {
         result.push_back(std::move(info));
     }
     return result;
-#else
-    throw std::runtime_error(
-        "LlamaCppPlugin draft-token backend is unavailable");
-#endif
 #endif
 }
 
@@ -410,12 +412,14 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
 
     // Snapshot state under lock; do not hold lock during (potentially long) inference.
     bool loaded = false;
+    size_t context_length = llm::kDefaultContextWindowTokens;
 #ifdef THEMIS_LLM_ENABLED
     std::shared_ptr<llm::LlamaWrapper> w;
 #endif
     {
         std::lock_guard<std::mutex> lock(mutex_);
         loaded = model_loaded_;
+        context_length = context_length_;
 #ifdef THEMIS_LLM_ENABLED
         w = wrapper_;
 #endif
@@ -446,6 +450,36 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
         ++error_count_;
         response.success       = false;
         response.error_message = "LlamaCppPlugin: model not loaded";
+        return response;
+    }
+
+    if (request.prompt.empty()) {
+        ++error_count_;
+        response.success = false;
+        response.error_message = "Prompt must not be empty";
+        response.trace_id = request.trace_id;
+        response.span_id = request.span_id;
+        return response;
+    }
+    if (request.max_tokens <= 0 ||
+        static_cast<size_t>(request.max_tokens) > context_length) {
+        ++error_count_;
+        response.success = false;
+        response.error_message =
+            "max_tokens must be within the configured context window";
+        response.trace_id = request.trace_id;
+        response.span_id = request.span_id;
+        return response;
+    }
+    if (!std::isfinite(request.temperature) ||
+        request.temperature < 0.0f || request.temperature > 2.0f ||
+        !std::isfinite(request.top_p) ||
+        request.top_p < 0.0f || request.top_p > 1.0f) {
+        ++error_count_;
+        response.success = false;
+        response.error_message = "Invalid sampling parameters";
+        response.trace_id = request.trace_id;
+        response.span_id = request.span_id;
         return response;
     }
 
@@ -677,10 +711,6 @@ std::vector<float> LlamaCppPlugin::embedLocked(const std::string& text) {
         throw std::runtime_error("Embedding backend returned an empty or zero vector");
     }
     return result;
-#else
-    throw std::runtime_error(
-        "LlamaCppPlugin draft-token backend is unavailable");
-#endif
 }
 
 /**
@@ -927,24 +957,11 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
     
 #ifdef THEMIS_LLM_ENABLED
     if (!wrapper_) {
-#ifdef THEMIS_LLAMA_CPP_STUB_MODE
-        // Fallback path: provide a structurally valid result when the live wrapper is
-        // absent, but keep the result clearly non-model-grounded for tests only.
-        constexpr float kPeak      =  5.0f;
-        constexpr float kBaseline  = -5.0f;
-
-        for (size_t i = 0; i < k; ++i) {
-            // Deterministic token based on prompt hash
-            int token_id = (i + 1) % static_cast<int>(result.vocab_size);
-            result.tokens.push_back(token_id);
-
-            std::vector<float> logits(result.vocab_size, kBaseline);
-            logits[token_id] = kPeak;
-            result.logits.push_back(std::move(logits));
-        }
-        return result;
-    }
-
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
+        throw std::runtime_error(
+            "LlamaCppPlugin draft-token backend is unavailable");
+#endif
+    } else {
     // Phase 2: Real draft-logit pipeline using llama.cpp
     try {
         llm::InferenceRequest draft_req = request;
@@ -966,45 +983,29 @@ llm::ILLMPlugin::DraftTokensResult LlamaCppPlugin::generateDraftTokens(
     } catch (const std::exception& e) {
         spdlog::warn("LlamaCppPlugin::generateDraftTokens failed: {}", e.what());
     }
-
-    // Test-only fallback path: if the real wrapper result is invalid, return a deterministic
-    // synthetic token/logit matrix so callers can still inspect the API contract.
-#ifdef THEMIS_LLAMA_CPP_STUB_MODE
-    constexpr float kPeak      =  5.0f;
-    constexpr float kBaseline  = -5.0f;
-    for (size_t i = 0; i < k; ++i) {
-        int token_id = (i + 1) % static_cast<int>(result.vocab_size);
-        result.tokens.push_back(token_id);
-
-        std::vector<float> logits(result.vocab_size, kBaseline);
-        logits[token_id] = kPeak;
-        result.logits.push_back(std::move(logits));
-    }
-#else
-    throw std::runtime_error("LlamaCppPlugin draft-token backend returned an invalid result");
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
+        throw std::runtime_error(
+            "LlamaCppPlugin draft-token backend returned an invalid result");
 #endif
-#else
-#ifdef THEMIS_LLAMA_CPP_STUB_MODE
-    // Build without llama.cpp linkage: use a deterministic synthetic fallback so
-    // the API remains structurally valid while callers provision a real backend.
-    constexpr float kPeak      =  5.0f;
-    constexpr float kBaseline  = -5.0f;
-    
-    for (size_t i = 0; i < k; ++i) {
-        int token_id = (i + 1) % static_cast<int>(result.vocab_size);
-        result.tokens.push_back(token_id);
-        
-        std::vector<float> logits(result.vocab_size, kBaseline);
-        logits[token_id] = kPeak;
-        result.logits.push_back(std::move(logits));
     }
 #else
-    (void)result;
+#ifndef THEMIS_LLAMA_CPP_STUB_MODE
     throw std::runtime_error(
         "LlamaCppPlugin draft-token backend is unavailable without THEMIS_LLM_ENABLED");
 #endif
 #endif
-    
+
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
+    constexpr float kPeak = 5.0f;
+    constexpr float kBaseline = -5.0f;
+    for (size_t i = 0; i < k; ++i) {
+        const int token_id = (i + 1) % static_cast<int>(result.vocab_size);
+        result.tokens.push_back(token_id);
+        std::vector<float> logits(result.vocab_size, kBaseline);
+        logits[token_id] = kPeak;
+        result.logits.push_back(std::move(logits));
+    }
+#endif
     return result;
 }
 

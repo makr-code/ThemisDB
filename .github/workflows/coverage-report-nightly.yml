@@ -156,6 +156,39 @@ jobs:
               raise SystemExit(
                   f"Analytics test registration mismatch: {json.dumps(evidence)}"
               )
+          llama_sources = sorted(
+              list(Path("src/llama_cpp/tests").glob("test_llama_cpp_*.cpp"))
+              + list(Path("tests/llama_cpp").glob("test_*.cpp"))
+          )
+          llama_expected = sorted(
+              f"{path.stem}_llamacpp_FocusedTests" for path in llama_sources
+          )
+          llama_registered = [
+              test["name"] for test in tests
+              if test["name"].endswith("_llamacpp_FocusedTests")
+          ]
+          llama_counts = collections.Counter(llama_registered)
+          llama_duplicates = sorted(
+              name for name, count in llama_counts.items() if count != 1
+          )
+          llama_missing = sorted(set(llama_expected) - set(llama_registered))
+          llama_unexpected = sorted(set(llama_registered) - set(llama_expected))
+          Path("build/llama-cpp-test-registration.json").write_text(
+              json.dumps({
+                  "expected": llama_expected,
+                  "registered": llama_registered,
+                  "duplicates": llama_duplicates,
+                  "missing": llama_missing,
+                  "unexpected": llama_unexpected,
+              }, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          if llama_duplicates or llama_missing or llama_unexpected:
+              raise SystemExit(
+                  "llama.cpp test registration mismatch: "
+                  f"duplicates={llama_duplicates} missing={llama_missing} "
+                  f"unexpected={llama_unexpected}"
+              )
           print(f"Verified {len(expected)} analytics test files are registered exactly once.")
           PY
           python3 tools/ci/test_quality_inventory.py \
@@ -503,6 +536,59 @@ jobs:
           genhtml gpu-release-critical-coverage.lcov --branch-coverage \
             --output-directory gpu-release-critical-coverage-report \
             --title "ThemisDB GPU Release-Critical Coverage" \
+
+      - name: Generate llama.cpp module coverage evidence
+        if: always() && steps.collect_coverage.outcome == 'success'
+        run: |
+          lcov --extract coverage.lcov '*/src/llama_cpp/*.cpp' \
+            --branch-coverage \
+            --output-file llama-cpp-coverage.lcov
+          python3 scripts/generate_coverage_baseline.py \
+            llama-cpp-coverage.lcov \
+            --output llama-cpp-coverage-baseline.txt \
+            --json llama-cpp-coverage.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("llama-cpp-coverage.json").read_text(encoding="utf-8"))
+          module = report.get("modules", {}).get("llama_cpp")
+          if not module:
+              raise SystemExit("No src/llama_cpp coverage records were generated")
+          met = (
+              module["coverage_percent"] >= 70.0
+              and module["branch_coverage_percent"] >= 60.0
+          )
+          exception = None if met else {
+              "scope": "release-critical llama.cpp runtime/backend paths",
+              "owner": "ThemisDB llama.cpp module maintainers",
+              "tracking_issue": "#7526",
+              "reason": (
+                  "Coverage is below the release gate; only the nightly artifact "
+                  "is available until additional real-backend paths are exercised."
+              ),
+              "required_evidence": [
+                  "llama-cpp-coverage.lcov",
+                  "llama-cpp-coverage.json",
+                  "llama-cpp-coverage-baseline.txt",
+              ],
+          }
+          evidence = {
+              "thresholds": {"line": 70.0, "branch": 60.0},
+              "measured": module,
+              "thresholds_met": met,
+              "exception": exception,
+          }
+          Path("llama-cpp-coverage-evidence.json").write_text(
+              json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+          )
+          if not met and not all(exception.values()):
+              raise SystemExit("llama.cpp coverage exception is incomplete")
+          PY
+          mkdir -p llama-cpp-coverage-report
+          genhtml llama-cpp-coverage.lcov --branch-coverage \
+            --output-directory llama-cpp-coverage-report \
+            --title "ThemisDB llama.cpp Coverage" \
             --show-details \
             --legend
 
@@ -742,6 +828,12 @@ jobs:
             distributed-tensor-release-critical-coverage-baseline.txt
             distributed-tensor-release-critical-coverage.json
             distributed-tensor-release-critical-coverage-report/
+            build/llama-cpp-test-registration.json
+            llama-cpp-coverage.lcov
+            llama-cpp-coverage-baseline.txt
+            llama-cpp-coverage.json
+            llama-cpp-coverage-evidence.json
+            llama-cpp-coverage-report/
             coverage-delta.json
             build/focused-tests.log
             build/distributed-tensor-focused-tests.log

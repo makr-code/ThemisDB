@@ -112,7 +112,11 @@ bool LlamaCppPluginRegistrar::initFromServerConfig(const json& server_config) {
     }
     const std::string model_path = llm_cfg.value("model_path", "");
     if (model_path.empty()) {
-        return true; // empty path — stub mode OK
+#ifdef THEMIS_LLAMA_CPP_STUB_MODE
+        return true; // Explicit test-stub mode.
+#else
+        return false; // A configured production backend must identify a model.
+#endif
     }
     auto& mgr = themis::llm::LLMPluginManager::instance();
     return registerWithLLMManager(mgr, "llama_cpp", llm_cfg);

@@ -1064,10 +1064,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   Grundlose Inline-Skips bleiben offen.
   Metrikdefinitionen und Baseline: [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md) und
   [test_quality_baseline_v1.json](test_quality_baseline_v1.json).
-- [ ] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
+- [~] **P1 · TST-02 – Testdichte Hochrisikomodule** (Target: v2.5.0 M1 · 2027-03-31) – frische LOC-/Datei-/Fallzahlen,
   modulbezogene Eigentümer und vorhandene fokussierte CTest-Registrierungen stehen in
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md). Fehlerpfad- und Nebenläufigkeitstests je öffentlicher API
-  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung.
+  bleiben Follow-up; Registrierungen belegen keine erfolgreiche Ausführung. Für `llama_cpp` erzwingen die
+  Produktionsvertragstests jetzt fehlende/ungültige Modelle, Ressourcenlimits, Registrar-Fail-Closed und
+  Backend-Ausfall; die reale Inferenz-CI erzwingt Modell-SHA-256, Null-Skips und kooperative Cancellation.
 - [ ] **P1 · Coverage-Messung in CI** (Target: v2.5.0 M1 · 2027-03-31) – Coverage in Baseline v1 nicht verfügbar.
   ≥ 70 % Zeilen- und ≥ 60 % Branch-Coverage sind nur vorgeschlagene Schwellen, pending maintainer approval; derzeit
   nicht enforced. Die Modul-Coverage-Gates bleiben für v3.0.0 M3 sign-off offen. Siehe
