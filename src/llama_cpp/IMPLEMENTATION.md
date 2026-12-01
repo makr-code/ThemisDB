@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -32,9 +32,18 @@ The module CMake target is static C++17. The optional wrapper path is enabled by
 ## State and inference invariants
 
 - `loadModel()` updates path/id/context under `mutex_`. Context comes from numeric `context_length`, else numeric `n_ctx`, else the default. The wrapper receives selected config keys; response cache and continuous batching are disabled by this plugin.
-- A wrapper load exception or false result leaves `wrapper_` empty. In non-stub builds a nonempty configured path then returns false; empty paths and stub builds can still set `model_loaded_` without a wrapper. The registrar ignores the load result. `isModelLoaded()` alone does not prove a usable backend.
+- A wrapper load exception or false result leaves `wrapper_` empty. Production
+  non-stub builds then return false for empty or unusable configured paths.
+  `createPlugin()` returns `nullptr` and manager registration returns false, so
+  failed loads are not transferred. Explicit stub builds can set
+  `model_loaded_` without a wrapper. `isModelLoaded()` alone does not prove a
+  usable backend.
 - `unloadModel()` clears loaded state, identifiers, path, LoRA registry and wrapper. `getModelInfo()` returns no value only when `model_loaded_` is false; fallback metadata can therefore exist without a live wrapper.
-- `generate()` checks the optional `PolicyFn` and cancellation before dispatch. It calls a live wrapper, then injected generator, then test-only echo/tool behavior where enabled; otherwise it returns a failure response. Inference runs outside the plugin mutex after state snapshot.
+- `generate()` checks the optional `PolicyFn` and cancellation before dispatch. It
+  pins a live wrapper with shared ownership, then uses an injected generator,
+  then test-only echo/tool behavior where enabled; otherwise it returns a
+  failure response. Backend inference runs outside the plugin mutex after the
+  state and wrapper snapshots.
 - `generateBatch()` calls `generate()` serially and preserves request order; it is not concurrent batching.
 - `generateRAG()` snapshots state/context, assembles and budgets chunks, then dispatches via `generate()`. The request policy callback is evaluated inside that final dispatch.
 
@@ -44,7 +53,7 @@ The validator source defines a 128–131072 context range, checks non-empty mode
 
 `validateTokenLimits()` warns on some sampling/token inputs but is not called from `generate()` here. Do not describe those checks as guaranteed runtime sanitization.
 
-`loadLoRA()`, `unloadLoRA()` and `listLoRAs()` delegate to a live wrapper. Without one, non-stub load/unload return false and list is empty; only empty-path stub mode uses the metadata-only registry. `importLoRA()` checks minimum/maximum byte size and GGUF magic before delegating to a live wrapper, but with no wrapper returns true after the byte checks. See [`TRUST.md`](TRUST.md) before treating these methods as an adapter authenticity or activation control.
+`loadLoRA()`, `unloadLoRA()` and `listLoRAs()` delegate to a live wrapper. Without one, non-stub load/unload return false and list is empty; only empty-path stub mode uses the metadata-only registry. `importLoRA()` checks minimum/maximum byte size and GGUF magic before delegating to a live wrapper. Without a wrapper it returns false in production and true only in the explicit test-stub build after byte validation; that result does not prove adapter residency. See [`TRUST.md`](TRUST.md) before treating these methods as an adapter authenticity or activation control.
 
 ## Test and implementation workflow
 

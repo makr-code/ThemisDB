@@ -50,8 +50,10 @@ management (`loadLoRA`/`unloadLoRA`/`listLoRAs`), capabilities reporting, perfor
 `THEMIS_LLM_ENABLED` and a usable `LlamaWrapper`. Outside the explicit test-stub
 build, a non-empty configured model path fails to load if the real wrapper cannot
 open it; `hasRealRuntimeLoaded()` distinguishes that runtime from no-model
-states, including test-stub mode. LoRA load/unload calls delegate to the live wrapper and fail when
-its adapter bridge is unavailable.
+states, including test-stub mode. `LlamaCppPluginRegistrar` propagates that
+failure and does not register an unusable configured backend. LoRA load/unload
+calls delegate to the live wrapper and fail when its adapter bridge is
+unavailable.
 
 ## Quickstart (Build/Run)
 
@@ -162,7 +164,7 @@ routes; the caller remains responsible for production readiness and access polic
 
 ## Known Limitations
 
-- `loadModel()` reads context settings from `context_length` or `n_ctx`. In non-stub builds a non-empty configured path returns false if the wrapper cannot load; an empty path or stub build can still report loaded without a wrapper. The registrar's `createPlugin()` ignores the load result. Verify readiness with a real inference probe.
+- `loadModel()` reads context settings from `context_length` or `n_ctx`. In non-stub builds a non-empty configured path returns false if the wrapper cannot load, and the registrar returns `nullptr` or registration failure instead of transferring that plugin to the manager. An empty path is rejected in production; an explicit stub build can still report loaded without a wrapper. Verify readiness with a real inference probe.
 - `generate()` applies an installed policy callback, checks plugin state and pre-dispatch cancellation, then uses the wrapper, an injected `GenerateFn`, or the test-only stub path. Without a usable route it returns `success=false`; the test stub is enabled by `THEMIS_LLAMA_CPP_STUB_MODE`.
 - `generateRAG()` assembles bounded context with `RAGContextAssembler` and dispatches through `generate()`. Its optional tensor modes compact retrieved chunks; they do not provide model training or retrieval ranking.
 - `embed()` throws when unloaded or no backend exists. It uses the wrapper when present, otherwise the injected `EmbedFn`; empty, all-zero and non-finite results are rejected, and backend exceptions propagate without fallback. See [`EMBEDDING.md`](EMBEDDING.md).
@@ -178,8 +180,10 @@ routes; the caller remains responsible for production readiness and access polic
 | `themis_llm_destroy` | `void (ILLMPlugin*)` |
 
 The registrar helper `LlamaCppPluginRegistrar::initFromServerConfig()` registers
-the plugin under `llama_cpp` for a non-empty `llm.model_path` when called; it
-does not check the `loadModel()` result. Server-startup wiring is unverified.
+the plugin under `llama_cpp` for a non-empty `llm.model_path` only when
+`loadModel()` succeeds. Empty configured production paths return failure. A
+direct caller is therefore fail-closed, but no server-startup caller of this
+helper is established in the repository.
 
 ## Installation
 

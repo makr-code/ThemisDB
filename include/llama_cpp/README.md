@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,8 +59,14 @@ The `config` JSON passed to `loadModel()` / registrar helpers accepts:
 ## Runtime Behavior, Errors, and Limits
 
 - Build/runtime gating: real llama.cpp execution requires `THEMIS_LLM_ENABLED` and a loadable model path.
-- An empty model path does not load a model. Synthetic generation is available only in builds defining `THEMIS_LLAMA_CPP_STUB_MODE`; otherwise generation without a backend returns an error.
-- `embed()` falls back to a 384-dim zero vector when no real backend (wrapper/injected function) is available.
+- Production non-stub builds reject an empty model path. Synthetic generation
+  is available only in builds defining `THEMIS_LLAMA_CPP_STUB_MODE`; otherwise
+  generation without a backend returns an error.
+- Registrar helpers propagate configured-path load failure and do not register
+  an unusable plugin. `initFromServerConfig()` is an explicit integration entry
+  point; repository evidence does not establish a server-startup caller.
+- `embed()` throws when the model or backend is unavailable and rejects empty,
+  zero or non-finite output. It does not return a fallback vector.
 - `generateBatch()` preserves request order but executes sequentially.
 - `supports_function_call` is advertised as `true` in static capabilities; this is not proof that a real backend is loaded or ready.
 
@@ -102,7 +108,9 @@ target_include_directories(your_target PRIVATE ${THEMISDB_INCLUDE_DIR})
 ## Troubleshooting
 
 - **`generate()` returns "Model not loaded"**: call `loadModel()` first and ensure `model_path` exists.
-- **Stub-like output/empty embedding**: for generation, check `THEMIS_LLAMA_CPP_STUB_MODE` and real-wrapper availability; for embeddings, verify the wrapper or injected callback and reject the zero-vector fallback.
+- **Stub-like output/embedding failure**: check `THEMIS_LLAMA_CPP_STUB_MODE`
+  and real-wrapper availability. For embeddings, verify the wrapper or injected
+  callback and handle the exception for unavailable or invalid output.
 - **No hot-reload initialization**: pass a non-empty `model_path` in registrar config.
 - **Unexpected token budget in RAG calls**: check `n_ctx` / `context_length` values in load config.
 

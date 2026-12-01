@@ -42,10 +42,10 @@ linked below.
    tests are configured. Its focused unit test target is
    `module_image_analysis_test_image_analysis_phase1_focused_focused` (CTest
    case `test_image_analysis_phase1_focused_ImageAnalysisFocusedTests`). The
-   target compiles plugin sources directly and does not enable Tesseract or
-   ONNX Runtime; it primarily covers contract and dependency-absent behavior.
-   The separate stress/soak sources use stubs and are not model performance
-   evidence.
+   target compiles plugin sources directly and enables/links OpenCV, ONNX
+   Runtime, and Tesseract independently when found. Without usable dependencies
+   and assets it covers the fail-closed contract only. The separate stress/soak
+   sources use stubs and are not model performance evidence.
 5. Before claiming readiness, check pending acceptance items in
    [ROADMAP.md](ROADMAP.md) and benchmark status in
    [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATIONS.md).

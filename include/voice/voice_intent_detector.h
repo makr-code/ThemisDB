@@ -169,10 +169,11 @@ private:
 /// @brief Configuration for VoiceIntentDetector (frozen Phase 1 + Phase 3 extensions).
 struct IntentDetectorConfig {
     /// @brief Minimum confidence threshold for accepting intents (frozen: 0.5).
-    /// Changing requires Phase 1 amendment with model retraining evidence.
+    /// Must be finite and in [0, 1]; changing it requires model evidence.
     float min_confidence_threshold = 0.5f;
 
     /// @brief Minimum confidence for accepting extracted entities (frozen: 0.4).
+    /// Must be finite and in [0, 1].
     float entity_confidence_threshold = 0.4f;
 
     /// @brief Enable LLM-based disambiguation for ambiguous intents.
@@ -180,6 +181,7 @@ struct IntentDetectorConfig {
     bool use_llm_for_ambiguous = false;
 
     /// @brief Maximum conversation turns to retain for context (frozen: 10).
+    /// Must be greater than zero.
     size_t max_context_turns = 10;
 
     /// @brief Custom regex patterns for entity extraction.
@@ -197,7 +199,7 @@ struct IntentDetectorConfig {
     bool use_timeout_protection = true;
 
     /// @brief Phase 3: Maximum time for intent detection (milliseconds).
-    /// Default: 5000 (5 seconds). Exceeded = safe timeout fallback.
+    /// Default: 5000 (5 seconds). Must be positive. Exceeded = UNKNOWN.
     int64_t detection_timeout_ms = 5000;
 };
 
@@ -219,6 +221,8 @@ struct IntentDetectorConfig {
 class VoiceIntentDetector {
 public:
     /// @brief Construct with configuration (frozen Phase 1 defaults + Phase 3 options).
+    /// @throws std::invalid_argument if confidence thresholds are outside [0, 1]
+    ///         or context/timeout bounds are invalid.
     explicit VoiceIntentDetector(const IntentDetectorConfig& config = {});
     ~VoiceIntentDetector() = default;
 
@@ -232,6 +236,9 @@ public:
     /// @post result.entities populated with extracted entities
     ///
     /// @return IntentResult with detected intent and confidence.
+    /// @note Empty text, exception failures, and timeout fallbacks are returned
+    ///       as `UNKNOWN` with confidence 0 and are never promoted to a
+    ///       successful intent category.
     /// @error 6800 Intent detection failed
     /// @error 6802 Unknown/unclassified intent
     /// @error 6803 Ambiguous intent
