@@ -986,6 +986,32 @@ void DistributedTaskCoordinator::heartbeatMonitorThread(
                             "requested after coordination or leadership loss");
                     }
                 }
+            } else if (config_.auto_manage_scheduler) {
+                bool run_transition = false;
+                {
+                    std::lock_guard<std::mutex> transition_lock(transition_mutex_);
+                    // Recovery is symmetric with loss detection: a healthy
+                    // local leader restores the gate even when the leader
+                    // election callback was not redelivered.
+                    if (hasHealthyLocalLeadershipLocked() &&
+                            (!scheduler_active_.load() ||
+                             !desired_execution_gate_open_)) {
+                            desired_scheduler_active_ = true;
+                            desired_execution_gate_open_ = true;
+                            ++transition_epoch_;
+                            execution_gate_->store(false, std::memory_order_release);
+                            if (!transition_in_progress_) {
+                                transition_in_progress_ = true;
+                                run_transition = true;
+                            }
+                    }
+                }
+                if (run_transition) {
+                    THEMIS_INFO(
+                            "DistributedTaskCoordinator: healthy local leadership "
+                            "recovered; reactivating scheduler");
+                    runSchedulerTransitions();
+                }
             }
 
             // Sleep until the next heartbeat interval or until shutdown
