@@ -504,7 +504,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `verify_tsa_cert: true`; `config/raid_entity_config.example.yaml:172`, `:185` und `config/replication.example.yaml:6`
   auf `127.0.0.1` bzw. TLS an; Config-Lint in CI, der `0.0.0.0` ohne TLS in `config/**` ablehnt.
 - [ ] **P1 · SEC-09 – CSPRNG für SAML-Request-IDs** (Target: M1) – `src/auth/saml_authenticator.cpp:122`: `RAND_bytes` mit ≥ 128 Bit.
-- [ ] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) – `tests/security/test_jwt_security.cpp.skip` lauffähig machen und registrieren.
+- [~] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) –
+  `tests/security/test_jwt_security.cpp` prüft `alg=none`, HS256-Algorithmus-Verwechslung mit RSA-Public-Modulus,
+  Ablauf, Issuer und Key-Rotation; in `tests/security/CMakeLists.txt` als
+  `test_jwt_security_SecurityFocusedTests` mit `release_critical` registriert. Testlauf-Evidenz ausstehend.
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
 - [ ] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – `src/plugins/plugin_manager.cpp:1545-1560`; Negativtest unbekannter Signer.
@@ -1170,7 +1173,9 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 ### Phase 4 – Tests (2027-01-01 – 2027-05-31)
 
 - [~] POSIX WAL-Prozess-Crash-Test an ACK-/Rotations-/Checkpoint-Grenzen hinzugefügt; Ausführung und voller STO-07-Umfang offen (Target: 2027-01-31)
-- [ ] AuthZ-Routenmatrix (SEC-13), JWT-Sicherheitstests (SEC-12) (Target: 2027-02-28)
+- [ ] AuthZ-Routenmatrix (SEC-13) (Target: 2027-02-28)
+- [~] JWT-Sicherheitstests (SEC-12): registrierte AuthN-Regressionen für `alg=none`, HS256/RSA-Algorithmus-Verwechslung,
+  Ablauf, Issuer und Key-Rotation; Testlauf-Evidenz ausstehend (Target: 2027-02-28)
 - [ ] Sanitizer-PR-Lane (OPS-06) und Fuzz-Smoke (OPS-07) (Target: 2027-01-31)
 - [ ] Skip-/Assert-Budget und Testdichte (TST-01, TST-02), Coverage in CI (Target: 2027-03-31; Baseline:
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md))
@@ -1182,7 +1187,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 - [ ] Performance-Ziele QRY-01 und STO-01 gegen eingecheckte Baselines nachweisen (Target: 2027-03-15)
 - [ ] LLM-Lasttest mit 2× Kapazität ohne OOM (AI-07, AI-09) (Target: 2027-04-30)
 - [ ] NetworkPolicy (OPS-08) and ServiceMonitor/Alerts (OPS-16, owner #7532) (Target: M1 · 2027-03-31); production Helm HA profile (OPS-09) (Target: M2 · 2027-06-30)
-- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), SAML-CSPRNG (SEC-09) (Target: 2027-02-28)
+- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), and SEC-09 registered test/CI evidence (Target: 2027-02-28)
 - [~] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
 - [ ] Externer Pentest-Retest (Target: 2027-05-31)
 
