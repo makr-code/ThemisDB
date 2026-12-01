@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-04-17"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -24,9 +24,10 @@ Human_Author: "ThemisDB Team"
 `THEMIS_BUILD_BENCHMARKS` is enabled. It registers two executable targets:
 `bench_performance_release_gates`, from
 [`bench_performance_release_gates.cpp`](bench_performance_release_gates.cpp).
-That source defines six `GATE-PFM-01`–`GATE-PFM-06` microbenchmark cases for
-types in `performance_api_contract.h`; the names do not imply configured
-thresholds or a passing release gate.
+That source defines `GATE-PFM-01`–`GATE-PFM-08`. The first six measure shared
+types. The final two enforce zero-error counters for unavailable statistics
+and degraded bottleneck classification. Names alone do not establish a passing
+runtime regression gate.
 
 `bench_random_access_prefetch` is built from
 [`bench_random_access_prefetch.cpp`](bench_random_access_prefetch.cpp). It
@@ -51,5 +52,20 @@ baseline or numeric threshold is committed: do not infer one from source
 comments or from a different host. A defensible gate requires repeated
 measurements on declared representative hardware. See
 [`../../src/performance/PERFORMANCE_EXPECTATIONS.md`](../../src/performance/PERFORMANCE_EXPECTATIONS.md).
+
+Validate retained Google Benchmark JSON with:
+
+```bash
+python3 benchmarks/performance/check_performance_gate.py \
+  --baseline benchmarks/baselines/performance/baseline.json \
+  --results <google-benchmark.json> \
+  --expected-revision <sha>
+```
+
+The checked-in baseline is deliberately `unmeasured`, so validation fails
+closed until representative evidence is reviewed. Link completed workloads,
+hosts, runs, and SHA artifacts through issue #7828 and
+[`../../audit/BENCHMARK_MODULE_COVERAGE.json`](../../audit/BENCHMARK_MODULE_COVERAGE.json);
+this directory owns module workloads, not a duplicate global matrix.
 
 Exact model backend not verifiable from final document text alone.

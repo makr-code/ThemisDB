@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,16 +32,24 @@ this page summarizes the behavior callers must account for.
 | Vector search | [`rabitq.h`](../../include/performance/rabitq.h), [`phase3/diskann.h`](../../include/performance/phase3/diskann.h) | Validate dimensions and index persistence inputs; search algorithms have approximation and storage trade-offs. |
 | Phase 4 zero-copy I/O | [`phase4/io_uring_zero_copy.h`](../../include/performance/phase4/io_uring_zero_copy.h) | io_uring is optional; fallback uses standard socket calls. One instance is not concurrent-call safe. |
 
-## Shared error contract
+## Shared instrumentation and error contract
 
 [`performance_api_contract.h`](../../include/performance/performance_api_contract.h)
-declares `PerfError` values for compilation timeout, cache eviction failure,
-pool exhaustion, invalid cost-model input, no healthy node, stale plan, and
-unavailable statistics. `PoolAcquireResult` represents acquisition success or
-failure, `CacheStats` reports hits, misses, evictions, and hit rate, and
-`CostEstimate` is a non-negative `double`. The API contract is frozen for the
-v2.x major line; incompatible changes require major-version and changelog
-treatment.
+declares stable `PerfError` values and shared cache, pool, and cost types. Its
+implemented helpers make unavailable and invalid state explicit:
+
+- `cacheHitRatePercent()` returns `available == false` for zero observations;
+  absence of samples is not a measured 0% hit rate.
+- `validateCostEstimate()` rejects negative, NaN, and infinite values; zero
+  remains valid.
+- `classifyBottleneck()` accepts caller-provided cache-miss, pool-wait, and
+  p99/p95 thresholds. Missing channels are `kInsufficientData`, invalid
+  thresholds are `kInvalidConfiguration`, and neither is a healthy result.
+
+The numeric error values and shared types are frozen for the v2.x major line.
+The header does not expose `ResourcePool`, `LoadBalancer`, or a module-wide
+`CostModel`; planning names in earlier contract prose are not implementation
+evidence.
 
 Not every interface reports errors through `PerfError`: for example, NUMA
 allocation documents `std::bad_alloc`, RaBitQ construction and dimension

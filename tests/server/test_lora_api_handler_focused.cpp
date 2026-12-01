@@ -8,6 +8,8 @@
 #include "llm/lora_framework/lora_orchestrator.h"
 
 #include <memory>
+#include <filesystem>
+#include <random>
 #include <string>
 
 namespace beast = boost::beast;
@@ -66,6 +68,47 @@ TEST(LoraApiHandlerFocused, NullOrchestratorRejectsSubmissionAndJobLookup) {
     const auto job = handler.handleRequest(
         makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/id"));
     EXPECT_EQ(job.result(), http::status::service_unavailable);
+}
+
+TEST(LoraApiHandlerFocused, RemovedReceiveRouteDoesNotStoreOrRegisterAdapter) {
+    namespace fs = std::filesystem;
+    std::random_device random;
+    const auto root = fs::temp_directory_path() /
+        ("themis_lora_receive_" + std::to_string(random()) + "_" + std::to_string(random()));
+    ASSERT_TRUE(fs::create_directory(root));
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } cleanup{root};
+
+    llm::lora::LoRAOrchestrator::Config config;
+    config.storage_config.backend = llm::lora::LoRAStorageService::Backend::FileSystem;
+    config.storage_config.filesystem_path = root.string();
+    config.storage_config.enable_versioning = false;
+    auto orchestrator = std::make_shared<llm::lora::LoRAOrchestrator>(config);
+    auto storage = orchestrator->getStorageService();
+    ASSERT_TRUE(storage);
+    ASSERT_TRUE(fs::is_empty(root));
+    ASSERT_TRUE(storage->listAdapters().empty());
+
+    LoRAApiHandler handler(orchestrator);
+    handler.setRequestAuthorizer(
+        [](const http::request<http::string_body>&, bool)
+            -> std::optional<http::response<http::string_body>> { return std::nullopt; });
+    const char* payload =
+        R"({"metadata":{"adapter_id":"received","version":"1","base_model":"model"},"data":"AQIDBA=="})";
+    for (const auto* target : {"/api/v1/lora/receive", "/api/v1/lora/receive?x=1"}) {
+        const auto response = handler.handleRequest(makeRequest(http::verb::post, target, payload));
+        EXPECT_EQ(response.result(), http::status::not_found) << target;
+    }
+    EXPECT_TRUE(fs::is_empty(root));
+    EXPECT_TRUE(storage->listAdapters().empty());
+    EXPECT_FALSE(storage->exists("received"));
+    EXPECT_FALSE(orchestrator->exists("received"));
+    EXPECT_TRUE(orchestrator->listJobs().empty());
 }
 
 // ── LA2: GET /api/v1/llm/lora/health returns a response without crash ────────

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,11 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Added request-context cancellation/deadline propagation, index-generation
+  identity checks, pinned judgment identities, and fail-closed late-result
+  handling to `DualReadValidator`.
+- Added a deterministic five-repeat validator-overhead benchmark and local
+  evidence-manifest runner; it is explicitly not a production SLO.
 - Added an explicitly configured, synchronous RocksDB production path for the
   LoRA manifest store while retaining a non-production default constructor for
   source compatibility; that mode rejects all artifact writes and deployment.

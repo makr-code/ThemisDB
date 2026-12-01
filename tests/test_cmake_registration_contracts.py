@@ -195,9 +195,9 @@ check_link(module_ethics_test_ethics_ai_pipeline_focused themis_query "${{ENABLE
 check_link(module_ethics_test_ethics_ai_pipeline_focused themis_storage "${{ENABLE_storage}}")
 get_target_property(plugin_includes module_scraper_test_scraper_plugin_focused INTERFACE_INCLUDE_DIRECTORIES)
 get_target_property(other_includes module_scraper_test_scraper_v12_features_focused_focused INTERFACE_INCLUDE_DIRECTORIES)
-set(plugin_dir "${{THEMIS_ROOT_DIR}}/plugins/scraper/include")
-if(NOT plugin_dir IN_LIST plugin_includes OR plugin_dir IN_LIST other_includes)
-    message(FATAL_ERROR "Scraper plugin include is missing or leaked to another target")
+set(legacy_plugin_dir "${{THEMIS_ROOT_DIR}}/plugins/scraper/include")
+if(legacy_plugin_dir IN_LIST plugin_includes OR legacy_plugin_dir IN_LIST other_includes)
+    message(FATAL_ERROR "Legacy scraper plugin include leaked into canonical scraper tests")
 endif()
 """,
                 encoding="utf-8",

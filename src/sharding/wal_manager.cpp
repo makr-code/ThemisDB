@@ -398,12 +398,19 @@ LSN WALManager::checkpoint() {
     if (durability_wal_) {
         const bool history_was_complete = complete_history_;
         complete_history_ = false;
-        auto res = durability_wal_->checkpoint(false);
-        if (res) {
-            complete_history_ = history_was_complete;
-        } else {
-            THEMIS_WARN("Sharding WALManager checkpoint durability marker failed: {}",
-                        res.error().context());
+        try {
+            auto res = durability_wal_->checkpoint(false);
+            if (res) {
+                complete_history_ = history_was_complete;
+                current_lsn_ = sequenceToLsn(*res + 1);
+            } else {
+                recovery_replay_complete_ = false;
+                THEMIS_WARN("Sharding WALManager checkpoint durability marker failed: {}",
+                            res.error().context());
+            }
+        } catch (...) {
+            recovery_replay_complete_ = false;
+            throw;
         }
     }
     return lsn;
@@ -434,7 +441,9 @@ void WALManager::truncate(const LSN& lsn) {
     durability_confirmed_ = false;
     if (durability_wal_) {
         auto res = durability_wal_->checkpoint(true);
-        if (!res) {
+        if (res) {
+            current_lsn_ = sequenceToLsn(*res + 1);
+        } else {
             THEMIS_WARN("Sharding WALManager truncate checkpoint failed: {}",
                         res.error().context());
         }

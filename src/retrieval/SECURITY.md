@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,8 +51,9 @@ Exact model backend not verifiable from final document text alone.
 - Store records are protected by a mutex; runtime callbacks are immutable after
   construction. Verification/authorization callbacks run without holding the
   store mutex, and artifact snapshots are rechecked before deployment persists.
-- The dual-read query executor returns no results. Its metrics therefore do
-  not validate a live index or provide a production security gate.
+- The dual-read adapter is supplied by the composing application. It has no
+  production identity, authorization, or retrieval composition in this module;
+  helper metrics therefore do not constitute a production security gate.
 
 ## Not provided by this module
 

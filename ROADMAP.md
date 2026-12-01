@@ -64,7 +64,10 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   gate also applies that policy to extracted packages before executing them.
   The corrected-source Windows lane in run `46497902684` failed its packaging
   fixture (`Runtime sync lost the source symlink`) before producing an
-  artifact; the skipped Windows runtime gate is not startup evidence.
+  artifact: Windows reported zero bytes for the link itself. The local fix
+  checks the target size instead; isolated Windows Sandbox and Linux fixtures
+  passed with symlinks. A new CI package and successful startup remain pending;
+  that run's skipped Windows runtime gate is not startup evidence.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
 

@@ -184,13 +184,55 @@ TEST(BaseEntityDecodeTest, JsonReadAndMutationPreserveStructuredFields) {
     EXPECT_EQ(nlohmann::json::parse(restored.toJson()), document);
 }
 
+TEST(BaseEntityDecodeTest, JsonMutationPreservesStructuredFloatArrays) {
+    const std::string input =
+        R"({"embedding":[0.123456789,-2.5,3.4028234e38],"nested":{"weights":[1.25,2.5]}})";
+    auto entity = BaseEntity::fromJson("vectors", input);
+
+    entity.setField("revision", int64_t{2});
+
+    const auto document = nlohmann::json::parse(entity.toJson());
+    EXPECT_DOUBLE_EQ(document["embedding"][0], 0.123456789);
+    EXPECT_DOUBLE_EQ(document["embedding"][1], -2.5);
+    EXPECT_DOUBLE_EQ(document["embedding"][2], 3.4028234e38);
+    EXPECT_EQ(document["nested"]["weights"], nlohmann::json::array({1.25, 2.5}));
+    EXPECT_EQ(document["revision"], 2);
+}
+
+TEST(BaseEntityDecodeTest, JsonArrayOutsideFloatRangeIsNotMaterialized) {
+    auto entity = BaseEntity::fromJson(
+        "vectors", R"({"embedding":[1e39],"negative":[-1e39],"status":"stable"})");
+
+    EXPECT_FALSE(entity.getFieldAsVector("embedding"));
+    EXPECT_FALSE(entity.getFieldAsVector("negative"));
+    ASSERT_EQ(entity.getFieldAsString("status"), "stable");
+    entity.setField("revision", int64_t{2});
+    EXPECT_EQ(nlohmann::json::parse(entity.toJson())["embedding"],
+              nlohmann::json::array({1e39}));
+}
+
 TEST(BaseEntityDecodeTest, RejectsUnrepresentableJsonMutationWithoutDataLoss) {
     auto entity = BaseEntity::fromJson("pump", R"({"location":{"type":"Point"}})");
     const auto before = entity.serialize();
     EXPECT_THROW(entity.setField("payload", std::vector<uint8_t>{1, 2}), std::invalid_argument);
     EXPECT_THROW(entity.setField("value", std::numeric_limits<double>::infinity()), std::invalid_argument);
+    EXPECT_THROW(
+        entity.setField("vector",
+                        std::vector<float>{std::numeric_limits<float>::infinity()}),
+        std::invalid_argument);
     EXPECT_EQ(entity.serialize(), before);
     EXPECT_EQ(nlohmann::json::parse(entity.toJson())["location"]["type"], "Point");
+}
+
+TEST(BaseEntityDecodeTest, RejectsBinaryFieldNextToStructuredFloatArrayWithoutDataLoss) {
+    auto entity = BaseEntity::fromJson("vectors", R"({"embedding":[1.0,2.0]})");
+    const auto before = entity.serialize();
+
+    EXPECT_THROW(entity.setField("payload", std::vector<uint8_t>{0, 1, 255}),
+                 std::invalid_argument);
+    EXPECT_EQ(entity.serialize(), before);
+    EXPECT_EQ(nlohmann::json::parse(entity.toJson())["embedding"],
+              nlohmann::json::array({1.0, 2.0}));
 }
 
 TEST(BaseEntityDecodeTest, BinaryFieldOnFlatJsonRemainsReadable) {
@@ -201,5 +243,43 @@ TEST(BaseEntityDecodeTest, BinaryFieldOnFlatJsonRemainsReadable) {
     const auto payload = restored.getField("payload");
     ASSERT_TRUE(payload);
     EXPECT_EQ(std::get<std::vector<uint8_t>>(*payload), bytes);
+    EXPECT_EQ(nlohmann::json::parse(restored.toJson())["payload"],
+              nlohmann::json::array({1, 2, 255}));
+}
+
+TEST(BaseEntityDecodeTest, BinaryToJsonEscapesNamesAndPreservesFloatValues) {
+    const std::string unusual_name = "field\"with\\controls\n";
+    BaseEntity entity(
+        "binary-json",
+        BaseEntity::FieldMap{
+            {unusual_name, std::string("value")},
+            {"vector", std::vector<float>{0.123456789F, -2.5F}}});
+
+    const auto document = nlohmann::json::parse(entity.toJson());
+    EXPECT_EQ(document.at(unusual_name), "value");
+    EXPECT_FLOAT_EQ(document["vector"][0].get<float>(), 0.123456789F);
+    EXPECT_EQ(document["vector"][1], -2.5);
+}
+
+TEST(BaseEntityDecodeTest, MalformedJsonMutationIsAtomic) {
+    auto entity = BaseEntity::fromJson("malformed", R"({"valid":1,"broken":[})");
+    const auto before = entity.serialize();
+
+    EXPECT_THROW(entity.setField("valid", int64_t{2}), std::runtime_error);
+    EXPECT_EQ(entity.serialize(), before);
+    EXPECT_THROW(entity.toJson(), std::runtime_error);
+}
+
+TEST(BaseEntityDecodeTest, BinaryNonFiniteNumbersCannotProduceInvalidJson) {
+    BaseEntity scalar(
+        "non-finite",
+        BaseEntity::FieldMap{{"value", std::numeric_limits<double>::quiet_NaN()}});
+    BaseEntity vector(
+        "non-finite",
+        BaseEntity::FieldMap{
+            {"value", std::vector<float>{std::numeric_limits<float>::infinity()}}});
+
+    EXPECT_THROW(scalar.toJson(), std::invalid_argument);
+    EXPECT_THROW(vector.toJson(), std::invalid_argument);
 }
 } } // namespace themis::storage

@@ -16,13 +16,23 @@ Human_Author: "ThemisDB Team"
 
 ## Inputs and outputs
 
-`IScraperLLMEvaluator::evaluate(text, url, gap, threshold)` receives extracted page text and a `GapContext` containing an ID, description, and keyword list. The result carries `quality_score`, `gap_relevance`, summary, key entities, discard reason, and `below_threshold`. Scores are represented on a 0–1 scale; the interface does not independently validate that model output falls in that range.
+`IScraperLLMEvaluator::evaluate(text, url, gap, threshold)` receives extracted
+page text and a `GapContext` containing an ID, description, and keyword list.
+The result carries `quality_score`, `gap_relevance`, summary, key entities,
+discard state, evaluation-failure state, and fallback/degradation fields.
+Production orchestration independently requires both scores to be finite
+values in `[0, 1]`.
 
 ## LLM path
 
 When compiled with `THEMIS_ENABLE_LLM`, a default LLM plugin is available, and text is non-empty, the evaluator sends a German-language prompt containing the gap fields and a text prefix capped at 3,000 characters. It requests JSON with `quality_score`, `gap_relevance`, `summary`, `key_entities`, and `discard_reason`, at temperature 0.1 and a 256-token limit.
 
-The parser extracts the outermost JSON object. Missing numeric score fields retain their zero defaults. Missing/invalid JSON sets a discard reason and marks the result below threshold; exceptions during inference use the heuristic path. The model path is therefore sensitive to model availability, model behavior, truncation, and schema omissions.
+The parser extracts the outermost JSON object. Missing numeric score fields,
+malformed JSON, and non-finite/out-of-range values mark `evaluation_failed`
+and cannot be written. Exceptions during inference before a response use the
+heuristic path as an explicitly labeled degraded result. The model path is
+therefore sensitive to model availability, model behavior, truncation, and
+schema omissions.
 
 ## Heuristic fallback
 
@@ -39,7 +49,13 @@ With no keywords, relevance is zero and quality is only the length contribution.
 
 ## Decision semantics and evaluation
 
-The configured `quality_threshold` sets `below_threshold`; a non-empty `discard_reason` also causes discard. The pipeline does not require `gap_relevance` to exceed a separate threshold. Integrators should inspect both scores and the chosen path (LLM or heuristic) before using accepted documents in a high-consequence workflow.
+The configured `quality_threshold` sets `below_threshold`; a non-empty
+`discard_reason` or `evaluation_failed` also causes discard. Missing/malformed
+score fields and out-of-range/non-finite values cannot be written. The
+pipeline does not require `gap_relevance` to exceed a separate threshold.
+Heuristic output is marked `used_fallback` with a reason; production
+integrations must treat it as degraded and inspect both scores before
+high-consequence use.
 
 Regression tests should pin identical text, keywords, and threshold, then assert score components, boundary behavior at the threshold, malformed model output, and inference failure fallback. Track acceptance/discard counts from `ScraperRunStats`; those counters describe pipeline decisions, not model accuracy. See [RESEARCH.md](./RESEARCH.md), [API.md](./API.md), and [`scraper_llm_evaluator.cpp`](./scraper_llm_evaluator.cpp).
 

@@ -700,6 +700,26 @@ TEST_F(MvccSnapshotStoreTest, ClosedDatabaseIsStorageFailureNotEmptySnapshot) {
     EXPECT_FALSE(version);
 }
 
+TEST_F(MvccSnapshotStoreTest, FailedVersionWritesDoNotReportSuccess) {
+    auto txn = db_->beginTransaction();
+    ASSERT_TRUE(txn);
+    ASSERT_TRUE(txn->isActive());
+    ASSERT_TRUE(txn->put("staged", bytes("value")));
+    EXPECT_THROW(store_->putInTxn(*txn, "graph:blocked", bytes("value")), std::runtime_error);
+    EXPECT_THROW(store_->delInTxn(*txn, "graph:blocked"), std::runtime_error);
+    txn->rollback();
+    const auto staged = db_->getWithStatus("staged");
+    ASSERT_TRUE(staged);
+    EXPECT_FALSE(staged->has_value());
+    EXPECT_THROW(store_->putInTxn(*txn, "key", bytes("value")), std::runtime_error);
+    EXPECT_THROW(store_->delInTxn(*txn, "key"), std::runtime_error);
+    txn.reset();
+    db_->close();
+    EXPECT_THROW(store_->putWithTimestamp("key", bytes("value"), HLCTimestamp(10)),
+                 std::runtime_error);
+    EXPECT_THROW(store_->put("key", bytes("value")), std::runtime_error);
+}
+
 TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
     const auto prefix = SnapshotSelector::keyPrefixFor("docs");
     const auto absent = store_->getVersionAtTimestamp(prefix + "missing", HLCTimestamp(25));
@@ -1508,6 +1528,16 @@ TEST_F(AdapterProvenanceTest, SafetensorsRewriteRoundTripAndTensorTamper) {
     EXPECT_EQ(insp.metadata, md_);
     auto ok = verifier_->verifySafetensorsFile(file);
     EXPECT_EQ(ok.status, ProvenanceVerification::Status::Verified) << ok.error;
+    const auto tensor_hash = SafetensorsPackageValidator::sha256OfTensorData(file, insp);
+    auto replacement_metadata = md_;
+    replacement_metadata["format"] = "pt";
+    ASSERT_TRUE(rewriteSafetensorsMetadata(file, replacement_metadata, &err)) << err;
+    insp = SafetensorsPackageValidator::inspectFile(file);
+    ASSERT_TRUE(insp.valid) << insp.error;
+    EXPECT_EQ(insp.metadata, replacement_metadata);
+    EXPECT_EQ(SafetensorsPackageValidator::sha256OfTensorData(file, insp), tensor_hash);
+    EXPECT_EQ(verifier_->verifySafetensorsFile(file).status,
+              ProvenanceVerification::Status::Verified);
 
     // Flip one tensor byte (last byte of the file).
     {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-13"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -73,9 +73,30 @@ Related dependency contract:
 
 - Allowed transitions: `CREATED -> ACTIVE`, `ACTIVE -> ARCHIVED`, `ACTIVE -> DELETED`, `ARCHIVED -> ACTIVE`, `ARCHIVED -> DELETED`
 - `DELETED` is terminal
-- Typical failures include prefixed status messages for an empty project ID,
-  an unknown lifecycle, and a disallowed state transition (for example
-  `applyTransition: invalid transition from ...`).
+- `project_id` and `actor` must be non-empty for initialization and transitions
+- a successful initialization or transition commits the state and its audit
+  record atomically; a storage failure returns an error without acknowledging
+  either half of the operation
+- a null storage dependency is rejected during construction; a closed or failed
+  storage handle is rejected at operation time
+- `getAuditTrailChecked()` distinguishes complete, degraded (malformed records
+  skipped), and unavailable (scan failure) reads. `getAuditTrail()` remains a
+  compatibility view of valid entries only and must not be used where complete
+  audit evidence is required.
+- the compatibility constructor uses `LOCAL_SINGLE_WRITER`; production
+  coordination must use the configured `FENCED` constructor
+- `acquireFencingToken()` persists a project lease with a monotonically
+  increasing epoch. Leases do not depend on wall-clock expiry; they end by
+  release or an explicit, audited `forceAcquireFencingToken()`. Fenced
+  mutations validate the token while holding the lease and state keys in the
+  same RocksDB transaction, so released or superseded owners fail closed.
+- legacy no-token mutations also inspect the fence key and reject an active
+  persisted lease, preventing mixed-version bypass.
+- a fenced audit record contains `fencing_owner` and `fencing_epoch`; historical
+  or local records are reported as `unfenced_entries` by a fenced reader.
+- typical failures include prefixed status messages for an empty project ID or
+  actor, an unknown lifecycle, malformed persisted state, and a disallowed
+  state transition (for example `applyTransition: invalid transition from ...`)
 
 ### Versioning (`ProjectVersioning`)
 

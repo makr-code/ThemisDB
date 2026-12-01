@@ -165,6 +165,12 @@ Status: Active
   Aggregate benchmark process time was 655.73 s and CTest wall time was
   659.15 s. The successful rerun followed removal of a stale benchmark
   `current.lease` after its owner PID was confirmed gone.
+- A confirmation rerun passed 10/10 again with setup 0.56 s, W8A 223.97 s,
+  W8B 348.66 s, W8C 103.22 s, W8D 298.72 s, W9A 2.97 s, W9B 2.40 s,
+  W9C 3.08 s, W9D 1.52 s, and postprocessing 2.31 s. Aggregate benchmark
+  process time was 984.52 s and CTest wall time was 988.44 s. The two passing
+  W8/W9 samples document host/load variance and must not be merged into a
+  single deterministic baseline.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive
@@ -407,7 +413,7 @@ Status: Active
 
 - [`release-build-matrix.yml`](../../.github/workflows/release-build-matrix.yml) validates packages per selected OS/architecture lane. If a lane fails before producing its package artifact, the runtime gate skips that lane rather than treating the missing package as a validation failure.
 - The final Windows runtime gate checks each extracted package tree against `cmake/packaging/WindowsRuntimePolicy.cmake` via CMake before executing `--version` or starting the server. Missing CMake/policy or a forbidden OS DLL fails the check; VC and third-party runtimes remain admissible. This source change is not evidence that an updated official release exists or starts successfully.
-- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. Local native fixture execution passed without symlink privileges, so that CI-specific behavior is not reproduced locally.
+- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. An isolated Windows Sandbox reproduced the failure: `file(SIZE)` reported zero for a nonempty DLL symlink. The local runtime-sync fix checks the resolved target's size, retains valid symlinks and still rejects empty or dangling targets. Fresh Windows Sandbox and WSL packaging fixtures passed with symlinks, and the local MSVC dependency fixture passed without symlink privileges. A post-fix CI run and official package startup remain unverified.
 - `release-build-matrix.yml` defaults to `run_ctest: true` for existing release callers. `build-mainline.yml` sets `run_ctest: false` and runs CTest/benchmarks only through its separate reusable validation gates.
 - Mainline packaging and nightly GitHub Release publication may proceed when at least one package exists and every produced package passes the runtime gate. A runtime validation failure still blocks publication, and a release with no distributable package fails closed.
 - A partial platform release does not hide the failed build lane: the aggregate matrix and final release status remain failed. Nightly Docker manifest promotion still requires both validated `amd64` and `arm64` image digests.
@@ -474,7 +480,7 @@ Status: Active
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `7e31bfcbd6d42d66`
+- Hash: `33870c809fce9df0`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
@@ -534,7 +540,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `34e77f3c44b56550`
+- Hash: `2c882c0d6f89e18a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -579,7 +585,7 @@ Status: Active
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `3258eb1c1a54f8d7`
+- Hash: `d6a6a0a3f9250097`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
@@ -794,7 +800,7 @@ Status: Active
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `320963947848ceca`
+- Hash: `49b02a18e277dfab`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml

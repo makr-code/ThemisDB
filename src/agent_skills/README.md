@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Exact model backend not verifiable from final document text alone.
 # Agent Skills
 
 `themis_agent_skills` provides bounded, read-only discovery and explicit
-loading of filesystem skill packages. It depends on yaml-cpp and shared ThemisDB
+loading of filesystem skill packages. It depends on yaml-cpp, OpenSSL and shared ThemisDB
 utility contracts, not on LLM inference, ToolRegistry or Excerpt. The trusted
 host supplies roots and separately authorizes operations; packages are
 untrusted text and cannot grant permissions or execute scripts.
@@ -29,17 +29,20 @@ allowlist checks; it does not activate tools or authorize database access.
 
 `refresh()` atomically replaces metadata only after a successful scan;
 `load()` and `readResource()` return content on request, subject to configured
-limits. Buffered discovery may read ahead into instructions. Path checks and
+limits. Discovery reads each whole bounded manifest to compute its SHA-256;
+load and resource reads reject a manifest whose digest changed since discovery.
+Resource reads hash the bytes returned, but do not pin resource contents across
+calls. Path checks and
 opens are not atomic against replacement; configured roots, package contents
 and their parents must not be writable by untrusted users.
 
-Package names are not immutable revision identities. Revision pinning,
-resource-level provenance, performance evidence and entity binding remain
-open; see the [roadmap](ROADMAP.md). The optional bundled packages and host
+Package names are not immutable revision identities. An atomic package revision,
+host-side provenance, performance evidence and entity binding remain open;
+see the [roadmap](ROADMAP.md). The optional bundled packages and host
 setup are described in the [catalog](../../config/agent_skills/README.md).
 
 The module can be configured independently from this directory using installed
-yaml-cpp, spdlog, nlohmann_json and, for tests, Google Test. The standalone
+yaml-cpp, spdlog, nlohmann_json, OpenSSL and, for tests, Google Test. The standalone
 CTest target links the registry without `themis_llm`. Consumers using
 `themis::Error::message()` must also link the shared error-registry
 implementation provided by the host.

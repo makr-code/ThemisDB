@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,7 +41,13 @@ The base area contains two related foundations: module/plugin lifecycle APIs und
 
 **Current:** The lifecycle interfaces and resource pools provide services to
 embedding hosts; [`main_server.cpp`](../main_server.cpp) constructs a
-`ModuleLoader` and injects it into `HttpServer`. The canonical loader consumes
+`ModuleLoader` and injects it into `HttpServer`. The host also creates a
+`HotReloadManager` and registers modules loaded at startup, but does not inject
+that manager into `HttpServer`; HTTP module load/unload routes call
+`ModuleLoader` directly, and no server reload operation is wired. Modules
+loaded later through HTTP therefore do not enter that startup registration.
+Track this host boundary in
+[SVR-EXT-01](../server/ROADMAP.md#in-progress). The canonical loader consumes
 the acceleration verifier; optional sandbox and registry facilities are
 separate, not automatic for each load. Host ownership and callback/handle
 lifetimes remain essential; reload can have an availability gap and native
@@ -50,7 +56,7 @@ in-process code is not isolated. See [TRUST.md](TRUST.md) and
 
 **Target:** Keep artifact admission separate from per-operation authorization
 and preserve lifecycle ownership across provider/consumer composition; see
-the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed)
+the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries-proposed)
 and [loader roadmap](../themis/ROADMAP.md).
 
 ## Components and public interfaces

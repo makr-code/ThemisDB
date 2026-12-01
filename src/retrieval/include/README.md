@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,10 +21,10 @@ static library. The library exposes this directory as a public include path.
 
 The dual-read validator is declared separately in
 [`../../../include/retrieval/dual_read_validator.h`](../../../include/retrieval/dual_read_validator.h)
-and implemented by `../dual_read_validator.cpp`; it is not part of the
+and implemented by `../dual_read_validator.cpp`; both are part of the
 `themis_retrieval` source list. The public
-[`retrieval.h`](../../../include/retrieval/retrieval.h) is currently an empty
-umbrella placeholder, not a declaration of a retrieval engine.
+[`retrieval.h`](../../../include/retrieval/retrieval.h) exposes the validator,
+not a general retrieval engine.
 
 No ANN front door, tensor mid-layer, graph validator, model-switch, federated
 summary, or retrieval-observability headers are present in this directory.

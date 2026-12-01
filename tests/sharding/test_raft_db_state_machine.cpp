@@ -11,8 +11,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -482,6 +484,70 @@ TEST_F(RaftDbStateMachineTest, PutDeleteReplayAndRestartPreserveAppliedBoundary)
     EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
 }
 
+TEST_F(RaftDbStateMachineTest, VolatileJournalCannotAdvanceDurableDatabase) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftLog log;
+    const auto empty = machine_->applyCommittedEntries(log);
+    EXPECT_EQ(empty.status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    EXPECT_FALSE(empty.error.empty());
+
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"Alice"})");
+    ASSERT_EQ(log.append(LogEntry{1, 1, command}), 1);
+    log.setCommitIndex(1);
+    const auto result = machine_->applyCommittedEntries(log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    EXPECT_FALSE(result.error.empty());
+    EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, UnhealthyJournalCannotAdvanceDurableDatabase) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto path = database_directory_ / "unhealthy.wal";
+    RaftLog log(path.string());
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "alice", R"({"name":"Alice"})");
+    ASSERT_EQ(log.append(LogEntry{1, 1, command}), 1);
+    log.setCommitIndex(1);
+
+    // Replace the closed journal file with a directory so the next durable
+    // append fails and the real journal latches its persistence failure.
+    std::filesystem::rename(path, database_directory_ / "saved.wal");
+    ASSERT_TRUE(std::filesystem::create_directory(path));
+    EXPECT_THROW(log.append(LogEntry{1, 2, command}), std::exception);
+    ASSERT_FALSE(log.isPersistenceHealthy());
+
+    const auto result = machine_->applyCommittedEntries(log);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    EXPECT_FALSE(result.error.empty());
+    EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsVolatileJournalBeforePublishingGroup) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
 TEST_F(RaftDbStateMachineTest, AppliesOnlyCommittedPrefixAndResumesWhenCommitAdvances) {
     ASSERT_EQ(machine_->initializeEmptyDatabase().status,
               RaftDbStateMachine::Status::READY);
@@ -893,6 +959,368 @@ TEST_F(RaftDbStateMachineTest, RejectsUnsupportedCommandTypeWithoutAdvancingWate
     ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(watermark.watermark.has_value());
     EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerCommittedTransitionsDuplicatesAndRestartReplay) {
+    using Outcome = RaftDbStateMachine::OwnerOutcome;
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    const RaftDbStateMachine::OwnerKey other{"tenant-b", "domain-a", std::string(64, 'a')};
+    const auto first = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    const auto moved = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "owner-a", "owner-b");
+    const auto next = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 2, "owner-b", "owner-c");
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    const auto path = (database_directory_ / "owner-raft.wal").string();
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = path;
+    {
+        config.raft_db_state_machine_resolver =
+            [state_machine = machine_](const std::string&) { return state_machine; };
+        RaftShardManager manager(config);
+        ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+        auto raft = manager.getRaftInstance("group-a");
+        ASSERT_NE(raft, nullptr);
+        raft->getRaftState().becomeCandidate();
+        ASSERT_TRUE(raft->isLeader());
+        ASSERT_EQ(raft->proposeWithIndex(first), std::optional<uint64_t>{1});
+        auto state = machine_->getOwnerState(key);
+        ASSERT_EQ(state.status, RaftDbStateMachine::Status::READY) << state.error;
+        ASSERT_TRUE(state.owner.has_value());
+        ASSERT_TRUE(state.watermark.has_value());
+        EXPECT_EQ(state.owner->epoch, 1);
+        EXPECT_EQ(state.owner->owner, "owner-a");
+        EXPECT_EQ(state.owner->outcome, Outcome::TRANSITIONED);
+        EXPECT_EQ(state.owner->command_index, state.watermark->index);
+        EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, first}).status,
+                  RaftDbStateMachine::Status::ALREADY_APPLIED);
+
+        ASSERT_EQ(raft->proposeWithIndex(first), std::optional<uint64_t>{2});
+        state = machine_->getOwnerState(key);
+        ASSERT_TRUE(state.owner.has_value());
+        EXPECT_EQ(state.owner->outcome, Outcome::DUPLICATE);
+        EXPECT_EQ(state.owner->epoch, 1);
+        ASSERT_EQ(raft->proposeWithIndex(moved), std::optional<uint64_t>{3});
+        ASSERT_EQ(raft->proposeWithIndex(first), std::optional<uint64_t>{4});
+        state = machine_->getOwnerState(key);
+        ASSERT_TRUE(state.owner.has_value());
+        ASSERT_TRUE(state.watermark.has_value());
+        EXPECT_EQ(state.owner->epoch, 2);
+        EXPECT_EQ(state.owner->owner, "owner-b");
+        EXPECT_EQ(state.owner->outcome, Outcome::STALE);
+        EXPECT_EQ(state.watermark->index, 4);
+        ASSERT_EQ(raft->proposeWithIndex(moved), std::optional<uint64_t>{5});
+        state = machine_->getOwnerState(key);
+        ASSERT_TRUE(state.owner.has_value());
+        EXPECT_EQ(state.owner->outcome, Outcome::DUPLICATE);
+        EXPECT_EQ(state.owner->command_index, 5);
+        const auto absent = machine_->getOwnerState(other);
+        EXPECT_EQ(absent.status, RaftDbStateMachine::Status::READY);
+        EXPECT_FALSE(absent.owner.has_value());
+    }
+    config.raft_db_state_machine_resolver = {};
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+    {
+        RaftLog log(path);
+        log.persistHardState(2, {});
+        ASSERT_EQ(log.append(LogEntry{2, 6, next}), 6);
+        log.setCommitIndex(6);
+    }
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager recovered(config);
+    ASSERT_TRUE(recovered.initializeShard("group-a", {"node-a"}));
+    const auto state = machine_->getOwnerState(key);
+    ASSERT_EQ(state.status, RaftDbStateMachine::Status::READY) << state.error;
+    ASSERT_TRUE(state.owner.has_value());
+    ASSERT_TRUE(state.watermark.has_value());
+    EXPECT_EQ(state.owner->epoch, 3);
+    EXPECT_EQ(state.owner->owner, "owner-c");
+    EXPECT_EQ(state.owner->outcome, Outcome::TRANSITIONED);
+    EXPECT_EQ(state.owner->command_index, 6);
+    EXPECT_EQ(state.owner->command_term, 2);
+    EXPECT_EQ(state.watermark->index, 6);
+    EXPECT_EQ(state.watermark->term, 2);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerAppliesOnlyCommittedAndRejectsTermOrReplayConflict) {
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    const auto first = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    const auto next = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "owner-a", "owner-b");
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    RaftLog log((database_directory_ / "owner-prefix.wal").string());
+    ASSERT_EQ(log.append(LogEntry{2, 1, first}), 1);
+    EXPECT_EQ(machine_->applyCommittedEntries(log).status, RaftDbStateMachine::Status::READY);
+    EXPECT_FALSE(machine_->getOwnerState(key).owner.has_value());
+    log.setCommitIndex(1);
+    ASSERT_EQ(machine_->applyCommittedEntries(log).status, RaftDbStateMachine::Status::APPLIED);
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{2, 1, next}).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 2, next}).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{2, 3, next}).status,
+              RaftDbStateMachine::Status::REJECTED);
+    const auto state = machine_->getOwnerState(key);
+    ASSERT_TRUE(state.owner.has_value());
+    ASSERT_TRUE(state.watermark.has_value());
+    EXPECT_EQ(state.owner->owner, "owner-a");
+    EXPECT_EQ(state.owner->epoch, 1);
+    EXPECT_EQ(state.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerTransitionSurvivesInProcessRaftLeaderChange) {
+    struct Replica {
+        std::shared_ptr<themis::RocksDBWrapper> storage;
+        std::shared_ptr<themis::SecondaryIndexManager> index;
+        std::shared_ptr<RaftDbStateMachine> machine;
+        std::unique_ptr<RaftShardManager> manager;
+        std::shared_ptr<themisdb::sharding::RaftConsensus> raft;
+    };
+    const std::vector<std::string> members{"node-a", "node-b", "node-c"};
+    std::vector<Replica> replicas;
+    replicas.reserve(members.size());
+    for (const auto& member : members) {
+        const auto root = database_directory_ / member;
+        std::filesystem::create_directories(root);
+        themis::RocksDBWrapper::Config storage_config;
+        storage_config.db_path = (root / "db").string();
+        Replica replica;
+        replica.storage = std::make_shared<themis::RocksDBWrapper>(storage_config);
+        ASSERT_TRUE(replica.storage->open());
+        replica.index = std::make_shared<themis::SecondaryIndexManager>(*replica.storage);
+        replica.machine = std::make_shared<RaftDbStateMachine>(
+            replica.storage, replica.index, RaftDbStateMachine::Config{"group-a", "generation-a"});
+        ASSERT_EQ(replica.machine->initializeEmptyDatabase().status,
+                  RaftDbStateMachine::Status::READY);
+        RaftShardManager::Config config;
+        config.replication_factor = 3;
+        config.enable_auto_start = false;
+        config.raft_config.raft_config.node_id = member;
+        config.raft_config.raft_config.persistence_path = (root / "raft.wal").string();
+        config.raft_db_state_machine_resolver =
+            [machine = replica.machine](const std::string&) { return machine; };
+        replica.manager = std::make_unique<RaftShardManager>(config);
+        ASSERT_TRUE(replica.manager->initializeShard("group-a", members));
+        replica.raft = replica.manager->getRaftInstance("group-a");
+        ASSERT_NE(replica.raft, nullptr);
+        replicas.push_back(std::move(replica));
+    }
+
+    auto elect = [&](size_t candidate, size_t voter) {
+        auto& raft = *replicas[candidate].raft;
+        raft.getRaftState().becomeCandidate();
+        themisdb::sharding::VoteRequest request{};
+        request.candidate_id = members[candidate];
+        request.term = raft.getCurrentTerm();
+        request.last_log_index = raft.getRaftState().getLog().getLastLogIndex();
+        request.last_log_term = raft.getRaftState().getLog().getLastLogTerm();
+        const auto response = replicas[voter].raft->getRaftState().handleVoteRequest(request);
+        ASSERT_TRUE(response.vote_granted);
+        raft.getRaftState().receiveVote(members[voter], response.vote_granted, request.term);
+        ASSERT_TRUE(raft.isLeader());
+    };
+    auto wire = [&](size_t leader) {
+        replicas[leader].raft->setReplicationCallback(
+            [&](const std::string& peer, const themisdb::sharding::AppendEntriesRequest& request) {
+                for (size_t i = 0; i < members.size(); ++i) {
+                    if (peer == members[i]) {
+                        return replicas[i].raft->getRaftState().handleAppendEntries(request);
+                    }
+                }
+                return themisdb::sharding::AppendEntriesResponse{request.term, false, 0};
+            });
+    };
+    auto catch_up = [&](size_t leader) {
+        const auto& log = replicas[leader].raft->getRaftState().getLog();
+        for (size_t i = 0; i < members.size(); ++i) {
+            if (i == leader) continue;
+            themisdb::sharding::AppendEntriesRequest request;
+            request.term = replicas[leader].raft->getCurrentTerm();
+            request.leader_id = members[leader];
+            request.leader_commit = log.getCommitIndex();
+            for (uint64_t index = 1; index <= request.leader_commit; ++index) {
+                const auto entry = log.getEntry(index);
+                ASSERT_TRUE(entry.has_value());
+                request.entries.push_back(*entry);
+            }
+            ASSERT_TRUE(replicas[i].raft->getRaftState().handleAppendEntries(request).success);
+        }
+    };
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    const auto first = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    const auto moved = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "owner-a", "owner-b");
+    elect(0, 1);
+    wire(0);
+    ASSERT_EQ(replicas[0].raft->proposeWithIndex(first), std::optional<uint64_t>{1});
+    catch_up(0);
+    elect(1, 2);
+    EXPECT_EQ(replicas[1].raft->getCurrentTerm(), 2);
+    wire(1);
+    ASSERT_EQ(replicas[1].raft->proposeWithIndex(moved), std::optional<uint64_t>{2});
+    ASSERT_EQ(replicas[1].raft->proposeWithIndex(first), std::optional<uint64_t>{3});
+    catch_up(1);
+    for (const auto& replica : replicas) {
+        const auto state = replica.machine->getOwnerState(key);
+        ASSERT_EQ(state.status, RaftDbStateMachine::Status::READY) << state.error;
+        ASSERT_TRUE(state.owner.has_value());
+        ASSERT_TRUE(state.watermark.has_value());
+        EXPECT_EQ(state.owner->epoch, 2);
+        EXPECT_EQ(state.owner->owner, "owner-b");
+        EXPECT_EQ(state.owner->outcome, RaftDbStateMachine::OwnerOutcome::STALE);
+        EXPECT_EQ(state.watermark->index, 3);
+        EXPECT_EQ(state.watermark->term, 2);
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerRejectsMalformedForeignAndDuplicateFields) {
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    const auto valid = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    const auto foreign = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-b", key, 0, "", "owner-a");
+    const std::string prefix = "themisdb.lora.owner.v1:";
+    const std::string duplicate =
+        prefix + "{\"schema_version\":1,\"group_id\":\"group-a\","
+        "\"tenant_id\":\"tenant-a\",\"tenant_id\":\"tenant-b\","
+        "\"domain\":\"domain-a\",\"base_model_digest\":\"" + std::string(64, 'a') +
+        "\",\"expected_epoch\":0,\"expected_owner\":\"\",\"new_owner\":\"owner-a\"}";
+    auto replace = [](std::string value, const std::string& from, const std::string& to) {
+        const auto position = value.find(from);
+        if (position == std::string::npos) throw std::logic_error("missing test field");
+        value.replace(position, from.size(), to);
+        return value;
+    };
+    const std::vector<std::string> invalid_commands{
+        foreign, duplicate, prefix + "{}", valid + "x",
+        "themisdb.lora.owner.v2:{}",
+        replace(valid, "\"tenant_id\":\"tenant-a\"", "\"tenant_id\":\"\""),
+        replace(valid, "\"expected_epoch\":0", "\"expected_epoch\":-1"),
+        replace(valid, "\"expected_epoch\":0", "\"expected_epoch\":0.0"),
+        replace(valid, "\"expected_owner\":\"\"", "\"expected_owner\":\"owner-a\""),
+        replace(valid, std::string(64, 'a'), std::string(64, 'A')),
+        replace(valid, "\"tenant_id\":\"tenant-a\"", "\"tenant_id\":\"tenant\\u0000a\""),
+        replace(valid, "\"schema_version\":1", "\"schema_version\":2"),
+        replace(valid, "\"schema_version\":1", "\"schema_version\":1,\"extra\":true")
+    };
+    for (const auto& command : invalid_commands) {
+        SCOPED_TRACE(command);
+        EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, command}).status,
+                  RaftDbStateMachine::Status::REJECTED);
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 0);
+        EXPECT_FALSE(machine_->getOwnerState(key).owner.has_value());
+    }
+    auto invalid = key;
+    invalid.tenant_id.clear();
+    EXPECT_EQ(machine_->getOwnerState(invalid).status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_THROW((void)RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", invalid, 0, "", "owner-a"), std::invalid_argument);
+    invalid = key;
+    invalid.base_model_digest = std::string(64, 'A');
+    EXPECT_THROW((void)RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", invalid, 0, "", "owner-a"), std::invalid_argument);
+    EXPECT_THROW((void)RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "", "owner-a"), std::invalid_argument);
+    EXPECT_THROW((void)RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, std::numeric_limits<uint64_t>::max(), "owner-a", "owner-b"),
+        std::invalid_argument);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerKeySeparatesTenantDomainDigestAndDelimiters) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    const std::vector<RaftDbStateMachine::OwnerKey> keys{
+        {"tenant:a", "b", std::string(64, 'a')},
+        {"tenant", "a:b", std::string(64, 'a')},
+        {"tenant:a", "b", std::string(64, 'b')}
+    };
+    RaftLog log((database_directory_ / "owner-keys.wal").string());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const auto command = RaftDbStateMachine::encodeOwnerTransitionCommand(
+            "group-a", keys[i], 0, "", "owner-" + std::to_string(i));
+        ASSERT_EQ(log.append(LogEntry{1, i + 1, command}), i + 1);
+    }
+    log.setCommitIndex(keys.size());
+    ASSERT_EQ(machine_->applyCommittedEntries(log).status, RaftDbStateMachine::Status::APPLIED);
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const auto state = machine_->getOwnerState(keys[i]);
+        ASSERT_EQ(state.status, RaftDbStateMachine::Status::READY) << state.error;
+        ASSERT_TRUE(state.owner.has_value());
+        EXPECT_EQ(state.owner->epoch, 1);
+        EXPECT_EQ(state.owner->owner, "owner-" + std::to_string(i));
+        EXPECT_EQ(state.owner->command_index, i + 1);
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerInvalidCommittedEntryAndCompactionFailClosed) {
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    const auto first = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    const auto next = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "owner-a", "owner-b");
+    {
+        RaftLog invalid((database_directory_ / "invalid-owner.wal").string());
+        ASSERT_EQ(invalid.append(LogEntry{1, 1, "themisdb.lora.owner.v1:{}"}), 1);
+        ASSERT_EQ(invalid.append(LogEntry{1, 2, first}), 2);
+        invalid.setCommitIndex(2);
+        EXPECT_EQ(machine_->applyCommittedEntries(invalid).status,
+                  RaftDbStateMachine::Status::REJECTED);
+        const auto state = machine_->getOwnerState(key);
+        ASSERT_TRUE(state.watermark.has_value());
+        EXPECT_EQ(state.watermark->index, 0);
+        EXPECT_FALSE(state.owner.has_value());
+    }
+    RaftLog log((database_directory_ / "compacted-owner.wal").string());
+    ASSERT_EQ(log.append(LogEntry{1, 1, first}), 1);
+    log.setCommitIndex(1);
+    ASSERT_EQ(machine_->applyCommittedEntries(log).status, RaftDbStateMachine::Status::APPLIED);
+    log.compactUpTo(1, 1);
+    ASSERT_EQ(log.append(LogEntry{1, 2, next}), 2);
+    log.setCommitIndex(2);
+    EXPECT_EQ(machine_->applyCommittedEntries(log).status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    const auto state = machine_->getOwnerState(key);
+    ASSERT_TRUE(state.owner.has_value());
+    ASSERT_TRUE(state.watermark.has_value());
+    EXPECT_EQ(state.owner->owner, "owner-a");
+    EXPECT_EQ(state.owner->epoch, 1);
+    EXPECT_EQ(state.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, CorruptOwnerStateBlocksReadAndNextApply) {
+    const RaftDbStateMachine::OwnerKey key{"tenant-a", "domain-a", std::string(64, 'a')};
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status, RaftDbStateMachine::Status::READY);
+    const auto first = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 0, "", "owner-a");
+    ASSERT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, first}).status,
+              RaftDbStateMachine::Status::APPLIED);
+    auto keys = contents(*storage_);
+    const auto it = std::find_if(keys.begin(), keys.end(), [](const auto& item) {
+        return item.first.starts_with("themisdb.raft.owner-state.v1:");
+    });
+    ASSERT_NE(it, keys.end());
+    ASSERT_TRUE(storage_->put(it->first, "corrupt"));
+    EXPECT_EQ(machine_->getOwnerState(key).status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    const auto next = RaftDbStateMachine::encodeOwnerTransitionCommand(
+        "group-a", key, 1, "owner-a", "owner-b");
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 2, next}).status,
+              RaftDbStateMachine::Status::STORAGE_ERROR);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
 }
 
 TEST_F(RaftDbStateMachineTest, ManagerReplaysStartupPrefixAndAppliesLeaderCommit) {

@@ -19,6 +19,10 @@
  * can invalidate reproducibility without being detected at publication.
  * A commit barrier or an equivalent durable snapshot contract is required
  * before claiming reproducible snapshot provenance across concurrent writes.
+ * Key enumeration and selected records each have a 64 MiB accounted-byte
+ * limit; key and version scans visit at most 10 million physical entries in
+ * total. Exceeding a limit fails the read without returning partial rows; it
+ * does not bound I/O time.
  * AQL collection scans are not used by this snapshot reader.
  *
  * ## Key layout

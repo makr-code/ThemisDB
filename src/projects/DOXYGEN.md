@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-20"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1131,7 +1131,7 @@ Human_Author: "ThemisDB Team"
   - `actor` (const std::string &): Input parameter.
   - `reason` (const std::string &): Input parameter.
 - Return: Return value.
-- Details: Archive. Archived projects become read-only; all data is preserved. project_id Project UUID. actor Identity of the user archiving the project. reason Optional human-readable archival reason. project_id Identifier of the project. actor Input parameter. reason Input parameter. Return value.
+- Details: Archive. Records the ARCHIVED lifecycle state but does not itself enforce read-only access; the owning caller must apply that policy. project_id Project UUID. actor Non-empty identity of the user archiving the project. reason Optional human-readable archival reason.
 
 #### `Status deleteProject(const std::string &project_id, const std::string &actor={})`
 - Source: `include/projects/project_lifecycle.h`:147
@@ -1164,7 +1164,7 @@ Human_Author: "ThemisDB Team"
   - `project_id` (const std::string &): Identifier of the project.
   - `actor` (const std::string &): Input parameter.
 - Return: Return value.
-- Details: ── Public API ─────────────────────────────────────────────────────────────── Sets the initial state to CREATED and records the first audit entry. Returns an error if lifecycle state already exists for the project. project_id Project UUID. actor Identity of the creator (optional). project_id Identifier of the project. actor Input parameter. Return value.
+- Details: ── Public API ─────────────────────────────────────────────────────────────── Sets the initial state to CREATED and atomically records the first audit entry. Returns an error if lifecycle state already exists, storage is unavailable, or the actor is empty. project_id Project UUID. actor Non-empty identity of the creator.
 
 #### `bool isValidTransition(ProjectState from, ProjectState to) noexcept`
 - Source: `include/projects/project_lifecycle.h`:172

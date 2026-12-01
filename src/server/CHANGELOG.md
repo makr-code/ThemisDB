@@ -11,6 +11,10 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- **Breaking: LoRA push receiver removed.** `LoRAApiHandler` no longer handles
+  `POST /api/v1/lora/receive`; authorized requests to it return 404. The
+  standalone `AdapterSyncManager` still sends to that path and cannot deliver
+  to upgraded receivers. Raft-bound adapter distribution is not implemented.
 - **LoRAApiHandler training path (WP D/H)** — `POST /api/v1/llm/lora/adapters` no longer fabricates a trained adapter. It accepts `dataset_id` (+ `limit`) → `LoRAOrchestrator::createAdapterFromSnapshot()` (pinned MVCC snapshot of `lora_ds:<dataset_id>:*`) or inline `samples` → `createAdapter()`, both async. It returns 202 with `job_id`/`status_url`, 400 on invalid input, 503 if the training backend, signer or snapshot reader is not configured, and 422 for other submission failures.
 - New endpoints:
   - `GET /api/v1/llm/lora/jobs/{job_id}`: real job state.

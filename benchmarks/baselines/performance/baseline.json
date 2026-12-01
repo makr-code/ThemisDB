@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "status": "unmeasured",
+  "revision": "",
+  "generated_at": "",
+  "host": {},
+  "build": {},
+  "workload": {},
+  "command": "",
+  "run_count": 0,
+  "metrics": [
+    {
+      "benchmark": "BM_CacheStats_FailClosed",
+      "kind": "counter_max",
+      "field": "invalid_success_percent",
+      "maximum": 0.0
+    },
+    {
+      "benchmark": "BM_BottleneckClassifier_FailClosed",
+      "kind": "counter_max",
+      "field": "classification_error_percent",
+      "maximum": 0.0
+    }
+  ]
+}

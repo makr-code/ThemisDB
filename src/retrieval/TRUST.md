@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,9 +34,9 @@ The boundary breaks down as follows:
 
 ### 2. Retrieval evaluation boundary
 
-The second surface is metric computation in `DualReadValidator`. Its query executor is a placeholder, so the current API does not compare actual index outputs.
+The second surface is metric computation in `DualReadValidator`. It evaluates explicit outcomes from a caller-owned adapter; the repository does not supply a live index composition.
 
-Ground truth is provided as a map by `SetGroundTruth()`; missing entries return empty data. `ValidateQuery()` computes current-result metrics, logs previous-result recall, and does not return a comparison delta. No live retrieval trust gate is implemented.
+Ground truth is synchronized and supplied by `SetGroundTruth()`. Missing/judged-empty evidence, failed sides, and malformed outputs produce degraded or invalid state with no comparison delta. Complete comparisons return both metric sets and signed baseline-minus-current deltas.
 
 ## Risk model
 
@@ -45,7 +45,7 @@ The main risks are:
 - deployment authorization remains an external service boundary;
 - confusion between manifest-hash verification and signature authenticity;
 - stale or absent caller-supplied ground truth;
-- interpreting empty placeholder results or synthetic tests as retrieval evidence;
+- interpreting degraded adapter states or synthetic tests as retrieval evidence;
 - assuming the quality gate is authorization or that status metadata alone establishes trust.
 
 ## Controls in source
@@ -57,7 +57,8 @@ The current source-level controls include:
   `SignedPluginRepository` cryptographic verification primitive;
 - mutex-protected package/product caches backed by persistent RocksDB;
 - quality-gated deployment with an independent, fail-closed external authorization callback;
-- metric helper functions, with empty metrics for empty results/ground truth.
+- metric helper and bounded evidence-state functions; missing evidence is not
+  converted into a complete zero-quality result.
 
 These are limited code-level mechanisms, not a complete trust or security
 system. The module does not own private signing keys, define owner/RBAC policy,
@@ -75,7 +76,7 @@ system.
 
 The source provides narrow hash and metric helpers, but does not by itself
 establish a production trust posture. Do not infer safety or readiness from
-the field names, test-local trust registry, or placeholder validator.
+the field names, test-local trust registry, or caller-owned validator adapter.
 
 ## Conclusion
 

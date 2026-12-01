@@ -14,7 +14,7 @@ Status: Active
 
 ## BRANCHING_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `0e5e1cd9d6791b65`
+- Hash: `bc5b076360285457`
 - Titel: ThemisDB Branching Strategy
 - Auszug:
   - > Status: Active
@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `62d9309a963a265c`
+- Hash: `7cbe8a8749d83852`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `c5a10a93d2265f87`
+- Hash: `3e94bb55fd77f9f5`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `5576d12a419a35d8`
+- Hash: `995d22daf5d83523`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -426,6 +426,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/GEO.md
+- Kategorie: governance_and_docs
+- Hash: `25f892b1109f1d96`
+- Titel: Geo module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
 - Hash: `9365dba805905d81`
@@ -437,7 +446,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/IMPORTERS.md
 - Kategorie: governance_and_docs
-- Hash: `fd667d05ecaf77da`
+- Hash: `8021c43cd875b3fc`
 - Titel: Importers — Developer LLM Wiki
 - Auszug:
   - ---
@@ -455,16 +464,34 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `8721601148b62f75`
+- Hash: `574c7aa86cbf0531`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-17"
 
+## ai_context/developer_llm_wiki/LLM_STREAMING.md
+- Kategorie: governance_and_docs
+- Hash: `8f1ec7d5ce885e38`
+- Titel: LLM Streaming Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
+## ai_context/developer_llm_wiki/LLM_WIKI.md
+- Kategorie: governance_and_docs
+- Hash: `f24acb7558ade520`
+- Titel: LLM Wiki — Developer Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/MAINTENANCE.md
 - Kategorie: governance_and_docs
-- Hash: `e315de50bf8e9588`
+- Hash: `e38d265917dd558c`
 - Titel: Maintenance — Developer LLM Wiki
 - Auszug:
   - ---
@@ -473,12 +500,12 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
-- Hash: `3d30d546388ef585`
-- Titel: Direct Doxygen Check: vector_search
+- Hash: `fd6fe003b5d6310e`
+- Titel: Direct Doxygen Check: tensor
 - Auszug:
   - - Source mode: direct_doxygen_markers
-  - - Source files scanned: 2
-  - - Source symbols (raw/filter): 2 / 2
+  - - Source files scanned: 88
+  - - Source symbols (raw/filter): 498 / 476
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_BASELINE_SUMMARY.md
 - Kategorie: governance_and_docs
@@ -500,12 +527,12 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_COVERAGE_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `e0dfe8624bb3756e`
+- Hash: `20c780ce4b468770`
 - Titel: Module Doxygen Coverage Summary
 - Auszug:
-  - - Module: vector_search
+  - - Module: tensor
   - - Source mode: direct_doxygen_markers
-  - - Symbol presence ratio: 0.5
+  - - Symbol presence ratio: 0.8184
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_SMOKE_SUMMARY.md
 - Kategorie: governance_and_docs
@@ -516,9 +543,18 @@ Status: Active
   - Status: Generated
   - Bezug: Automated module doxygen analysis and documentation inventory
 
+## ai_context/developer_llm_wiki/ONNX_CLIP.md
+- Kategorie: governance_and_docs
+- Hash: `7d59af480ef70e0b`
+- Titel: ONNX CLIP — Developer Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/PROCESS.md
 - Kategorie: governance_and_docs
-- Hash: `5f2c442b079d2234`
+- Hash: `38fe793de06e4f80`
 - Titel: Process — Developer LLM Wiki
 - Auszug:
   - ---
@@ -572,7 +608,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md
 - Kategorie: governance_and_docs
-- Hash: `44a3151ecf3e13e6`
+- Hash: `6b89ed4e1da24156`
 - Titel: Tensor Dream-Mode — Developer LLM Wiki
 - Auszug:
   - ---
@@ -686,39 +722,3 @@ Status: Active
   - **Date:** 2026-09-02, 16:30 UTC
   - **Status:** Wave A code delivery complete; CI execution + evidence validation required
   - **Branch:** copilot/update-documentation-for-gaps-again
-
-## docs/ARCHIVED/ai-working-history/04_WAVE_A_COMPLETION_SUMMARY_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `b1eb8ddb4c01469c`
-- Titel: Wave A Exit Criteria Validation Report
-- Auszug:
-  - **Status:** 🟢 All code deliverables complete; CI execution validation in progress
-  - **Date:** 2026-09-02, 17:00 UTC
-  - **Author:** Copilot Coding Agent
-
-## docs/ARCHIVED/ai-working-history/06_WAVE_A_CI_EXECUTION_READINESS_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `ff5c5b8a3ecabf87`
-- Titel: Wave A CI Execution Readiness Report
-- Auszug:
-  - **Date:** 2026-09-02, 16:20 UTC
-  - **Status:** 🟡 **READY FOR EXECUTION** — Local environment dependency issues identified; GitHub Actions runners recommended
-  - **Blocker Context:** Wave A exit gates A3 (CI Green) requires these test suites to pass by Sept 3
-
-## docs/ARCHIVED/ai-working-history/07_WAVE_A_CI_EXECUTION_CHECKLIST_2026_09_03.md
-- Kategorie: governance_and_docs
-- Hash: `5e58b1d3216557ad`
-- Titel: Wave A CI Execution Checklist — Sept 3, 2026
-- Auszug:
-  - **Status:** READY FOR GITHUB ACTIONS EXECUTION
-  - **Deadline:** Sept 3, 18:00 UTC
-  - **Expected Duration:** 35-40 minutes (parallel execution)
-
-## docs/ARCHIVED/ai-working-history/08_BATCH_8_PHASE4_COMPLETION_SUMMARY_2026_09_04.md
-- Kategorie: governance_and_docs
-- Hash: `02de8ac7d806ad86`
-- Titel: Batch 8 Phase 4: Sign-Compare Hardening - Completion Summary
-- Auszug:
-  - **Date:** 2026-09-04 07:31 – 07:45 UTC
-  - **Duration:** ~14 minutes
-  - **Status:** ✅ **COMPLETE** (101.4% of target achieved)

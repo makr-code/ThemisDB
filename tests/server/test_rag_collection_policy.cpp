@@ -444,6 +444,18 @@ TEST(RagCollectionPolicyHttpTest, LoraTrainingFailsClosedThroughHttp) {
               http::status::service_unavailable);
 }
 
+TEST(RagCollectionPolicyHttpTest, RemovedLoraReceiveRouteIsNotFoundThroughHttp) {
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(std::nullopt));
+    const std::string payload =
+        R"({"metadata":{"adapter_id":"received","version":"1","base_model":"model"},"data":"AQIDBA=="})";
+    for (const auto& target : {std::string{"/api/v1/lora/receive"},
+                               std::string{"/api/v1/lora/receive?x=1"}}) {
+        const auto response = postJsonRequest(payload, true, target);
+        EXPECT_EQ(response.result(), http::status::not_found) << response.body();
+    }
+}
+
 TEST(RagCollectionPolicyHttpTest, LoraJobStatusFailsClosedThroughHttp) {
     RagPolicyHttpFixture fixture;
     ASSERT_TRUE(fixture.start(std::nullopt));

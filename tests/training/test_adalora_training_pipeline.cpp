@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <rocksdb/db.h>
@@ -100,6 +101,106 @@ std::string readGgufStringMetadata(const std::filesystem::path& path, const char
     }
     const auto* value = gguf_get_val_str(context.get(), key_id);
     return value ? value : "";
+}
+
+TEST(AdaLoRATrainingPipelineTest, ValidatesCheckpointShardLayoutBeforeWarmStart) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    if (!model_path || !std::filesystem::is_regular_file(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";
+    }
+
+    TemporaryTrainingDirectory temporary_directory;
+    themis::llm::LlamaWrapper::Config model_config;
+    model_config.n_ctx = 64;
+    model_config.n_batch = 64;
+    model_config.n_gpu_layers = 0;
+    model_config.n_threads = 2;
+    themis::llm::LlamaWrapper model(model_config);
+    ASSERT_TRUE(model.loadModel(model_path));
+    const auto fingerprint = model.getLoadedModelFingerprint();
+    ASSERT_FALSE(fingerprint.empty());
+    const auto probe_tokens = model.tokenizeForBridge("Layout probe", true);
+    ASSERT_FALSE(probe_tokens.empty());
+    const auto probe = model.forwardCausalBatchForTraining(probe_tokens);
+    ASSERT_GT(probe.hidden_size, 0u);
+    ASSERT_GT(probe.vocabulary_size, 3u);
+
+    // Choose an uneven partition so swapping shard dimensions preserves the
+    // vocabulary sum but changes which token range each shard represents.
+    size_t shard_count = 2;
+    while (shard_count < probe.vocabulary_size && shard_count < 64 &&
+           probe.vocabulary_size % shard_count == 0) {
+        ++shard_count;
+    }
+    ASSERT_LT(shard_count, probe.vocabulary_size);
+    ASSERT_NE(probe.vocabulary_size % shard_count, 0u);
+
+    themis::training::AdaLoRATrainingConfig config;
+    config.adapter_id = "layout_check";
+    config.base_model_path = model_path;
+    config.adapter_output_path = (temporary_directory.path() / "adapter.gguf").string();
+    config.checkpoint_path = (temporary_directory.path() / "checkpoint.adalora").string();
+    config.output_shard_count = shard_count;
+    config.initial_rank = 1;
+    config.rank_budget = shard_count;
+    config.alpha = 2.0f;
+    config.epochs = 1;
+    config.max_sequence_length = 32;
+    config.reallocate_every_steps = 1;
+    config.load_for_inference = false;
+
+    enum class Layout { Correct, SwappedSizes, SwappedNames, WrongInput, WrongRank, WrongAlpha };
+    const auto write_checkpoint = [&](Layout variant) {
+        themis::training::AdaLoRAAdapter adapter(1, config.alpha, shard_count);
+        for (size_t i = 0; i < shard_count; ++i) {
+            size_t size_index = i;
+            size_t name_index = i;
+            if (variant == Layout::SwappedSizes) {
+                if (i == 0) size_index = shard_count - 1;
+                else if (i == shard_count - 1) size_index = 0;
+            }
+            if (variant == Layout::SwappedNames) {
+                if (i == 0) name_index = shard_count - 1;
+                else if (i == shard_count - 1) name_index = 0;
+            }
+            const size_t output_dim = probe.vocabulary_size / shard_count +
+                (size_index < probe.vocabulary_size % shard_count ? 1 : 0);
+            adapter.addLayer("output_shard_" + std::to_string(name_index),
+                probe.hidden_size + (variant == Layout::WrongInput && i == 0 ? 1 : 0),
+                output_dim,
+                variant == Layout::WrongRank && i == 0 ? 2 : 1,
+                variant == Layout::WrongAlpha && i == 0 ? 3.0f : config.alpha);
+        }
+        adapter.saveToFile(config.checkpoint_path, fingerprint);
+    };
+    const auto checkpoint_bytes = [&]() {
+        std::ifstream in(config.checkpoint_path, std::ios::binary);
+        return std::vector<char>(std::istreambuf_iterator<char>(in), {});
+    };
+
+    for (const auto variant : {Layout::SwappedSizes, Layout::SwappedNames,
+                               Layout::WrongInput, Layout::WrongRank, Layout::WrongAlpha}) {
+        SCOPED_TRACE(static_cast<int>(variant));
+        write_checkpoint(variant);
+        const auto before = checkpoint_bytes();
+        ASSERT_FALSE(before.empty());
+        SingleSampleProvider provider;
+        const auto result = themis::training::AdaLoRATrainingPipeline::trainFromProvider(
+            provider, model, config);
+        EXPECT_FALSE(result.success);
+        EXPECT_NE(result.error_message.find("checkpoint metadata does not match"), std::string::npos);
+        EXPECT_EQ(result.optimizer_steps, 0u);
+        EXPECT_EQ(checkpoint_bytes(), before);
+        EXPECT_FALSE(std::filesystem::exists(config.adapter_output_path));
+    }
+
+    write_checkpoint(Layout::Correct);
+    SingleSampleProvider provider;
+    const auto result = themis::training::AdaLoRATrainingPipeline::trainFromProvider(
+        provider, model, config);
+    ASSERT_TRUE(result.success) << result.error_message;
+    EXPECT_GT(result.optimizer_steps, 0u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(config.adapter_output_path));
 }
 
 TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsAndServesTinyLlamaAdapter) {

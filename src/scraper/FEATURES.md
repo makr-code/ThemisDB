@@ -45,10 +45,15 @@ flowchart LR
 ## Configuration and Limits
 
 - `UrlPolicy` permits only HTTP(S) URLs and applies blacklist-before-whitelist string-pattern matching. It is not complete SSRF/egress protection.
-- HTML result pages use `search_options.max_result_pages`. `crawl_options.max_depth`, crawl `max_pages`, `respect_robots`, and `same_domain_only` are parsed but not enforced by the main loop.
+- HTML result pages use `search_options.max_result_pages`, and
+  `crawl_options.max_pages` bounds the crawl-wide HTML request/render budget
+  and caps API pagination. `max_depth`, `respect_robots`, and
+  `same_domain_only` remain parsed but unenforced.
 - `api_options`, `search_options.results_per_page`, `llm_options.model_path`, and `llm_options.temperature` are parsed but not consumed by the current plugin path. API endpoint settings come from a catalog source or the API client configuration/defaults; the evaluator uses the default LLM plugin and a fixed request temperature.
 - `request_delay_ms` is used on the HTML search path, not API pagination. The optional burst controller is disabled unless injected and is applied once per seed.
-- `js_timeout_ms` is passed to the renderer command; the subprocess adapter does not independently terminate a hung renderer.
+- On POSIX, `js_timeout_ms` is passed to the renderer and independently
+  enforced by terminating a hung child. The Windows `_popen` path remains
+  renderer-timeout dependent.
 
 See [API.md](./API.md), [TRUST.md](./TRUST.md), and [OPERATIONS.md](./OPERATIONS.md) for contract, trust-boundary, and deployment details.
 

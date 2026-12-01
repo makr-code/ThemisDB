@@ -260,7 +260,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1183
+- Functions extracted: 1186
 
 ### ChaosInjector
 
@@ -1043,7 +1043,7 @@ source_weight: 60
 ### bench_tensor_integration_baseline.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:372
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:357
 - Brief: n/a
 - Parameters: none
 
@@ -3730,7 +3730,7 @@ source_weight: 60
   - `dtype` (TensorDtype): n/a
 
 #### `void emitBridgeDiagnostic(const std::string &error_code, const std::string &detail, const std::string &bridge_id="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:625
+- Source: `src/tensor/tensor_error_handling.cpp`:683
 - Brief: Convenience wrapper for bridge-layer diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3739,7 +3739,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as BRIDGE class. error_code TENSOR-specific error code detail Error detail (e.g., backend, serialization error) bridge_id Optional bridge identifier
 
 #### `void emitDedupDiagnostic(const std::string &error_code, const std::string &detail, const std::string &dedup_id="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:642
+- Source: `src/tensor/tensor_error_handling.cpp`:700
 - Brief: Convenience wrapper for deduplication diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3748,7 +3748,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as DEDUP class. error_code TENSOR-specific error code detail Error detail (e.g., memory bound, latency violation) dedup_id Optional deduplication component identifier
 
 #### `void emitFingerprintDiagnostic(const std::string &error_code, const std::string &detail, const std::string &adapter_key="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:591
+- Source: `src/tensor/tensor_error_handling.cpp`:649
 - Brief: Convenience wrapper for fingerprint graph diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3757,7 +3757,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as FINGERPRINT class. error_code TENSOR-specific error code detail Error detail (e.g., operation, reason, value) adapter_key Optional adapter identifier
 
 #### `void emitIndexDiagnostic(const std::string &error_code, const std::string &detail, const std::string &index_key="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:608
+- Source: `src/tensor/tensor_error_handling.cpp`:666
 - Brief: Convenience wrapper for index manager diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3766,7 +3766,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as INDEX class. error_code TENSOR-specific error code detail Error detail index_key Optional index identifier
 
 #### `void emitTensorDiagnostic(TensorIncidentClass incident_class, const std::string &error_code, const std::string &error_message, const std::map< std::string, std::string > &context={}) noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:582
+- Source: `src/tensor/tensor_error_handling.cpp`:640
 - Brief: Emit a diagnostic event for tensor module operations (unified interface).
 - Parameters:
   - `incident_class` (TensorIncidentClass): Classification from TensorIncidentClass enum
@@ -3776,7 +3776,7 @@ source_weight: 60
 - Details: Thread-safe helper for emitting structured diagnostic events during error handling and recovery. Used to ensure all error paths produce diagnostic telemetry for MTTR reduction. This unified function is called by all phase 3 error handling paths (TNCH-01..TNCH-16 contract hardening tests). incident_class Classification from TensorIncidentClass enum error_code Semantic error code (e.g., "TENSOR-9510", "TENSOR-9520") error_message Human-readable error message context Optional context key-value pairs (module, adapter_id, etc.) Phase 3 Task 3.2: "All 8+ error paths in tensor_fingerprint_graph.cpp + 4+ paths in tensor_index_manager.cpp use unified emission"
 
 #### `void emitUnifiedDiagnostic(TensorIncidentClass incident_class, const std::string &error_code, const std::string &error_message, const std::map< std::string, std::string > &context) noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:548
+- Source: `src/tensor/tensor_error_handling.cpp`:606
 - Brief: n/a
 - Parameters:
   - `incident_class` (TensorIncidentClass): n/a
@@ -3785,7 +3785,7 @@ source_weight: 60
   - `context` (const std::map< std::string, std::string > &): n/a
 
 #### `std::string getCurrentTimestamp()`
-- Source: `src/tensor/tensor_error_handling.cpp`:24
+- Source: `src/tensor/tensor_error_handling.cpp`:25
 - Brief: ============================================================================ Helper: Get current ISO-8601 timestamp ============================================================================
 - Parameters: none
 - Return: Return value.
@@ -3806,7 +3806,7 @@ source_weight: 60
 - Details: Return value. Calls: lock().
 
 #### `const char * incidentClassToString(TensorIncidentClass incident_class) noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:506
+- Source: `include/tensor/tensor_error_handling.h`:538
 - Brief: Convert incident class to human-readable string for logging.
 - Parameters:
   - `incident_class` (TensorIncidentClass): The incident class to convert
@@ -4103,7 +4103,7 @@ source_weight: 60
 ### themis::tensor::CompressionFactory
 
 #### `std::unique_ptr< ICompressionStrategy > create(const std::string &strategy_name)`
-- Source: `include/tensor/compression_strategy.h`:340
+- Source: `include/tensor/compression_strategy.h`:399
 - Brief: Create a compression strategy by name.
 - Parameters:
   - `strategy_name` (const std::string &): Built-in or registered strategy name.
@@ -4111,7 +4111,7 @@ source_weight: 60
 - Details: strategy_name Built-in or registered strategy name. An owned strategy instance/handle, or nullptr if the name is unknown. Registered handles retain the implementation even if it is later replaced in the registry. Registry access is synchronized; invoking a returned registered strategy is not serialized by the factory.
 
 #### `void registerStrategy(const std::string &name, std::unique_ptr< ICompressionStrategy > strategy)`
-- Source: `include/tensor/compression_strategy.h`:352
+- Source: `include/tensor/compression_strategy.h`:411
 - Brief: Register or replace a custom compression strategy.
 - Parameters:
   - `name` (const std::string &): Strategy name for lookup; an empty name is permitted.
@@ -4540,27 +4540,31 @@ source_weight: 60
 ### themis::tensor::FallbackCompressionStrategy
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:320
-- Brief: Compress a candidate represented as a flat vector.
+- Source: `include/tensor/tensor_error_handling.h`:337
+- Brief: Compress dense input using configured or built-in strategies.
 - Parameters:
-  - `data` (const float *): Flat vector data (dim elements of float).
-  - `dim` (std::size_t): Vector dimension.
-  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result with success flag and metrics.
-- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+  - `data` (const float *): Dense float input passed to each candidate strategy.
+  - `dim` (std::size_t): Number of input elements.
+  - `mode_sizes` (const std::vector< size_t > &): Tensor shape passed to each candidate strategy.
+  - `config` (const CompressionConfig &): Compression settings passed to each candidate strategy.
+- Return: The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail.
+- Throws:
+  - std::bad_alloc: if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate.
+- Details: data Dense float input passed to each candidate strategy. dim Number of input elements. mode_sizes Tensor shape passed to each candidate strategy. config Compression settings passed to each candidate strategy. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. Pushed strategies, when any are configured, replace the built-in fallback list and run in insertion order. Without pushed strategies, only the built-in TT-SVD strategy is tried because the other built-in compressors do not currently produce serialized payloads.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:326
-- Brief: Compress a Tensor-Train representation.
+- Source: `include/tensor/tensor_error_handling.h`:354
+- Brief: Compress a TTTrain using configured or built-in strategies.
 - Parameters:
-  - `train` (const storage::TTTrain &): TT-format candidate.
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result.
-- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+  - `train` (const storage::TTTrain &): Existing TT representation passed unchanged to each candidate.
+  - `config` (const CompressionConfig &): Compression settings passed to each candidate.
+- Return: The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if none can produce one.
+- Throws:
+  - std::bad_alloc: if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate.
+- Details: train Existing TT representation passed unchanged to each candidate. config Compression settings passed to each candidate. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if none can produce one. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. No synthetic success or compression metrics are returned when every available strategy rejects or omits a payload.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:330
+- Source: `include/tensor/tensor_error_handling.h`:358
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -4570,21 +4574,22 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:318
+- Source: `include/tensor/tensor_error_handling.h`:320
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 - Details: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 
 #### `void pushStrategy(std::shared_ptr< ICompressionStrategy > strategy)`
-- Source: `include/tensor/tensor_error_handling.h`:338
-- Brief: Append a strategy to the fallback chain.
+- Source: `include/tensor/tensor_error_handling.h`:370
+- Brief: Append a strategy to the configured fallback chain.
 - Parameters:
-  - `strategy` (std::shared_ptr< ICompressionStrategy >): n/a
+  - `strategy` (std::shared_ptr< ICompressionStrategy >): Strategy to try after previously pushed strategies; null values are ignored during compression.
+- Details: strategy Strategy to try after previously pushed strategies; null values are ignored during compression. When at least one non-null strategy is pushed, the built-in list is not used. Pushed strategies run in insertion order.
 
 #### `CompressionResult trySequentially(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const`
-- Source: `include/tensor/tensor_error_handling.h`:344
-- Brief: Try compression strategies in order until one succeeds.
+- Source: `include/tensor/tensor_error_handling.h`:376
+- Brief: Try strategies in order until one returns success with a non-empty payload.
 - Parameters:
   - `data` (const float *): n/a
   - `dim` (std::size_t): n/a
@@ -4594,20 +4599,20 @@ source_weight: 60
 ### themis::tensor::FallbackRoutingStrategy
 
 #### `RoutingDecision createSafeDefault(const std::vector< BaseTensorSummary > &summaries) const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:375
+- Source: `include/tensor/tensor_error_handling.h`:407
 - Brief: Create a conservative default routing decision.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): n/a
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:360
+- Source: `include/tensor/tensor_error_handling.h`:392
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const override`
-- Source: `include/tensor/tensor_error_handling.h`:362
+- Source: `include/tensor/tensor_error_handling.h`:394
 - Brief: Make a routing decision for tensor-layer results.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
@@ -4618,7 +4623,7 @@ source_weight: 60
 - Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:368
+- Source: `include/tensor/tensor_error_handling.h`:400
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -4849,33 +4854,33 @@ source_weight: 60
 ### themis::tensor::HashingStrategy
 
 #### `HashingStrategy(uint8_t bits=64)`
-- Source: `include/tensor/compression_strategy.h`:294
+- Source: `include/tensor/compression_strategy.h`:336
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:298
-- Brief: Compress a candidate represented as a flat vector.
+- Source: `include/tensor/compression_strategy.h`:349
+- Brief: Reject hashing through the compression API until a payload contract exists.
 - Parameters:
-  - `data` (const float *): Flat vector data (dim elements of float).
-  - `dim` (std::size_t): Vector dimension.
-  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result with success flag and metrics.
-- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+  - `data` (const float *): Dense float input; not read by this unsupported implementation.
+  - `dim` (std::size_t): Number of input elements.
+  - `mode_sizes` (const std::vector< size_t > &): Tensor shape.
+  - `config` (const CompressionConfig &): Compression settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: data Dense float input; not read by this unsupported implementation. dim Number of input elements. mode_sizes Tensor shape. config Compression settings. An unsuccessful result with no payload or compression metrics. Fails regardless of the supplied arguments.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:304
-- Brief: Compress a Tensor-Train representation.
+- Source: `include/tensor/compression_strategy.h`:363
+- Brief: Reject TTTrain hashing through the compression API.
 - Parameters:
-  - `train` (const storage::TTTrain &): TT-format candidate.
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result.
-- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+  - `train` (const storage::TTTrain &): Existing TT representation; not modified.
+  - `config` (const CompressionConfig &): Compression settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: train Existing TT representation; not modified. config Compression settings. An unsuccessful result with no payload or compression metrics. A fingerprint is not a replacement for the source TT representation. This method fails regardless of the supplied arguments.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:308
+- Source: `include/tensor/compression_strategy.h`:367
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -4885,7 +4890,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:296
+- Source: `include/tensor/compression_strategy.h`:338
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -5221,7 +5226,7 @@ source_weight: 60
 ### themis::tensor::ICompressionStrategy
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const =0`
-- Source: `include/tensor/compression_strategy.h`:125
+- Source: `include/tensor/compression_strategy.h`:126
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -5232,7 +5237,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const =0`
-- Source: `include/tensor/compression_strategy.h`:138
+- Source: `include/tensor/compression_strategy.h`:139
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -5241,7 +5246,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const =0`
-- Source: `include/tensor/compression_strategy.h`:150
+- Source: `include/tensor/compression_strategy.h`:151
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -5251,14 +5256,14 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept=0`
-- Source: `include/tensor/compression_strategy.h`:114
+- Source: `include/tensor/compression_strategy.h`:115
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 - Details: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 
 #### `~ICompressionStrategy()=default`
-- Source: `include/tensor/compression_strategy.h`:108
+- Source: `include/tensor/compression_strategy.h`:109
 - Brief: n/a
 - Parameters: none
 
@@ -5897,33 +5902,33 @@ source_weight: 60
 ### themis::tensor::QuantizationStrategy
 
 #### `QuantizationStrategy(uint8_t bits=8)`
-- Source: `include/tensor/compression_strategy.h`:224
+- Source: `include/tensor/compression_strategy.h`:228
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:228
-- Brief: Compress a candidate represented as a flat vector.
+- Source: `include/tensor/compression_strategy.h`:241
+- Brief: Reject dense quantization until a payload encoder is available.
 - Parameters:
-  - `data` (const float *): Flat vector data (dim elements of float).
-  - `dim` (std::size_t): Vector dimension.
-  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result with success flag and metrics.
-- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+  - `data` (const float *): Dense float input; not read by this unsupported implementation.
+  - `dim` (std::size_t): Number of input elements.
+  - `mode_sizes` (const std::vector< size_t > &): Tensor shape.
+  - `config` (const CompressionConfig &): Quantization settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: data Dense float input; not read by this unsupported implementation. dim Number of input elements. mode_sizes Tensor shape. config Quantization settings. An unsuccessful result with no payload or compression metrics. Fails regardless of the supplied arguments.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:234
-- Brief: Compress a Tensor-Train representation.
+- Source: `include/tensor/compression_strategy.h`:254
+- Brief: Reject TTTrain quantization until a payload format is available.
 - Parameters:
-  - `train` (const storage::TTTrain &): TT-format candidate.
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result.
-- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+  - `train` (const storage::TTTrain &): Existing TT representation; not modified.
+  - `config` (const CompressionConfig &): Quantization settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: train Existing TT representation; not modified. config Quantization settings. An unsuccessful result with no payload or compression metrics. Fails regardless of the supplied arguments.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:238
+- Source: `include/tensor/compression_strategy.h`:258
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -5933,7 +5938,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:226
+- Source: `include/tensor/compression_strategy.h`:230
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -5984,21 +5989,21 @@ source_weight: 60
 ### themis::tensor::ResilienceMonitor
 
 #### `std::string getHealthStatus() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:460
+- Source: `include/tensor/tensor_error_handling.h`:492
 - Brief: Get a human-readable health status.
 - Parameters: none
 - Return: Status string with metrics summary.
 - Details: Status string with metrics summary.
 
 #### `ResilienceMetrics getMetrics() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:428
+- Source: `include/tensor/tensor_error_handling.h`:460
 - Brief: Get current resilience metrics.
 - Parameters: none
 - Return: Current metrics snapshot.
 - Details: Current metrics snapshot.
 
 #### `bool isHealthy(float min_success_rate=0.95f) const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:453
+- Source: `include/tensor/tensor_error_handling.h`:485
 - Brief: Check if system is healthy (success rate above threshold).
 - Parameters:
   - `min_success_rate` (float): Minimum acceptable success rate.
@@ -6006,7 +6011,7 @@ source_weight: 60
 - Details: min_success_rate Minimum acceptable success rate. true if healthy.
 
 #### `void recordResult(bool success, const std::string &error_message="", double recovery_time_ms=0.0) noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:442
+- Source: `include/tensor/tensor_error_handling.h`:474
 - Brief: Record operation result.
 - Parameters:
   - `success` (bool): Whether operation succeeded.
@@ -6015,7 +6020,7 @@ source_weight: 60
 - Details: success Whether operation succeeded. error_message Error message if failed. recovery_time_ms Time to recover if recovered.
 
 #### `void resetMetrics() noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:433
+- Source: `include/tensor/tensor_error_handling.h`:465
 - Brief: Reset all metrics.
 - Parameters: none
 
@@ -6080,33 +6085,33 @@ source_weight: 60
 ### themis::tensor::SamplingStrategy
 
 #### `SamplingStrategy(float ratio=0.5f)`
-- Source: `include/tensor/compression_strategy.h`:259
+- Source: `include/tensor/compression_strategy.h`:282
 - Brief: n/a
 - Parameters:
   - `ratio` (float): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:263
-- Brief: Compress a candidate represented as a flat vector.
+- Source: `include/tensor/compression_strategy.h`:295
+- Brief: Reject dense sampling until sampled values can be serialized.
 - Parameters:
-  - `data` (const float *): Flat vector data (dim elements of float).
-  - `dim` (std::size_t): Vector dimension.
-  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result with success flag and metrics.
-- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+  - `data` (const float *): Dense float input; not read by this unsupported implementation.
+  - `dim` (std::size_t): Number of input elements.
+  - `mode_sizes` (const std::vector< size_t > &): Tensor shape.
+  - `config` (const CompressionConfig &): Sampling settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: data Dense float input; not read by this unsupported implementation. dim Number of input elements. mode_sizes Tensor shape. config Sampling settings. An unsuccessful result with no payload or compression metrics. Fails regardless of the supplied arguments.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:269
-- Brief: Compress a Tensor-Train representation.
+- Source: `include/tensor/compression_strategy.h`:308
+- Brief: Reject TTTrain sampling until sampled cores can be serialized.
 - Parameters:
-  - `train` (const storage::TTTrain &): TT-format candidate.
-  - `config` (const CompressionConfig &): Compression configuration parameters.
-- Return: Compression result.
-- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+  - `train` (const storage::TTTrain &): Existing TT representation; not modified.
+  - `config` (const CompressionConfig &): Sampling settings.
+- Return: An unsuccessful result with no payload or compression metrics.
+- Details: train Existing TT representation; not modified. config Sampling settings. An unsuccessful result with no payload or compression metrics. Fails regardless of the supplied arguments.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:273
+- Source: `include/tensor/compression_strategy.h`:312
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -6116,7 +6121,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:261
+- Source: `include/tensor/compression_strategy.h`:284
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -6368,12 +6373,12 @@ source_weight: 60
 ### themis::tensor::TTDecompositionStrategy
 
 #### `TTDecompositionStrategy()=default`
-- Source: `include/tensor/compression_strategy.h`:168
+- Source: `include/tensor/compression_strategy.h`:169
 - Brief: n/a
 - Parameters: none
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:189
+- Source: `include/tensor/compression_strategy.h`:190
 - Brief: Decompose dense input with TT-SVD and report measured results.
 - Parameters:
   - `data` (const float *): Dense float input; must contain dim finite elements.
@@ -6386,7 +6391,7 @@ source_weight: 60
 - Details: data Dense float input; must contain dim finite elements. dim Number of input elements; must be non-zero. mode_sizes At least two positive tensor dimensions whose product must equal dim. config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1. Compression metrics, measured relative error, and serialized TTTrain bytes in compressed_data. original_size and compressed_size count the dense input and complete serialized representation, respectively. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon; measured payload and metrics are retained on tolerance failure. A tolerance violation retains measured metrics and sets error_message; it is never hidden by clamping the reported error. The compression ratio includes TT serialization metadata rather than estimating core storage alone. std::bad_alloc if allocating the dense work buffer, TT cores, or serialized result fails.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:202
+- Source: `include/tensor/compression_strategy.h`:203
 - Brief: Reject TT-on-TT recompression because this strategy has no TT-rounding path.
 - Parameters:
   - `train` (const storage::TTTrain &): Existing TT representation; it is not modified.
@@ -6395,7 +6400,7 @@ source_weight: 60
 - Details: train Existing TT representation; it is not modified. config Requested tolerance and rank limit; neither is applied. An unsuccessful result with an explanatory error and no compression metrics. Use compress() for dense inputs. This method does not invent an achieved ratio.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:206
+- Source: `include/tensor/compression_strategy.h`:207
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -6405,7 +6410,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:170
+- Source: `include/tensor/compression_strategy.h`:171
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -7829,12 +7834,6 @@ source_weight: 60
 
 ### themis::tensor::bench
 
-#### `BENCHMARK(BM_CompressionStrategy_Quantization) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:289
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_CompressionStrategy_Quantization): n/a
-
 #### `BENCHMARK(BM_CompressionStrategy_TTSVDDecomposition) -> Unit(benchmark::kMicrosecond)`
 - Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:274
 - Brief: n/a
@@ -7842,19 +7841,19 @@ source_weight: 60
   - `<unnamed>` (BM_CompressionStrategy_TTSVDDecomposition): n/a
 
 #### `BENCHMARK(BM_RedundancyDetection_SimilarityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:368
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:353
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RedundancyDetection_SimilarityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_QualityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:316
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:301
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_QualityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_ShardAware) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:339
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:324
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_ShardAware): n/a
@@ -7936,12 +7935,6 @@ source_weight: 60
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerSummarization_SingleScope): n/a
 
-#### `void BM_CompressionStrategy_Quantization(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:276
-- Brief: n/a
-- Parameters:
-  - `state` (benchmark::State &): n/a
-
 #### `void BM_CompressionStrategy_TTSVDDecomposition(benchmark::State &state)`
 - Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:248
 - Brief: n/a
@@ -7949,19 +7942,19 @@ source_weight: 60
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RedundancyDetection_SimilarityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:345
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:330
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_QualityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:295
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:280
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_ShardAware(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:318
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:303
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -7995,133 +7988,133 @@ source_weight: 60
 ### themis::tensor::test
 
 #### `TEST(AdaptiveRoutingTest, ConcurrentOutcomesAndRoutingAreSafe)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:630
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:661
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (ConcurrentOutcomesAndRoutingAreSafe): n/a
 
 #### `TEST(AdaptiveRoutingTest, CopiesKeepIndependentMetricSnapshots)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:610
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:641
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (CopiesKeepIndependentMetricSnapshots): n/a
 
 #### `TEST(AdaptiveRoutingTest, RecordOutcome)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:550
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:581
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (RecordOutcome): n/a
 
 #### `TEST(AdaptiveRoutingTest, UsesFiniteBaselineAndDeterministicScoring)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:568
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:599
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (UsesFiniteBaselineAndDeterministicScoring): n/a
 
 #### `TEST(CompressionFactoryTest, ConcurrentCreateAndReplacementRemainValid)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:334
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (ConcurrentCreateAndReplacementRemainValid): n/a
 
 #### `TEST(CompressionFactoryTest, CreateInvalidStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:297
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateInvalidStrategy): n/a
 
 #### `TEST(CompressionFactoryTest, CreateValidStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:285
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:316
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateValidStrategies): n/a
 
 #### `TEST(CompressionFactoryTest, RegisteredHandlesRetainSafeSharedOwnershipOnReplacement)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:302
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:333
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (RegisteredHandlesRetainSafeSharedOwnershipOnReplacement): n/a
 
-#### `TEST(CompressionStrategyTest, HashingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:270
+#### `TEST(CompressionStrategyTest, HashingDoesNotReportUnsupportedCompression)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:294
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
-  - `<unnamed>` (HashingStrategy): n/a
+  - `<unnamed>` (HashingDoesNotReportUnsupportedCompression): n/a
+
+#### `TEST(CompressionStrategyTest, QuantizationDoesNotReportUnsupportedCompression)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:244
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionStrategyTest): n/a
+  - `<unnamed>` (QuantizationDoesNotReportUnsupportedCompression): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT16)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:245
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:263
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT16): n/a
 
-#### `TEST(CompressionStrategyTest, QuantizationINT8)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:232
+#### `TEST(CompressionStrategyTest, SamplingDoesNotReportUnsupportedCompression)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:272
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
-  - `<unnamed>` (QuantizationINT8): n/a
-
-#### `TEST(CompressionStrategyTest, SamplingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:254
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (CompressionStrategyTest): n/a
-  - `<unnamed>` (SamplingStrategy): n/a
+  - `<unnamed>` (SamplingDoesNotReportUnsupportedCompression): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionBasic)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:101
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:113
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionBasic): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionEstimate)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:204
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:216
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionEstimate): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidEpsilon)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:155
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:167
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidEpsilon): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:166
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsModeProductOverflow)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:191
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsModeProductOverflow): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:129
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:141
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionReportsAndRejectsToleranceViolation): n/a
 
 #### `TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:215
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:227
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
@@ -8198,98 +8191,98 @@ source_weight: 60
   - `<unnamed>` (SaveLoadRemoveAndTenantIsolation): n/a
 
 #### `TEST(PrioritizationTest, CostBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:502
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:533
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (CostBased): n/a
 
 #### `TEST(PrioritizationTest, RankBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:460
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:491
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBased): n/a
 
 #### `TEST(PrioritizationTest, RankBasedParsesStrictUtcTimestamps)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:472
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:503
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBasedParsesStrictUtcTimestamps): n/a
 
 #### `TEST(PrioritizationTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:439
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:470
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyDetectionTest, CompositeDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:780
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:811
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (CompositeDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, ContentHashDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:722
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:753
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (ContentHashDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, EmbeddingBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:745
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:776
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (EmbeddingBased): n/a
 
 #### `TEST(RedundancyDetectionTest, MetadataBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:765
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:796
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (MetadataBased): n/a
 
 #### `TEST(RedundancyDetectionTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:694
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:725
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyFactoryTest, CreateDetectors)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:793
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:824
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyFactoryTest): n/a
   - `<unnamed>` (CreateDetectors): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidPrioritizationStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:679
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:710
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidPrioritizationStrategies): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidRoutingStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:668
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:699
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidRoutingStrategies): n/a
 
 #### `TEST(RoutingStrategyTest, QualityBasedRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:515
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:546
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
   - `<unnamed>` (QualityBasedRouting): n/a
 
 #### `TEST(RoutingStrategyTest, ShardAwareRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:533
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:564
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
@@ -8422,28 +8415,28 @@ source_weight: 60
   - `<unnamed>` (EmitsPrometheusAndDetectsSloViolation): n/a
 
 #### `TEST(TensorSummaryTypesTest, AdapterSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:378
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:409
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (AdapterSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, BaseSummaryMetadata)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:422
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:453
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (BaseSummaryMetadata): n/a
 
 #### `TEST(TensorSummaryTypesTest, PackageSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:393
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:424
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (PackageSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, ShardSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:408
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:439
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
@@ -8786,81 +8779,115 @@ source_weight: 60
   - `<unnamed>` (ValidateStatisticsTracking): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackChain)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:236
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:281
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackChain): n/a
 
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackDoesNotClaimTTTrainSuccess)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:335
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionFallbackDoesNotClaimTTTrainSuccess): n/a
+
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:295
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionFallbackRejectsMissingPayload): n/a
+
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsSyntheticBuiltInResults)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:321
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionFallbackRejectsSyntheticBuiltInResults): n/a
+
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:308
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionFallbackUsesBuiltInTTResult): n/a
+
 #### `TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:120
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:165
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (ErrorHandlingRecovery): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FederatedShardSummarization)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:177
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:222
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FederatedShardSummarization): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullEndToEndPipeline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:256
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullEndToEndPipeline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullPipelineWithRepositoryAndGraph)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:84
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:129
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullPipelineWithRepositoryAndGraph): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, PlanningPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:308
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:406
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (PlanningPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:213
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetectionPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:369
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:467
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetectionPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RoutingStrategySelection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:143
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:188
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RoutingStrategySelection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, SimilaritySearchPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:340
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:438
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (SimilaritySearchPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, TenantIsolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:283
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:381
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (TenantIsolation): n/a
+
+#### `void expectUnsupportedCompression(const CompressionResult &result)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:53
+- Brief: n/a
+- Parameters:
+  - `result` (const CompressionResult &): n/a
 
 #### `std::optional< TensorErrorCode > mockDtypeCheck(TensorDtype a, TensorDtype b)`
 - Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:125
@@ -8945,14 +8972,14 @@ source_weight: 60
 ### themis::tensor::test::RegistryTestCompressionStrategy
 
 #### `RegistryTestCompressionStrategy(std::string strategy_name, std::shared_ptr< std::atomic< std::size_t > > call_count)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:55
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:67
 - Brief: n/a
 - Parameters:
   - `strategy_name` (std::string): n/a
   - `call_count` (std::shared_ptr< std::atomic< std::size_t > >): n/a
 
 #### `CompressionResult compress(const float *, std::size_t, const std::vector< size_t > &, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:65
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:77
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -8963,7 +8990,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:76
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:88
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -8972,7 +8999,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *, std::size_t, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:85
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:97
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -8982,7 +9009,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:61
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:73
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -9008,6 +9035,6 @@ source_weight: 60
 ### themis::tensor::test::TensorMidLayerIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:62
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:107
 - Brief: n/a
 - Parameters: none
