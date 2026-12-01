@@ -22,10 +22,10 @@ index runtime. The public validator accepts an owner-supplied `QueryExecutor`.
 No repository composition supplies a production live-index adapter.
 
 Canonical sources are
-[`src/retrieval/README.md`](../../../src/retrieval/README.md),
-[`src/retrieval/API.md`](../../../src/retrieval/API.md),
-[`src/retrieval/ARCHITECTURE.md`](../../../src/retrieval/ARCHITECTURE.md), and
-[`include/retrieval/dual_read_validator.h`](../../../include/retrieval/dual_read_validator.h).
+[`src/retrieval/README.md`](../../src/retrieval/README.md),
+[`src/retrieval/API.md`](../../src/retrieval/API.md),
+[`src/retrieval/ARCHITECTURE.md`](../../src/retrieval/ARCHITECTURE.md), and
+[`include/retrieval/dual_read_validator.h`](../../include/retrieval/dual_read_validator.h).
 
 ## Failure and degraded-state contract
 
@@ -51,4 +51,4 @@ corpus/query/judgment identities, Recall@K/nDCG/MRR, p50/p95/p99, throughput,
 memory, at least five repeat runs with dispersion, and pre-ratified quality and
 latency thresholds. Open owner, live-adapter, deadline/cancellation, tenant
 authorization, workload, and hardware gates remain in the
-[module roadmap](../../../src/retrieval/ROADMAP.md).
+[module roadmap](../../src/retrieval/ROADMAP.md).
