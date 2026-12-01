@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 1
+- Changed: 3
 
 ## Added
 
@@ -34,3 +34,5 @@ Status: Active
 ## Changed
 
 - ai_context/developer_llm_wiki/METADATA.md
+- include/metadata/schema_manager.h
+- src/metadata/ROADMAP.md

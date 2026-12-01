@@ -52,6 +52,11 @@ definition of signatures.
   schema semantics validate and the descriptor name equals the
   `config:schema:<table>` key suffix. Invalid or mismatched records are logged
   and ignored; discovery may still provide a schema for that table.
+- Cache rebuild/refresh reloads the complete persisted override set. Schema
+  mutations lock the authoritative table key inside the durable transaction,
+  so separate managers merge PATCH data and perform DELETE against current
+  storage state. Reads in another manager converge on TTL expiry or explicit
+  refresh rather than immediately.
 - `deleteTableSchema()` deletes the persisted override before changing local
   state. A failed storage deletion returns `false` and retains the live schema.
   Successful schema writes and deletes use a synchronous-WAL RocksDB

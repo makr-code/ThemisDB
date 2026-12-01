@@ -572,6 +572,65 @@ TEST_F(SchemaManagerTest, AcknowledgedCustomSchemaSurvivesDatabaseReopen) {
     std::filesystem::remove_all(db_path);
 }
 
+TEST_F(SchemaManagerTest, ExistingManagerConvergesOnOtherManagerMutations) {
+    SchemaManager writer(*db_, index_mgr_.get());
+    SchemaManager observer(*db_, index_mgr_.get());
+    observer.setCacheTTL(std::chrono::seconds(0));
+
+    EXPECT_FALSE(observer.getTable("shared_schema").has_value());
+
+    ASSERT_TRUE(writer.setTableSchema(
+        "shared_schema",
+        makeSchemaOfType("shared_schema", "graph_edge")));
+
+    const auto created = observer.getTable("shared_schema");
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ(created->type, "graph_edge");
+    EXPECT_TRUE(hasRelationship(observer, "shared_schema"));
+
+    ASSERT_TRUE(writer.patchTableSchema(
+        "shared_schema",
+        json{{"properties", json::array({
+            {{"name", "writer_only"}, {"type", "string"}}
+        })}}));
+    ASSERT_TRUE(observer.patchTableSchema(
+        "shared_schema",
+        json{{"properties", json::array({
+            {{"name", "observer_only"}, {"type", "integer"}}
+        })}}));
+
+    const auto updated = observer.getTable("shared_schema");
+    ASSERT_TRUE(updated.has_value());
+    const auto hasProperty = [&updated](const std::string& name) {
+        return std::any_of(
+            updated->properties.begin(),
+            updated->properties.end(),
+            [&](const SchemaManager::PropertyInfo& prop) { return prop.name == name; });
+    };
+    EXPECT_TRUE(hasProperty("writer_only"));
+    EXPECT_TRUE(hasProperty("observer_only"));
+
+    ASSERT_TRUE(writer.patchTableSchema(
+        "shared_schema",
+        json{{"type", "document"}}));
+    const auto retyped = observer.getTable("shared_schema");
+    ASSERT_TRUE(retyped.has_value());
+    EXPECT_EQ(retyped->type, "document");
+    EXPECT_FALSE(hasRelationship(observer, "shared_schema"));
+
+    ASSERT_TRUE(writer.deleteTableSchema("shared_schema"));
+    EXPECT_FALSE(observer.getTable("shared_schema").has_value());
+    EXPECT_FALSE(hasRelationship(observer, "shared_schema"));
+
+    SchemaManager stale_deleter(*db_, index_mgr_.get());
+    ASSERT_TRUE(writer.setTableSchema(
+        "stale_delete",
+        makeSchemaOfType("stale_delete", "relational")));
+    EXPECT_TRUE(stale_deleter.deleteTableSchema("stale_delete"));
+    writer.refreshCache();
+    EXPECT_FALSE(writer.getTable("stale_delete").has_value());
+}
+
 TEST_F(SchemaManagerTest, InvalidPersistedOverridesDoNotReplaceDiscoveredSchemas) {
     const auto putSchemaJson = [this](const std::string& table,
                                      const std::string& value) {

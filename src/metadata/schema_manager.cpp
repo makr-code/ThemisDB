@@ -194,7 +194,9 @@ SchemaManager::SchemaManager(
     RocksDBWrapper& db,
     SecondaryIndexManager* index_mgr
 ) : db_(db), index_mgr_(index_mgr) {
-    loadCustomSchemas();  // Load persisted custom schemas on startup
+    if (!loadCustomSchemas()) {
+        spdlog::warn("SchemaManager: Persisted schema preload failed");
+    }
     spdlog::debug("SchemaManager: Initialized");
 }
 
@@ -1025,7 +1027,14 @@ void SchemaManager::buildCache() {
     spdlog::debug("SchemaManager: Building cache...");
     
     auto start = std::chrono::steady_clock::now();
-    
+
+    // Storage is authoritative for custom descriptors. Reload on every rebuild
+    // so separate managers converge on the next TTL expiry or explicit refresh.
+    if (!loadCustomSchemas()) {
+        spdlog::warn("SchemaManager: Keeping the previous cache after schema reload failure");
+        return;
+    }
+
     // Clear existing cache
     table_cache_.clear();
     rel_cache_.clear();
@@ -1177,11 +1186,37 @@ SchemaManager::SchemaMutationResult SchemaManager::setTableSchemaWithResult(
     }
 
     std::unique_lock<std::shared_mutex> lock(cache_mutex_);
+    const std::string key = "config:schema:" + std::string(table_name);
+    auto transaction = db_.beginDurableTransaction();
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return {SchemaMutationError::storage_failure,
+                "Failed to lock schema for persistence"};
+    }
+    try {
+        const std::string value = schema.toJSON().dump();
+        if (!transaction->put(
+                key, std::vector<uint8_t>(value.begin(), value.end()))) {
+            transaction->rollback();
+            return {SchemaMutationError::storage_failure,
+                    "Failed to persist schema"};
+        }
+    } catch (const std::exception& e) {
+        transaction->rollback();
+        spdlog::error("SchemaManager: Failed to encode schema for '{}': {}",
+                      table_name, e.what());
+        return {SchemaMutationError::storage_failure,
+                "Failed to encode schema"};
+    }
     // Persistence is the acknowledgement boundary. Publish the override only
     // after the durable record is accepted.
-    if (!saveCustomSchema(table_name, schema)) {
+    if (!transaction->commit()) {
+        transaction->rollback();
         return {SchemaMutationError::storage_failure,
-                "Failed to persist schema"};
+                "Failed to commit schema"};
     }
     custom_schemas_[std::string(table_name)] = schema;
     
@@ -1217,10 +1252,46 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
 
     std::unique_lock<std::shared_mutex> lock(cache_mutex_);
     TableSchema candidate;
-    {
+    const std::string key = "config:schema:" + std::string(table_name);
+    auto transaction = db_.beginDurableTransaction();
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return {SchemaMutationError::storage_failure,
+                "Failed to lock schema patch"};
+    }
+
+    const auto persisted_result = transaction->getChecked(key);
+    if (!persisted_result) {
+        transaction->rollback();
+        return {SchemaMutationError::storage_failure,
+                "Failed to read schema for patch"};
+    }
+    const auto& persisted = persisted_result.value();
+    if (persisted.has_value()) {
+        try {
+            const std::string schema_json(persisted->begin(), persisted->end());
+            const json persisted_json = json::parse(schema_json);
+            if (!hasValidPersistedSchemaShape(persisted_json)) {
+                return {SchemaMutationError::invalid_input,
+                        "Persisted schema has invalid JSON shape"};
+            }
+            candidate = parseTableSchema(persisted_json);
+            const std::string persisted_error = validateSchema(candidate);
+            if (candidate.name != table_name || !persisted_error.empty()) {
+                return {SchemaMutationError::invalid_input,
+                        "Persisted schema is invalid for table"};
+            }
+        } catch (const std::exception& e) {
+            return {SchemaMutationError::invalid_input,
+                    std::string("Failed to parse persisted schema: ") + e.what()};
+        }
+    } else {
         auto custom_it = custom_schemas_.find(std::string(table_name));
         if (custom_it == custom_schemas_.end()) {
-        // Check if table exists in discovered schemas
+            // Check if table exists in discovered schemas.
             auto cache_it = table_cache_.find(std::string(table_name));
             if (cache_it == table_cache_.end()) {
                 spdlog::warn("SchemaManager: Table '{}' not found for patch", table_name);
@@ -1374,9 +1445,25 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
         return {SchemaMutationError::invalid_input, std::move(validation_error)};
     }
 
-    if (!saveCustomSchema(table_name, schema)) {
+    try {
+        const std::string value = schema.toJSON().dump();
+        if (!transaction->put(
+                key, std::vector<uint8_t>(value.begin(), value.end()))) {
+            transaction->rollback();
+            return {SchemaMutationError::storage_failure,
+                    "Failed to persist schema patch"};
+        }
+    } catch (const std::exception& e) {
+        transaction->rollback();
+        spdlog::error("SchemaManager: Failed to encode patched schema for '{}': {}",
+                      table_name, e.what());
         return {SchemaMutationError::storage_failure,
-                "Failed to persist schema patch"};
+                "Failed to encode schema patch"};
+    }
+    if (!transaction->commit()) {
+        transaction->rollback();
+        return {SchemaMutationError::storage_failure,
+                "Failed to commit schema patch"};
     }
 
     custom_schemas_[std::string(table_name)] = schema;
@@ -1397,21 +1484,30 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
  */
 bool SchemaManager::deleteTableSchema(std::string_view table_name) {
     std::unique_lock<std::shared_mutex> lock(cache_mutex_);
-    if (custom_schemas_.find(std::string(table_name)) == custom_schemas_.end()) {
-        spdlog::debug("SchemaManager: No custom schema to delete for table '{}'", table_name);
-        return false;
-    }
-
     // Storage deletion is the acknowledgement boundary. Use a synchronous WAL
     // so an acknowledged deletion remains recoverable after abrupt process exit.
     // Keep the live override intact if it cannot be removed.
     std::string key = "config:schema:" + std::string(table_name);
     auto transaction = db_.beginDurableTransaction();
-    if (!transaction || !transaction->isActive() || !transaction->del(key)) {
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
         if (transaction) {
             transaction->rollback();
         }
-        spdlog::warn("SchemaManager: Failed to delete schema from storage for table '{}'", table_name);
+        spdlog::warn("SchemaManager: Failed to lock schema deletion for table '{}'", table_name);
+        return false;
+    }
+    const auto persisted = transaction->getChecked(key);
+    if (!persisted || !persisted.value().has_value()) {
+        transaction->rollback();
+        spdlog::warn("SchemaManager: Persisted schema missing during deletion for table '{}'",
+                     table_name);
+        return false;
+    }
+    if (!transaction->del(key)) {
+        transaction->rollback();
+        spdlog::warn("SchemaManager: Failed to delete schema from storage for table '{}'",
+                     table_name);
         return false;
     }
     if (!transaction->commit()) {
@@ -1623,15 +1719,16 @@ SchemaManager::TableSchema SchemaManager::parseTableSchema(const json& j) {
  * @brief Load Custom Schemas.
  * @details Calls: newIterator(), spdlog::warn(), std::move(), value(), Seek(), Valid(), key(), ToString().
  */
-void SchemaManager::loadCustomSchemas() {
+bool SchemaManager::loadCustomSchemas() {
     try {
         // Scan RocksDB for config:schema:* keys
         auto it_result = db_.newIterator();
         if (!it_result) {
             spdlog::warn("SchemaManager: Failed to create iterator for loading schemas");
-            return;
+            return false;
         }
         auto it = std::move(it_result.value());
+        std::map<std::string, TableSchema> loaded_schemas;
         
         std::string prefix = "config:schema:";
         it->Seek(prefix);
@@ -1678,7 +1775,7 @@ void SchemaManager::loadCustomSchemas() {
                     continue;
                 }
 
-                custom_schemas_[table_name] = schema;
+                loaded_schemas[table_name] = std::move(schema);
                 loaded++;
                 
             } catch (const std::exception& e) {
@@ -1688,47 +1785,21 @@ void SchemaManager::loadCustomSchemas() {
             
             it->Next();
         }
-        
+
+        const auto iterator_status = it->status();
+        if (!iterator_status.ok()) {
+            spdlog::warn("SchemaManager: Failed while loading schemas: {}",
+                         iterator_status.ToString());
+            return false;
+        }
+
+        custom_schemas_.swap(loaded_schemas);
         if (loaded > 0) {
             spdlog::info("SchemaManager: Loaded {} custom schemas", loaded);
         }
-        
+        return true;
     } catch (const std::exception& e) {
         spdlog::error("SchemaManager: Exception loading custom schemas: {}", e.what());
-    }
-}
-
-/**
- * @brief Save Custom Schema.
- * @param[in] table_name Name of the table.
- * @param[in] schema Input parameter.
- * @details Calls: std::string(), toJSON(), dump(), put(), begin(), end(), spdlog::error(), spdlog::debug().
- */
-bool SchemaManager::saveCustomSchema(std::string_view table_name, const TableSchema& schema) {
-    try {
-        std::string key = "config:schema:" + std::string(table_name);
-        json j = schema.toJSON();
-        const std::string value = j.dump();
-
-        auto transaction = db_.beginDurableTransaction();
-        if (!transaction || !transaction->isActive() ||
-            !transaction->put(key, std::vector<uint8_t>(value.begin(), value.end()))) {
-            if (transaction) {
-                transaction->rollback();
-            }
-            spdlog::error("SchemaManager: Failed to save schema for '{}'", table_name);
-            return false;
-        }
-        if (!transaction->commit()) {
-            transaction->rollback();
-            spdlog::error("SchemaManager: Failed to commit schema for '{}'", table_name);
-            return false;
-        }
-        spdlog::debug("SchemaManager: Saved custom schema for '{}'", table_name);
-        return true;
-        
-    } catch (const std::exception& e) {
-        spdlog::error("SchemaManager: Exception saving custom schema: {}", e.what());
         return false;
     }
 }

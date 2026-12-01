@@ -156,9 +156,13 @@ pending; no runtime reproduction or performance result is claimed.
     writes/deletes to synchronous-WAL transactions and added
     `AcknowledgedCustomSchemaSurvivesDatabaseReopen`; an acknowledged
     override therefore reloads with the persisted identity after close/reopen.
-    **Remaining:** injected process-stop between durable commit and local
-    publication, representative (TSan/high-cardinality) stress evidence, and
-    cross-manager coherence.
+    Cache rebuilds now reload a complete validated persisted snapshot; PUT/
+    PATCH/DELETE lock the authoritative storage key, so separate managers do
+    not patch or delete from stale whole-record state. A real two-manager test
+    covers create, non-overlapping property patches, retype, refresh convergence,
+    and deletion by a manager that never loaded the override. **Remaining:**
+    injected process-stop between durable commit and local publication and
+    representative (TSan/high-cardinality) stress evidence.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

@@ -217,13 +217,21 @@ power-loss recovery according to that WAL guarantee. A process can still stop
 after the durable storage commit but before local publication; startup reload
 recovers the persisted descriptor. A caller disconnect does not cancel an
 in-progress mutation and leaves the client outcome unknown if the write was
-committed. The per-instance cache mutex serializes these methods, but does not
-coordinate separate managers.
+committed. PUT/PATCH lock the authoritative `config:schema:<table>` key through
+the storage transaction before reading and writing it, so patches from separate
+managers merge against the latest persisted descriptor instead of a stale
+whole-record cache. DELETE checks and locks that storage key, including when the
+calling manager has not previously loaded it. The per-instance cache mutex
+still serializes local publication; other managers converge on the next TTL
+expiry or explicit refresh, not immediately.
 `setTableSchema`/`patchTableSchema` publish `rel_cache_` together with
 `table_cache_` under the write lock: a `graph_edge` override adds or replaces a
 `node -> node` relationship, and a non-edge override erases it. A full rebuild
-produces the same result from persisted overrides. This remains a
-single-manager publication boundary, not cross-manager coherence.
+produces the same result from persisted overrides. A rebuild atomically swaps
+the validated persisted-override snapshot after a successful complete
+iterator scan; iterator errors retain the previous published snapshot and are
+logged. This establishes bounded eventual read convergence across managers, not
+immediate push notification.
 
 The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
 trigger the optional continuous-learning loop after a successful response.

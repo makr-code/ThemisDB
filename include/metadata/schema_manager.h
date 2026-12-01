@@ -244,8 +244,10 @@ public:
     /**
      * @brief Force a full schema-cache refresh.
      *
-     * Rescans RocksDB and rebuilds all cached schema views. Call this after
-     * structural changes such as create or drop table operations.
+     * Rescans RocksDB, reloads persisted custom schemas, and rebuilds all
+     * cached schema views. Call this after structural changes such as create
+     * or drop table operations. This also reconciles changes made through
+     * another SchemaManager instance using the same database.
      */
     void refreshCache();
 
@@ -436,15 +438,7 @@ private:
     void notifySchemaChange(std::string_view table_name, std::string_view event_kind);
 
     /// Load custom schemas from RocksDB
-    void loadCustomSchemas();
-
-    /// Save custom schema to RocksDB
-    /// @param table_name Table name
-    /// @param schema Schema to save
-    [[nodiscard]] bool saveCustomSchema(
-        std::string_view table_name,
-        const TableSchema& schema
-    );
+    [[nodiscard]] bool loadCustomSchemas();
 
     /// Compute the adaptive TTL from current per-table mutation rates.
     /// Caller must hold mutation_mutex_.

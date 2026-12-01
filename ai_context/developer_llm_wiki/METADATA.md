@@ -48,9 +48,11 @@ Human_Author: "ThemisDB Team"
 - Schema write/delete acknowledgment follows synchronous WAL commit. A process
   stop between that commit and local cache publication is still possible, but
   construction reloads the persisted override; the stop window is not yet
-  injected in a deterministic crash test. Storage acknowledgment does not
-  establish coherence across separate `SchemaManager` instances or prove that
-  declared indexes were installed/backfilled.
+  injected in a deterministic crash test. PUT/PATCH/DELETE lock the authoritative
+  storage key while mutating, and refresh reloads the complete validated
+  override snapshot, so separate managers converge at TTL expiry or explicit
+  refresh. This is bounded eventual read coherence, not push notification. It
+  does not prove that declared indexes were installed/backfilled.
 
 ## Consistency outcomes
 
