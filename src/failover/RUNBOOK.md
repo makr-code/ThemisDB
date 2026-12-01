@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,8 +25,12 @@ Use this runbook for incidents in `AutoFailoverManager` and `DisasterRecoveryMan
 3. Preserve the current topology and quorum-log evidence. If `quorum_log_path` is configured, confirm the log can be read and appended.
 4. Use the deployment's authenticated admin control surface. The manager APIs are not a shell command interface.
 
-The current implementation does not activate a configured spare or persist
-cluster metadata; these failures now block overall failover completion. A
+Automatic failover requires quorum, a current scoped epoch token, writable
+`quorum_log_path`, and a configured token-aware `FencedPromotionHook`; missing
+or stale adapter authorization blocks promotion. The local log is not
+distributed consensus, and this module supplies no production promotion
+adapter. The current implementation does not activate a configured spare or
+persist cluster metadata; these failures now block overall failover completion. A
 non-dry-run DR plan also fails if snapshot, restore, replication-position,
 traffic-shift, or recovered-state hooks are missing. Confirm that configured
 hooks perform and verify their external actions before relying on a successful

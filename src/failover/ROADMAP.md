@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,6 +78,11 @@ module meets their properties or prescribe universal numeric SLOs.
 
 ## In Progress
 
+- [~] **DIS-15 — Quorum and fencing at automatic promotion** (Target: v3.0.0 M2):
+  require actual quorum, a scoped nonzero epoch token, writable quorum log, and
+  token-aware promotion/spare adapters; verify with focused negative, stale-token,
+  and success regressions. The module has no production distributed authority or
+  adapter; multi-process proof and release sign-off remain open.
 - [ ] Confirm service-owner RTO/RPO, failover authority, and supported deployment
   topology before freezing release SLOs (Target: v2.5.0).
 - [ ] Replace source-declared performance gates with recorded, reproducible
@@ -405,11 +410,18 @@ are planning assumptions, not commitments from root release governance.
 
 ## Breaking Changes
 
-No breaking change is scheduled or approved. A shared metadata format,
-consensus authority, cancellation contract, or public adapter API introduced
-for v3.0.0 may require a major-version migration plan; identify and approve
-that impact before implementation. Do not add a compatibility path without
-explicit maintainer approval and a removal target.
+DIS-15 introduces an intentional fail-closed API/behavior change: deployments
+must register a token-aware `FencedPromotionHook`, and `SpareActivationHook`
+now receives an `EpochToken`. The old un-tokened spare-hook signature and the
+internal tokenless promotion call are not retained as compatibility fallbacks.
+Integrations must migrate before enabling write-capable failover; no production
+distributed promotion adapter is supplied by this module. This work was
+authorized in the issue task on 2026-12-01; maintainer release approval and
+networked multi-process evidence remain required before the DIS-15 gate closes.
+
+A shared metadata format, consensus authority, or cancellation contract may
+require additional major-version migration planning. Do not add a compatibility
+path without explicit maintainer approval and a removal target.
 
 ## References
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,6 +60,9 @@ test targets have been built.
 ## Change checklist
 
 - Preserve fail-closed quorum and epoch-fencing behavior.
+- Keep the promotion and required spare adapters token-aware; the same scoped
+  epoch must be validated at the authoritative action boundary. The module does
+  not provide a production distributed promotion adapter.
 - Keep queue capacity and retry behavior bounded and observable.
 - For DR changes, test dry-run behavior, hooks, failed-step stop behavior,
   plan-ID caching, and partial side effects.

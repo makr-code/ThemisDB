@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,6 +38,14 @@ These are in-process API surfaces, not metric names guaranteed to be scraped by 
 - Confirm the manager is running and the last result is understood.
 - Track the `current_queue_depth`, `tasks_dropped_queue_full`, `failed_failovers`, retry totals, and `failed_runs` trends.
 - Verify quorum, replica health, and fencing before planned failover/DR activity.
+- Automatic promotion fails closed without actual quorum, a nonzero scoped epoch
+  token, a writable `quorum_log_path`, and a configured `FencedPromotionHook`.
+  The adapter receives the token and must validate it atomically at the
+  authoritative promotion boundary. Do not treat the local quorum log or an
+  adapter acknowledgement without real writer activation as distributed proof.
+- Required spare activation receives the same epoch token and also requires
+  independent `ACTIVE` read-back; stale-token or adapter failure blocks
+  completion.
 - A built-in dry run skips quorum checks, snapshot lookup, fencing, restore, catch-up, traffic shift, and verification. Non-dry-run execution fails at the first required external operation whose step hook is absent. Review registered hooks and their independent verification behavior before running a plan.
 - Retain quorum-log and DR step-result evidence through incident closure.
 
@@ -46,6 +54,9 @@ These are in-process API surfaces, not metric names guaranteed to be scraped by 
 - Defaults include three consecutive failures before action, a 5-second health-check call timeout, a 30-second quorum timeout, and a queue capacity of two pending requests. Tune only with owner review and after checking deployment-specific quorum and latency.
 - Queue pressure is diagnostic, not permission to increase concurrency.
 - Quorum/fencing/log append failures must remain fail-closed.
+- `FailoverResult::fenced_epoch` records the token epoch for the attempted
+  transition. It does not certify cluster-wide consensus; only the configured
+  adapter can establish the authoritative promotion outcome.
 - Failed DR steps can leave prior steps applied. The manager does not provide a compensating rollback.
 - Results with a non-empty `plan_id` are cached, including failures; do not replay a failed plan under the same ID and expect a retry.
 

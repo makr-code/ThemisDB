@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-02"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,12 +27,23 @@ Related milestone: DOC-WEEKLY-2026-W45
 ## Enforced behavior in this module
 
 - Automatic failover requires an available `ReplicationManager` to establish quorum
-  and request promotion. The configured queue size, health-check timeout, failure
-  threshold, quorum timeout, retry interval, and recovery-attempt count are read
-  from `AutoFailoverConfig`.
-- When split-brain prevention is enabled, `preventSplitBrain()` fails closed if
-  the fencing manager is missing or returns epoch 0. Replica selection also
-  requests an epoch bump when a fencing manager is present.
+  and select a candidate. The quorum check always precedes token issuance and
+  promotion. Missing quorum returns failure without bumping the fencing epoch
+  or calling an operation adapter.
+- Promotion requires split-brain prevention, a fencing manager that issues a
+  nonzero token with issuer and shard scope, a writable `quorum_log_path`, and
+  a configured `FencedPromotionHook`. The exact token is passed to the adapter;
+  it must be validated atomically by the authoritative promotion boundary.
+  Missing, throwing, rejecting, stale, or structurally invalid fencing and
+  promotion dependencies fail closed. Candidate-selection test overrides do
+  not bypass the production promotion hook.
+- Required spare activation receives the same token, must validate it at its
+  authoritative boundary, and still requires independent `ACTIVE` state
+  read-back. The local quorum log appends quorum, promotion, and completion
+  records under `EpochFencingManager::applyWithToken()` using that same epoch.
+- The configured queue size, health-check timeout, failure threshold, quorum
+  timeout, retry interval, and recovery-attempt count are read from
+  `AutoFailoverConfig`.
 - Shard transaction write paths now enforce epoch fencing: only a nonzero token
   for the configured shard with an exact current epoch and matching,
   non-empty issuer string is accepted. `applyWithToken()` holds the epoch
@@ -89,7 +100,9 @@ Related milestone: DOC-WEEKLY-2026-W45
   tests have not yet been executed.
 - Shared durable metadata for DR and genuine networked multi-process
   failover/recovery E2E evidence remain open blockers; local same-path process
-  locking and shard transaction fencing do not close either gap.
+  locking and shard transaction fencing do not close either gap. The
+  `FencedPromotionHook` is an integration contract only: no production
+  distributed authority or promotion adapter is supplied by this module.
 - The public contract boundary is now explicit:
   `DisasterRecoveryStorageAdapter`, `DisasterRecoveryTrafficAdapter`, and
   `DisasterRecoveryMetadataAdapter` separate real side effects, independent
@@ -108,11 +121,12 @@ Related milestone: DOC-WEEKLY-2026-W45
 
 ## Deployment safeguards (recommendations)
 
-These are deployment recommendations, not validations performed by the module:
+These deployment recommendations are not validations performed by the module:
 
-- Keep quorum checks and epoch fencing enabled for write-capable production
-  failover. Do not treat missing fencing or uncertain quorum as an override
-  opportunity.
+- Supply a promotion adapter that validates the token at the current
+  authoritative destination and confirms the real write-authority handoff.
+  Local quorum observations and a local CRC32 log are not distributed consensus
+  evidence; do not treat missing fencing or uncertain quorum as an override.
 - Choose a persistent, access-controlled location for `quorum_log_path` if local
   decision records are needed. CRC32 detects some accidental corruption; it is
   not authentication or tamper resistance.

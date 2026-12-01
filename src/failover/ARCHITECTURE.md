@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,9 +55,11 @@ the storage restore implementation, or traffic-management infrastructure.
 
 1. `AutoFailoverManager` observes replication-manager health, tracks
    consecutive failures, and accepts requests into a bounded queue. A worker
-   checks its local quorum view and fencing manager before selecting a healthy
-   non-witness replica and asking replication to trigger failover. These
-   observations and calls do not by themselves establish distributed authority.
+   requires quorum, issues a nonzero scoped fencing token, and records the
+   decision under the epoch guard before selecting a healthy non-witness
+   replica. It then requires a `FencedPromotionHook` and passes the exact token
+   to that adapter. The local observation and fencing manager do not establish
+   distributed authority.
 2. The manager reports lifecycle events, state, statistics, and the latest
    result through in-process API surfaces. Queue operations and state/statistics
    use internal synchronization; callers must not treat this as an externally
@@ -154,21 +156,23 @@ only logs read-only mode, not a writer transition
 Selection takes separately copied replica and health views, accepts healthy
 non-witness IDs and, when configured, picks the lexicographically smallest ID;
 it does not compare the replica's `last_applied_sequence`/`last_applied_term`
-with a durable committed position. Two local `bumpEpoch()` calls occur:
-before selection and before promotion. Their returned shard/issuer-bearing
-tokens are not passed to replication, routing or a writer. The
+with a durable committed position. Failover now issues one fencing token and
+passes it to the required promotion adapter. Local quorum/promotion/completion
+log appends use `applyWithToken()` so a local epoch transition cannot race
+those writes. The adapter must independently validate the same exact token at
+the authoritative operation boundary. The
 [fencing manager](../sharding/epoch_fencing.cpp) increments an in-memory
-per-manager epoch; `applyWithToken` checks matching shard, issuer/source and
-current epoch under its transition lock, but sharing that manager or synchronizing
-its epoch across nodes is not established by failover. An epoch is not the WAL
-term, an LSN, or a cluster-wide lease.
+per-manager epoch; sharing that manager or synchronizing its epoch across nodes
+is not established by failover. An epoch is not the WAL term, an LSN, or a
+cluster-wide lease. This repository does not supply a production promotion
+adapter or networked multi-process authority.
 
-The actual call is `triggerFailover(candidate)`, not the unused
-`startLeaderElection` helper or `promoteReplica`. Replication only starts the
-local election if that target equals its own random `node_id`; it returns false
-for a remote target. Local election persists a WAL term, starts with its self
-vote and changes its local election role upon quorum; the inspected heartbeat
-loop sends no peer RPC
+The failover path no longer calls the tokenless `ReplicationManager::triggerFailover()`;
+it requires a configured token-aware adapter to perform the promotion. The
+separate replication API still has tokenless promotion methods and remains an
+independent integration risk outside this failover-manager change. Local election
+persists a WAL term, starts with its self vote and changes its local election role
+upon quorum; the inspected heartbeat loop sends no peer RPC
 ([replication manager:950–1072, 1745–1777, 2039–2068](../replication/replication_manager.cpp)).
 The separate `promoteReplica` checks its local `ReplicaInfo` sequence against
 local WAL sequence and updates a replica role/term, but is not this caller;
@@ -176,13 +180,15 @@ local WAL sequence and updates a replica role/term, but is not this caller;
 ([replication manager:1798–1801, 1852–1918](../replication/replication_manager.cpp)).
 Neither route proves durable follower apply or writer activation.
 
-After an apparent promotion, the spare hook must acknowledge and
-`HotSpareManager` must independently report `ACTIVE`. A failure produces
+After an apparent promotion, the spare hook must receive and validate the same
+epoch token, acknowledge activation, and `HotSpareManager` must independently
+report `ACTIVE`. A failure produces
 `degraded`/false after the promotion call, without compensation. Auto metadata
 requires a local `QuorumLog` and fencing manager; it appends and reads back
 epoch and promoted node, then checks local quorum and the last record. The
-constructor only logs recovered state; `PROMOTE` entries use epoch zero, and
-the log uses stream flush rather than a demonstrated distributed commit
+constructor only logs recovered state; `PROMOTE` entries now use the same
+nonzero epoch token as the promotion adapter, and the log uses stream flush
+rather than a demonstrated distributed commit
 ([auto manager:607–675, 803–925](auto_failover_manager.cpp);
 [quorum log:76–180](quorum_log.cpp)). Completion checks do not read back the
 selected writer, routing or applied data. `LEADER_ELECTED`, `FAILOVER_COMPLETED`

@@ -125,6 +125,8 @@ struct FailoverResult {
     std::string failed_node_id;
     std::string promoted_node_id;
     std::string spare_node_id;
+    /// Epoch credential accepted by the configured promotion adapter.
+    uint64_t fenced_epoch{0};
     std::chrono::milliseconds duration;
     std::string error_message;
     /// True when a required recovery action failed after promotion.
@@ -255,14 +257,44 @@ public:
     )>;
 
     /**
-     * @brief Inject the runtime operation that activates a selected spare.
-     * @param hook Performs the real shard-ring/handler transition for the pair
-     *        (failed shard, spare shard). An absent or failed hook blocks completion.
-     * @note Activation is accepted only when HotSpareManager independently reports
-     *       the spare as ACTIVE after the callback returns.
+     * @brief Execute promotion using the current fencing credential.
+     * @param target_node_id Selected non-witness candidate.
+     * @param token Nonzero token scoped to the guarded shard. The adapter must
+     *        validate the exact token at the authoritative promotion boundary.
+     * @return True only after the authority accepts this candidate for the
+     *         supplied token; false or an exception blocks failover completion.
+     * @note This adapter must perform the real promotion action and reject a
+     *       stale, mismatched, or non-authoritative token. It is not an
+     *       authorization callback that may merely acknowledge receipt.
      */
-    using SpareActivationHook =
-        std::function<bool(const std::string&, const std::string&)>;
+    using FencedPromotionHook =
+        std::function<bool(const std::string&, const sharding::EpochToken&)>;
+    /**
+     * @brief Register the authoritative, token-aware promotion operation.
+     * @param hook Adapter that performs promotion and validates the exact token
+     *        atomically at the destination authority. An empty hook disables
+     *        promotion and causes fail-closed behavior.
+     * @note This module does not supply a distributed promotion adapter.
+     */
+    void setFencedPromotionHook(FencedPromotionHook hook);
+
+    /**
+     * @brief Inject the runtime operation that activates a selected spare.
+     * @param failed_node_id Failed shard identifier.
+     * @param spare_node_id Selected spare identifier.
+     * @param token Fencing credential which the adapter must validate at the
+     *        authoritative activation boundary.
+     * @return True only when the actual activation succeeds.
+     * @note Completion also requires independent HotSpareManager ACTIVE
+     *       read-back; absent, stale, or failed hooks block completion.
+     */
+    using SpareActivationHook = std::function<bool(
+        const std::string&, const std::string&, const sharding::EpochToken&)>;
+    /**
+     * @brief Register the token-aware operation used to activate a spare.
+     * @param hook Adapter that validates the token at the activation authority
+     *        and performs the real transition. An empty hook blocks completion.
+     */
     void setSpareActivationHook(SpareActivationHook hook);
 
     /**
@@ -284,10 +316,10 @@ public:
      * @brief Test Prevent Split Brain.
      * @param[in] node_id Identifier of the node.
      * @return True when the operation succeeds.
-     * @details Calls: preventSplitBrain().
+     * @details Acquires and validates a nonzero fencing token.
      */
     bool testPreventSplitBrain(const std::string& node_id) {
-        return preventSplitBrain(node_id);
+        return acquireFencingToken(node_id).has_value();
     }
     /**
      * @brief Test Attempt Recovery.
@@ -357,10 +389,10 @@ public:
      * @brief Test Call Prevent Split Brain.
      * @param[in] node_id Identifier of the node.
      * @return True when the operation succeeds.
-     * @details Calls: preventSplitBrain().
+     * @details Acquires and validates a nonzero fencing token.
      */
     bool testCallPreventSplitBrain(const std::string& node_id) {
-        return preventSplitBrain(node_id);
+        return acquireFencingToken(node_id).has_value();
     }
     /**
      * @brief Test Trigger Health Check.
@@ -384,19 +416,26 @@ public:
     void testSetQuorumOverride(bool has_quorum) noexcept {
         test_quorum_override_ = has_quorum;
     }
-    void testSetPromotionOverride(
+    /**
+     * @brief Override candidate selection for focused tests only.
+     * @param hook Selects a candidate for the failed node; it does not perform
+     *        or bypass the token-aware promotion operation.
+     */
+    void testSetCandidateOverride(
         std::function<bool(const std::string&, std::string&)> hook) {
-        test_promotion_override_ = std::move(hook);
+        test_candidate_override_ = std::move(hook);
     }
     /**
      * @brief Exercise spare activation with its real adapter and state read-back.
      * @param failed_node_id Failed shard identifier passed to the activation adapter.
+     * @param token Current fencing token presented to the activation adapter.
      * @param activated_spare_id Receives the spare ID only after ACTIVE read-back.
      * @return True only when the adapter succeeds and HotSpareManager reports ACTIVE.
      */
     bool testActivateSpareIfNeeded(const std::string& failed_node_id,
+                                   const sharding::EpochToken& token,
                                    std::string& activated_spare_id) {
-        return activateSpareIfNeeded(failed_node_id, activated_spare_id);
+        return activateSpareIfNeeded(failed_node_id, token, activated_spare_id);
     }
 #endif
 
@@ -467,6 +506,8 @@ private:
     std::vector<FailoverEventCallback> event_callbacks_;
     mutable std::mutex spare_activation_mutex_;
     SpareActivationHook spare_activation_hook_;
+    mutable std::mutex fenced_promotion_mutex_;
+    FencedPromotionHook fenced_promotion_hook_;
 
     /**
      * @brief Monitoring Loop.
@@ -532,20 +573,23 @@ private:
      * @param[in] failed_node_id Identifier of the failed node.
      * @return True when the operation succeeds.
      */
-    bool startLeaderElection(const std::string& failed_node_id);
     /**
      * @brief Select And Promote Replica.
      * @param[in] failed_node_id Identifier of the failed node.
+     * @param[in] token Current fencing credential.
      * @param[in,out] promoted_id Identifier of the promoted.
      * @return True when the operation succeeds.
      */
-    bool selectAndPromoteReplica(const std::string& failed_node_id, std::string& promoted_id);
+    bool selectAndPromoteReplica(const std::string& failed_node_id,
+                                 const sharding::EpochToken& token,
+                                 std::string& promoted_id);
     /**
      * @brief Activate Spare If Needed.
      * @param[in] failed_node_id Identifier of the failed node.
      * @return True when the operation succeeds.
      */
     bool activateSpareIfNeeded(const std::string& failed_node_id,
+                               const sharding::EpochToken& token,
                                std::string& activated_spare_id);
     /**
      * @brief Update Metadata.
@@ -553,13 +597,16 @@ private:
      * @param[in] new_leader_id Identifier of the new leader.
      * @return True when the operation succeeds.
      */
-    bool updateMetadata(const std::string& old_leader_id, const std::string& new_leader_id);
+    bool updateMetadata(const std::string& old_leader_id,
+                        const std::string& new_leader_id,
+                        const sharding::EpochToken& token);
     /**
      * @brief Verify Failover Completion.
      * @param[in] task Input parameter.
      * @return True when the operation succeeds.
      */
-    bool verifyFailoverCompletion(const FailoverTask& task);
+    bool verifyFailoverCompletion(const FailoverTask& task,
+                                  const sharding::EpochToken& token);
 
     // Split-brain prevention
     /**
@@ -567,7 +614,14 @@ private:
      * @param[in] failed_node_id Identifier of the failed node.
      * @return True when the operation succeeds.
      */
-    bool preventSplitBrain(const std::string& failed_node_id);
+    std::optional<sharding::EpochToken> acquireFencingToken(
+        const std::string& failed_node_id);
+    [[nodiscard]] bool isCurrentFencingToken(
+        const sharding::EpochToken& token) const;
+    [[nodiscard]] bool appendFencedDecision(
+        const sharding::EpochToken& token,
+        const std::string& node_id,
+        const std::string& decision);
 
     /**
      * @brief Resolve Split Vote.
@@ -640,7 +694,7 @@ private:
 #ifdef THEMIS_TEST_BUILD
     std::function<std::map<std::string, bool>()> health_check_override_;
     std::function<bool(const std::string&)> recovery_override_;
-    std::function<bool(const std::string&, std::string&)> test_promotion_override_;
+    std::function<bool(const std::string&, std::string&)> test_candidate_override_;
     std::optional<bool> test_quorum_override_;
 #endif
 };
