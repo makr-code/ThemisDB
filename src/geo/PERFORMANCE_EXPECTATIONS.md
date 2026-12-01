@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-01"
+Last Updated: "2026-12-01"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Geo performance benchmark map
 
 ## Scope
@@ -24,6 +38,38 @@ optional external Geo plugin build was not benchmark-audited here.
 spatial-index and spatial-join sources are excluded there because they retain
 their existing top-level benchmark target registration. Registration is not
 evidence that a benchmark was built or run.
+
+## Release correctness and latency gates
+
+Before geo index release sign-off, run the same revision with a CPU-only
+configuration and, separately, the intended CUDA/HIP configuration:
+
+```sh
+cmake --build <build-dir> --target module_geo_test_geo_rtree_focused
+ctest --test-dir <build-dir> \
+  -R '^test_geo_rtree_GeoFocusedTests$' --output-on-failure
+cmake --build <build-dir> --target module_geo_test_rtree_cursor_focused
+ctest --test-dir <build-dir> \
+  -R '^test_rtree_cursor_GeoFocusedTests$' --output-on-failure
+```
+
+The focused gates require:
+
+1. invalid/non-finite/out-of-range/non-4326 geometry is rejected without
+   changing the previous index;
+2. invalid query state returns an explicit failure and no hits;
+3. cursor mutation is reported as `STALE`;
+4. the 100,000-result cap reports `QUERY_RESULT_TRUNCATED`, never a complete
+   result;
+5. Boost-enabled builds actually report and exercise the R-tree path, while
+   linear fallback output is labeled degraded and cannot satisfy R-tree
+   speedup claims.
+
+Latency measurement requires a stored manifest containing revision, compiler,
+build type, geo flags, CPU/GPU model, dataset seed, warm-up/iteration count,
+full benchmark output, and pass/fail evaluation. Current microbenchmark
+numeric targets remain proposals until that manifest is reviewed; no checked
+in file in this directory claims a fresh pass.
 
 ## Interpreting results
 

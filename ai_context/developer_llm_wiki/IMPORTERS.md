@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -74,7 +74,11 @@ support and persistence boundaries vary.
 - **Flat files:** CSV, TSV, and JSONL/NDJSON are supported by the flat-file
   importer; Parquet depends on an `ARROW_ENABLED` build. Its detached async
   worker captures the importer; cancellation alone does not join it. Callers
-  must keep it alive until completion.
+  must keep it alive until completion. Initialization rejects unsupported
+  formats and ambiguous delimiter/quote configuration. Imports reject zero
+  batch size and non-dry-run operation without a row callback, fail CSV width
+  mismatches and mapped-name collisions, and report callback stops/cancellation
+  as partial `IMPORT_CANCELLED` outcomes rather than completion.
 - **Wikipedia:** the pipeline reads Wikimedia XML, supports full and incremental
   processing, checkpointing, validation, and portable JSON export. The vector
   projection constructs records but does not demonstrate a provider inference

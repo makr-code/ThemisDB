@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -80,27 +80,30 @@ representative paths, not all formats or deployment wiring.
 then takes the configured table name or filename stem and applies
 `table_mappings` **before** table filtering. CSV/TSV is read one physical line
 at a time: header names are mapped, or `col_0`, ... are generated without a
-header; fields are strings, short rows are padded with empty strings and excess
-fields are discarded. The parser handles doubled quotes within a line, not
-quoted multiline records. Optional sampled schema detection emits warnings,
-not typed conversion; optional UTF-8 checking applies to data lines.
+header; fields are strings and each data row must have exactly the header width.
+The parser handles doubled quotes within a line, not quoted multiline records.
+Missing or excess fields, duplicate mapped column names, and JSONL mapped-key
+collisions produce structured errors instead of silently losing values.
+Optional sampled schema detection emits warnings, not typed conversion;
+optional UTF-8 checking applies to data lines.
 See [CSV parsing and mapping](flatfile_importer.cpp#L717).
 JSONL instead parses one JSON **object** per nonempty line and preserves JSON
 null, boolean, numeric, string, array and object values; mapped key collisions
-overwrite an earlier value ([JSONL path](flatfile_importer.cpp#L1157)).
+are rejected ([JSONL path](flatfile_importer.cpp#L1157)).
 The callback receives `(mapped_table, JSON object)`, not a storage key or
 tenant. Neither path derives a primary key or persisted version; a host sink
 must choose those and tenant isolation explicitly.
 
 The [row callback contract](../../include/importers/importer_interface.h#L279)
-is a synchronous boolean continuation, not a commit acknowledgement. Without
-a callback the flat-file path still increments `imported_records`; dry-run
-also increments it without calling the callback. A `false` callback returns
-success from the file loop before incrementing that row; earlier callback side
-effects remain. Progress is based on the count and an unknown total, not a
-durable checkpoint; these paths do not consume `checkpoint_file` or provide
-source identity/replay coordination. The loops synchronously wait for a slow
-callback, but there is no queue budget or cancellation while a callback blocks.
+is a synchronous boolean continuation, not a commit acknowledgement. A
+non-dry-run flat-file import requires that callback; absence is an
+`INVALID_CONFIGURATION` failure. Dry-run counts validated rows without calling
+a sink. A `false` callback returns before incrementing that row and records
+`IMPORT_CANCELLED`; earlier callback side effects remain. Progress is based on
+count and an unknown total, not a durable checkpoint; these paths do not
+consume `checkpoint_file` or provide source identity/replay coordination. The
+loops synchronously wait for a slow callback, but there is no queue budget or
+cancellation while a callback blocks.
 The [server handler](../server/import_api_handler.cpp#L243) creates options from
 JSON and launches an injected importer, but installs no row-writing callback.
 This only implies the above behavior **if** that importer is a flat-file

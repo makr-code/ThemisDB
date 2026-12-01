@@ -107,6 +107,13 @@ TEST_F(LLMAqlExplainStreamApiTest, GeneralStreamEndpointRequiresPrompt) {
     EXPECT_TRUE(res.result_int() == 401 || res.result_int() == 400);
 }
 
+TEST_F(LLMAqlExplainStreamApiTest, GeneralStreamQueryTargetReachesRouteAuthGate) {
+    auto req = makeGetRequest("/api/v1/llm/stream?prompt=hello&max_tokens=12");
+    auto res = handler_->handleRequest(req);
+    EXPECT_EQ(res.result_int(), 401)
+        << "A query-bearing stream target must not fall through as an unknown route";
+}
+
 // ---------------------------------------------------------------------------
 // Compile-time checks: verify handleStreamExplainAql is declared
 // ---------------------------------------------------------------------------

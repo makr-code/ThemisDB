@@ -555,7 +555,10 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
             if (bridged.span_id.empty()) {
                 bridged.span_id = request.span_id;
             }
-            if (request.stream_callback && !bridged.text.empty()) {
+            if (bridged.success &&
+                bridged_request.stream_callback &&
+                !callback_invoked &&
+                !bridged.text.empty()) {
                 invokeStreamCallback(bridged.text);
             }
             ++inference_count_;

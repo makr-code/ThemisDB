@@ -21,8 +21,10 @@
  * - `page_seg_mode`  (int, default: 3) – Tesseract PSM constant (0–13).
  * - `dpi`            (int, default: 70) – source DPI hint for Tesseract.
  * - `whitelist_chars` (string, optional) – restrict recognised characters.
- * - `min_confidence` (float, default: 0.0) – drop word results below this
- *                    confidence (0–100 scale as returned by Tesseract).
+ * - `min_confidence` (float, default: 0.0) – normalized 0–1 threshold applied
+ *                    after converting Tesseract's 0–100 word confidence.
+ * - `max_image_bytes` (size_t, default: 64 MiB, maximum: 256 MiB) – encoded
+ *                    input byte budget.
  *
  * ## OCR result access
  * After a `detectObjects()` call the full OCR transcript is available via
@@ -82,10 +84,9 @@ struct OcrResult {
 /**
  * @brief Tesseract OCR plugin.
  *
- * Implements @ref IImageAnalysisBackend using the Tesseract C API.  When
- * Tesseract is not present at compile-time (HAVE_TESSERACT undefined) the
- * plugin initialises successfully but returns informative error results
- * instead of crashing.
+ * Implements @ref IImageAnalysisBackend using the Tesseract C API. Missing
+ * Tesseract or OpenCV support is represented by explicit initialization or
+ * inference failure and is never reported as healthy.
  */
 class TesseractOCRPlugin : public IImageAnalysisBackend {
 public:
@@ -104,7 +105,8 @@ public:
      *
      * @param config  Plugin configuration (see class-level doc for keys).
      * @param backend Ignored (Tesseract is CPU-only); stored for reporting.
-     * @return true on success; false if Tesseract initialisation fails.
+     * @return true only when usable Tesseract runtime state was created; false
+     *         for invalid configuration or unavailable/failed native state.
      */
     bool initialize(const PluginConfig& config,
                     BackendType backend = BackendType::AUTO) override;
@@ -131,6 +133,8 @@ public:
      * @param confidence_threshold Minimum word confidence (0–1); defaults to
      *                             the `min_confidence` config value when 0.
      * @return DetectionResult where each "detection" is an OCR word box.
+     *         Empty, malformed, oversized, undecodable input and invalid
+     *         thresholds return `success=false` with an explanatory message.
      */
     DetectionResult detectObjects(
         const std::vector<uint8_t>& image_data,
@@ -146,7 +150,7 @@ public:
         const std::vector<uint8_t>& image_data,
         const ImageMetadata* metadata = nullptr) override;
 
-    /// @brief Runs a trivial sanity check on the Tesseract handle.
+    /// @brief Returns true only for an initialized, usable Tesseract engine.
     bool healthCheck() const override;
 
     /**

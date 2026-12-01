@@ -17,6 +17,8 @@
  * - `confidence_threshold` (float, default: 0.25) – minimum object confidence.
  * - `nms_iou_threshold`  (float, default: 0.45) – IoU threshold for NMS.
  * - `max_detections`     (int, default: 100) – cap on returned detections.
+ * - `max_image_bytes`   (size_t, default: 64 MiB, maximum: 256 MiB) – encoded
+ *                         input byte budget.
  * - `enable_mmap_loading` (bool, default: false) – memory-map model file.
  *
  * ## Thread-Safety
@@ -48,10 +50,9 @@ namespace image {
 /**
  * @brief YOLOv8 ONNX object detection plugin.
  *
- * Wraps an ONNX Runtime session loaded from a YOLOv8 export.  When ONNX
- * Runtime is not present at compile-time the plugin initialises successfully
- * but every `detectObjects()` call returns an informative error result rather
- * than crashing.
+ * Wraps an ONNX Runtime session loaded from a YOLOv8 export. Missing ONNX
+ * Runtime, an absent model, or invalid configuration fails initialization
+ * explicitly and never reports ready state.
  */
 class YOLOv8OnnxPlugin : public IImageAnalysisBackend {
 public:
@@ -71,8 +72,8 @@ public:
      * @param config  Plugin configuration (see class-level doc for keys).
      * @param backend Preferred execution backend; falls back to CPU when the
      *                requested provider is unavailable.
-     * @return true on success; false if `model_path` is missing or the ONNX
-     *         session cannot be created.
+     * @return true on success; false if `model_path` is missing, native
+     *         runtime/model state cannot be created, or configuration is invalid.
      */
     bool initialize(const PluginConfig& config,
                     BackendType backend = BackendType::AUTO) override;
@@ -97,7 +98,10 @@ public:
      * @param metadata             Optional image metadata; may be nullptr.
      * @param confidence_threshold Per-call confidence override; uses config
      *                             default when ≤ 0.
-     * @return DetectionResult with normalised bounding boxes [0, 1].
+     * @return DetectionResult with normalised bounding boxes [0, 1]. Empty,
+     *         malformed, oversized, invalid-threshold, or decoder-unavailable
+     *         input produces `success=false`; incompatible model tensors are
+     *         rejected before post-processing.
      */
     DetectionResult detectObjects(
         const std::vector<uint8_t>& image_data,

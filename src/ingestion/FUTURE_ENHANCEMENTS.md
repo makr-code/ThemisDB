@@ -8,7 +8,7 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-11-13 (native small-model lifecycle proposal)
+**Last Updated:** 2026-12-01 (bounded cross-sink failure semantics)
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -36,6 +36,10 @@
   migration is approved.
 - acknowledgement means the documented sink commit point, not retrieval,
   extraction, or queue admission.
+- cross-sink publication is non-atomic unless a concrete backend explicitly
+  provides a transaction; every configured sink is attempted once and partial
+  outcomes remain observable, but callers must not infer rollback or
+  compensation.
 - unavailable validators/inference backends and partial results must remain
   explicit and observable.
 - v3.0.0 may version or break contracts only with compatibility and migration
@@ -115,6 +119,9 @@
   an authentication boundary.
 - preserve explicit failure signaling and bounded retry under connector
   outages, slow sinks, malformed data, and unavailable checkpoint stores.
+- keep sink fan-out retry-free and observable inside a single call; any later
+  retry or compensation policy must be driven by explicit reconciliation state,
+  backend idempotency, and a finite operator-defined budget.
 
 ## v2.5.0 — Priority backlog
 

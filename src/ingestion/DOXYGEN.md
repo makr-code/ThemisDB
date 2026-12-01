@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: archived snapshot
 AI_Used: true
 AI_Models: unknown
@@ -12,9 +12,11 @@ Human_Author: ThemisDB Team
 
 > **Historical generated artifact:** this symbol inventory and its Windows
 > generation paths describe the Doxygen output produced on 2026-09-20. It was
-> not regenerated or revalidated for this documentation update. Do not use it
-> as the current API/class/function inventory; current declarations under
-> `include/ingestion/` and implementations/tests are authoritative.
+> not generally regenerated or revalidated for this documentation update;
+> the `IngestionSinkBundle::writeAll()` entry below was reconciled with the
+> current declaration. Do not otherwise use it as the current API/class/function
+> inventory; current declarations under `include/ingestion/` and
+> implementations/tests are authoritative.
 >
 > Exact model backend not verifiable from final document text alone.
 
@@ -11043,8 +11045,13 @@ Human_Author: ThemisDB Team
 - Parameters:
   - `entity_set` (const BaseEntitySet &): n/a
   - `collection` (const std::string &): n/a
-- Return: First error encountered, or success when all sinks succeed.
-- Details: First error encountered, or success when all sinks succeed.
+- Return: Success only when every applicable sink succeeds. Failures retain the
+  first sink error code and report bounded outcomes for all configured sinks;
+  successful writes are not rolled back. No applicable sink is an error.
+- Details: Attempts each configured sink at most once in graph, vector, and
+  document order; vector is skipped for empty chunks. Backend error text is
+  truncated to 256 bytes per sink. The operation is not a cross-sink
+  transaction and does not compensate, roll back, or retry internally.
 
 ### themis::ingestion::IngestionStats
 

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-01"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Geo Module - Future Enhancements
 
 <!-- Status: current | validated: 2026-07-29 -->
@@ -15,6 +29,8 @@
 - geometry validation and backend fallback behavior remain explicit and deterministic.
 - advanced query execution remains bounded and observable.
 - runtime backend transitions remain auditable.
+- invalid geometry, capability ambiguity, capacity exhaustion, and partial
+  query state are explicit failures; none may be published as success.
 
 ## Required Interfaces
 
@@ -46,10 +62,10 @@
 
 ### Phase-Aligned Hardening Plan (Phase 1-6)
 - Phase 1 (Design/API): preserve geo contract and error taxonomy compatibility while tightening deterministic backend-dispatch and precision guarantees.
-- Phase 2 (Core): close remaining backend fallback parity gaps across CPU/CUDA/HIP dispatch and advanced query boundedness.
-- Phase 3 (Error/Edge): standardize fail-closed geometry validation and backend-switch diagnostics for degraded-capability incidents.
+- Phase 2 (Core): close remaining backend fallback parity gaps across CPU/CUDA/HIP dispatch and advanced query boundedness; propagate canonical error/status through entity/index consumers.
+- Phase 3 (Error/Edge): complete API/EWKB geometry validation and backend-switch diagnostics for degraded-capability incidents.
 - Phase 4 (Tests): expand regressions for mixed backend + precision permutations and complex join/raster validation edges.
-- Phase 5 (Performance): stabilize benchmark envelopes for CPU/GPU geo kernels, indexing, and join hot paths with reproducible p95/p99 guardrails.
+- Phase 5 (Performance): retain a revision/hardware/build manifest and fresh p95/p99 measurements for Boost R-tree versus linear fallback, with an explicit selected-backend marker and correctness oracle.
 - Phase 6 (Documentation/Acceptance): keep roadmap/future/evidence synchronization current and traceable for issue-driven closure.
 
 ## Test Strategy
@@ -58,11 +74,15 @@
 - regressions for invalid geometry, unsupported features, and fallback transitions.
 - deterministic stress runs for mixed CPU/GPU geospatial workloads.
 - release-profile benchmark runs for mapped geo targets.
+- production `GeoRTree` tests for invalid/NaN/Inf/non-4326 input, failed-bulk
+  atomicity, stale cursors, and the 100,000-result truncation marker.
 
 ## Performance Targets
 
-- CPU/GPU geo hot paths remain within regression budgets.
-- spatial index and join workloads remain stable at p95/p99 envelopes.
+- spatial index correctness must be 100% equal to a trusted linear reference
+  for the supported test corpus.
+- publish p50/p95/p99 before/after envelopes with the same seed, compiler,
+  build type, hardware, and backend; a fallback run cannot claim R-tree speed.
 - benchmark manifests for mapped geo targets reach no-missing-case status.
 
 ## Security / Reliability
@@ -71,6 +91,9 @@
 - preserve explicit failure signaling for degraded or unsupported paths.
 - enforce bounded behavior for advanced geo operations under pressure.
 - keep diagnostics actionable for production geo incidents.
+- rejected mutation and truncated query states must be observable in status,
+  logs, metrics, and the owning API response; an empty result alone is
+  insufficient evidence.
 
 ### CUDA Geospatial Kernels
 - Haversine distance kernel delivered (Q3 2026): batched per-pair spherical distance computation.

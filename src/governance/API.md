@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-20"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -36,9 +36,9 @@ in each header.
 
 | Interface | Header | Inputs and outputs | Caller responsibility / edge case |
 |---|---|---|---|
-| `PolicyEngine` | [`policy_engine.h`](../../include/governance/policy_engine.h) | Loads YAML; evaluates headers plus route into `PolicyDecision`; offers query/inference checks and dry-run simulation. | Apply returned export/cache/ANN/redaction restrictions. Unknown/missing classification is strict in native evaluation. Simulation is dry-run and does not write an audit entry. |
-| `PolicyManager` | [`policy_manager.h`](../../include/governance/policy_manager.h) | Loads/saves `PolicyRule` sets and manages rule state/version operations. | Check `PolicyResult` and lifecycle transitions; invalid transition, missing rule, conflict, or audit failure is not success. |
-| `OpaAdapter` | [`opa_adapter.h`](../../include/governance/opa_adapter.h) | Evaluates request headers and route using configured OPA REST mode or an injected WASM evaluator; returns `optional<PolicyDecision>`. | REST `nullopt` may lead the engine to native fallback. In explicit WASM mode, missing/failing evaluator returns an enforced strict deny, not `nullopt`, so native fallback cannot bypass the selected mode. A bundle file alone is never evaluated. |
+| `PolicyEngine` | [`policy_engine.h`](../../include/governance/policy_engine.h) | Atomically loads validated YAML; evaluates headers plus route into `PolicyDecision`; offers query/inference checks and dry-run simulation. | Apply returned restrictions. Missing/unknown native classification is strict. Request headers cannot weaken mode, log encryption, or redaction. Simulation is dry-run and writes no audit entry. |
+| `PolicyManager` | [`policy_manager.h`](../../include/governance/policy_manager.h) | Atomically loads/saves `PolicyRule` sets and manages rule state/version operations. | Invalid imports leave prior rules unchanged. Invalid transition, missing rule, conflict, audit failure, role mismatch, or no matching rule is not success. |
+| `OpaAdapter` | [`opa_adapter.h`](../../include/governance/opa_adapter.h) | Evaluates request headers and route using configured OPA REST mode or an injected WASM evaluator; returns `optional<PolicyDecision>`. | A REST `nullopt` is converted by `PolicyEngine` to an enforced strict deny. Explicit WASM mode also denies when its evaluator is absent/fails. A bundle file alone is never evaluated. |
 | `DataMasker` | [`data_masker.h`](../../include/governance/data_masker.h) | Applies a `FieldMaskingPolicy` to a JSON document or array. | Disabled/empty policy is a no-op; only matching string fields are transformed. |
 | `DataLineageTracker` | [`data_lineage.h`](../../include/governance/data_lineage.h) | Records `LineageEvent`; queries dataset/upstream/downstream lineage and exports JSON. | Check `LineageRecordResult`; audit circuit-open can mean locally recorded but not forwarded. Limits can evict oldest events. |
 | `ModelGovernancePolicy` | [`model_governance.h`](../../include/governance/model_governance.h) | Checks `ModelTrainingExportRequest` and returns permit/deny plus optional lineage event ID. | Restricted collections and strict classifications are denied; configure the audit and lineage sinks required by the deployment. |
@@ -52,7 +52,7 @@ in each header.
 
 - Treat a returned decision/result as structured data: check `allowed`/`is_permitted`, error code, explanatory reason, and related reports as applicable.
 - Do not infer success from a non-throwing call or a non-empty report alone.
-- For policy evaluation, distinguish native, OPA REST, and injected WASM. Explicit WASM mode does not silently select another evaluator.
+- For policy evaluation, distinguish native, OPA REST, and injected WASM. Selected-evaluator failure does not silently select another evaluator.
 - For subject erasure, report completion only when `fully_erased` is true and all `store_results` are successful.
 - For masking and transfer controls, the caller owns enforcement at the operation/output boundary.
 
@@ -60,7 +60,7 @@ in each header.
 
 ## Threading and ownership
 
-Thread-safety is interface-specific. The frozen API contract states internal synchronization for its covered compliance surfaces; individual managers expose their own mutex-protected behavior. `PolicyEngine::setOpaEvaluator()` stores a non-owning evaluator pointer, so the evaluator must outlive calls that use it. Shared logger, model-policy, and lineage dependencies use `shared_ptr` where declared; caller-owned callbacks and targets must remain valid for the duration of their use.
+Thread-safety is interface-specific; `governance_api_contract.h` defines shared result/error types, not module-wide synchronization. Individual managers expose their own mutex-protected behavior. `PolicyEngine::setOpaEvaluator()` stores a non-owning evaluator pointer, so the evaluator must outlive calls that use it. Shared logger, model-policy, and lineage dependencies use `shared_ptr` where declared; caller-owned callbacks and targets must remain valid for the duration of their use.
 
 ## Source references
 
@@ -68,9 +68,6 @@ Thread-safety is interface-specific. The frozen API contract states internal syn
 - [Implementation guide](IMPLEMENTATION.md)
 - [Architecture](ARCHITECTURE.md)
 - [Trust boundaries](TRUST.md)
-- `tests/governance/CMakeLists.txt` keeps
-  `test_operational_audit_evidence` and `test_policy_versioning_and_approval`
-  quarantined pending canonical project configure/build/run validation. The
-  operational-audit implementation and suite were built and run standalone
-  locally (26/26 passed); project CMake configuration is blocked by missing
-  RocksDB, and the versioning/approval suite has not been linked or run.
+- `tests/governance/CMakeLists.txt` registers the operational-audit and
+  versioning/approval suites. Registration is not proof of a current passing
+  release-profile run.

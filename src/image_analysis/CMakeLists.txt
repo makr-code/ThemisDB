@@ -5,8 +5,8 @@
 #   THEMIS_PLUGIN_IMAGE_YOLOV8    – enable YOLOv8 plugin
 #   THEMIS_PLUGIN_IMAGE_TESSERACT – enable Tesseract OCR plugin
 #
-# Both targets fall back gracefully when optional dependencies
-# (onnxruntime / tesseract) are not available.
+# Both targets are explicit opt-ins. Missing optional dependencies produce a
+# configured build artifact that fails initialization explicitly.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -63,7 +63,7 @@ if(THEMIS_PLUGIN_IMAGE_YOLOV8)
         target_include_directories(themis_image_yolov8 PRIVATE ${onnxruntime_INCLUDE_DIRS})
         message(STATUS "  YOLOv8 plugin: ONNX Runtime found – full inference enabled")
     else()
-        message(WARNING "  YOLOv8 plugin: ONNX Runtime not found – stub mode (no real inference)")
+        message(WARNING "  YOLOv8 plugin: ONNX Runtime not found – initialization will fail")
     endif()
 
     # Disable auto-export macro in non-shared usage (e.g. test builds linking statically)
@@ -108,7 +108,7 @@ if(THEMIS_PLUGIN_IMAGE_TESSERACT)
         endif()
         message(STATUS "  Tesseract plugin: Tesseract found – full OCR enabled")
     else()
-        message(WARNING "  Tesseract plugin: Tesseract not found – stub mode (no real OCR)")
+        message(WARNING "  Tesseract plugin: Tesseract not found – initialization will fail")
     endif()
 
     set_property(TARGET themis_image_tesseract APPEND PROPERTY

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -148,6 +148,13 @@ connector; shared interfaces must not be read as proof of parity.
   self-contained test therefore does not prove live connector behavior or
   destination atomicity. `permission_check` is optional, checkpoint/quarantine
   storage is caller-managed, and cancellation is not proof of rollback.
+- **Implemented v2.5.0 flat-file validation slice:** the production flat-file
+  path now rejects unsupported initialization, zero batch size, missing row
+  sinks, unavailable Parquet capability, CSV width mismatches, and CSV/JSONL
+  mapped-name collisions. Callback stops and cancellation are labeled as
+  partial outcomes. Focused source-level tests are registered by the importer
+  test glob; this evidence remains file-format-specific and does not close
+  connector-wide coordinator, replay, or end-to-end benchmark gaps.
 - **Test and governance maturity:** 12 test sources are discovered and three
   suites are skipped by `tests/importers/CMakeLists.txt`; nine are registered
   there. The most recent recorded focused contract test passed 16/16 on

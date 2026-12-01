@@ -49,9 +49,10 @@ public:
     };
 
     /**
-     * @brief Opa Adapter.
-     * @param[in] config Input parameter.
-     * @return Return value.
+     * @brief Constructs a REST or injected-WASM OPA adapter.
+     * @param[in] config Evaluator mode and endpoint/policy settings. REST fields
+     *                   must be non-empty and `timeout_ms` must be positive.
+     * @throws std::invalid_argument for invalid endpoint, policy path, or timeout.
      */
     explicit OpaAdapter(const Config& config);
     ~OpaAdapter() override;
@@ -66,11 +67,22 @@ public:
         const std::string& route)>;
 
     /**
-     * @brief Set Wasm Eval Fn.
-     * @param[in] fn Input parameter.
+     * @brief Installs the only local evaluator path supported in WASM mode.
+     * @param[in] fn Non-owning invocation callback stored by value. An empty,
+     *               throwing, or `nullopt` callback evaluation yields strict deny.
+     * @note The callback must remain valid for the lifetime of any state it
+     *       captures and execute synchronously.
      */
     void setWasmEvalFn(WasmEvalFn fn);
 
+    /**
+     * @brief Evaluates governance input using the selected evaluator mode.
+     * @param[in] headers Request context forwarded to the evaluator.
+     * @param[in] route Protected route or handler name.
+     * @return A policy decision, or `nullopt` for unavailable/invalid REST
+     *         evaluation. Explicit WASM mode never returns `nullopt`.
+     * @note `PolicyEngine` converts selected-evaluator `nullopt` to strict deny.
+     */
     std::optional<PolicyDecision> evaluate(
         const std::unordered_map<std::string, std::string>& headers,
         const std::string& route) const override;

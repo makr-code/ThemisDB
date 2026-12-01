@@ -163,7 +163,12 @@ public:
      * When set, `generate()` delegates to @p fn before using the built-in
      * fail-closed stub path. This allows non-llama.cpp builds to forward text
      * generation into an external backend while preserving the existing error
-     * response when no callback is configured.
+     * response when no callback is configured. A backend that emits stream
+     * callbacks owns the deltas for that request; the plugin emits the returned
+     * full text only when no delta was emitted and the response succeeded.
+     * A failed response never receives a synthetic full-text callback.
+     *
+     * @note The callback must not assume serialized concurrent invocation.
      */
     using GenerateFn = std::function<llm::InferenceResponse(const llm::InferenceRequest&)>;
     void setGenerateFn(GenerateFn fn);
