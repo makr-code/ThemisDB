@@ -144,7 +144,9 @@ cosign() {
         digest = "sha256:" + "c" * 64
         tags = (
             "ghcr.io/makr-code/themisdb:2.5.0,"
-            "themisdb/themisdb:2.5.0"
+            "ghcr.io/makr-code/themisdb:latest,"
+            "themisdb/themisdb:2.5.0,"
+            "themisdb/themisdb:latest"
         )
         result, events, _ = self.run_manifest(
             candidate_digest=digest,
@@ -152,10 +154,17 @@ cosign() {
             tags=tags,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        first_release_tag = events.index("--tag ghcr.io/makr-code/themisdb:2.5.0")
-        self.assertEqual(events[:first_release_tag].count("cosign sign"), 2)
-        self.assertEqual(events[:first_release_tag].count("cosign verify"), 2)
-        self.assertIn("--tag themisdb/themisdb:2.5.0", events)
+        event_lines = events.splitlines()
+        first_release_tag = next(
+            index for index, line in enumerate(event_lines)
+            if "docker buildx imagetools create" in line
+            and "--tag " in line
+            and ("2.5.0" in line)
+        )
+        self.assertEqual(sum("cosign sign" in line for line in event_lines[:first_release_tag]), 2)
+        self.assertEqual(sum("cosign verify" in line for line in event_lines[:first_release_tag]), 2)
+        self.assertIn("--tag ghcr.io/makr-code/themisdb:latest", events)
+        self.assertIn("--tag themisdb/themisdb:latest", events)
 
     def test_invalid_candidate_digest_and_signature_fail_before_release_tags(self):
         digest = "sha256:" + "c" * 64

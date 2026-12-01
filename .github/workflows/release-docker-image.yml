@@ -809,23 +809,33 @@ jobs:
             cosign sign --yes "${candidate_ref}"
             cosign verify \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/[^@]+@refs/' \
+              --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/release-docker-image\.yml@refs/(heads|tags)/' \
               "${candidate_ref}" >/dev/null
           done
 
-          for tag in "${tags[@]}"; do
-            image="${tag%:*}"
+          for image in "${!candidate_by_image[@]}"; do
             candidate="${candidate_by_image[${image}]}"
-            run_imagetools_create docker buildx imagetools create --tag "${tag}" "${candidate}@${DIGEST}"
-            final_digest="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
-            if [ "${final_digest}" != "${DIGEST}" ]; then
-              echo "::error::Published tag ${tag} does not match the signed digest ${DIGEST}."
-              exit 1
-            fi
-            cosign verify \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/[^@]+@refs/' \
-              "${tag}@${final_digest}" >/dev/null
+            promotion_cmd=(docker buildx imagetools create)
+            for tag in "${tags[@]}"; do
+              if [ "${tag%:*}" = "${image}" ]; then
+                promotion_cmd+=(--tag "${tag}")
+              fi
+            done
+            promotion_cmd+=("${candidate}@${DIGEST}")
+            run_imagetools_create "${promotion_cmd[@]}"
+
+            for tag in "${tags[@]}"; do
+              [ "${tag%:*}" = "${image}" ] || continue
+              final_digest="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
+              if [ "${final_digest}" != "${DIGEST}" ]; then
+                echo "::error::Published tag ${tag} does not match the signed digest ${DIGEST}."
+                exit 1
+              fi
+              cosign verify \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/release-docker-image\.yml@refs/(heads|tags)/' \
+                "${tag}@${final_digest}" >/dev/null
+            done
           done
 
           PRIMARY_TAG="${tags[0]}"
