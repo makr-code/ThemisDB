@@ -64,8 +64,11 @@ public:
                    const std::string& ca_path);
 
     /**
-     * @brief Get Admin Address.
-     * @return Return value.
+     * @brief Returns the configured admin-listener address after a successful start.
+     * @return `host:admin_port` when an admin listener was accepted and started;
+     *         otherwise an empty string.
+     * @note The address is cleared after startup or rollback failure. Callers must
+     *       inspect `start()` and verify listener connectivity before using it.
      */
     std::string getAdminAddress() const;
 

@@ -75,8 +75,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_rpc_grpc_integration_focused.cpp")
             ${THEMIS_ROOT_DIR}/src
         )
         target_link_libraries(${_target} PRIVATE
-            ${TEST_LIBS}
-            themis_core
+            GTest::gtest
+            GTest::gtest_main
             spdlog::spdlog
             Threads::Threads
             $<$<BOOL:${THEMIS_ENABLE_GRPC}>:gRPC::grpc++>
@@ -91,7 +91,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_rpc_grpc_integration_focused.cpp")
             TARGET ${_target}
             TIER   integration
             TIMEOUT 120
-            LABELS  rpc_grpc wave_b wave_b_boundary_api_transport
+            LABELS  rpc_grpc wave_b wave_b_boundary_api_transport release_critical
         )
     endif()
 endif()

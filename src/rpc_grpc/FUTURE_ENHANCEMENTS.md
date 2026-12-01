@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-07"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -39,9 +39,9 @@ the [module roadmap](ROADMAP.md) and [research/gap analysis](RESEARCH.md).
 - Avoid public signature or ABI changes until plugin callers and migration
   impact have been reviewed. v3.0.0 is a planning target, not blanket approval
   for compatibility shims.
-- Never silently fall back to plaintext. The current optional admin listener
-  uses insecure credentials; any replacement must satisfy approved security
-  policy and be disabled unless explicitly configured.
+- Never silently fall back to plaintext. The optional admin listener reuses
+  configured TLS/mTLS credentials; plaintext is development-loopback-only and
+  remains disabled unless explicitly configured.
 - Treat all latency, throughput, and soak thresholds as proposed gates until
   validated against a named workload and representative hardware.
 

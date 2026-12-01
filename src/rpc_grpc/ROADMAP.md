@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -45,7 +45,7 @@ performance threshold has passed.
   with the [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md),
   separately verifying artifact admission, explicit RPC publication and
   application-level caller/tenant authorization. Keep mTLS and application
-  authorization distinct; resolve the insecure admin-listener policy before
+  authorization distinct; keep the secured admin-listener policy enforced before
   production exposure. Test live authorized/denied requests, build-disabled
   behavior, registered-service ownership, cancellation and shutdown with
   in-flight streams.
@@ -98,7 +98,8 @@ references in [`RESEARCH.md`](RESEARCH.md). In summary:
   configuration fields are declared upstream but not applied by this plugin.
 - Stream writes are synchronous; finish does not cancel an in-flight read/write,
   and shutdown has no module-configurable drain deadline.
-- The optional admin listener uses insecure credentials. Metrics are explicitly
+- The optional admin listener reuses the main TLS/mTLS credentials; plaintext
+  is development-loopback-only. Metrics are explicitly
   recorded, expose cumulative latency rather than a histogram, and are not
   exported by a scrape endpoint or automatically wired interceptor.
 - These are source observations, not proof of an incident or a failing
@@ -245,9 +246,9 @@ evidence.
 - **Goal:** Remove ambiguous insecure exposure and provide production-usable,
   bounded request telemetry and credential/lifecycle evidence.
 - **Tasks:**
-  - [ ] Disable the insecure `admin_port` listener by default and either remove
-    it or require an explicitly designed, authenticated and encrypted
-    alternative; do not silently fall back to plaintext.
+  - [x] Secure the `admin_port` listener: reuse the main TLS/mTLS credentials
+    and permit plaintext only for development loopback binds. Production and
+    non-loopback plaintext configurations fail closed.
   - [ ] Define certificate/key/CA validation and supported TLS policy against
     current project policy and supported gRPC dependencies; test malformed,
     mismatched, expired, and rejected credentials.
@@ -410,7 +411,7 @@ evidence.
 ## Production Readiness Checklist
 
 - [x] Runtime build conditions and the plugin/API boundary are documented.
-- [x] TLS, insecure admin listener, registration, and reload limitations are
+- [x] TLS, admin-listener security policy, registration, and reload limitations are
   documented.
 - [x] Focused test and benchmark source locations are documented.
 - [ ] Current test results and measured performance baselines are attached to a
@@ -423,7 +424,8 @@ evidence.
   `rpc_grpc_api_contract.h`.
 - TLS reload drains and restarts the listener, causing downtime; rollback can
   also fail.
-- A valid `admin_port` binds a second listener with insecure credentials.
+- A valid `admin_port` binds a second listener with the same TLS/mTLS
+  credentials; plaintext requires a development loopback bind.
 - `BidiStreamAdapter` does not interrupt an in-flight gRPC read/write on finish;
   zero queue depth can leave a writer waiting until finish.
 - `RPC-FLOW-01`–`04` remain open source-derived request/result/helper/host

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "module-behavior"
@@ -58,8 +58,10 @@ true. The `auth_required` flag controls whether the TLS credential requests and
 requires a client certificate; it is not a general application authorization
 policy. When TLS is false, the source explicitly returns
 `grpc::InsecureServerCredentials()` and emits a warning. A configured
-`admin_port` adds a second listener using insecure credentials, regardless of
-the main listener's TLS setting.
+`admin_port` adds a second listener using the same credential object. It is
+therefore TLS or mTLS when the main listener is TLS-enabled. If both use
+plaintext, the host must be a recognized development loopback bind; production
+mode and non-loopback plaintext admin binds are rejected before server build.
 
 The optional admin listener is not an HTTP endpoint. The implementation
 registers configured gRPC services on the server builder; it does not register

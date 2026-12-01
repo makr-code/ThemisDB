@@ -498,9 +498,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   - [x] 2026-11-01: Windows-Debug-Regressionstests 7/7 bestanden (fehlender Verifier, unsignierte Manifeste trotz gecachtem Erfolg, fehlendes Zertifikat, gültige Selbstsignatur/unbekannter Trust-Anchor, abgelaufenes Zertifikat, manipulierte Payload, `verify_signatures=false`).
   - [!] Gesamtes Production-Updates-Target: 124/125 bestanden; der unabhängige `DeltaUpdateEngineTest.GenerateApplyPatch_ZstdDict_SmallDiff` erwartet ZSTD-Kompression, während der Runtime-Fallback 4.112 Bytes statt <4.096 Bytes erzeugt.
   - [ ] Linux-/Release-Build und Release-Gate-Evidenz ergänzen (Target: M1).
-- [ ] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp:216-228`, `:743-747`:
-  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Bind auf Loopback;
-  Produktionsmodus verweigert Plaintext auf Nicht-Loopback. Test je Kombination.
+- [~] **P0 · DIS-02 – gRPC-Admin-Listener absichern** (Target: M1 · 2026-12-15) – `src/rpc_grpc/grpc_plugin.cpp`:
+  Admin-Listener nutzt dieselben TLS/mTLS-Credentials wie der Hauptlistener; Plaintext nur bei Development-Bind
+  auf Loopback; Produktionsmodus und Nicht-Loopback verweigern Plaintext. Implementierung und fokussierte TLS/mTLS-,
+  Plaintext-, Invalid-Credential- und Produktionsmodus-Tests sind ergänzt. Linux-/Release-Gate-Evidenz bleibt offen.
 - [ ] **P0 · DIS-01 – QUIC `verify_tls=false` im Produktionsmodus verbieten** (Target: M1 · 2026-12-15) –
   `src/network/quic_server.cpp:809-814` über `ProductionMode::enforce(...)`; Test.
 - [ ] **P0 · SEC-13 – AuthZ-Routenmatrix** (Target: M1 · 2027-02-28)
