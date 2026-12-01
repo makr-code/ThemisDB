@@ -236,7 +236,7 @@ TEST(GovernanceOpaEngineTest, NoEvaluator_StrictClassApplied) {
 // PolicyEngine: OPA unavailable → fallback to native
 // ─────────────────────────────────────────────────────────────────────────────
 
-TEST(GovernanceOpaEngineTest, OpaUnavailable_FallsBackToNativeAllow) {
+TEST(GovernanceOpaEngineTest, OpaUnavailable_FailsClosedInsteadOfNativeAllow) {
     PolicyEngine engine;
 
     StubEvaluator stub;  // nullopt → OPA unavailable
@@ -244,8 +244,10 @@ TEST(GovernanceOpaEngineTest, OpaUnavailable_FallsBackToNativeAllow) {
 
     std::unordered_map<std::string, std::string> headers{{"X-Classification", "offen"}};
     auto d = engine.evaluate(headers, "/public");
-    EXPECT_EQ(d.classification, "offen");
-    EXPECT_TRUE(d.export_allowed) << "Native fallback should apply permissive offen decision";
+    EXPECT_EQ(d.classification, "streng-geheim");
+    EXPECT_EQ(d.mode, "enforce");
+    EXPECT_FALSE(d.export_allowed)
+        << "Selected-evaluator failure must not authorize through native policy";
 }
 
 TEST(GovernanceOpaEngineTest, OpaUnavailable_FallsBackToNativeStrict) {
@@ -413,7 +415,7 @@ TEST(GovernanceOpaEngineTest, SimulateDecision_UsesOpaWhenAvailable) {
     EXPECT_EQ(sim.decision.classification, "streng-geheim");
 }
 
-TEST(GovernanceOpaEngineTest, SimulateDecision_FallsBackToNativeWhenOpaUnavailable) {
+TEST(GovernanceOpaEngineTest, SimulateDecision_FailsClosedWhenOpaUnavailable) {
     PolicyEngine engine;
 
     StubEvaluator unavail_stub;  // nullopt → OPA unavailable
@@ -423,15 +425,12 @@ TEST(GovernanceOpaEngineTest, SimulateDecision_FallsBackToNativeWhenOpaUnavailab
     req.headers = {{"X-Classification", "offen"}};
     req.route   = "/public";
 
-    // Should fall back to native evaluation silently (no counter in simulation)
+    // Simulation follows the same fail-closed decision without emitting a metric.
     auto sim = engine.simulateDecision(req);
     EXPECT_TRUE(sim.dry_run);
-    EXPECT_EQ(sim.decision.classification, "offen");
-    EXPECT_TRUE(sim.decision.export_allowed)
-        << "Native fallback for simulation should apply offen permissive decision";
-    // No YAML loaded → heuristic path → matched_profile stays empty
-    EXPECT_TRUE(sim.matched_profile.empty())
-        << "matched_profile should be empty when OPA is unavailable and no profile is loaded";
+    EXPECT_EQ(sim.decision.classification, "streng-geheim");
+    EXPECT_FALSE(sim.decision.export_allowed);
+    EXPECT_EQ(sim.matched_profile, "opa-unavailable");
 }
 
 TEST(GovernanceOpaEngineTest, SimulateDecision_NoEvaluator_UsesNativeEvaluation) {

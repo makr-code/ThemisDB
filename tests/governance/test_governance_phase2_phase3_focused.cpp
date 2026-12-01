@@ -175,6 +175,58 @@ TEST_F(Phase23Test, P2304_ActivateRuleWithValidation) {
     EXPECT_GT(updated_rule->lifecycle.activated_at, 0);
 }
 
+TEST_F(Phase23Test, PolicyEvaluationWithoutApplicableRuleFailsClosed) {
+    PolicyManager manager;
+    PolicyRule rule;
+    rule.id = "restricted";
+    rule.resources = {"private/*"};
+    rule.actions = {"read"};
+    rule.required_roles = {"operator"};
+    manager.addRule(rule);
+
+    const auto decision = manager.evaluatePolicy("private/item", "read", {"viewer"});
+    EXPECT_FALSE(decision.allowed);
+    EXPECT_FALSE(decision.allow_export);
+    EXPECT_FALSE(decision.allow_cache);
+    EXPECT_EQ(decision.redaction_level, "strict");
+}
+
+TEST_F(Phase23Test, InvalidJsonImportKeepsPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "candidate"}},
+            {{"name", "missing-id"}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+    EXPECT_FALSE(manager.getRule("candidate").has_value());
+}
+
+TEST_F(Phase23Test, DuplicateJsonRulesKeepPreviousRules) {
+    PolicyManager manager;
+    PolicyRule existing;
+    existing.id = "existing";
+    manager.addRule(existing);
+
+    nlohmann::json invalid = {
+        {"rules", nlohmann::json::array({
+            {{"id", "duplicate"}},
+            {{"id", "duplicate"}}
+        })}
+    };
+
+    EXPECT_FALSE(manager.importRules(invalid));
+    EXPECT_TRUE(manager.getRule("existing").has_value());
+    EXPECT_FALSE(manager.getRule("duplicate").has_value());
+}
+
 TEST_F(Phase23Test, P2304_ActivateNonExistentRule) {
     PolicyManager pm;
     

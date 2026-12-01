@@ -143,9 +143,10 @@ public:
     PolicyManager();
     
     /**
-     * @brief Load Rules.
-     * @param[in] path Input parameter.
-     * @return True when the operation succeeds.
+     * @brief Atomically loads YAML or JSON policy rules.
+     * @param[in] path Existing policy file to load.
+     * @return True only when every rule is parsed successfully and published.
+     * @note Parse errors, missing IDs, and duplicate IDs leave the prior set active.
      */
     bool loadRules(const std::string& path);
     
@@ -195,13 +196,13 @@ public:
     ) const;
     
     struct PolicyDecision {
-        bool allowed = true;                           // Whether access is allowed
+        bool allowed = false;                          // Whether access is allowed
         bool require_encryption = false;               // Whether encryption is required
         bool require_signature = false;                // Whether signature is required
-        bool allow_export = true;                      // Whether export is allowed
-        bool allow_cache = true;                       // Whether caching is allowed
-        int retention_days = 365;                      // Data retention period
-        std::string redaction_level = "standard";      // Redaction level
+        bool allow_export = false;                     // Whether export is allowed
+        bool allow_cache = false;                      // Whether caching is allowed
+        int retention_days = 0;                        // Data retention period
+        std::string redaction_level = "strict";        // Redaction level
         bool audit_access = false;                     // Whether to audit access
         bool audit_changes = false;                    // Whether to audit changes
         std::string classification_level;              // Effective classification level
@@ -251,9 +252,10 @@ public:
     nlohmann::json exportRules() const;
     
     /**
-     * @brief Import Rules.
-     * @param[in] j Input parameter.
-     * @return True when the operation succeeds.
+     * @brief Atomically imports a JSON policy rule set.
+     * @param[in] j Object containing a `rules` array.
+     * @return True only when every rule is valid and the complete set is published.
+     * @note Invalid or partial input leaves the previous rules unchanged.
      */
     bool importRules(const nlohmann::json& j);
     

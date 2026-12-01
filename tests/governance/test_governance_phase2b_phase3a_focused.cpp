@@ -273,7 +273,7 @@ TEST_F(Phase2B3ATest, P3A03_HeaderOverrideValidation) {
     EXPECT_EQ(decision.classification, "vs-nfd");
 }
 
-TEST_F(Phase2B3ATest, P3A03_InvalidRedactionLevelAccepted) {
+TEST_F(Phase2B3ATest, P3A03_InvalidRedactionLevelFailsClosed) {
     PolicyEngine engine;
     ASSERT_TRUE(engine.loadFromYAML(policy_yaml_path_));
     
@@ -283,8 +283,23 @@ TEST_F(Phase2B3ATest, P3A03_InvalidRedactionLevelAccepted) {
     headers["X-User-Id"] = "user123";
     
     auto decision = engine.evaluate(headers, "/api/resource");
-    // Header override should be accepted and applied
-    EXPECT_EQ(decision.redaction, "custom");
+    EXPECT_EQ(decision.redaction, "strict");
+}
+
+TEST_F(Phase2B3ATest, P3A03_HeaderCannotWeakenConfiguredControls) {
+    PolicyEngine engine;
+    ASSERT_TRUE(engine.loadFromYAML(policy_yaml_path_));
+
+    std::unordered_map<std::string, std::string> headers;
+    headers["X-Classification"] = "streng-geheim";
+    headers["X-Governance-Mode"] = "observe";
+    headers["X-Encrypt-Logs"] = "false";
+    headers["X-Redaction-Level"] = "none";
+
+    const auto decision = engine.evaluate(headers, "/api/resource");
+    EXPECT_EQ(decision.mode, "enforce");
+    EXPECT_TRUE(decision.encrypt_logs);
+    EXPECT_EQ(decision.redaction, "strict");
 }
 
 // ========== P3B-01: Conflict Detection Helper ==========

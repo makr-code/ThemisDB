@@ -236,10 +236,12 @@ bool PolicyManager::loadRules(const std::string &path) {
                 return false;
             }
 
-            std::lock_guard<std::mutex> lock(mutex_);
-            rules_.clear();
-
+            std::unordered_map<std::string, PolicyRule> new_rules;
             const auto &rules_node = config["rules"];
+            if (!rules_node.IsSequence()) {
+                THEMIS_ERROR("YAML 'rules' field must be a sequence: {}", path);
+                return false;
+            }
             for (const auto &rule_node : rules_node) {
                 PolicyRule rule = {};
 
@@ -306,10 +308,21 @@ bool PolicyManager::loadRules(const std::string &path) {
                     rule.updated_at = rule_node["updated_at"].as<int64_t>();
                 }
 
-                rules_[rule.id] = rule;
+                if (rule.id.empty()) {
+                    throw std::invalid_argument("policy rule is missing a non-empty id");
+                }
+                if (!new_rules.emplace(rule.id, std::move(rule)).second) {
+                    throw std::invalid_argument("duplicate policy rule id");
+                }
             }
 
-            THEMIS_INFO("Loaded {} policy rules from YAML: {}",rules_.size(), path);
+            size_t loaded_count = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                rules_.swap(new_rules);
+                loaded_count = rules_.size();
+            }
+            THEMIS_INFO("Loaded {} policy rules from YAML: {}", loaded_count, path);
             return true;
 
         } else {
@@ -490,10 +503,19 @@ PolicyManager::PolicyDecision PolicyManager::aggregateRules(const std::vector<Po
     PolicyDecision decision = {};
 
     if (rules.empty()) {
-        // Default permissive policy
-        decision.allowed = true;
+        decision.allowed = false;
+        decision.allow_export = false;
+        decision.allow_cache = false;
+        decision.retention_days = 0;
+        decision.redaction_level = "strict";
         return decision;
     }
+
+    decision.allowed = true;
+    decision.allow_export = true;
+    decision.allow_cache = true;
+    decision.retention_days = 365;
+    decision.redaction_level = "standard";
 
     // Aggregate effects from all applicable rules
     // More restrictive settings take precedence
@@ -618,22 +640,31 @@ nlohmann::json PolicyManager::exportRules() const {
  * @details Calls: lock(), contains(), THEMIS_ERROR(), clear(), PolicyRule::fromJson(), THEMIS_INFO(), size(), what().
  */
 bool PolicyManager::importRules(const nlohmann::json &j) {
-    std::lock_guard<std::mutex> lock(mutex_);
-
     try {
-        if (!j.contains("rules")) {
+        if (!j.contains("rules") || !j["rules"].is_array()) {
             THEMIS_ERROR("Invalid policy JSON: missing 'rules' field");
             return false;
         }
 
-        rules_.clear();
-
+        std::unordered_map<std::string, PolicyRule> new_rules;
         for (const auto &rule_json : j["rules"]) {
             PolicyRule rule = PolicyRule::fromJson(rule_json);
-            rules_[rule.id] = rule;
+            if (rule.id.empty()) {
+                throw std::invalid_argument("policy rule is missing a non-empty id");
+            }
+            if (!new_rules.emplace(rule.id, std::move(rule)).second) {
+                throw std::invalid_argument("duplicate policy rule id");
+            }
         }
 
-        THEMIS_INFO("Imported {} policy rules",rules_.size());
+        size_t imported_count = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            rules_.swap(new_rules);
+            imported_count = rules_.size();
+        }
+
+        THEMIS_INFO("Imported {} policy rules", imported_count);
         return true;
 
     } catch (const std::exception &e) {

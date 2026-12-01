@@ -66,6 +66,17 @@ static std::string yamlPath() {
     return "config/governance.yaml";
 }
 
+static bool loadYamlOrSkip(PolicyEngine& engine, benchmark::State& state) {
+    const auto path = yamlPath();
+    if (engine.loadFromYAML(path)) {
+        return true;
+    }
+    state.SkipWithError(
+        ("Governance YAML could not be loaded: " + path
+         + "; set GOVERNANCE_YAML_PATH to a valid policy file").c_str());
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // Benchmark: evaluate() – no YAML, heuristic fallback
 // ---------------------------------------------------------------------------
@@ -100,7 +111,9 @@ BENCHMARK(BM_Evaluate_NoYAML_Geheim);
 
 static void BM_Evaluate_YAML_AllClassifications(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath()); // best-effort; heuristic if absent
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     static const std::string classes[] = {"offen", "vs-nfd", "geheim", "streng-geheim"};
     static const std::string routes[]  = {
@@ -123,7 +136,9 @@ BENCHMARK(BM_Evaluate_YAML_AllClassifications);
 
 static void BM_Evaluate_CCPA_OptedOut(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     auto opt_out = std::make_shared<std::unordered_set<std::string>>();
     opt_out->insert("user-42");
@@ -141,7 +156,9 @@ BENCHMARK(BM_Evaluate_CCPA_OptedOut);
 
 static void BM_Evaluate_CCPA_NotOptedOut(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     // Registry present but the requesting user is NOT in it.
     auto opt_out = std::make_shared<std::unordered_set<std::string>>();
@@ -178,7 +195,9 @@ static void BM_CheckQueryPermission_WithMaskingRules(benchmark::State &state) {
     PolicyEngine engine;
     // Load YAML so that data_masking rules (ssn, credit_card, patient_id, …)
     // are active.  Falls back to heuristic + empty masking if file absent.
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     auto headers = makeHeaders("vs-nfd");
 
@@ -192,7 +211,9 @@ BENCHMARK(BM_CheckQueryPermission_WithMaskingRules);
 
 static void BM_CheckQueryPermission_StrictClassification(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     auto headers = makeHeaders("streng-geheim");
 
@@ -213,7 +234,9 @@ static void BM_CheckQueryPermission_HighVolume(benchmark::State &state) {
     const int64_t batch = state.range(0);
 
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     static const std::string classes[] = {"offen", "vs-nfd", "geheim", "streng-geheim"};
 
@@ -236,7 +259,9 @@ BENCHMARK(BM_CheckQueryPermission_HighVolume)->Arg(1)->Arg(10)->Arg(100)->Arg(10
 
 static void BM_Evaluate_Throughput(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     auto headers = makeHeaders("vs-nfd");
     int64_t total = 0;
@@ -258,7 +283,9 @@ BENCHMARK(BM_Evaluate_Throughput);
 
 static void BM_Evaluate_ResourceMappingRoute(benchmark::State &state) {
     PolicyEngine engine;
-    (void)engine.loadFromYAML(yamlPath());
+    if (!loadYamlOrSkip(engine, state)) {
+        return;
+    }
 
     // Route present in governance.yaml resource_mapping → "/admin/status" → vs-nfd
     // No X-Classification header so the engine must consult the mapping.
