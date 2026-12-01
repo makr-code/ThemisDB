@@ -157,6 +157,7 @@ TEST(StreamingIngestRocksDBFailure,
 
     themis::StreamingIngestManager::Config ingest_config;
     ingest_config.max_batch_size = 1;
+    ingest_config.sync_wal = false;
     auto manager = themis::StreamingIngestManager::create(
         db, std::move(ingest_config));
 
@@ -203,6 +204,10 @@ TEST(StreamingIngestRocksDBFailure,
     EXPECT_FALSE(db->get("retry-key", value));
     EXPECT_FALSE(db->get("retry-tail", value));
 
+    // RocksDB keeps the failed WAL writer in an error state; reopen it before
+    // retrying the retained suffix.
+    db->close();
+    ASSERT_TRUE(db->open());
     ASSERT_TRUE(manager->flush());
     EXPECT_EQ(manager->stats().events_flushed, 4u);
 

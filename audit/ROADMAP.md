@@ -286,8 +286,15 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   committed-prefix entries are excluded and the suffix precedes newer queued events. The new
   `tests/storage/test_streaming_ingest_rocksdb_failure.cpp` wraps a real RocksDB `Env` and fails a later WAL-file
   `Append`; it verifies `failed_offset`, that the committed prefix stays visible, that the failed suffix is retried
-  before a concurrently queued newer PUT, and that final values survive close/reopen. This is source coverage only
-  until the focused target is built and run; execution evidence remains open.
+  before a concurrently queued newer PUT, and that final values survive close/reopen. Focused Linux validation passed
+  on Ubuntu 24.04.5 LTS with CMake 3.31.6/GCC 13.3.0 on 2026-12-01: both
+  `test_streaming_ingest_retry_queue_StorageFocusedTests` and
+  `test_streaming_ingest_rocksdb_failure_StorageFocusedTests` passed (2/2).
+  Commands: `cmake --build /tmp/themis-sto10-min-build --target module_storage_test_streaming_ingest_rocksdb_failure_focused module_storage_test_streaming_ingest_retry_queue_focused -j4`;
+  `ctest --test-dir /tmp/themis-sto10-min-build -R 'test_streaming_ingest_(rocksdb_failure|retry_queue)_StorageFocusedTests' --output-on-failure`.
+  The failure injection uses `sync_wal=false` and retries after closing/reopening RocksDB; this does not establish same-writer
+  in-process recovery, fsync/crash durability, or results on other platforms/release workflows. Keep STO-10 in progress
+  until those applicable gates are evidenced.
   - Validation note (2026-11-02): no tests or benchmarks were run for this documentation follow-up. Local diagnostic
     configure was blocked by missing system `fmt`. Observed unrelated Actions Build Wave B Transaction run
     `41389381448` failed CMake configure because `yaml-cpp` was missing; its test gate failed because jobs were

@@ -151,7 +151,16 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
-    if(_stem STREQUAL "test_rocksdb_read_only_rejection" AND TARGET themis_security)
+    if((_stem STREQUAL "test_streaming_ingest_rocksdb_failure" OR
+        _stem STREQUAL "test_streaming_ingest_retry_queue") AND
+       TARGET themis_storage)
+        target_link_libraries(${_target} PRIVATE
+            ${_read_only_test_libs}
+            themis_storage
+            spdlog::spdlog
+            Threads::Threads
+        )
+    elseif(_stem STREQUAL "test_rocksdb_read_only_rejection" AND TARGET themis_security)
         target_link_libraries(${_target} PRIVATE
             ${_read_only_test_libs}
             themis_storage
