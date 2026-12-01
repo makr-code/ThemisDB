@@ -48,7 +48,7 @@ Production metadata runtime exists across schema discovery, consistency tooling,
   documented weaker semantics. Test controlled refresh/mutation interleavings
   and permitted TTL changes with real `SchemaManager` and ThreadSanitizer;
   cover lock ordering and avoid claiming database-wide transactional snapshots.
-- [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027)
+- [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027) — independent-process p50/p95/p99 plus peak-RSS runner delivered; representative hardware and approved thresholds pending
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)
 
@@ -160,7 +160,8 @@ pending; no runtime reproduction or performance result is claimed.
     PATCH/DELETE lock the authoritative storage key, so separate managers do
     not patch or delete from stale whole-record state. A real two-manager test
     covers create, non-overlapping property patches, retype, refresh convergence,
-    and deletion by a manager that never loaded the override.         **Remaining:** representative-hardware stress evidence. POSIX
+    and deletion by a manager that never loaded the override. **Remaining:**
+    representative-hardware stress evidence. POSIX
     `ProcessStopAfterDurableCommitRecoversOverride` now SIGKILLs a writer after
     the synchronous schema commit and before in-memory publication; a new
     manager recovers the table and relationship. The focused concurrent
@@ -251,7 +252,7 @@ representative evidence and closing integration/reliability gaps.
 - **Tasks:**
   - [ ] Define representative metadata workloads and scale points for table count (initial candidates: 100, 1,000, and 10,000), entity count, schema churn, concurrent readers/writers, and export volume; finalize against production workload evidence and record hardware, build profile, seed, and database state (Target: v2.5.0 alpha).
   - [ ] Extend the release benchmark manifest to cover actual `SchemaManager` cold/warm access, refresh/churn, consistency scan, lineage traversal, and exporter outcomes; label helper-only and stub-only cases as such (Target: v2.5.0 alpha).
-  - [ ] Record repeated-run p50/p95/p99, throughput, and memory results against the same workload; set the absolute p99 gate only after maintainers approve a measured SLO (Target: v2.5.0 beta).
+  - [ ] Record repeated-run p50/p95/p99, throughput, and memory results against the same workload; set the absolute p99 gate only after maintainers approve a measured SLO (Target: v2.5.0 beta) — process-level runner and local 1,000/10,000-table latency, throughput, and RSS evidence delivered; representative-hardware identity and approved SLO remain open.
   - [ ] Inventory public metadata contracts and classify the stale `metadata_api_contract.h` as retained/frozen, corrected, or deprecated before any API change (Target: v2.5.0 beta).
 - **Dependencies:** representative release hardware and benchmark runner; release-owner decision for workload and p99 SLO.
 - **Risk / trade-off:** hardware and workload variability can produce misleading thresholds; extra benchmark coverage increases CI/runtime cost. Do not treat initial runs as universal limits.

@@ -56,7 +56,10 @@ Human_Author: "ThemisDB Team"
   concurrency and two-manager tests passed under ThreadSanitizer without a race
   report. A real 1,000-table RocksDB stress test passed, and cache benchmarks
   now cover 1,000/10,000 tables; representative hardware and approved
-  p95/p99/SLO evidence remain open.
+  p95/p99/SLO evidence remain open. The release manifest and runner now
+  classify helper-only sources, execute five independent processes per mapped
+  case, and record p50/p95/p99, peak RSS, commands, seed, and host context
+  without claiming a pass.
 
 ## Consistency outcomes
 

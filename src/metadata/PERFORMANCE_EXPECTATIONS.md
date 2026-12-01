@@ -28,6 +28,15 @@
 - The mapped `BM_MetadataCache_*` cases below are present in the referenced
   benchmark source. Their presence does not establish that a current benchmark
   run was executed or that any expectation or gate was met.
+- [`benchmarks/metadata/release_benchmark_manifest.json`](../../benchmarks/metadata/release_benchmark_manifest.json)
+  is the machine-readable execution map. The runner
+  [`run_release_evidence.py`](../../benchmarks/metadata/run_release_evidence.py)
+  performs independent benchmark processes, enforces at least five processes
+  per case, and records across-process p50/p95/p99, whole-process peak RSS,
+  commands, seed, git/binary identity, hardware context, and the absence of an
+  approved absolute threshold or representative-host attestation. Helper-only
+  benchmark sources are classified separately. Non-Release binaries are
+  rejected unless an explicitly labeled diagnostic override is used.
 
 ## Specific Expectations
 
@@ -61,6 +70,12 @@ cannot satisfy a release requirement for full reconciliation.
 
 - Expectations are met when mapped benchmarks run reproducibly in release profile and remain inside configured thresholds.
 - Mapping should be expanded as additional metadata benchmark scenarios are introduced.
+- A 2026-12-01 five-process local run produced p50/p95/p99 evidence for
+  1,000/10,000-table cold and warm cases plus 1,000-table refresh and
+  eight-thread concurrent reads. It also captured items/s and Linux peak-RSS
+  percentiles. The run is an evidence-path validation on a 4-vCPU host, not a
+  release-pass claim: hardware sign-off and absolute p99 thresholds remain
+  unset.
 
 ## Source Verification (Module: metadata/performance)
 
@@ -68,5 +83,6 @@ cannot satisfy a release requirement for full reconciliation.
   - benchmarks/metadata/bench_metadata_cache.cpp
 - The mapped cases are present in that source. The expectations and gates above
   remain targets; this source reference is not evidence of a current run,
-  measured results, or a passing release gate. Release claims require recorded,
-  reproducible measurements and baseline comparisons.
+  measured results, or a passing release gate. The current runner can produce
+  process-level evidence, but release claims still require representative
+  hardware, an approved SLO, and baseline comparisons.

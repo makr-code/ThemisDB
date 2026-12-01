@@ -59,6 +59,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
+const bool kMetadataBenchmarkContextRegistered = [] {
+#ifdef NDEBUG
+    benchmark::AddCustomContext("themis_build_type", "release");
+#else
+    benchmark::AddCustomContext("themis_build_type", "debug");
+#endif
+    benchmark::AddCustomContext("metadata_seed", "42");
+    return true;
+}();
+
 /** Open a RocksDB instance at the given path. */
 static std::unique_ptr<RocksDBWrapper> openDb(const std::string& path) {
     RocksDBWrapper::Config cfg;
@@ -391,6 +401,7 @@ BENCHMARK(BM_MetadataCache_RefreshCache)
     ->Arg(10)
     ->Arg(50)
     ->Arg(100)
+    ->Arg(1000)
     ->Unit(benchmark::kMillisecond);
 
 // ============================================================================

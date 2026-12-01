@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 3
+- Changed: 0
 
 ## Added
 
@@ -33,6 +33,4 @@ Status: Active
 
 ## Changed
 
-- ai_context/developer_llm_wiki/METADATA.md
-- src/metadata/FUTURE_ENHANCEMENTS.md
-- src/metadata/ROADMAP.md
+- none
