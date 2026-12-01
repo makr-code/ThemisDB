@@ -52,10 +52,10 @@ struct HealthMonitorConfig {
     /// Automatically disable plugin after max failed recoveries
     bool auto_disable_on_failure = true;
     
-    /// Health check timeout
+    /// Advisory health-check timeout; current synchronous callbacks do not enforce cancellation.
     std::chrono::seconds health_check_timeout{10};
     
-    /// Recovery timeout
+    /// Advisory recovery timeout; current synchronous callbacks do not enforce cancellation.
     std::chrono::seconds recovery_timeout{30};
 };
 
@@ -204,7 +204,10 @@ public:
      * @brief Trigger immediate recovery for a plugin
      * 
      * @param name Plugin name
-     * @return Recovery result
+     * @return Recovery result. A bounded attempt limit returns an unsuccessful
+     *         result with `RECOVERY_NONE`; it does not silently retry.
+     * @note A successful action is confirmed by a post-recovery health check.
+     *       `DEGRADED` is an explicit successful-but-degraded result.
      */
     Result<RecoveryResult> triggerRecovery(const std::string& name);
     

@@ -63,9 +63,19 @@ chooses the collection interval and backend.
 
 The health monitor defaults are a 30-second check interval, three recovery
 attempts, exponential backoff beginning at five seconds and capped at 300
-seconds, a 10-second health-check timeout, and a 30-second recovery timeout.
+seconds, and configuration fields for 10-second health-check and 30-second
+recovery timeouts. The timeout fields are currently not enforced because
+health and recovery methods execute synchronously in process; they are
+configuration metadata, not a cancellation guarantee. Plugin implementations
+must therefore return promptly and cannot be assumed to have a killable
+recovery path. Recovery retries are bounded by `max_recovery_attempts`.
+Automatic and manual triggering share that bound. A successful recovery resets
+the consecutive budget; an action that remains unhealthy is a failed recovery,
+and a `DEGRADED` post-check is explicitly reported as degraded.
+
 These are defaults, not deployment SLOs. Validate actual plugin health-check
-and recovery behavior under the target workload.
+and recovery behavior under the target workload. Treat a blocking plugin
+health/recovery implementation as an operator-visible host-process risk.
 
 Hot-plug monitoring is disabled by default. When enabled, automatic load,
 reload, and unload flags default to true; set them explicitly to match the

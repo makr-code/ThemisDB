@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,9 +45,11 @@ separate `PluginState` values in `plugins_api_contract.h`.
 
 For manifest-based loading, the manager's validation path checks required
 `name` and `version`, the plugin-name character/path rules, current-edition and
-license-feature eligibility, manifest-side `.sig` policy, and the binary
-security policy before activation. A failure returns an error and should leave
-the plugin inactive. The implementation's `.sig` behavior is described
+license-feature eligibility, manifest-side `.sig` policy, the binary security
+policy, and compatibility metadata before activation. Malformed manifests are
+not registered. Compatibility checks cover the `plugin-abi-v2` identifier
+and inclusive minimum/maximum ThemisDB versions. A failure returns an error and
+leaves the plugin inactive. The implementation's `.sig` behavior is described
 precisely in [`TRUST.md`](./TRUST.md); it is not equivalent to the pinned-key
 Ed25519 catalog.
 
@@ -60,9 +62,10 @@ dependencies prevent a valid load order. Optional manifest fields include
 
 `PluginCapabilities` is a set of boolean declarations. The manager snapshots
 the plugin's reported capabilities after initialization. An explicit
-`checkCapabilityEscalation()` compares the live values to that snapshot; a new
-true flag beyond the snapshot marks the plugin restricted and returns an
-error. This check is not implicitly run on every plugin call.
+`checkCapabilityEscalation()` compares all declared flags, including provider
+policy capabilities, to that snapshot; a new true flag beyond the snapshot
+marks the plugin restricted and returns an error. This check is not implicitly
+run on every plugin call.
 
 `PluginCapabilityNegotiator` evaluates each requested capability and optional
 inclusive version range. Unknown capability names do not match. An empty
