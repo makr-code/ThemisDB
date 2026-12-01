@@ -183,15 +183,15 @@ The plan applies research methods to this module; the cited work does not establ
 - [x] define explicit error taxonomy for license/load/verify incident classes (Target: Q3 2026)
 
 ### Phase 2: Core Implementation
-- [?] verify hardening for loader/verifier and wire-server internals (Target: Q4 2026) — the cited high-cardinality test uses stubs; production-path evidence is pending
-- [?] validate platform-specific load behavior against bounded runtime contracts (Target: Q4 2026) — the cited THSTR-01 fixture does not load a shared library
+- [~] verify hardening for loader/verifier and wire-server internals (Target: Q4 2026) — focused production-path fixture and policy tests added; execution evidence pending
+- [~] validate platform-specific load behavior against bounded runtime contracts (Target: Q4 2026) — signed native fixture added; Linux/Windows execution and release evidence pending
 
 ### Phase 3: Error Handling and Edge Cases
-- [?] verify fail-safe behavior for signature, dependency, and runtime gate faults (Target: Q4 2026) — policy is documented; platform/configuration execution evidence is pending
+- [~] verify fail-safe behavior for signature, dependency, and runtime gate faults (Target: Q4 2026) — pre-open denial, strict manifests, bounded wire failures, and principal/authorization denial paths implemented; execution evidence pending
 - [?] verify diagnostics across license, lifecycle, and wire incident classes (Target: Q4 2026) — runbook mappings exist; live signal coverage is unverified
 
 ### Phase 4: Tests
-- [?] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — current stress/soak fixtures are stubs
+- [~] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — real signed shared-library and Protobuf frame tests added; stress/soak evidence remains pending
 - [?] validate deterministic stress behavior against core runtime concurrency (Target: Q4 2026) — existing stub fixtures do not establish runtime concurrency behavior
 
 ### Phase 5: Performance and Hardening

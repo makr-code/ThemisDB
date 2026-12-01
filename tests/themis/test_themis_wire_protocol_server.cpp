@@ -808,6 +808,29 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     EXPECT_TRUE(authorization_called);
     EXPECT_EQ(backend_calls.load(), 0);
 
+    auth.set_namespace_("tenant-b");
+    ASSERT_TRUE(auth.SerializeToString(&auth_payload));
+    WireFrameHeader reauth_header = auth_header;
+    reauth_header.payload_length = static_cast<uint32_t>(auth_payload.size());
+    boost::asio::write(client, boost::asio::buffer(serializeHeader(reauth_header)));
+    boost::asio::write(client, boost::asio::buffer(auth_payload));
+    std::array<uint8_t, HEADER_SIZE> reauth_error_header{};
+    boost::asio::read(client, boost::asio::buffer(reauth_error_header));
+    const auto reauth_error = deserializeHeader(reauth_error_header.data());
+    ASSERT_EQ(reauth_error.get_opcode(), OpCode::OP_ERROR);
+    std::vector<uint8_t> reauth_error_payload(reauth_error.payload_length);
+    boost::asio::read(client, boost::asio::buffer(reauth_error_payload));
+    ASSERT_GE(reauth_error_payload.size(), 4u);
+    const uint32_t reauth_code =
+        (static_cast<uint32_t>(reauth_error_payload[0]) << 24) |
+        (static_cast<uint32_t>(reauth_error_payload[1]) << 16) |
+        (static_cast<uint32_t>(reauth_error_payload[2]) << 8) |
+        static_cast<uint32_t>(reauth_error_payload[3]);
+    EXPECT_EQ(reauth_code, 0x0403u);
+    EXPECT_FALSE(session->is_authenticated())
+        << "A tenant-mismatched reauthentication must clear the prior principal";
+    EXPECT_FALSE(session->principal().has_value());
+
     WireProtocolSession::setQueryAqlFn({});
     session->close();
     client.close();

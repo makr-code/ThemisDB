@@ -32,7 +32,10 @@ Human_Author: "unknown"
 > `test_themis_core_grpc_service_bridge.cpp`,
 > `test_themis_highcardinality_stress.cpp`,
 > `test_themis_integration.cpp`, and
-> `test_themis_wire_protocol_server.cpp`.
+> `test_themis_wire_protocol_server.cpp`. A
+> `themis_test_module_security_fixture` shared-library target is additionally
+> registered to observe whether native constructors execute before or after
+> trust admission.
 >
 > **Focused validation attempt (2026-12-01):** documentation metadata tests
 > passed (`13/13`). A diagnostic CMake configure with tests enabled was
@@ -41,7 +44,10 @@ Human_Author: "unknown"
 > stopped because `fmt` was unavailable. Dependency installation could not be
 > performed in the sandbox. Therefore the current commit has no completed C++
 > build or CTest evidence. The added focused tests remain registered through
-> the existing module glob.
+> the existing module glob. Subsequent continuation added signed fixture and
+> real Protobuf credential/authorization tests; no C++ execution result was
+> available in the local environment. The native fixture itself was compiled
+> standalone with C++20 GCC, confirming its translation unit is valid.
 > No build, test, or benchmark execution was performed for this documentation
 > review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness
