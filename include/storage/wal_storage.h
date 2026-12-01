@@ -33,23 +33,41 @@ namespace themis {
  * mutation before it is applied to the primary store.  On startup the log
  * is replayed to recover any writes that were not yet flushed.
  *
- * ## Log entry format (binary, little-endian)
+ * ## Log entry formats (binary, little-endian)
  *
- *   [4 bytes] magic marker  (0xDBAB1234)
+ * New records use format v2:
+ *
+ *   [4 bytes] v2 magic marker  (0xDCAB1234)
  *   [8 bytes] sequence number (monotonically increasing)
  *   [1 byte]  entry type    (PUT=1, DELETE=2, CHECKPOINT=3)
  *   [4 bytes] key length
  *   [4 bytes] value length (0 for DELETE and CHECKPOINT)
+ *   [4 bytes] header CRC32 over magic through value length
  *   [N bytes] key data
  *   [M bytes] value data
- *   [4 bytes] CRC32 checksum over all preceding bytes in this entry
+ *   [4 bytes] CRC32 over the v2 header and payload
+ *   [4 bytes] commit marker (0xC04D17ED)
+ *   [8 bytes] committed sequence number
+ *   [8 bytes] total v2 frame size
+ *   [4 bytes] CRC32 over the commit marker, sequence, and frame size
  *
- * @warning In the current frame format, recovery uses the declared lengths to
- *          locate the CRC. If a corrupted length makes a final frame appear
- *          incomplete, recovery may truncate that frame as a torn tail before
- *          it can verify the CRC. Do not treat this case as fail-closed
- *          corruption handling; see the storage recovery roadmap for the
- *          versioned-format blocker and acceptance criteria.
+ * Legacy v1 frames use magic 0xDBAB1234, followed by sequence, type, key and
+ * value lengths, payload, and a CRC32 over the header and payload. The first
+ * four bytes identify the format; the v2 marker replaces, rather than follows,
+ * the v1 marker. Recovery checks the v2 header CRC before using either
+ * declared length and requires a valid commit boundary before replay.
+ * Existing v1 records remain readable and are not rewritten during upgrade.
+ * New records appended after v1 records use v2 and can coexist in a segment.
+ * A legacy v1 record whose full header declares bytes beyond EOF is ambiguous
+ * between a damaged length and an interrupted append; recovery fails closed
+ * and preserves that segment rather than truncating it. A v2 record with a
+ * valid header and physically incomplete final body/boundary may be truncated.
+ * Downgrading to a v1 binary after v2 records have been appended is unsupported;
+ * rollback requires restoring the pre-upgrade WAL/data backup.
+ *
+ * @warning A v1 full-header tail whose declared lengths exceed the remaining
+ *          segment now fails closed without truncation; operators must preserve
+ *          the segment and follow the approved recovery/restore procedure.
  *
  * ## Log rotation
  *
@@ -63,8 +81,9 @@ namespace themis {
  * descriptor (fd_), current segment ID, and segment state is protected by
  * mutex_. Exception safety is guaranteed:
  * - **open()**: Factory method; if openOrCreate() throws, the partial object is cleaned up.
- * - **append operations**: If an operation fails, fd_ and segment state remain valid for
- *   retry or further operations. No state corruption on exception.
+ * - **append operations**: A failed frame write is rolled back to its starting
+ *   byte offset before retry is allowed. If rollback itself fails, this instance
+ *   rejects further appends until reopened and recovered.
  * - **Destructor (~WALStorage)**: Guarantees fd_ is closed even during exception unwinding.
  *   Uses RAII (ScopedFileDescriptor) for file descriptor lifecycle.
  * - **Segment open/close**: fd_ transitions are atomic; old segment is fsynced and closed
@@ -74,8 +93,9 @@ namespace themis {
  *
  * - **open()**: Storage failures return Result; callback exceptions propagate. Factory
  *   success means a valid WALStorage object was returned.
- * - **appendPut/appendDelete/appendBatch()**: Return Result. On error, WAL state unchanged
- *   and ready for retry.
+ * - **appendPut/appendDelete/appendBatch()**: Return Result. A failed partial
+ *   frame write is truncated to its starting offset; failed truncation disables
+ *   further appends on this instance.
  * - **checkpoint()**: Return Result. May write CHECKPOINT entry; fsync is "best-effort"
  *   in timeout cases.
  * - **Destructor**: No-throw; uses lock (may block but never throws).
@@ -195,11 +215,12 @@ public:
      * @return Result<std::unique_ptr<WALStorage>> on success, Error on failure.
      *         Corrupt records, recovery timeouts, I/O errors, or a callback
      *         that aborts replay are reported as errors. A physically
-     *         incomplete final record is truncated to the last complete record
-     *         before the segment is reopened for appends, unless
-     *         reject_incomplete_tail is set, in which case open fails without
-     *         changing the tail. Corruption is skipped
-     *         only in SkipCorrupted mode, after the affected segment is quarantined.
+     *         incomplete final v2 header is truncated only when its available
+     *         bytes match the v2 magic prefix; an incomplete v2 body/boundary
+     *         is truncatable only after its full header checksum validates.
+     *         An ambiguous full-header v1 tail fails closed and remains
+     *         unchanged. Corruption is skipped only in SkipCorrupted mode,
+     *         after the affected segment is quarantined.
      * @note POSIX segment activation fsyncs directory metadata through the
      *       directory ancestry and fails on sync errors. On Windows, `_commit`
      *       flushes the file but this implementation does not claim power-loss
@@ -245,11 +266,15 @@ public:
      *                        failures, including the valid replay prefix,
      *                        byte/segment counters, elapsed time, and error.
      * @return WAL instance on success, or an error for corruption, timeout,
-     *         I/O failure, or callback abort. An incomplete physical tail is
-     *         truncated only in the latest segment, after that segment is
-     *         verified to have no later complete record. Incomplete data in an
-     *         earlier segment is corruption. Non-complete outcomes are emitted
-     *         to the storage audit diagnostic channel.
+     *         I/O failure, or callback abort. A partial v2 header is truncated
+     *         only when the available bytes match its magic prefix. A v2 tail
+     *         with a valid header checksum and incomplete body/commit boundary
+     *         is truncated only in the latest segment, after checking for a
+     *         later complete record. A full-header v1 tail whose declared
+     *         lengths exceed EOF fails closed without changing the segment
+     *         because corruption cannot be distinguished from an interrupted v1 append.
+     *         Incomplete data in an earlier segment is corruption.
+     *         Non-complete outcomes are emitted to the storage audit channel.
      * @note The deadline spans all replayed segments. Blocking file I/O and
      *       callbacks cannot be interrupted; overrun is reported at the next
      *       check after the operation returns.
@@ -420,6 +445,7 @@ private:
     uint64_t              current_segment_{0};// index of current segment file
     uint64_t              segment_bytes_{0};  // bytes written to current segment
     uint64_t              next_seq_{1};       // next sequence number to assign
+    bool                  append_blocked_{false}; // rollback failed after a partial write
 
     // Track segment IDs present on disk for cleanup
     std::vector<uint64_t> segments_;

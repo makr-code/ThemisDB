@@ -320,3 +320,35 @@ TEST(Wave4CT4PredicateLockDrop, CounterReflectsOnlyDrops) {
 
     EXPECT_EQ(lm.predicateLockDropCount(), 2u);
 }
+
+TEST(Wave4CT4PredicateLockDrop, ConcurrentCapacityRejectionsComplete) {
+    LockManager lm;
+    lm.setPredicateLockingEnabled(true);
+    lm.setMaxPredicateLocks(1);
+    ASSERT_TRUE(lm.acquirePredicateLock(1, "a", "m"));
+
+    constexpr size_t kRequests = 16;
+    std::atomic<bool> start{false};
+    std::atomic<size_t> rejected{0};
+    std::vector<std::thread> requests;
+    requests.reserve(kRequests);
+    for (size_t i = 0; i < kRequests; ++i) {
+        requests.emplace_back([&, i] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            if (!lm.acquirePredicateLock(i + 2, "n", "z")) {
+                rejected.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    start.store(true, std::memory_order_release);
+    for (auto& request : requests) {
+        request.join();
+    }
+
+    EXPECT_EQ(rejected.load(), kRequests);
+    EXPECT_EQ(lm.predicateLockDropCount(), kRequests);
+    EXPECT_EQ(lm.getPredicateLockCount(1), 1u);
+}

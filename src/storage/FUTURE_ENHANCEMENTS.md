@@ -56,17 +56,24 @@ Exact model backend not verifiable from final document text alone.
 - standardize incident taxonomy for durability and maintenance classes.
 - expand resilience tests for prolonged mixed write and recovery traffic.
 - broaden benchmark depth for allocator and mount-latency scenarios.
-- Resolve the WAL length-header ambiguity with a versioned frame or commit-boundary
-  design that validates declared lengths independently before destructive tail
-  repair. A corrupted completed ACKed frame must not be silently dropped, while
-  a genuine interrupted append remains recoverable. Specify migration, rollback,
-  and compatibility behavior before changing the on-disk contract; do not add an
-  unapproved legacy fallback or quarantine path.
+- [~] Resolve the WAL length-header ambiguity with the approved v2 frame:
+  distinct format magic, a header CRC validated before lengths, payload CRC,
+  and an independent checksummed commit boundary. Read legacy v1 records
+  explicitly without rewriting them; fail closed and preserve bytes when a
+  full v1 header declares data beyond EOF, because v1 cannot distinguish a
+  corrupt length from an interrupted append. New records can follow legacy
+  frames in one segment. Rollback after the first v2 append requires restoring
+  a pre-upgrade WAL/data backup; in-place downgrade is unsupported. Do not add
+  implicit compatibility or quarantine behavior.
 
 ## Test Strategy
 
 - unit and integration suites for persistence, recovery, and maintenance paths.
 - regressions for WAL replay, PITR faults, and tiered/blob edge failures.
+- STO-01 focused cases must mutate all 64 bits in the eight v2 length bytes and
+  verify corruption is rejected without any WAL byte changes; also verify
+  mixed legacy/v2 replay, preserved ambiguous legacy tails, successful normal
+  replay, and truncation of genuinely incomplete v2 tails.
 - The WAL process-crash CTests require Python 3.10 or newer. Without a suitable
   interpreter, configuration warns and omits both tests; CI must treat missing
   crash-test registrations as a failure rather than evidence of a passing run.
@@ -222,16 +229,14 @@ Exact model backend not verifiable from final document text alone.
   smaller declared lengths reached CRC validation and failed closed without
   truncation. Each byte's low-bit flip was among the 61 data-loss outcomes.
   The verifier exited 6 only after recovery because its expected count was 12.
-  This confirms loss of an acknowledged PUT on most length-bit corruptions. No production fix is claimed:
-  resolving it requires an approved versioned framing/commit-boundary design
-  that distinguishes a genuinely torn append from corrupted declared lengths.
-  Diagnostic report: `wal-tail-length-all-bits.json` in the Windows build's
-  `test-results/`.
-  Until then, STO-01 is not fail-closed for this case. Required acceptance:
-  all eight length-byte faults preserve the acknowledged prefix and original
-  evidence, while each genuine partial-tail boundary retains its specified
-  recovery behavior. Migration and rollback must be explicit; no silent
-  compatibility fallback is allowed.
+  This historical probe confirms loss of an acknowledged PUT on most
+  length-bit corruptions. Diagnostic report:
+  `wal-tail-length-all-bits.json` in the Windows build's `test-results/`.
+  The approved v2 framing now validates header lengths before using them and
+  the legacy v1 ambiguity fails closed without truncation. New regression
+  source covers all 64 length bits and genuine incomplete v2 tails; execution
+  remains pending, so STO-01 is not closed. Migration/rollback behavior is
+  documented and no silent compatibility fallback is used.
 - The current hardened harness passed 1,000 local Windows iterations per
   scenario on 2026-11-04, including first-recovery boundaries, repeat-recovery
   byte stability and reader error checks. Reports

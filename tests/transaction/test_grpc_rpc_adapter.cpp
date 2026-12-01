@@ -107,6 +107,68 @@ static DistributedTransactionManager::RpcPhase1Fn makeP1Fn(bool vote) {
     };
 }
 
+TEST(GrpcRpcAdapterPreflight, RemoteAdmissionRequiresBothExplicitPhaseBridges) {
+    struct RpcBridgeReset {
+        ~RpcBridgeReset() {
+            DistributedTransactionManager::clearRpcPhase1Fn();
+            DistributedTransactionManager::clearRpcPhase2Fn();
+        }
+    } reset;
+
+    DistributedTransactionManager::clearRpcPhase1Fn();
+    DistributedTransactionManager::clearRpcPhase2Fn();
+
+    DistributedTransactionManager dtm("coord-preflight", makeConfig());
+    Participant remote;
+    remote.node_id = "node-preflight";
+    remote.endpoint = "127.0.0.1:50051";
+
+    EXPECT_THROW(dtm.beginDistributed({remote}), std::invalid_argument);
+    EXPECT_EQ(dtm.activeTransactionCount(), 0u);
+
+    DistributedTransactionManager::setRpcPhase1Fn(makeP1Fn(true));
+    EXPECT_THROW(dtm.beginDistributed({remote}), std::invalid_argument);
+    EXPECT_EQ(dtm.activeTransactionCount(), 0u);
+
+    DistributedTransactionManager::setRpcPhase2Fn(
+        [](const std::string&, const std::string&, bool) {});
+    EXPECT_FALSE(dtm.beginDistributed({remote}).empty());
+    EXPECT_EQ(dtm.activeTransactionCount(), 1u);
+}
+
+TEST(GrpcRpcAdapterPreflight, EngagedEmptyRpcCallbacksAreNotTransports) {
+    struct RpcBridgeReset {
+        ~RpcBridgeReset() {
+            DistributedTransactionManager::clearRpcPhase1Fn();
+            DistributedTransactionManager::clearRpcPhase2Fn();
+        }
+    } reset;
+
+    DistributedTransactionManager::clearRpcPhase1Fn();
+    DistributedTransactionManager::clearRpcPhase2Fn();
+
+    Participant remote;
+    remote.node_id = "node-empty-callback";
+    remote.endpoint = "127.0.0.1:50051";
+
+    auto phase1_config = makeConfig();
+    phase1_config.wal_directory.clear();
+    phase1_config.phase1_rpc_fn.emplace();
+    phase1_config.phase2_rpc_fn =
+        [](const std::string&, const std::string&, bool) {};
+    DistributedTransactionManager phase1_empty("coord-empty-p1", phase1_config);
+    EXPECT_THROW(phase1_empty.beginDistributed({remote}), std::invalid_argument);
+    EXPECT_EQ(phase1_empty.activeTransactionCount(), 0u);
+
+    auto phase2_config = makeConfig();
+    phase2_config.wal_directory.clear();
+    phase2_config.phase1_rpc_fn = makeP1Fn(true);
+    phase2_config.phase2_rpc_fn.emplace();
+    DistributedTransactionManager phase2_empty("coord-empty-p2", phase2_config);
+    EXPECT_THROW(phase2_empty.beginDistributed({remote}), std::invalid_argument);
+    EXPECT_EQ(phase2_empty.activeTransactionCount(), 0u);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: build a Phase-2 fn that records calls
 // ─────────────────────────────────────────────────────────────────────────────
