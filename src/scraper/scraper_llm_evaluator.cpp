@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 
@@ -91,22 +92,40 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
         double threshold) {
     EvaluationResult result;
 
+    if (!std::isfinite(threshold) || threshold < 0.0 || threshold > 1.0) {
+        result.evaluation_failed = true;
+        result.discard_reason = "Invalid quality threshold";
+        return result;
+    }
+
     // Find outermost JSON object
     const std::size_t first = response.find('{');
     const std::size_t last  = response.rfind('}');
     if (first == std::string::npos || last == std::string::npos || last < first) {
+        result.evaluation_failed = true;
         result.discard_reason = "LLM returned no JSON";
-        result.below_threshold = true;
         return result;
     }
 
     try {
         const json j = json::parse(response.substr(first, last - first + 1));
 
-        if (j.contains("quality_score") && j["quality_score"].is_number())
+        if (!j.is_object() ||
+            !j.contains("quality_score") || !j["quality_score"].is_number() ||
+            !j.contains("gap_relevance") || !j["gap_relevance"].is_number()) {
+            result.evaluation_failed = true;
+            result.discard_reason = "LLM JSON missing numeric score fields";
+            return result;
+        }
+        if (j["quality_score"].is_number())
             result.quality_score = j["quality_score"].get<double>();
-        if (j.contains("gap_relevance") && j["gap_relevance"].is_number())
+        if (j["gap_relevance"].is_number())
             result.gap_relevance = j["gap_relevance"].get<double>();
+        if (!result.hasValidScores()) {
+            result.evaluation_failed = true;
+            result.discard_reason = "LLM scores must be finite values in [0, 1]";
+            return result;
+        }
         if (j.contains("summary") && j["summary"].is_string())
             result.summary = j["summary"].get<std::string>();
         if (j.contains("discard_reason") && j["discard_reason"].is_string())
@@ -119,8 +138,12 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
             }
         }
     } catch (const json::parse_error& e) {
+        result.evaluation_failed = true;
         result.discard_reason = std::string("JSON parse error: ") + e.what();
-        result.below_threshold = true;
+        return result;
+    } catch (const json::exception& e) {
+        result.evaluation_failed = true;
+        result.discard_reason = std::string("Invalid LLM JSON: ") + e.what();
         return result;
     }
 
@@ -137,6 +160,13 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
         const GapContext&  gap,
         double             threshold) {
     EvaluationResult result = {};
+    result.used_fallback = true;
+
+    if (!std::isfinite(threshold) || threshold < 0.0 || threshold > 1.0) {
+        result.evaluation_failed = true;
+        result.discard_reason = "Invalid quality threshold";
+        return result;
+    }
 
     if (text.empty()) {
         result.discard_reason  = "Empty text";
@@ -152,6 +182,9 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
     // Keyword density scoring
     int hits = 0;
     for (const auto& kw : gap.keywords) {
+        if (kw.empty()) {
+            continue;
+        }
         std::string lkw = kw;
         std::transform(lkw.begin(), lkw.end(), lkw.begin(),
                        [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
@@ -176,6 +209,7 @@ bool ScraperLLMEvaluator::isLlmAvailable() const {
     result.summary = "(heuristic) " + std::to_string(hits) + " keyword hits in "
                    + std::to_string(text.size()) + " chars";
     result.below_threshold = result.quality_score < threshold;
+    result.fallback_reason = "LLM evaluator unavailable or failed";
 
     if (result.below_threshold && result.discard_reason.empty()) {
         result.discard_reason = "Heuristic quality score "
@@ -206,15 +240,22 @@ EvaluationResult ScraperLLMEvaluator::evaluate(
 
             const auto response =
                 themis::llm::LLMPluginManager::instance().generate(req);
-            return parseLlmResponse(response.text, threshold);
+            const auto parsed = parseLlmResponse(response.text, threshold);
+            if (!parsed.evaluation_failed) {
+                return parsed;
+            }
+            return parsed;
+        } catch (const std::exception&) {
+            // Fall through to heuristic on any LLM error
         } catch (...) {
             // Fall through to heuristic on any LLM error
         }
     }
 #endif
-    return heuristicScore(text, gap, threshold);
+    auto fallback = heuristicScore(text, gap, threshold);
+    fallback.fallback_reason = "LLM backend unavailable or inference failed";
+    return fallback;
 }
 
 } // namespace scraper
 } // namespace themis
-

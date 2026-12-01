@@ -26,23 +26,34 @@ Security review focuses on inputs and external fetches, URL-policy limits, rende
 | Threat | Current Mitigation Surface |
 |---|---|
 | unsafe/unapproved source traversal | HTTP(S)-only string matching in `UrlPolicy`; no redirect destination recheck or general egress control |
-| malformed content / parser mismatch | parser may return empty results; no unified diagnostic event is emitted by `ScraperPlugin` |
+| malformed content / parser mismatch | short/invalid extraction is rejected and classified through stats/diagnostics |
 | untrusted page content sent to an LLM | page text is included in evaluation prompt; the result is a heuristic/model score, not authorization or factual verification |
-| renderer process risk | configured external command receives the URL; timeout enforcement is delegated to the renderer command |
+| renderer process risk | configured external command receives the URL; POSIX process-group timeout/output limits are independently enforced |
 | provenance loss in output | record builders stamp provenance fields on relational, graph, and vector records |
 
 ## Implemented Security Controls
 
-- `UrlPolicy` permits only `http://` and `https://`, applies blacklist checks before whitelist checks, and supports simple prefix/limited `*` matching. Empty whitelist means any remaining HTTP(S) URL. The plugin checks explicit seed and HTML result URLs, but selected catalog seed URLs are added without that check and the exact API endpoint is exempted during API result filtering. These string patterns are not robust hostname validation.
+- `UrlPolicy` permits only `http://` and `https://`, applies blacklist checks
+  before whitelist checks, requires a non-empty authority, and supports simple
+  prefix/limited `*` matching. The plugin checks explicit/catalog seeds,
+  catalog API endpoints, and HTML result URLs; the exact configured API
+  endpoint is exempt during item filtering. These string patterns are not
+  resolved-hostname validation.
 - The libcurl fetch paths enable TLS peer and hostname verification and follow redirects. Redirect destinations are not rechecked by the plugin's `UrlPolicy`; apply network egress controls outside the process.
-- `respect_robots`, `same_domain_only`, crawl `max_depth`, and crawl `max_pages` are parsed but not enforced in the main loop. `scraper_robots.*` and `scraper_sitemap.*` are independent helpers.
+- `respect_robots`, `same_domain_only`, and crawl `max_depth` remain parsed but
+  unenforced. `crawl_options.max_pages` now bounds HTML requests and caps API
+  pagination. `scraper_robots.*` and `scraper_sitemap.*` are independent
+  helpers.
 - API keys named by a catalog source's `api_key_env` are read from the environment and placed in an Authorization bearer header. Protect environment access and redact credentials.
-- `ScraperPlugin` does not emit `ScraperDiagnosticEvent` events. Diagnostic types and `faultClassOf()` exist as standalone helpers; parser/fetch/evaluation outcomes are not universally reported through them.
+- `ScraperPlugin` emits `ScraperDiagnosticEvent` events to an injected sink
+  for fetch/render/parse/evaluation/write/flush paths. The default no-op sink
+  is not production observability; configure redaction and retention.
 - `ScraperRecordBuilder` stamps provenance. The vector builder leaves its embedding empty; this is not evidence of semantic indexing.
 
 ## Security Follow-ups
 
-- Wire and verify a diagnostic sink through the plugin if end-to-end structured fault reporting is required.
+- Configure and verify an operator-visible diagnostic sink with redaction and
+  retention before using end-to-end structured fault reporting.
 - Enforce and test redirect-aware egress policy, renderer process deadlines, robots/domain rules, and crawl-wide limits before describing them as runtime controls.
 
 ## Sourcecode Verification (Module: scraper/security)

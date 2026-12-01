@@ -105,6 +105,11 @@ public:
  *
  * Example renderer_cmd:
  *   "node /opt/themis/scripts/renderer.js"
+ *
+ * @note On POSIX, request timeout and kMaxPageContentBytes are enforced and a
+ *       violating child is terminated. The Windows _popen path currently
+ *       relies on the renderer to honor --timeout and does not provide an
+ *       independent kill deadline.
  */
 class SubprocessJSRenderer : public IScraperJSRenderer {
 public:
@@ -167,4 +172,3 @@ private:
 
 } // namespace scraper
 } // namespace themis
-
