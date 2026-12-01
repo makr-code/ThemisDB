@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -66,26 +66,16 @@ manifest, not the referenced binary bytes directly. Native binaries are
 subsequently passed to `ModuleLoader`; the WASM fallback is returned for handoff
 to its runtime.
 
-`module_security.cpp` mutates a local policy after constructing the verifier
-with a copy and does not update that copy in its constructor. The initial
-verifier copy therefore retains the `PluginSecurityPolicy` struct defaults; the
-later `NDEBUG` assignments do not create the intended debug/release split until
-a setter updates the verifier. Do not claim that unsigned modules are accepted
-by default in development builds. A caller can still change signature/unsigned
-settings through the exposed loader setters.
-
-The current [`ModuleSecurityVerifier`](../themis/module_security.cpp) starts
-with an empty signer-fingerprint list and exposes no signer-pin setter in
-[`module_loader.h`](../../include/themis/base/module_loader.h). Unlike
-`PluginManager`, this path does not read
-`THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS` in the inspected adapter/host.
-The underlying verifier requires a pinned signer, so a valid signature alone
-cannot pass that path without a pin-provisioning integration. Additionally,
-when a `modules` configuration block is present,
-[`main_server.cpp`](../main_server.cpp) defaults `require_signature` to
-`false` and passes it to the verifier, which rejects disabled signature
-verification. These source-level findings are not a runtime test result;
-resolution and supported-profile tests are tracked in the
+[`ModuleSecurityVerifier`](../themis/module_security.cpp) initializes the
+effective `PluginSecurityPolicy` before constructing the verifier and loads
+signer fingerprints from `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS`.
+Malformed pins fail construction, while missing or untrusted pins cause
+verification to fail closed. Runtime setters reject attempts to disable
+signature checks or allow unsigned modules. When a `modules` configuration
+block is present, [`main_server.cpp`](../main_server.cpp) defaults to
+`require_signature: true` and `allow_unsigned: false`. These source-level
+findings are not yet a complete signed-fixture/runtime test result;
+supported-profile tests remain tracked in the
 [themis roadmap](../themis/ROADMAP.md).
 
 The normal path does not call `checkCRL()` or `checkOCSP()`. Those calls appear

@@ -55,6 +55,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [MAINTENANCE.md](MAINTENANCE.md) — maintenance runtime API, CRUD churn enforcement, persistence, and unverified benchmark gates
 - [SCRAPER.md](SCRAPER.md) — evidence-first scraper validation, degradation, bounded failure, and remaining release gates
 - [PROJECTS.md](PROJECTS.md) — lifecycle atomicity, explicit degraded audit state, configuration/trust boundaries, and release evidence gates
+- [THEMIS.md](THEMIS.md) — core trust-policy, wire degradation, bounded failure semantics, and release evidence boundaries
 - [AI_WORKING.md](AI_WORKING.md) — working-artifact authority boundaries, compaction/archive semantics, tests, and current workflow evidence
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [SOURCE_MANIFEST.json](SOURCE_MANIFEST.json)

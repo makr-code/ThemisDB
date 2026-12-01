@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -70,6 +70,26 @@ behavior; this summary is not a substitute for their Doxygen comments.
   [`include/themis/base/module_loader.h`](../../include/themis/base/module_loader.h)
   and [`include/themis/network/wire_protocol_server.hpp`](../../include/themis/network/wire_protocol_server.hpp);
   consult those headers for exact parameters, ownership, and error semantics.
+
+## Wire failure and degraded-state contract
+
+- The v1 Protobuf `AuthResponse` carries a username and namespace but no
+  verifiable credential. `WireProtocolSession` therefore rejects every v1
+  authentication attempt, clears any asserted identity, and leaves the
+  session unauthenticated. A nonempty username is not an authenticated
+  principal and must never reach backend callbacks.
+- Unauthenticated data operations return the documented authentication error
+  before request dispatch. A missing AQL, geo, time-series, or graph backend is
+  a degraded state: the session returns error `503` instead of terminating the
+  I/O callback or reporting success.
+- The module supports no insecure unsigned-module fallback. `require_signature`
+  must be `true` and `allow_unsigned` must be `false`; attempts to weaken these
+  settings throw `std::invalid_argument`. Missing or malformed signer pins fail
+  closed during verifier construction or module verification.
+- A valid credential-bearing authentication exchange and per-operation
+  authorization remain required before the Protobuf listener can become a
+  production authentication surface. This document does not claim that
+  listener exposure is currently safe for tenant-isolated workloads.
 
 ## Compatibility and caller guidance
 

@@ -1063,14 +1063,13 @@ void WireProtocolSession::handle_hello(const v1::HelloRequest& /*req*/) {
  * @details Calls: username(), empty(), namespace_(), send_ok(), send_error().
  */
 void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
-    if (!req.username().empty()) {
-        authenticated_ = true;
-        username_       = req.username();
-        namespace_      = req.namespace_();
-        send_ok("AUTH_OK");
-    } else {
-        send_error(0x10, "Authentication failed: missing username");
-    }
+    (void)req;
+    authenticated_ = false;
+    username_.clear();
+    namespace_.clear();
+    send_error(0x10,
+        "Authentication unavailable: this protocol version carries no "
+        "verifiable credential");
 }
 
 /**
@@ -1187,10 +1186,8 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
         fn = s_query_aql_fn;
     }
     if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: AQL engine not wired to wire protocol session. "
-            "AqlQueryFn injection is mandatory. Wire the AQL engine at startup "
-            "via WireProtocolSession::setQueryAqlFn().");
+        send_error(503, "AQL backend is not connected to the protobuf wire session");
+        return;
     }
     try {
         auto results = fn(req.aql());
@@ -1234,9 +1231,8 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
         send_error(0x0007, std::string("AQL query failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: AQL query execution is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "AQL query execution is unavailable in this protobuf wire build");
 #endif
 }
 
@@ -1391,10 +1387,8 @@ void WireProtocolSession::handle_geo_query(
         fn = s_geo_query_fn;
     }
     if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Geospatial engine not wired to wire protocol session. "
-            "GeoQueryFn injection is mandatory. Wire the Geo engine at startup "
-            "via WireProtocolSession::setGeoQueryFn().");
+        send_error(503, "Geospatial backend is not connected to the protobuf wire session");
+        return;
     }
     try {
         auto response = fn(req);
@@ -1403,9 +1397,8 @@ void WireProtocolSession::handle_geo_query(
         send_error(0x0007, std::string("GEO_QUERY failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Geospatial query execution is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Geospatial query execution is unavailable in this protobuf wire build");
 #endif
 }
 
@@ -1442,10 +1435,9 @@ void WireProtocolSession::handle_timeseries_query(
         fn = s_timeseries_query_fn;
     }
     if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Time-series storage not wired to wire protocol session. "
-            "TimeseriesQueryFn injection is mandatory. Wire the Timeseries engine at startup "
-            "via WireProtocolSession::setTimeseriesQueryFn().");
+        send_error(503,
+            "Time-series backend is not connected to the protobuf wire session");
+        return;
     }
     try {
         auto response = fn(req);
@@ -1454,9 +1446,8 @@ void WireProtocolSession::handle_timeseries_query(
         send_error(0x0007, std::string("TIMESERIES_QUERY failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Time-series storage is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Time-series query execution is unavailable in this protobuf wire build");
 #endif
 }
 
@@ -1636,10 +1627,9 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
         fn = s_graph_traverse_fn;
     }
     if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Graph traversal engine not wired to wire protocol session. "
-            "GraphTraverseFn injection is mandatory. Wire the Graph engine at startup "
-            "via WireProtocolSession::setGraphTraverseFn().");
+        send_error(503,
+            "Graph backend is not connected to the protobuf wire session");
+        return;
     }
     try {
         const std::string response_bytes = fn(raw_payload);
@@ -1688,9 +1678,8 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
         send_error(0x0007, std::string("GRAPH_TRAVERSE failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Graph traversal is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Graph traversal is unavailable in this protobuf wire build");
     auto _ = raw_payload;
 #endif
 }
@@ -2061,5 +2050,4 @@ void WireProtocolServer::handle_accept(
 
 } // namespace wire
 } // namespace themis
-
 

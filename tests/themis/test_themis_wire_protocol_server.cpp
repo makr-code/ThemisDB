@@ -12,6 +12,7 @@
 
 #include <boost/asio.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -649,6 +650,64 @@ TEST(WireProtocolV1ThemisAuth, AuthFailsWithEmptyUsername) {
     EXPECT_FALSE(accepted);
 }
 
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    tcp::acceptor acceptor(ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor.local_endpoint().port();
+
+    tcp::socket client(ioc);
+    client.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    tcp::socket server_socket(ioc);
+    acceptor.accept(server_socket);
+
+    auto session =
+        std::make_shared<WireProtocolSession>(std::move(server_socket));
+    session->start();
+
+    v1::AuthResponse auth;
+    auth.set_username("unverified-user");
+    auth.set_namespace_("tenant-a");
+    std::string payload;
+    ASSERT_TRUE(auth.SerializeToString(&payload));
+
+    WireFrameHeader header{};
+    header.magic = WIRE_MAGIC;
+    header.version = WIRE_VERSION_1;
+    header.opcode = static_cast<uint8_t>(OpCode::OP_AUTH_RESPONSE);
+    header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
+    header.payload_length = static_cast<uint32_t>(payload.size());
+
+    const auto header_bytes = serializeHeader(header);
+    std::thread io_thread([&ioc] { ioc.run(); });
+    boost::asio::write(client, boost::asio::buffer(header_bytes));
+    boost::asio::write(client, boost::asio::buffer(payload));
+
+    std::array<uint8_t, HEADER_SIZE> response_header{};
+    boost::asio::read(client, boost::asio::buffer(response_header));
+    const auto response = deserializeHeader(response_header.data());
+    ASSERT_EQ(response.get_opcode(), OpCode::OP_ERROR);
+    ASSERT_GE(response.payload_length, 4u);
+
+    std::vector<uint8_t> response_payload(response.payload_length);
+    boost::asio::read(client, boost::asio::buffer(response_payload));
+    const uint32_t error_code =
+        (static_cast<uint32_t>(response_payload[0]) << 24) |
+        (static_cast<uint32_t>(response_payload[1]) << 16) |
+        (static_cast<uint32_t>(response_payload[2]) << 8) |
+        static_cast<uint32_t>(response_payload[3]);
+    EXPECT_EQ(error_code, 0x10u);
+    EXPECT_FALSE(session->is_authenticated());
+    EXPECT_TRUE(session->username().empty());
+
+    session->close();
+    client.close();
+    ioc.stop();
+    io_thread.join();
+}
+#endif
+
 // --- GET input validation ---------------------------------------------------
 
 TEST(WireProtocolV1ThemisGet, EmptyCollectionWouldBeRejected) {
@@ -1240,4 +1299,3 @@ TEST(DeprecatedWireSessionBridgeTest, NullptrClearIsIdempotent) {
 #elif defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
-

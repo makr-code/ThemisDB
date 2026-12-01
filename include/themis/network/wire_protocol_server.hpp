@@ -347,7 +347,15 @@ void setWireTSQueryFn(WireTSQueryFn fn);
 [[deprecated("Use WireProtocolServer::setGraphTraverseFn() or WireProtocolSession::setGraphTraverseFn() instead.")]]
 void setWireGraphTraversalFn(WireGraphTraversalFn fn);
 
-/** @brief Wire protocol session object. */
+/**
+ * @brief Protobuf wire-protocol session with explicit degraded authentication.
+ *
+ * The v1 `AuthResponse` message contains only a caller-supplied username and
+ * namespace, not a verifiable credential. Until a credential-bearing,
+ * versioned authentication exchange exists, every authentication attempt is
+ * rejected and the session remains unauthenticated. Callers must not use a
+ * username or namespace as proof of identity.
+ */
 class WireProtocolSession : public std::enable_shared_from_this<WireProtocolSession> {
 public:
     using socket_t = boost::asio::ip::tcp::socket;
@@ -406,7 +414,10 @@ public:
     }
     
     const std::string& session_id() const { return session_id_; }
+    /// @brief True only when a protocol version has completed verified authentication.
     bool is_authenticated() const { return authenticated_; }
+
+    /// @brief Verified principal name; empty in the current v1 protocol.
     const std::string& username() const { return username_; }
 
     // ─── Engine injection (stub #281 bridge) ─────────────────────────────

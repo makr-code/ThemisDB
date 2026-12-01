@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-24"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,12 +36,13 @@ deployment.
 The [`themis::wire` server](wire_protocol_server.cpp) is a distinct
 Protobuf-aware implementation from the JSON server in
 [`src/network`](../network/wire_protocol_server.cpp), despite an old source
-comment describing the implementations as the same. In the Protobuf handler,
-a nonempty client-supplied username sets `authenticated_`; no credential is
-verified on that path. An authenticated session can reach injected AQL
-callbacks. Build inclusion does not establish an active listener or accessible
-backend. Do not rely on this session flag as an identity guarantee; the
-[roadmap](ROADMAP.md) tracks fail-closed remediation.
+comment describing the implementations as the same. Its v1 `AuthResponse`
+contains only a caller-supplied username and namespace, so the handler rejects
+the assertion, clears identity state, and leaves the session unauthenticated.
+Backend callbacks cannot be reached through the v1 authentication claim.
+Missing query, geo, time-series, or graph backends return an explicit degraded
+`503` response rather than throwing from an asynchronous callback. Build
+inclusion does not establish an active listener or accessible backend.
 
 **Target:** Align artifact identity, trusted pins, policy and fail-closed
 activation with [ROADMAP.md](ROADMAP.md), independently of per-operation

@@ -407,14 +407,16 @@ public:
     std::vector<LoadedModule> getAllLoadedModules() const;
     
     /**
-     * @brief Set whether to require signature verification
-     * @param require If true, reject unsigned modules (production mode)
+     * @brief Require signed and signer-pinned module verification.
+     * @param require Must be true; disabling verification is invalid.
+     * @throws std::invalid_argument if @p require is false.
      */
     void setRequireSignature(bool require);
     
     /**
-     * @brief Set whether to allow unsigned modules
-     * @param allow If true, allow unsigned modules (development mode)
+     * @brief Configure the unsigned-module compatibility flag.
+     * @param allow Must be false; unsigned modules are never accepted.
+     * @throws std::invalid_argument if @p allow is true.
      */
     void setAllowUnsigned(bool allow);
     
@@ -788,9 +790,17 @@ public:
     std::string calculateFileHash(const std::string& modulePath);
     
     /**
-     * @brief Set security policy
+     * @brief Require signed and signer-pinned module verification.
+     * @param require Must be true; disabling verification is invalid.
+     * @throws std::invalid_argument if @p require is false.
      */
     void setRequireSignature(bool require);
+
+    /**
+     * @brief Configure unsigned-module handling.
+     * @param allow Must be false; unsigned modules are never accepted.
+     * @throws std::invalid_argument if @p allow is true.
+     */
     void setAllowUnsigned(bool allow);
     void addWhitelistedHash(const std::string& hash);
     void addBlacklistedHash(const std::string& hash);

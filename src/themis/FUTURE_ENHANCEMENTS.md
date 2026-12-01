@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-07"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Themis Core Module - Future Enhancements
 
 <!-- Status: current | validated: 2026-08-07 -->
@@ -25,12 +39,28 @@
 | lifecycle interfaces | explicit secure load/verify/dependency contracts |
 | wire interfaces | bounded session and error behavior |
 
+### Wire authentication contract
+
+The v1 Protobuf authentication message is intentionally fail-closed: it
+carries no verifiable credential and cannot establish a principal. A future
+version must add a credential-bearing challenge/response, strict version
+negotiation, principal propagation to backend and authorization callbacks, and
+bounded credential/revocation failure behavior. Missing-provider state must
+return an observable denial and must never preserve a previous asserted
+identity.
+
 ## Implementation Notes
 
 - tighten parity between trust verification and module loader diagnostics.
 - standardize incident taxonomy for license/verify/wire classes.
 - expand resilience tests for sustained loader and wire runtime pressure.
 - broaden benchmark depth for module lifecycle and core session workloads.
+
+Module-loader policy changes must preserve the current invariant: signature
+verification cannot be disabled and unsigned modules are not a compatibility
+fallback. Signer pins originate from
+`THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS`; malformed pins are configuration
+errors, not permission to degrade to unverified loading.
 
 ## Test Strategy
 

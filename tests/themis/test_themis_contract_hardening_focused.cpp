@@ -5,10 +5,12 @@
  */
 
 #include <gtest/gtest.h>
+#include "themis/base/module_loader.h"
 #include "themis/themis_api_contract.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 using namespace themis::engine;
@@ -66,4 +68,13 @@ TEST(ThemisContractTest, THE07_EditionMismatchIsFirstCode) {
 
 TEST(ThemisContractTest, THE08_FeatureUnknownIsSecondCode) {
     EXPECT_EQ(static_cast<int32_t>(ThemisError::kFeatureUnknown), 7801);
+}
+
+TEST(ThemisContractTest, ModuleSecurityCannotBeWeakenedAtRuntime) {
+    themis::modules::ModuleSecurityVerifier verifier;
+
+    EXPECT_THROW(verifier.setRequireSignature(false), std::invalid_argument);
+    EXPECT_THROW(verifier.setAllowUnsigned(true), std::invalid_argument);
+    EXPECT_NO_THROW(verifier.setRequireSignature(true));
+    EXPECT_NO_THROW(verifier.setAllowUnsigned(false));
 }

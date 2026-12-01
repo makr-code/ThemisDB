@@ -2501,8 +2501,8 @@ int main(int argc, char* argv[]) {
             bool modules_configured = false;
             if (cfg && cfg->contains("modules")) {
                 const auto& mcfg = (*cfg)["modules"];
-                bool require_sig   = mcfg.value("require_signature", false);
-                bool allow_unsigned = mcfg.value("allow_unsigned", true);
+                bool require_sig   = mcfg.value("require_signature", true);
+                bool allow_unsigned = mcfg.value("allow_unsigned", false);
                 std::string manifest = mcfg.value("hash_manifest", std::string());
 
                 module_loader->setRequireSignature(require_sig);
@@ -3730,4 +3730,3 @@ int main(int argc, char* argv[]) {
     utils::Logger::shutdown();
     return 0;
 }
-

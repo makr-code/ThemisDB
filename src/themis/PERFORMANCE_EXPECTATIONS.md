@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,6 +41,23 @@ Human_Author: "unknown"
 | THMG-1 | Regression <= 10 percent vs release baseline | (current - baseline) / baseline |
 | THMG-2 | themis core hot-path p99 <= release threshold | p99 from mapped themis benchmark cases |
 | THMG-3 | No mapped benchmark case missing in release run | benchmark run manifest completeness |
+
+## Safety and degraded-state gates
+
+These gates are release blockers even when performance is within budget:
+
+| Gate ID | Observable requirement | Reproducible check |
+|---|---|---|
+| THSF-1 | A v1 username-only authentication assertion never sets an authenticated principal or reaches a backend callback | focused loopback wire test for `OP_AUTH_RESPONSE`; expected `OP_ERROR` and `is_authenticated() == false` |
+| THSF-2 | A missing AQL, geo, time-series, or graph backend returns `503` and does not terminate the async dispatch path | focused handler test with no injected backend; assert bounded response and subsequent server liveness |
+| THSF-3 | Runtime configuration cannot disable module signature checks or permit unsigned modules | focused policy test; both weakening setters must throw |
+| THSF-4 | Missing, malformed, untrusted, revoked, or tampered module trust evidence activates zero modules | signed-fixture platform matrix; retain per-platform result and operator-visible denial |
+
+Substitute-based stress and dedicated-gate benchmarks are not accepted as
+evidence for THSF or THMP production readiness. A release run must identify the
+commit, build mode, OS/CPU, trust configuration, workload, raw latency samples,
+errors, and saturation behavior. Numeric latency thresholds remain unapplied
+until a representative baseline has been retained.
 
 ## Validation
 
