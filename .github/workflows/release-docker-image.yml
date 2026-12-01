@@ -717,12 +717,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create final multi-arch manifest
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # v3
+
+      - name: Sign staged image and publish verified release tags
         id: manifest
         shell: bash
+        env:
+          TAG_LIST: ${{ needs.prepare-release-context.outputs.tag_list }}
         run: |
           set -euo pipefail
-          mapfile -t tags < <(printf '%s' "${{ needs.prepare-release-context.outputs.tag_list }}" | tr ',' '\n' | sed '/^$/d')
+          mapfile -t tags < <(printf '%s' "${TAG_LIST}" | tr ',' '\n' | sed '/^$/d')
           refs=()
           for digest_file in ./docker-digests/*; do
             [ -f "${digest_file}" ] || continue
@@ -749,30 +754,78 @@ jobs:
             echo "::error::Distinct platform digests and at least one tag are required."; exit 1
           fi
 
-          create_cmd=(docker buildx imagetools create)
+          run_imagetools_create() {
+            local create_log
+            create_log="$(mktemp)"
+            local -a statuses
+            for attempt in 1 2 3; do
+              if "$@" 2>&1 | tee "${create_log}"; then
+                rm -f "${create_log}"
+                return 0
+              else
+                statuses=("${PIPESTATUS[@]}")
+              fi
+              if [ "${statuses[1]}" -ne 0 ]; then
+                echo "::error::Failed to capture manifest creation output."
+                rm -f "${create_log}"
+                return 1
+              fi
+              if [ "${attempt}" -eq 3 ] || ! grep -Fq 'PROTOCOL_ERROR; received from peer' "${create_log}"; then
+                local status="${statuses[0]}"
+                rm -f "${create_log}"
+                return "${status}"
+              fi
+              echo "::warning::Registry HTTP/2 protocol error; retrying manifest creation (attempt ${attempt}/3)."
+              sleep "$((attempt * 5))"
+            done
+            rm -f "${create_log}"
+            return 1
+          }
+
+          declare -A candidate_by_image=()
           for tag in "${tags[@]}"; do
-            create_cmd+=( -t "${tag}" )
+            image="${tag%:*}"
+            candidate_by_image["${image}"]="${image}:ops11-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           done
-          for ref in "${refs[@]}"; do
-            create_cmd+=( "${ref}" )
-          done
-          create_log="$(mktemp)"
-          trap 'rm -f "${create_log}"' EXIT
-          for attempt in 1 2 3; do
-            if "${create_cmd[@]}" 2>&1 | tee "${create_log}"; then
-              break
-            else
-              statuses=("${PIPESTATUS[@]}")
-            fi
-            if [ "${statuses[1]}" -ne 0 ]; then
-              echo "::error::Failed to capture manifest creation output."
+
+          DIGEST=""
+          for image in "${!candidate_by_image[@]}"; do
+            candidate="${candidate_by_image[${image}]}"
+            create_cmd=(docker buildx imagetools create --tag "${candidate}")
+            create_cmd+=("${refs[@]}")
+            run_imagetools_create "${create_cmd[@]}"
+
+            candidate_digest="$(docker buildx imagetools inspect "${candidate}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
+            if ! [[ "${candidate_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid staged multi-arch digest for ${candidate}: ${candidate_digest}"
               exit 1
             fi
-            if [ "${attempt}" -eq 3 ] || ! grep -Fq 'PROTOCOL_ERROR; received from peer' "${create_log}"; then
-              exit "${statuses[0]}"
+            if [ -n "${DIGEST}" ] && [ "${candidate_digest}" != "${DIGEST}" ]; then
+              echo "::error::Registry candidates do not have the same digest."
+              exit 1
             fi
-            echo "::warning::Registry HTTP/2 protocol error; retrying manifest creation (attempt ${attempt}/3)."
-            sleep "$((attempt * 5))"
+            DIGEST="${candidate_digest}"
+            candidate_ref="${candidate}@${DIGEST}"
+            cosign sign --yes "${candidate_ref}"
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/[^@]+@refs/' \
+              "${candidate_ref}" >/dev/null
+          done
+
+          for tag in "${tags[@]}"; do
+            image="${tag%:*}"
+            candidate="${candidate_by_image[${image}]}"
+            run_imagetools_create docker buildx imagetools create --tag "${tag}" "${candidate}@${DIGEST}"
+            final_digest="$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
+            if [ "${final_digest}" != "${DIGEST}" ]; then
+              echo "::error::Published tag ${tag} does not match the signed digest ${DIGEST}."
+              exit 1
+            fi
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github\.com/makr-code/ThemisDB/\.github/workflows/[^@]+@refs/' \
+              "${tag}@${final_digest}" >/dev/null
           done
 
           PRIMARY_TAG="${tags[0]}"
@@ -783,9 +836,8 @@ jobs:
             *) ATTESTATION_SUBJECT="index.docker.io/${PRIMARY_IMAGE}" ;;
           esac
           echo "subject_name=${ATTESTATION_SUBJECT}" >> "${GITHUB_OUTPUT}"
-          DIGEST="$(docker buildx imagetools inspect "${PRIMARY_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '\"')"
           echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
-          echo "Created multi-arch manifest for ${PRIMARY_TAG} with digest ${DIGEST}"
+          echo "Signed and verified multi-arch digest ${DIGEST} before publishing release tags."
 
       - name: Generate SLSA provenance attestation
         if: steps.manifest.outputs.digest != ''
@@ -800,7 +852,7 @@ jobs:
         shell: bash
         run: |
           echo "──────────────────────────────────────────────"
-          echo "  Docker manifest finalized"
+          echo "  Docker manifest signed and verified"
           echo "  Primary tag : ${{ steps.manifest.outputs.primary_tag || 'not available' }}"
           echo "  Digest      : ${{ steps.manifest.outputs.digest || 'not available' }}"
           echo "──────────────────────────────────────────────"
