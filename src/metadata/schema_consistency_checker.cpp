@@ -77,7 +77,20 @@ std::vector<ConsistencyIssue> SchemaConsistencyChecker::runCheck() const {
         issues.insert(issues.end(), missing.begin(), missing.end());
     }
 
-    spdlog::info("SchemaConsistencyChecker: check complete – {} issue(s) found",issues.size());
+    const bool degraded = std::any_of(
+        issues.begin(),
+        issues.end(),
+        [](const ConsistencyIssue& issue) {
+            return issue.issue_type == "scan_failed"
+                || issue.issue_type == "scan_truncated";
+        });
+    if (degraded) {
+        spdlog::warn("SchemaConsistencyChecker: check completed with degraded coverage – {} issue(s) found",
+                     issues.size());
+    } else {
+        spdlog::info("SchemaConsistencyChecker: check complete – {} issue(s) found",
+                     issues.size());
+    }
 
     // Update the cached last results (results_mutex_ is mutable — no cast needed).
     {
