@@ -453,7 +453,7 @@ public:
     
     /**
      * @brief Schedule asynchronous file transfer work.
-     * @return True when the task was accepted for scheduling; false if already started or scheduling failed.
+     * @return True when the task was accepted for scheduling; false if already started, terminal, or scheduling failed.
      * @note Worker count is globally bounded. The operation deadline starts when this method succeeds.
      */
     bool start();

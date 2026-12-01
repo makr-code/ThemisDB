@@ -144,7 +144,9 @@ retried up to `StreamSessionConfig::max_retries` (values above eight are capped)
 with exponential delay starting at `retry_delay_ms` and capped at five seconds.
 The overall task deadline is `timeout_ms` from `start()` (`0` selects
 `DEFAULT_TIMEOUT_MS`); retries are not scheduled past that deadline. `abort()`
-cancels queued steps and waits for an active file operation to return.
+is terminal even before `start()`, cancels queued steps, and waits for an active
+file operation to return. A successful final chunk commits task completion
+without an additional scheduled poll.
 `StreamFileProgress::retry_count` reports additional attempts scheduled after
 initial failures.
 

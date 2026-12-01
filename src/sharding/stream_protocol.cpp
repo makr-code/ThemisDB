@@ -1506,6 +1506,10 @@ bool StreamTransferTask::start() {
         : DEFAULT_TIMEOUT_MS;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (failed_.load(std::memory_order_acquire) ||
+            complete_.load(std::memory_order_acquire)) {
+            return false;
+        }
         bool expected = false;
         if (!started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
             return false;
@@ -1515,12 +1519,7 @@ bool StreamTransferTask::start() {
         progress_.last_activity = now;
         running_.store(true, std::memory_order_release);
     }
-    if (!scheduleTransferStep(now)) {
-        failed_.store(true, std::memory_order_release);
-        running_.store(false, std::memory_order_release);
-        return false;
-    }
-    return true;
+    return scheduleTransferStep(now);
 }
 
 /**
@@ -1582,7 +1581,9 @@ void StreamTransferTask::onChunkAck(uint32_t chunk_index) {
 void StreamTransferTask::onRetryRequest(uint32_t chunk_index) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (chunk_index >= chunks_acked_.size()) {
+        if (failed_.load(std::memory_order_acquire) ||
+            complete_.load(std::memory_order_acquire) ||
+            chunk_index >= chunks_acked_.size()) {
             return;
         }
         pending_retries_.push(chunk_index);
@@ -1685,10 +1686,7 @@ void StreamTransferTask::transferLoop(uint64_t generation) {
                 }
             }
 
-            if (mark_complete) {
-                complete_.store(true, std::memory_order_release);
-                running_.store(false, std::memory_order_release);
-            } else if (chunk_acked) {
+            if (chunk_acked) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (active_chunk_ == chunk_index) {
                     active_chunk_.reset();
@@ -1697,6 +1695,8 @@ void StreamTransferTask::transferLoop(uint64_t generation) {
                 if (next_chunk_to_send_ == *chunk_index) {
                     ++next_chunk_to_send_;
                 }
+                mark_complete = next_chunk_to_send_ >= chunks_acked_.size() &&
+                                pending_retries_.empty();
             } else if (chunk_index) {
                 const auto chunk = createChunk(*chunk_index);
                 if (!chunk || StreamClock::now() >= deadline_) {
@@ -1717,6 +1717,8 @@ void StreamTransferTask::transferLoop(uint64_t generation) {
                         progress_.bytes_transferred += chunk->uncompressed_size;
                         ++progress_.chunks_transferred;
                         progress_.last_activity = StreamClock::now();
+                        mark_complete = next_chunk_to_send_ >= chunks_acked_.size() &&
+                                        pending_retries_.empty();
                     } else {
                         std::lock_guard<std::mutex> lock(mutex_);
                         if (active_retry_count_ < std::min(config_.max_retries, kMaxStreamRetryCount) &&
@@ -1750,14 +1752,21 @@ void StreamTransferTask::transferLoop(uint64_t generation) {
         mark_failed = true;
     }
 
-    if (mark_failed) {
-        failed_.store(true, std::memory_order_release);
-        running_.store(false, std::memory_order_release);
-    }
-
     bool continue_running = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (running_.load(std::memory_order_acquire)) {
+            if (mark_failed) {
+                failed_.store(true, std::memory_order_release);
+                running_.store(false, std::memory_order_release);
+            } else if (mark_complete &&
+                       next_chunk_to_send_ >= chunks_acked_.size() &&
+                       pending_retries_.empty() &&
+                       !active_chunk_) {
+                complete_.store(true, std::memory_order_release);
+                running_.store(false, std::memory_order_release);
+            }
+        }
         step_active_ = false;
         continue_running = running_.load(std::memory_order_acquire);
     }

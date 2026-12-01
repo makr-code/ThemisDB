@@ -118,6 +118,60 @@ TEST(StreamTransferRetryDIS14, RetriesTransientStagingFailureWithoutBlockingWork
     std::filesystem::remove_all(root);
 }
 
+TEST(StreamTransferRetryDIS14, AbortBeforeStartIsTerminal) {
+    const auto id = uniqueTestId();
+    const auto root = std::filesystem::temp_directory_path() / id;
+    const auto source = root / "source.bin";
+    const auto staging_root = std::filesystem::temp_directory_path() /
+                              "themis_stream_staging" / id;
+    std::filesystem::remove_all(staging_root);
+    writeSource(source);
+    std::filesystem::create_directories(staging_root);
+
+    auto config = makeConfig();
+    auto file = makeFileInfo(id + "/file", source);
+    StreamTransferTask task(file, nullptr, config);
+
+    task.abort();
+    EXPECT_TRUE(task.isFailed());
+    EXPECT_FALSE(task.start());
+    std::this_thread::sleep_for(20ms);
+
+    EXPECT_FALSE(task.isComplete());
+    EXPECT_FALSE(std::filesystem::exists(staging_root / "file_chunk_0.dat"));
+
+    std::filesystem::remove_all(staging_root);
+    std::filesystem::remove_all(root);
+}
+
+TEST(StreamTransferRetryDIS14, AckForFinalChunkCompletesWithoutRetryDelay) {
+    const auto id = uniqueTestId();
+    const auto root = std::filesystem::temp_directory_path() / id;
+    const auto source = root / "source.bin";
+    const auto staging_root = std::filesystem::temp_directory_path() /
+                              "themis_stream_staging" / id;
+    std::filesystem::remove_all(staging_root);
+    writeSource(source);
+
+    auto config = makeConfig();
+    config.retry_delay_ms = 5000;
+    auto file = makeFileInfo(id + "/missing-parent/file", source);
+    StreamTransferTask task(file, nullptr, config);
+
+    ASSERT_TRUE(task.start());
+    ASSERT_TRUE(waitUntil(
+        [&task] { return task.getProgress().retry_count == 1; },
+        2s));
+    task.onChunkAck(0);
+
+    EXPECT_TRUE(waitUntil([&task] { return task.isComplete(); }, 1s));
+    EXPECT_FALSE(task.isFailed());
+    EXPECT_EQ(task.getProgress().retry_count, 1u);
+
+    std::filesystem::remove_all(staging_root);
+    std::filesystem::remove_all(root);
+}
+
 TEST(StreamTransferRetryDIS14, StopsAfterConfiguredRetryLimit) {
     const auto id = uniqueTestId();
     const auto root = std::filesystem::temp_directory_path() / id;
