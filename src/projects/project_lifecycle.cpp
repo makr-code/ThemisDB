@@ -19,6 +19,18 @@
 namespace themis {
 namespace projects {
 
+namespace {
+
+std::vector<uint8_t> toBytes(std::string_view value) {
+    return {value.begin(), value.end()};
+}
+
+RocksDBWrapper::KeyValuePair makePair(std::string key, std::string_view value) {
+    return {std::move(key), toBytes(value)};
+}
+
+} // namespace
+
 // ─── Free helpers ─────────────────────────────────────────────────────────────
 
 const char* projectStateToString(ProjectState state) noexcept {
@@ -67,24 +79,42 @@ json ProjectStateTransition::toJson() const {
  * @details Calls: value(), projectStateFromString(), value_or().
  */
 ProjectStateTransition ProjectStateTransition::fromJson(const json& j) {
-    ProjectStateTransition t;
-    t.project_id = j.value("project_id", std::string{});
-    t.from_state = projectStateFromString(
-        j.value("from_state", std::string{"created"}))
-        .value_or(ProjectState::CREATED);
-    t.to_state = projectStateFromString(
-        j.value("to_state", std::string{"created"}))
-        .value_or(ProjectState::CREATED);
-    t.timestamp = j.value("timestamp", int64_t{0});
-    t.actor     = j.value("actor", std::string{});
-    t.reason    = j.value("reason", std::string{});
-    return t;
+    if (!j.is_object()) {
+        throw std::invalid_argument("lifecycle audit entry must be an object");
+    }
+
+    const std::string project_id = j.at("project_id").get<std::string>();
+    const auto from_state =
+        projectStateFromString(j.at("from_state").get<std::string>());
+    const auto to_state =
+        projectStateFromString(j.at("to_state").get<std::string>());
+    const int64_t timestamp = j.at("timestamp").get<int64_t>();
+    const std::string actor = j.at("actor").get<std::string>();
+
+    if (project_id.empty() || !from_state || !to_state ||
+        timestamp < 0 || actor.empty()) {
+        throw std::invalid_argument("lifecycle audit entry violates the contract");
+    }
+
+    return {
+        project_id,
+        *from_state,
+        *to_state,
+        timestamp,
+        actor,
+        j.value("reason", std::string{})
+    };
 }
 
 // ─── ProjectLifecycle ─────────────────────────────────────────────────────────
 
 ProjectLifecycle::ProjectLifecycle(std::shared_ptr<RocksDBWrapper> storage)
-    : storage_(std::move(storage)) {}
+    : storage_(std::move(storage)) {
+    if (!storage_) {
+        throw std::invalid_argument(
+            "ProjectLifecycle: storage must not be null");
+    }
+}
 
 // ── Transition table ─────────────────────────────────────────────────────────
 
@@ -168,14 +198,13 @@ Status ProjectLifecycle::applyTransition(
         "lifecycle_log:" + project_id + ":" +
         std::to_string(now_ns);
 
-    // Write new state
-    if (!storage_->put("lifecycle:" + project_id,
-                        projectStateToString(to_state)))
-        return Status::Error("applyTransition: failed to persist lifecycle state");
-
-    // Append audit entry
-    if (!storage_->put(log_key, transition.toJson().dump())) {
-        // Non-fatal: state was written; log entry is best-effort
+    const std::vector<RocksDBWrapper::KeyValuePair> writes = {
+        makePair("lifecycle:" + project_id, projectStateToString(to_state)),
+        makePair(log_key, transition.toJson().dump())
+    };
+    if (!storage_->putBatch(writes)) {
+        return Status::Error(
+            "applyTransition: failed to atomically persist lifecycle state and audit entry");
     }
 
     return Status::OK();
@@ -194,6 +223,8 @@ Status ProjectLifecycle::initProject(
 {
     if (project_id.empty())
         return Status::Error("project_id must not be empty");
+    if (actor.empty())
+        return Status::Error("initProject: actor must not be empty");
 
     /**
      * @brief Lock.
@@ -214,9 +245,6 @@ Status ProjectLifecycle::initProject(
     const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
 
-    if (!storage_->put(state_key, projectStateToString(ProjectState::CREATED)))
-        return Status::Error("Failed to write initial lifecycle state");
-
     ProjectStateTransition t;
     t.project_id  = project_id;
     t.from_state  = ProjectState::CREATED; // sentinel — no prior state
@@ -225,9 +253,16 @@ Status ProjectLifecycle::initProject(
     t.actor       = actor;
     t.reason      = "project initialised";
 
-    storage_->put(
-        "lifecycle_log:" + project_id + ":" + std::to_string(now_ns),
-        t.toJson().dump());
+    const std::vector<RocksDBWrapper::KeyValuePair> writes = {
+        makePair(state_key, projectStateToString(ProjectState::CREATED)),
+        makePair(
+            "lifecycle_log:" + project_id + ":" + std::to_string(now_ns),
+            t.toJson().dump())
+    };
+    if (!storage_->putBatch(writes)) {
+        return Status::Error(
+            "initProject: failed to atomically persist lifecycle state and audit entry");
+    }
 
     return Status::OK();
 }
@@ -315,30 +350,56 @@ std::optional<ProjectState> ProjectLifecycle::getState(
 std::vector<ProjectStateTransition> ProjectLifecycle::getAuditTrail(
     const std::string& project_id) const
 {
+    return getAuditTrailChecked(project_id).entries;
+}
+
+ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
+    const std::string& project_id) const
+{
     /**
      * @brief Lock.
      * @param[in] mutex_ Input parameter.
      * @return Return value.
      */
     std::shared_lock lock(mutex_);
-    std::vector<ProjectStateTransition> trail;
+    ProjectAuditTrailResult result;
+    if (project_id.empty()) {
+        result.state = ProjectAuditTrailState::UNAVAILABLE;
+        result.message = "getAuditTrailChecked: project_id must not be empty";
+        return result;
+    }
 
     const std::string prefix = "lifecycle_log:" + project_id + ":";
-    storage_->scanPrefix(prefix, [&](std::string_view, std::string_view val) {
-        try {
-            trail.push_back(
-                ProjectStateTransition::fromJson(
-                    json::parse(std::string(val))));
-        } catch (const nlohmann::json::exception &) {
-        } catch (const std::exception &) {
-        } catch (const std::string &) {
-        } catch (const char *) {
-        }
-        return true;
-    });
+    auto scan = storage_->scanPrefixChecked(
+        prefix, [&](std::string_view, std::string_view val) {
+            try {
+                auto entry = ProjectStateTransition::fromJson(
+                    json::parse(std::string(val)));
+                if (entry.project_id != project_id) {
+                    throw std::invalid_argument(
+                        "lifecycle audit entry has a different project_id");
+                }
+                result.entries.push_back(std::move(entry));
+            } catch (const std::exception &) {
+                ++result.invalid_entries;
+            }
+            return true;
+        });
 
-    // Entries are already ordered by key (nanosecond timestamp suffix)
-    return trail;
+    if (!scan) {
+        result.state = ProjectAuditTrailState::UNAVAILABLE;
+        result.message =
+            "getAuditTrailChecked: failed to scan persisted audit entries: " +
+            scan.error().context();
+    } else if (result.invalid_entries != 0) {
+        result.state = ProjectAuditTrailState::DEGRADED;
+        result.message = "getAuditTrailChecked: skipped " +
+            std::to_string(result.invalid_entries) +
+            " malformed audit entries";
+    }
+
+    // Entries are already ordered by key (nanosecond timestamp suffix).
+    return result;
 }
 
 } // namespace projects

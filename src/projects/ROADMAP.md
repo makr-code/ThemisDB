@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,7 +28,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 | Area | Verified implementation / contract | Current evidence and gap |
 |---|---|---|
-| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; validation-gated transitions persisted through RocksDB | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; failed transition-audit writes are currently best-effort after the state write, so state and audit are not atomic |
+| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, atomic RocksDB state/audit batch, and explicit complete/degraded/unavailable audit reads | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; cross-instance conditional mutation/fencing remains open, and local compile evidence still depends on the configured dependencies |
 | Snapshot/versioning | `src/projects/project_versioning.cpp`, `include/projects/project_versioning.h`; scans project document keys, serializes metadata, stores snapshot data and SHA-256 checksum, verifies before restore | Focused tests cover snapshot creation and corruption rejection; no scale, crash-recovery, or runtime benchmark evidence |
 | Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and the registered runtime cases do not establish an ordering guarantee |
 | Collaboration | `src/projects/collaboration_manager.cpp`, `include/projects/collaboration_manager.h`; RocksDB-backed share/change records, in-process locks, bounded in-memory feed, synchronous subscriber callbacks | Tests cover permissions, locks, callbacks, and contention; no cross-process lock semantics or sustained-load evidence |
@@ -40,6 +40,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 - [ ] Establish project-runtime benchmark baselines and repeatable release gates (Target: v2.5.0 / Wave 1)
 - [ ] Define deterministic behavior and storage-failure outcomes for existing operations (Target: v2.5.0 / Wave 2)
+- [~] Make lifecycle state/audit acceptance atomic and expose degraded audit reads (Target: v2.5.0 / Wave 2)
 
 ## Planned Features
 
@@ -74,10 +75,11 @@ See the [source-traced paths](ARCHITECTURE.md#source-traced-project-contracts-20
   (Target: v2.5.0 / Wave 2). Owner: projects lifecycle and storage maintainers;
   files: [`project_lifecycle.cpp`](project_lifecycle.cpp#L122),
   [`project_lifecycle.h`](../../include/projects/project_lifecycle.h), focused
-  project tests. Invariant: accepted transition and its audit outcome must not
-  silently diverge, and competing instances must not both validate stale state.
-  Use storage-supported conditional/atomic mutation or explicitly expose a
-  recoverable conflict/outcome; correct header claims and clarify actor,
+  project tests. Status: state and audit now commit atomically, empty actors
+  fail closed, and degraded audit reads are explicit. Remaining invariant:
+  competing instances must not both validate stale state. Use storage-supported
+  conditional mutation or explicitly expose a recoverable conflict/outcome;
+  clarify actor,
   nonexistent project, archive write policy and logical deletion versus
   foreign-record retention. Input `(project_id,actor,reason,target state)`;
   output identifies committed state/log or failure. Exercise missing/invalid

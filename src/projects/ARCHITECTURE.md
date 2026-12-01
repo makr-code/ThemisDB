@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,10 @@ The projects module composes lifecycle state management, immutable project snaps
 ## Main Execution Planes
 
 1. Lifecycle and versioning plane
-- `ProjectLifecycle` validates transitions and writes state before a separate best-effort transition record through RocksDB; the writes are not atomic.
+- `ProjectLifecycle` validates transitions and atomically writes lifecycle state
+  and its transition record through a RocksDB write batch.
+- `getAuditTrailChecked()` exposes complete, degraded, and unavailable reads;
+  malformed records are counted and storage scan failures are not hidden.
 - `ProjectVersioning` captures project document metadata, stores snapshot metadata/content, and checks its SHA-256 checksum on restore.
 
 2. Diff/template plane
@@ -48,7 +51,9 @@ The projects module composes lifecycle state management, immutable project snaps
 
 ## Failure Semantics
 
-- invalid transitions fail explicitly.
+- null lifecycle storage, empty identifiers/actors, invalid transitions,
+  unavailable storage, and malformed persisted transition records fail
+  explicitly or are labeled degraded.
 - missing or invalid snapshot payloads fail deterministically.
 - invalid sharing inputs and lock violations are surfaced as explicit errors.
 - merge conflicts are returned explicitly for caller handling.
@@ -58,7 +63,18 @@ The projects module composes lifecycle state management, immutable project snaps
 
 - **Provides:** [`ProjectLifecycle`](../../include/projects/project_lifecycle.h), [`ProjectVersioning`](../../include/projects/project_versioning.h) and [`CollaborationManager`](../../include/projects/collaboration_manager.h) expose typed state, metadata snapshot and sharing/change operations. [`test_projects.cpp`](../../tests/projects/test_projects.cpp) directly constructs these managers; no production endpoint wiring for these representative APIs is established by that fixture. Bundle management remains an interface only.
 - **Consumes:** managers retain shared RocksDB ownership; collaboration optionally retains shared audit and metrics sinks and invokes registered callbacks synchronously. Project sources are gated by `THEMIS_ENABLE_CONTENT` in [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) and [`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake); registration in [tests](../../tests/projects/CMakeLists.txt) is not a passing build.
-- **Contract:** per-manager locks are not cross-process locks. Callback execution holds the subscriber shared lock; slow or reentrant subscription changes need care, and no cancellation contract is established. `shareProject` writes users sequentially, so a failed write can leave earlier grants; `revokeAccess` ignores the storage delete result. State and audit writes are separate, and `notifyChange` ignores its storage write result; its bounded in-memory feed and provided audit sink are not durable retention. Permission records and caller-supplied actor/project IDs are not authentication or tenant isolation; an owning caller must authorize every operation.
+- **Contract:** per-manager locks are not cross-process locks. Lifecycle
+  state/audit writes are atomic per accepted operation, but separate manager
+  instances can still validate stale state before writing and therefore require
+  external ownership/fencing for cross-process correctness. Callback execution
+  holds the subscriber shared lock; slow or reentrant subscription changes need
+  care, and no cancellation contract is established. `shareProject` writes users
+  sequentially, so a failed write can leave earlier grants; `revokeAccess`
+  ignores the storage delete result. `notifyChange` ignores its storage write
+  result; its bounded in-memory feed and provided audit sink are not durable
+  retention. Permission records and caller-supplied actor/project IDs are not
+  authentication or tenant isolation; an owning caller must authorize every
+  operation.
 - **Target (proposed):** maintain separate typed lifecycle, versioning and collaboration responsibilities; validate the sharing failure boundary in the [roadmap](ROADMAP.md#planned-features), alongside existing audit and caller-authorization work. No throughput or durability guarantee follows from source or test presence.
 
 ## Source-traced project contracts (2026-11-30)
@@ -106,13 +122,13 @@ developer-wiki snapshot is not proof of the current worktree.
   enforce read-only document access; delete is a logical state change, not a
   cascade over project, template, snapshot, share, object, document or index
   records. No verified caller enforces these states.
-* State is written before the separate best-effort audit write and success
-  can omit its log; per-instance mutexes do not serialize another manager's
-  read/validate/write. Clock-derived log keys are not a guaranteed unique
-  sequence. The header's atomic-batch/tamper-evidence and read-only statements
-  are not implemented guarantees. The default empty actor also makes the
-  fixture's terminal-transition test fail at actor validation before proving
-  terminality ([test](../../tests/projects/test_projects.cpp#L317)).
+* State and the audit record now commit in one RocksDB batch, and a failed
+  commit reports no accepted transition. Audit reads label malformed records
+  as degraded and storage scan failure as unavailable. Per-instance mutexes do
+  not serialize another manager's read/validate/write, and clock-derived log
+  keys are not a guaranteed unique sequence. The implementation validates actor
+  identity but does not prove authorization or tamper evidence; an owning caller
+  must still provide those controls.
 
 ### Snapshot to restore and diff consumers
 

@@ -14,6 +14,8 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,6 +73,65 @@ TEST_F(ProjectsPhase4Test, PRH02_LifecycleRejectsEmptyActor) {
     EXPECT_FALSE(trans_status.ok);
     EXPECT_NE(trans_status.message.find("actor"), std::string::npos)
         << "Error should mention empty actor validation";
+}
+
+TEST_F(ProjectsPhase4Test, PRH02A_LifecycleRejectsEmptyInitializationActor) {
+    ProjectLifecycle pl(storage_);
+
+    const auto status = pl.initProject("empty-actor-proj", "");
+
+    EXPECT_FALSE(status.ok);
+    EXPECT_FALSE(pl.getState("empty-actor-proj").has_value());
+    EXPECT_TRUE(pl.getAuditTrail("empty-actor-proj").empty());
+}
+
+TEST_F(ProjectsPhase4Test, PRH02B_LifecycleRejectsNullStorage) {
+    EXPECT_THROW(ProjectLifecycle(nullptr), std::invalid_argument);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02C_LifecycleCommitFailureLeavesStateAndAuditUnchanged) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("failed-transition-proj", "owner").ok);
+
+    storage_->close();
+    const auto status = pl.activate("failed-transition-proj", "operator");
+    EXPECT_FALSE(status.ok);
+    ASSERT_TRUE(storage_->open());
+
+    ASSERT_EQ(pl.getState("failed-transition-proj"),
+              std::optional<ProjectState>(ProjectState::CREATED));
+    const auto audit = pl.getAuditTrailChecked("failed-transition-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    ASSERT_EQ(audit.entries.size(), 1u);
+    EXPECT_EQ(audit.entries.front().to_state, ProjectState::CREATED);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02D_LifecycleAuditReadReportsMalformedEntries) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("corrupt-audit-proj", "owner").ok);
+    ASSERT_TRUE(storage_->put(
+        "lifecycle_log:corrupt-audit-proj:9999999999999999999",
+        R"({"project_id":"corrupt-audit-proj","to_state":"active"})"));
+
+    const auto audit = pl.getAuditTrailChecked("corrupt-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::DEGRADED);
+    EXPECT_TRUE(audit.isDegraded());
+    EXPECT_EQ(audit.invalid_entries, 1u);
+    ASSERT_EQ(audit.entries.size(), 1u);
+    EXPECT_EQ(audit.entries.front().to_state, ProjectState::CREATED);
+}
+
+TEST_F(ProjectsPhase4Test, PRH02E_LifecycleAuditReadReportsUnavailableStorage) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("unavailable-audit-proj", "owner").ok);
+
+    storage_->close();
+    const auto audit = pl.getAuditTrailChecked("unavailable-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::UNAVAILABLE);
+    EXPECT_TRUE(audit.isDegraded());
+    EXPECT_FALSE(audit.isComplete());
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

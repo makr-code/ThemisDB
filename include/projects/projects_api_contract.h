@@ -23,6 +23,14 @@
  * - `entries()` returns a stable snapshot; subsequent appends do not modify
  *   the snapshot.
  *
+ * ### ProjectLifecycle
+ * - Initialization and transitions return `Status`; `ProjError` is not
+ *   currently used as a lifecycle transport code.
+ * - A successful mutation atomically persists both state and audit data.
+ * - Checked audit reads explicitly distinguish complete, degraded, and
+ *   unavailable results; lifecycle actors are attribution inputs, not
+ *   authorization credentials.
+ *
  * @section error_taxonomy Error Taxonomy
  * | Code                     | Meaning                                       |
  * |--------------------------|-----------------------------------------------|

@@ -59,9 +59,9 @@ std::optional<ProjectState> projectStateFromString(const std::string& s) noexcep
 /**
  * @brief Append-only audit log entry for a single lifecycle transition.
  *
- * Audit log entries are written atomically with the state change and are
- * tamper-evident: deletion requires an explicit admin privilege check at
- * the implementation level.
+ * Audit log entries are written atomically with the state change. The record
+ * is neither tamper-evident nor an authorization decision; callers must
+ * provide those controls.
  */
 struct ProjectStateTransition {
     std::string  project_id;  ///< Project UUID
@@ -71,8 +71,51 @@ struct ProjectStateTransition {
     std::string  actor;       ///< User / service that triggered the transition
     std::string  reason;      ///< Optional human-readable reason
 
+    /**
+     * @brief Serialize a validated lifecycle audit entry.
+     * @return JSON object containing the state transition fields.
+     */
     json toJson() const;
+
+    /**
+     * @brief Deserialize and validate a lifecycle audit entry.
+     * @param j JSON object containing required transition fields.
+     * @return Validated transition.
+     * @throws std::exception if required fields, types, states, timestamp, or
+     *         actor identity are invalid.
+     */
     static ProjectStateTransition fromJson(const json& j);
+};
+
+/**
+ * @brief Integrity state of a lifecycle audit-trail read.
+ */
+enum class ProjectAuditTrailState {
+    COMPLETE,   ///< All persisted records were read and validated.
+    DEGRADED,   ///< Some records were malformed and were not returned.
+    UNAVAILABLE ///< Storage could not complete the audit scan.
+};
+
+/**
+ * @brief Checked result for a lifecycle audit-trail read.
+ *
+ * @note A degraded result must not be treated as a complete security or
+ *       compliance audit history. UNAVAILABLE indicates that the returned
+ *       records are only a potentially partial prefix.
+ */
+struct ProjectAuditTrailResult {
+    ProjectAuditTrailState state = ProjectAuditTrailState::COMPLETE;
+    std::vector<ProjectStateTransition> entries;
+    std::size_t invalid_entries = 0;
+    std::string message;
+
+    [[nodiscard]] bool isComplete() const noexcept {
+        return state == ProjectAuditTrailState::COMPLETE;
+    }
+
+    [[nodiscard]] bool isDegraded() const noexcept {
+        return state != ProjectAuditTrailState::COMPLETE;
+    }
 };
 
 // ─── ProjectLifecycle ─────────────────────────────────────────────────────────
@@ -89,10 +132,20 @@ struct ProjectStateTransition {
  *  lifecycle:<project_id>              → current ProjectState (string)
  *  lifecycle_log:<project_id>:<ts_ns>  → ProjectStateTransition JSON
  *
- * All methods are thread-safe (protected by an internal shared_mutex).
+ * All methods are thread-safe within one instance (protected by an internal
+ * shared_mutex). Independent instances are not a cross-process transaction or
+ * ownership boundary.
  */
 class ProjectLifecycle {
 public:
+    /**
+     * @brief Construct lifecycle management over an existing RocksDB wrapper.
+     * @param storage Non-null, caller-owned storage handle. The lifecycle object
+     *        retains shared ownership until destruction.
+     * @throws std::invalid_argument if storage is null.
+     * @note The storage handle may be closed at call time; operations then fail
+     *       explicitly rather than mutating in-memory lifecycle state.
+     */
     explicit ProjectLifecycle(std::shared_ptr<RocksDBWrapper> storage);
     ~ProjectLifecycle() = default;
 
@@ -103,7 +156,9 @@ public:
      * Returns an error if lifecycle state already exists for the project.
      *
      * @param project_id  Project UUID.
-     * @param actor       Identity of the creator (optional).
+     * @param actor       Non-empty identity of the creator.
+     * @return OK only when state and the initial audit entry commit atomically;
+     *         otherwise no lifecycle mutation is reported as successful.
      */
     Status initProject(
         const std::string& project_id,
@@ -114,7 +169,9 @@ public:
      * @brief Transition a project from CREATED or ARCHIVED to ACTIVE.
      *
      * @param project_id  Project UUID.
-     * @param actor       Identity of the user performing the transition.
+     * @param actor       Non-empty identity of the user performing the transition.
+     * @return OK for an atomically committed state and audit record; otherwise
+     *         an explicit validation, storage, or transition error.
      */
     Status activate(
         const std::string& project_id,
@@ -124,10 +181,12 @@ public:
     /**
      * @brief Transition a project from ACTIVE to ARCHIVED.
      *
-     * Archived projects become read-only; all data is preserved.
+     * This method records lifecycle state only; it does not itself enforce
+     * read-only access on project data. The owning caller must enforce that
+     * policy after observing the state.
      *
      * @param project_id  Project UUID.
-     * @param actor       Identity of the user archiving the project.
+     * @param actor       Non-empty identity of the user archiving the project.
      * @param reason      Optional human-readable archival reason.
      */
     Status archive(
@@ -142,7 +201,7 @@ public:
      * Once deleted a project cannot be recovered through this interface.
      *
      * @param project_id  Project UUID.
-     * @param actor       Identity of the user deleting the project.
+     * @param actor       Non-empty identity of the user deleting the project.
      */
     Status deleteProject(
         const std::string& project_id,
@@ -151,16 +210,33 @@ public:
 
     /**
      * @brief Return the current state of a project.
-     * @return ProjectState if found, std::nullopt if unknown project.
+     * @return ProjectState if found and valid, std::nullopt for a missing or
+     *         malformed state record.
      */
     std::optional<ProjectState> getState(const std::string& project_id) const;
 
     /**
      * @brief Return the complete append-only audit trail for a project.
      *
-     * Entries are ordered chronologically (oldest first).
+     * Entries are ordered chronologically (oldest first). This compatibility
+     * method returns any valid entries but cannot report malformed records or
+     * storage scan failure; correctness-sensitive callers must use
+     * getAuditTrailChecked().
      */
     std::vector<ProjectStateTransition> getAuditTrail(
+        const std::string& project_id
+    ) const;
+
+    /**
+     * @brief Read and validate a project lifecycle audit trail.
+     * @param project_id Non-empty project identifier.
+     * @return COMPLETE with every valid entry, DEGRADED with the count of
+     *         malformed records, or UNAVAILABLE after a storage scan failure.
+     *         Valid records observed before an UNAVAILABLE error are retained.
+     * @note This method performs no retry. Callers must decide whether to
+     *       block, report degradation, or initiate bounded recovery.
+     */
+    [[nodiscard]] ProjectAuditTrailResult getAuditTrailChecked(
         const std::string& project_id
     ) const;
 
@@ -182,4 +258,3 @@ private:
 
 } // namespace projects
 } // namespace themis
-

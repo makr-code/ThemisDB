@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,12 +59,30 @@ enthält außerdem keine produktive Bundle-Implementierung.
 
 ## Minimaler Produktions-Check (Audit-fähig)
 
-- [ ] Modul-Konfiguration vollständig und beim Start validiert
+- [ ] Modul-Konfiguration vollständig und beim Start validiert. **Gap:** das
+  Modul besitzt kein Deployment-Konfigurationsobjekt; der aufrufende Dienst
+  muss Authentifizierung, Autorisierung, Storage-Ownership und Limits vor der
+  Konstruktion validieren.
 - [ ] Sicherheits- und Autorisierungs-Checks aktiv
 - [ ] Ressourcen-Limits explizit konfiguriert (keine Unlimited-Defaults)
-- [ ] Audit-Logging aktiv
-- [ ] Externe Abhängigkeiten mit Timeout und Retry konfiguriert
+- [~] Lifecycle-Audit: Zustand und Audit-Eintrag werden atomar committed;
+  fehlgeschlagene oder degradierte Reads sind sichtbar. **Gap:** kein
+  tamper-evidenter, dauerhaft aufbewahrter Audit-Service und kein globaler
+  Cross-Instance-Mutationsfence.
+- [ ] Externe Abhängigkeiten mit Timeout und Retry konfiguriert. Aktuelle
+  Projekt-Lifecycle-Operationen führen keinen automatischen Retry aus; ein
+  Transitionsfehler wird einmal explizit an den Aufrufer zurückgegeben.
 - [ ] Produktionsmodus via `THEMIS_PRODUCTION_MODE` oder `THEMIS_ENVIRONMENT` gesetzt
+
+## Korrektheits- und Release-Gates
+
+| Gate | Akzeptanz |
+|---|---|
+| PRJ-LC-01 | Leerer `project_id`, leerer Actor oder Null-Storage darf keinen Lebenszykluszustand erzeugen oder mutieren. |
+| PRJ-LC-02 | Erfolg von `initProject`/Transition bedeutet atomischen State+Audit-Commit; Fehler erzeugt keinen bestätigten Teilzustand. |
+| PRJ-LC-03 | `getAuditTrailChecked()` meldet COMPLETE, DEGRADED (mit Anzahl invalider Einträge) oder UNAVAILABLE; Teilresultate werden nicht als vollständig beschriftet. |
+| PRJ-LC-04 | Zwei Lifecycle-Manager dürfen denselben Projektzustand erst parallel mutieren, nachdem ein Storage-Level-Ownership/Fencing-Mechanismus verifiziert ist. Bis dahin ist Cross-Process-Sign-off blockiert. |
+| PRJ-PERF-01 | Kein numerisches Latenz- oder Durchsatzziel gilt als erfüllt, bevor fünf unabhängige Release-Profil-Läufe mit vollständiger Hardware-, Dataset- und RocksDB-Metadaten gespeichert sind. |
 
 ## Review / Sourcecode-Audit-Nachweis
 
