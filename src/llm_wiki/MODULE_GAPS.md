@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,9 +22,9 @@ maps these gaps to proposed migration work without closing or replacing them.
 
 | ID | Gap | Current evidence | Required closure evidence |
 |---|---|---|---|
-| LW-GAP-01 | File ingestion does not parse source content into chunks | `LLMWikiPluginImpl::ingest()` creates generic placeholder text; workspace code copies the source file and writes supplied chunks | Content-based ingest tests covering valid files, filters, missing files, and partial failures |
-| LW-GAP-02 | Plugin query is not indexed retrieval and ignores query options | `LLMWikiPluginImpl::query()` returns filtered in-memory chunks; `WikiQueryOptions` is unused | Tests proving top-k, min-score, workspace selection, save-page, and retrieval behavior |
-| LW-GAP-03 | Wikipedia dump operation does not process a dump | `ingestWikipediaDump()` ignores both arguments and returns fixed counts | Pipeline integration and edition/feature-gate tests against real fixture data |
+| LW-GAP-01 | Durable/scale ingestion is not established | Core ingestion now reads and chunks content, but matching is a local regular-file traversal and the in-memory index is process-local | Production resource limits, durable restart behavior, and large-corpus tests |
+| LW-GAP-02 | Plugin query is not indexed retrieval | Core query now honors `top_k` and `min_score` using lexical process-memory overlap; dense, RocksDB, cache, and cross-restart retrieval are not wired | Identical-corpus lexical/vector/hybrid evidence plus durability and scale tests |
+| LW-GAP-03 | Wikipedia dump operation is unsupported | `ingestWikipediaDump()` validates gates and returns an explicit unsupported-operation error instead of fabricated counts | Pipeline integration and edition/feature-gate tests against real fixture data |
 | LW-GAP-04 | Edition selection is not runtime licensing | `edition_gate.cpp` maps the compile-time macro to Enterprise or Community; feature checks do not perform independent license validation | Shipped-build and license-manager integration evidence |
 | LW-GAP-05 | Process-policy configuration does not implement its full declared control plane | Policy loading validates schema and selected invariants; the YAML's full stage scheduling, ML control, telemetry, and rollout are not executed by plugin request paths | Runtime tests for every supported policy behavior or remove unsupported policy claims |
 | LW-GAP-06 | Workspace checksum is not cryptographic | `workspace_state_manager.cpp` computes 64-bit FNV-1a and prefixes the value with `sha256:` | Replace or rename the integrity mechanism and add tampering tests before claiming cryptographic integrity |
@@ -43,7 +43,10 @@ maps these gaps to proposed migration work without closing or replacing them.
 
 ## Priorities
 
-- [ ] Close LW-GAP-01 through LW-GAP-03 before describing source ingestion, retrieval, or Wikipedia dump ingestion as operational (Target: Q1 2027).
+- [ ] Close durable/scale ingestion, indexed retrieval, and Wikipedia import
+  before describing those production capabilities as operational (Target:
+  Q1 2027). Content parsing and option-aware lexical retrieval are covered by
+  `test_llm_wiki_runtime_hardening_focused.cpp`.
 - [ ] Validate runtime licensing, policy behavior, and integrity guarantees before using them as production security controls (Target: Q1 2027).
 - [ ] Collect configured test and representative benchmark evidence before readiness sign-off (Target: Q1 2027).
 

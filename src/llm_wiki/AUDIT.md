@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,9 +29,9 @@ This audit compares module documentation with the current source tree under `inc
 
 | Finding | Evidence | Documentation disposition |
 |---|---|---|
-| Plugin ingestion creates a generic placeholder chunk rather than parsing file contents | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `ingest()` | Recorded in README, architecture, roadmap, and gaps |
-| Plugin query ignores `WikiQueryOptions` and returns in-memory chunks after a local pattern check | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `query()` | Recorded; no retrieval/SLA claim made |
-| Wikipedia dump operation returns fixed counts without processing its arguments | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `ingestWikipediaDump()` | Recorded as an open implementation gap |
+| Plugin ingestion reads real content and reports partial failures, but remains process-local and lacks module-wide resource/durable-commit limits | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `ingest()` | Remaining durability and scale gates recorded in gaps |
+| Plugin query uses lexical process-memory ranking and honors `top_k`/`min_score`; it is not the production `WikiIndexStore` path | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `query()` | No indexed retrieval/SLA claim made |
+| Wikipedia dump operation now fails explicitly as unsupported instead of returning fabricated counts | `src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp`, `ingestWikipediaDump()` | Recorded as a bounded, observable gap |
 | Edition gate is compile-time controlled and does not independently validate runtime licenses | `src/llm_wiki/edition_gate.cpp` | Recorded as a boundary, not a production authorization guarantee |
 | Workspace-state checksum is 64-bit FNV-1a with a `sha256:` prefix | `src/llm_wiki/workspace_state_manager.cpp` | Recorded as non-cryptographic |
 | Knowledge-sphere schema, policy, and runtime example exist but are not integrated into plugin execution | Static files under `src/llm_wiki/{schema,process,runtime}/`; no corresponding loader/registry use or focused tests found | Identified as design/configuration artifacts, not runtime guarantees |
@@ -41,8 +41,16 @@ This audit compares module documentation with the current source tree under `inc
 ## Validation results
 
 - 2026-11-30: all six governance documents named in issue #8354 are present in `src/llm_wiki/`. The [Soll-Ist report](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json) was generated on 2026-09-28 and combines a LOW/missing status with an inventory that already lists these files. Its “no implementation findings” and zero failing tests are snapshot data, not proof of current behavior or executed tests. The live source findings above and the roadmap take precedence.
+- 2026-12-01 hardening adds focused source-level coverage for invalid
+  lifecycle/configuration, real content ingestion, `top_k`/`min_score`,
+  fail-closed and explicit degraded guardrails, unsupported Wikipedia import,
+  and provenance persistence. This source presence is not reported as an
+  executed CTest result until a configured lane produces a nonzero test count.
+  Both in-tree and embedded plugin implementations now use the v0.2.0
+  status/degradation contract; mixed v0.1.0/v0.2.0 host-plugin binaries are
+  explicitly unsupported.
 - The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
-- The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. The module C++ source and public headers are unchanged between that revision and this checkout.
+- The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. That artifact predates the 2026-12-01 public-contract and implementation edits in this branch.
 - Running `scripts/check_module_direct_doxygen.py` against that artifact and this checkout's source produced `source_mode=direct_doxygen_markers` because `ai_working/sourcecode_graph.json` is absent. It reported symbol presence ratio 0.4776, with 35 `missing_symbol`, 45 `missing_brief`, 26 `missing_param_docs`, and 29 `missing_return_docs`. This is actionable evidence, not a clean documentation gate: classify the findings against source and Doxygen output before closure. The scheduled workflow's aggregate gate had `enforce=false`.
 - `ctest --preset windows-release -R 'llm_wiki' --output-on-failure` reported `No tests were found`; this Linux checkout also lacks the Windows preset's configured build. A test-enabled `community-debug` configure failed because RocksDB is not installed. The diagnostic `community-release-allow-missing-rocksdb` configure with tests enabled then failed because fmt is not installed. No focused module tests were built or passed.
 - The Doxygen workflow succeeded on `develop`, not on this branch, and its direct coverage findings remain open. Neither workflow success nor artifact generation substitutes for a passing configured test run or maintainer review.

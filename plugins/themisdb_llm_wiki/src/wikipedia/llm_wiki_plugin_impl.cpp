@@ -15,7 +15,7 @@
  * `query_flagged_for_prompt_injection = true` (retrieval still proceeds).
  * Unsafe chunk → excluded from candidates, counted in `filtered_unsafe_chunks`.
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @note Maturity: 🟡 BETA (Phase 2)
  */
 
@@ -171,6 +171,24 @@ bool matchGlob(const std::filesystem::path& path, const std::string& glob) {
     return true;
 }
 
+class ChunkReader final : public themis::llm::IWikiIndexReader {
+public:
+    explicit ChunkReader(std::vector<themis::llm::WikiChunk> chunks)
+        : chunks_(std::move(chunks)) {}
+
+    [[nodiscard]] std::vector<themis::llm::WikiChunk> query(
+        const std::string&,
+        int,
+        float) const override {
+        return chunks_;
+    }
+
+    [[nodiscard]] bool isReady() const noexcept override { return true; }
+
+private:
+    std::vector<themis::llm::WikiChunk> chunks_;
+};
+
 } // anonymous namespace
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -233,6 +251,8 @@ void LLMWikiPluginImpl::shutdown() noexcept {
 // ═════════════════════════════════════════════════════════════════════════════
 
 Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
+    initialized_ = false;
+    backend_degraded_ = false;
     if (!themis::llm_wiki::isLLMWikiEnabled()) {
         return Status::PermissionDenied(
             "permission required: LLM Wiki plugin is not available in this ThemisDB edition. "
@@ -243,10 +263,9 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
         // Parse JSON config
         nlohmann::json j;
         if (config_json.empty()) {
-            j = nlohmann::json::object();
-        } else {
-            j = nlohmann::json::parse(config_json, nullptr, /*exceptions=*/true);
+            return Status::InvalidArgument("config_json must be a non-empty JSON object");
         }
+        j = nlohmann::json::parse(config_json, nullptr, /*exceptions=*/true);
         if (!j.is_object()) {
             return Status::InvalidArgument("config_json must be a JSON object");
         }
@@ -268,6 +287,13 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
 
         const int splitter_max     = j.value("splitter_max_tokens",     220);
         const int splitter_overlap = j.value("splitter_overlap_tokens", 40);
+        if (embedding_dim_ <= 0 || retrieval_top_k_ <= 0
+            || retrieval_min_score_ < 0.0f || retrieval_min_score_ > 1.0f
+            || splitter_max <= 0 || splitter_overlap < 0
+            || splitter_overlap >= splitter_max) {
+            return Status::InvalidArgument(
+                "invalid embedding, retrieval, or splitter bounds");
+        }
         splitter_ = themis::llm::WikiChunkSplitter(splitter_max, splitter_overlap);
 
         // When workspace_root is set but no explicit json_index_path given,
@@ -308,18 +334,34 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
                 sim_.reset();
                 rocksdb_.reset();
                 phase_b_active_ = false;
+                if (!fail_open_) {
+                    return Status::Error(
+                        std::string("RocksDB backend initialization failed: ") + e.what());
+                }
+                backend_degraded_ = true;
             }
         }
 #else
         if (!rocksdb_dir_.empty()) {
             spdlog::warn("[llm_wiki] rocksdb_dir set but plugin not compiled with "
                          "THEMISDB_WIKI_PHASE_B; using Phase A in-memory store");
+            if (!fail_open_) {
+                return Status::Error(
+                    "RocksDB backend requested but this build lacks Phase B support");
+            }
+            backend_degraded_ = true;
         }
 #endif
 
         // ── Workspace orchestrator ─────────────────────────────────────────────
         if (!workspace_root_.empty()) {
             workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
+            const auto workspace_status = workspace_->init(workspace_root_);
+            if (!workspace_status.ok()) {
+                initialized_ = false;
+                workspace_.reset();
+                return workspace_status;
+            }
             // Load existing JSON chunk index if available
             if (!json_index_path_.empty() &&
                 std::filesystem::exists(json_index_path_))
@@ -476,6 +518,21 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
     WikiIngestResult result = {};
     if (!initialized_.load()) {
         spdlog::warn("[llm_wiki] ingest() called before initialize()");
+        result.status = Status::NotInitialized();
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    if (source_path.empty()) {
+        result.status = Status::InvalidArgument("source_path must not be empty");
+        result.errors = 1;
+        return result;
+    }
+    if (opts.splitter_max_tokens <= 0 || opts.splitter_overlap_tokens < 0
+        || opts.splitter_overlap_tokens >= opts.splitter_max_tokens) {
+        result.status = Status::InvalidArgument("invalid splitter bounds");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
         return result;
     }
 
@@ -510,10 +567,18 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
         } else {
             spdlog::error("[llm_wiki] source_path does not exist or is not accessible: {}",
                           source_path);
+            result.status = Status::InvalidArgument(
+                "source_path does not exist or is not accessible");
             result.errors++;
             result.failed_files.push_back(source_path);
             return result;
         }
+    }
+    if (files.empty()) {
+        result.status = Status::Error("no files matched the configured file_glob");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
     }
 
     // ── Build skip-existing set ────────────────────────────────────────────────
@@ -615,6 +680,11 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
 
     const auto t_end = std::chrono::steady_clock::now();
     result.duration = std::chrono::duration_cast<std::chrono::milliseconds>(t_end - t_start);
+    if (result.errors > 0) {
+        result.status = Status::Error("ingest completed with partial failures");
+        result.degraded = result.files_processed > 0;
+    }
+    result.degraded = result.degraded || backend_degraded_;
 
     spdlog::debug("[llm_wiki] ingest: files={} chunks={} skipped={} errors={} [{} ms]",
                   result.files_processed, result.chunks_written,
@@ -634,6 +704,15 @@ WikiQueryResult LLMWikiPluginImpl::query(
     WikiQueryResult result = {};
     if (!initialized_.load()) {
         spdlog::warn("[llm_wiki] query() called before initialize()");
+        result.status = Status::NotInitialized();
+        return result;
+    }
+    if (query_text.empty()) {
+        result.status = Status::InvalidArgument("query_text must not be empty");
+        return result;
+    }
+    if (opts.top_k <= 0 || opts.min_score < 0.0f || opts.min_score > 1.0f) {
+        result.status = Status::InvalidArgument("invalid top_k or min_score");
         return result;
     }
 
@@ -644,8 +723,14 @@ WikiQueryResult LLMWikiPluginImpl::query(
         result.query_flagged_for_prompt_injection = true;
         spdlog::warn("[llm_wiki] Query flagged for prompt injection: '{}'",
                      query_text.substr(0, 60));
-        // Retrieval still proceeds but is flagged
+        if (!fail_open_) {
+            result.status = Status::PermissionDenied(
+                "query rejected by prompt-injection guardrail");
+            return result;
+        }
+        result.degraded = true;
     }
+    result.degraded = result.degraded || backend_degraded_;
 
     // Retrieve raw candidates
     std::vector<themis::llm::WikiChunk> raw_candidates;
@@ -697,6 +782,9 @@ Status LLMWikiPluginImpl::wikiInit(const std::string& workspace_root) {
       return Status::NotInitialized();
     }
 
+    if (workspace_root.empty()) {
+        return Status::InvalidArgument("workspace_root must not be empty");
+    }
     std::unique_lock<std::shared_mutex> lock(mutex_);
 
     if (!workspace_) {
@@ -720,12 +808,32 @@ WikiIngestResult LLMWikiPluginImpl::wikiIngest(
 {
     WikiIngestResult result = {};
     if (!initialized_.load()) {
+        result.status = Status::NotInitialized();
         result.errors++;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    if (source_path.empty()
+        || (opts.workspace_root.has_value()
+            && *opts.workspace_root != workspace_root_)) {
+        result.status = Status::InvalidArgument(
+            "source_path is empty or workspace_root differs from the initialized workspace");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
+    std::error_code size_ec;
+    const auto file_size = std::filesystem::file_size(source_path, size_ec);
+    if (size_ec || file_size > 50ULL * 1024ULL * 1024ULL) {
+        result.status = Status::InvalidArgument(
+            "source file is unavailable or exceeds the 50 MiB limit");
+        result.errors = 1;
         result.failed_files.push_back(source_path);
         return result;
     }
     if (!workspace_) {
         spdlog::error("[llm_wiki] wikiIngest() called without workspace; call wikiInit() first");
+        result.status = Status::InvalidArgument("workspace is not initialized");
         result.errors++;
         result.failed_files.push_back(source_path);
         return result;
@@ -738,6 +846,7 @@ WikiIngestResult LLMWikiPluginImpl::wikiIngest(
         if (!ifs.is_open()) {
             spdlog::error("[llm_wiki] wikiIngest: cannot open {}", source_path);
             result.errors++;
+            result.status = Status::Error("cannot open source file");
             result.failed_files.push_back(source_path);
             return result;
         }
@@ -746,9 +855,28 @@ WikiIngestResult LLMWikiPluginImpl::wikiIngest(
     }
 
     auto file_chunks = splitter_.split(source_path, content);
+    if (file_chunks.empty()) {
+        result.status = Status::InvalidArgument(
+            "source file contains no chunkable content");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
     for (auto& c : file_chunks) {
         c.embedding = hashEmbed(c.text, embedding_dim_);
     }
+
+    auto workspace_result = workspace_->ingest(source_path, opts, file_chunks);
+    if (workspace_result.status.ok() && workspace_result.errors > 0) {
+        workspace_result.status =
+            Status::Error("workspace ingestion completed with failures");
+        workspace_result.degraded = workspace_result.files_processed > 0;
+    }
+    if (!workspace_result.status.ok()) {
+        return workspace_result;
+    }
+    workspace_result.degraded =
+        workspace_result.degraded || backend_degraded_;
 
     // Store chunks in the backing store
     {
@@ -768,8 +896,7 @@ WikiIngestResult LLMWikiPluginImpl::wikiIngest(
         }
     }
 
-    // Orchestrate workspace file-system operations
-    return workspace_->ingest(source_path, opts, file_chunks);
+    return workspace_result;
 }
 
 WikiQueryResult LLMWikiPluginImpl::wikiQuery(
@@ -779,10 +906,24 @@ WikiQueryResult LLMWikiPluginImpl::wikiQuery(
     WikiQueryResult result = {};
     if (!initialized_.load()) {
         spdlog::warn("[llm_wiki] wikiQuery() called before initialize()");
+        result.status = Status::NotInitialized();
         return result;
     }
     if (!workspace_) {
         spdlog::error("[llm_wiki] wikiQuery() called without workspace; call wikiInit() first");
+        result.status = Status::InvalidArgument("workspace is not initialized");
+        return result;
+    }
+    if (opts.workspace_root.has_value()
+        && *opts.workspace_root != workspace_root_) {
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        return result;
+    }
+    if (query_text.empty() || opts.top_k <= 0
+        || opts.min_score < 0.0f || opts.min_score > 1.0f) {
+        result.status = Status::InvalidArgument(
+            "invalid query text, top_k, or min_score");
         return result;
     }
 
@@ -790,6 +931,12 @@ WikiQueryResult LLMWikiPluginImpl::wikiQuery(
     if (containsUnsafePattern(query_text)) {
         result.query_flagged_for_prompt_injection = true;
         spdlog::warn("[llm_wiki] wikiQuery: prompt injection pattern in query");
+        if (!fail_open_) {
+            result.status = Status::PermissionDenied(
+                "query rejected by prompt-injection guardrail");
+            return result;
+        }
+        result.degraded = true;
     }
 
     // Choose active reader
@@ -797,31 +944,60 @@ WikiQueryResult LLMWikiPluginImpl::wikiQuery(
 
 #ifdef THEMISDB_WIKI_PHASE_B
     if (phase_b_active_ && wiki_store_) {
-        return workspace_->query(query_text, opts, *wiki_store_);
+        auto query_result = workspace_->query(query_text, opts, *wiki_store_);
+        query_result.query_flagged_for_prompt_injection =
+            result.query_flagged_for_prompt_injection;
+        query_result.degraded = result.degraded || backend_degraded_;
+        return query_result;
     }
 #endif
 
     if (json_reader_ && json_reader_->isReady()) {
-        return workspace_->query(query_text, opts, *json_reader_);
+        auto query_result = workspace_->query(query_text, opts, *json_reader_);
+        query_result.query_flagged_for_prompt_injection =
+            result.query_flagged_for_prompt_injection;
+        query_result.degraded = result.degraded || backend_degraded_;
+        return query_result;
     }
 
     // Fallback: create a temporary in-memory reader from chunks_
     // by wrapping an ad-hoc JsonWikiIndexReader isn't possible without a file;
     // instead run in-memory BM25 and let the orchestrator log the query.
     auto mem_result = inMemoryBm25(query_text, opts.top_k, opts.min_score);
-    result.candidates = std::move(mem_result);
-    result.query_flagged_for_prompt_injection = containsUnsafePattern(query_text);
-    return result;
+    ChunkReader reader(std::move(mem_result));
+    auto query_result = workspace_->query(query_text, opts, reader);
+    query_result.query_flagged_for_prompt_injection =
+        result.query_flagged_for_prompt_injection;
+    query_result.degraded = result.degraded || backend_degraded_;
+    return query_result;
 }
 
 WikiLintResult LLMWikiPluginImpl::wikiLint(
     const std::string& workspace_root,
     int max_staleness_days)
 {
-    if (!initialized_.load()) return WikiLintResult{};
+    if (!initialized_.load()) {
+        WikiLintResult result;
+        result.status = Status::NotInitialized();
+        return result;
+    }
+    if (workspace_root.empty() || max_staleness_days < 0) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "workspace_root and max_staleness_days must be valid");
+        return result;
+    }
+    if (!workspace_root_.empty() && workspace_root != workspace_root_) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        return result;
+    }
     if (!workspace_) {
         spdlog::error("[llm_wiki] wikiLint() called without workspace; call wikiInit() first");
-        return WikiLintResult{};
+        WikiLintResult result;
+        result.status = Status::InvalidArgument("workspace is not initialized");
+        return result;
     }
     return workspace_->lint(workspace_root, max_staleness_days);
 }
@@ -838,6 +1014,8 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
 
     if (!initialized_.load()) {
         result.errors++;
+        result.status = Status::NotInitialized();
+        result.failed_files.push_back(dump_path);
         return result;
     }
 
@@ -846,6 +1024,14 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
         spdlog::warn("[llm_wiki] ingestWikipediaDump() requires the "
                      "'llm_wiki_wikipedia' sub-feature license");
         result.errors++;
+        result.status = Status::PermissionDenied(
+            "llm_wiki_wikipedia sub-feature is required");
+        result.failed_files.push_back(dump_path);
+        return result;
+    }
+    if (dump_path.empty()) {
+        result.status = Status::InvalidArgument("dump_path must not be empty");
+        result.errors = 1;
         return result;
     }
 
@@ -871,6 +1057,8 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
         if (!pipeline.initialize()) {
             spdlog::error("[llm_wiki] WikipediaIngestionPipeline::initialize() failed");
             result.errors++;
+            result.status = Status::Error(
+                "WikipediaIngestionPipeline initialization failed");
             return result;
         }
 
@@ -883,12 +1071,19 @@ WikiIngestResult LLMWikiPluginImpl::ingestWikipediaDump(
         for (const auto& e : stats.errors) {
             result.failed_files.push_back(e);
         }
+        if (result.errors > 0) {
+            result.status = Status::Error("Wikipedia ingestion completed with failures");
+            result.degraded = result.files_processed > 0;
+        }
+        result.degraded = result.degraded || backend_degraded_;
 
         pipeline.shutdown();
 
     } catch (const std::exception& e) {
         spdlog::error("[llm_wiki] ingestWikipediaDump exception: {}", e.what());
         result.errors++;
+        result.status = Status::Error(
+            std::string("Wikipedia ingestion failed: ") + e.what());
     }
 
     return result;

@@ -29,6 +29,15 @@ foreach(_src IN LISTS LLM_WIKI_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/llm_wiki/edition_gate.cpp
         )
         list(APPEND _labels llm_integration wave_a release_critical wave_a_flow_server_llm)
+    elseif(_stem STREQUAL "test_llm_wiki_runtime_hardening_focused")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/llm_wiki/edition_gate.cpp
+            ${THEMIS_ROOT_DIR}/src/llm_wiki/process_policy_manager.cpp
+            ${THEMIS_ROOT_DIR}/src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp
+            ${THEMIS_ROOT_DIR}/src/llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/wiki_chunk_splitter.cpp
+        )
+        list(APPEND _labels release_critical)
     endif()
 
     if(_stem STREQUAL "test_llm_wiki_core_focused")
@@ -47,10 +56,18 @@ foreach(_src IN LISTS LLM_WIKI_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_llm_wiki_runtime_hardening_focused")
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
 
     target_compile_definitions(${_target} PRIVATE
         THEMIS_TEST_BUILD=1
     )
+    if(_stem STREQUAL "test_llm_wiki_runtime_hardening_focused")
+        target_compile_definitions(${_target} PRIVATE
+            THEMISDB_LLM_WIKI_ENTERPRISE_ENABLED=1
+        )
+    endif()
 
     themis_register_module_focused_test(
         MODULE llm_wiki

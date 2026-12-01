@@ -660,7 +660,9 @@ production baselines.
 - [x] `ILLMWikiPlugin` public C++ SDK interface in `include/llm_wiki/llm_wiki_plugin_interface.h`
   with typed request/response structs and C-linkage factory symbol
 - [x] `plugin.json` manifest with edition gating, sub-features, capabilities, and dependency metadata
-- [ ] Freeze ABI version at v0.1.0 and document backward-compatibility policy (Target: Q3 2026)
+- [~] Advance the beta LLM Wiki ABI to v0.2.0 for status/degradation-bearing
+  results and document that mixed v0.1.0/v0.2.0 host-plugin binaries are
+  unsupported; freeze the v1.0.0 policy at promotion. (Target: Q4 2026)
 - [ ] Document `initialize()` JSON config schema fully (Target: Q3 2026)
 
 #### Phase 2 — Core Implementation
@@ -719,11 +721,13 @@ production baselines.
 - `WikiWorkspaceOrchestrator` C++ port is present in the private plugin; remaining work is Phase B
   hardening and larger-scale production validation.
 - Wikipedia dump ingestion is wired through the `ILLMWikiPlugin` ABI; remaining work is production hardening.
-- `llm_wiki_plugin_interface.h` is BETA (v0.1.0); ABI may change until v1.0.0.
+- `llm_wiki_plugin_interface.h` is BETA (v0.2.0); result layout changes require
+  matched host/plugin builds, and ABI may change until v1.0.0.
 
 ### Breaking Changes
 
-- `llm_wiki_plugin_interface.h` v0.1.0 is BETA; callers must re-link when the interface is promoted to v1.0.0.
+- `llm_wiki_plugin_interface.h` v0.2.0 is BETA; callers and plugins must be
+  built against the same beta version, and callers must re-link at v1.0.0.
 - `plugin.json` sub-feature key `"llm_wiki_wikipedia"` added; loaders that do not understand
   sub-features must treat it as a no-op (backward-compatible).
 
