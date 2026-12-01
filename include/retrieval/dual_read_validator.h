@@ -9,12 +9,15 @@
 
 #pragma once
 
+#include "query/request_context.h"
+
 #include <chrono>
 #include <cstddef>
 #include <functional>
 #include <map>
 #include <shared_mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace themis::retrieval {
@@ -47,10 +50,33 @@ enum class QueryState {
 
 /// @brief Per-side query output. Failed reads contain diagnostics, not metrics.
 struct QueryOutcome {
+  struct Identity {
+    std::string index_id;
+    std::string generation;
+    std::string corpus_digest;
+    std::string model_id;
+  } identity;
+
+  QueryOutcome() = default;
+  QueryOutcome(QueryState state_value,
+               std::vector<RetrievalResult> result_values,
+               std::string diagnostic_value, Identity identity_value = {})
+      : identity(std::move(identity_value)),
+        state(state_value),
+        results(std::move(result_values)),
+        diagnostic(std::move(diagnostic_value)) {}
+
   QueryState state{QueryState::kNotConfigured};
   std::vector<RetrievalResult> results;
   std::string diagnostic;
 };
+
+struct RetrievalEvidenceIdentity {
+  std::string judgment_version;
+  std::string judgment_digest;
+};
+
+using IndexIdentity = QueryOutcome::Identity;
 
 /**
  * @brief Quality metrics for one result set.
@@ -108,6 +134,9 @@ class DualReadValidator {
  public:
   using QueryExecutor =
       std::function<QueryOutcome(const std::string&, const std::string&, size_t)>;
+  using ContextQueryExecutor =
+      std::function<QueryOutcome(const std::string&, const std::string&, size_t,
+                                 const themis::query::RequestContext&)>;
 
   static constexpr size_t kMaxTopK = 1000;
   static constexpr size_t kMaxBatchQueries = 10000;
@@ -121,6 +150,9 @@ class DualReadValidator {
     RetrievalMetrics previous_metrics;
     std::vector<double> metric_deltas;
     bool ground_truth_found{false};
+    IndexIdentity expected_current_identity;
+    IndexIdentity expected_previous_identity;
+    RetrievalEvidenceIdentity judgment_identity;
     std::string diagnostic;
   };
 
@@ -147,6 +179,24 @@ class DualReadValidator {
                              const std::string& previous_index_path,
                              QueryExecutor query_executor = {});
 
+  /**
+   * @brief Install an adapter that observes the canonical request context.
+   * @param query_executor Context-aware adapter. Configure before validation.
+   * @note A synchronous adapter must cooperatively poll the context; this class
+   *       cannot interrupt a blocked callback, but discards late results.
+   */
+  void SetContextQueryExecutor(ContextQueryExecutor query_executor);
+
+  /**
+   * @brief Require exact observed identities when their fields are non-empty.
+   * @param current Expected current generation/corpus/model identity.
+   * @param previous Expected baseline generation/corpus/model identity.
+   * @note Configure before validation. Identity mismatch is degraded and never
+   *       publishes metrics.
+   */
+  void SetExpectedIndexIdentities(IndexIdentity current,
+                                 IndexIdentity previous);
+
   ~DualReadValidator();
 
   DualReadValidator(const DualReadValidator&) = delete;
@@ -162,6 +212,9 @@ class DualReadValidator {
    */
   [[nodiscard]] ValidationResult ValidateQuery(const std::string& query,
                                                 size_t top_k = 10);
+  [[nodiscard]] ValidationResult ValidateQuery(
+      const std::string& query, size_t top_k,
+      const themis::query::RequestContext& request);
 
   /**
    * @brief Validate a bounded batch under one judgment snapshot.
@@ -173,6 +226,9 @@ class DualReadValidator {
    */
   [[nodiscard]] BatchValidationResult ValidateQueryBatch(
       const std::vector<std::string>& queries, size_t top_k = 10);
+  [[nodiscard]] BatchValidationResult ValidateQueryBatch(
+      const std::vector<std::string>& queries, size_t top_k,
+      const themis::query::RequestContext& request);
 
   /// @return Copied judgments, or an empty vector when no map entry exists.
   [[nodiscard]] std::vector<std::string> GetGroundTruth(
@@ -185,6 +241,9 @@ class DualReadValidator {
    */
   void SetGroundTruth(
       const std::map<std::string, std::vector<std::string>>& query_judgments);
+  void SetGroundTruth(
+      const std::map<std::string, std::vector<std::string>>& query_judgments,
+      RetrievalEvidenceIdentity identity);
 
  private:
   bool LookupGroundTruth(const std::string& query,
@@ -192,11 +251,15 @@ class DualReadValidator {
 
   [[nodiscard]] ValidationResult ValidateQueryWithGroundTruth(
       const std::map<std::string, std::vector<std::string>>& ground_truth,
-      const std::string& query, size_t top_k);
+      const RetrievalEvidenceIdentity& judgment_identity,
+      const std::string& query, size_t top_k,
+      const themis::query::RequestContext& request);
 
   [[nodiscard]] QueryOutcome ExecuteQuery(const std::string& index_path,
                                           const std::string& query,
-                                          size_t top_k);
+                                          size_t top_k,
+                                          const themis::query::RequestContext&
+                                              request);
 
   [[nodiscard]] RetrievalMetrics ComputeMetrics(
       const std::vector<RetrievalResult>& results,
@@ -216,9 +279,12 @@ class DualReadValidator {
 
   std::string current_index_path_;
   std::string previous_index_path_;
-  QueryExecutor query_executor_;
+  ContextQueryExecutor query_executor_;
+  IndexIdentity expected_current_identity_;
+  IndexIdentity expected_previous_identity_;
   mutable std::shared_mutex ground_truth_mutex_;
   std::map<std::string, std::vector<std::string>> ground_truth_cache_;
+  RetrievalEvidenceIdentity judgment_identity_;
 };
 
 }  // namespace themis::retrieval

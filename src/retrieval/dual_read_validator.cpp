@@ -105,10 +105,29 @@ DualReadValidator::DualReadValidator(const std::string& current_index_path,
                                      const std::string& previous_index_path,
                                      QueryExecutor query_executor)
     : current_index_path_(current_index_path),
-      previous_index_path_(previous_index_path),
-      query_executor_(std::move(query_executor)) {}
+      previous_index_path_(previous_index_path) {
+  if (query_executor) {
+    query_executor_ =
+        [query_executor = std::move(query_executor)](
+            const std::string& index, const std::string& query, size_t top_k,
+            const themis::query::RequestContext&) {
+          return query_executor(index, query, top_k);
+        };
+  }
+}
 
 DualReadValidator::~DualReadValidator() = default;
+
+void DualReadValidator::SetContextQueryExecutor(
+    ContextQueryExecutor query_executor) {
+  query_executor_ = std::move(query_executor);
+}
+
+void DualReadValidator::SetExpectedIndexIdentities(IndexIdentity current,
+                                                   IndexIdentity previous) {
+  expected_current_identity_ = std::move(current);
+  expected_previous_identity_ = std::move(previous);
+}
 
 double DualReadValidator::ComputeRecallAtK(
     const std::vector<RetrievalResult>& results,
@@ -168,14 +187,32 @@ double DualReadValidator::ComputeMrrAtK(
 
 QueryOutcome DualReadValidator::ExecuteQuery(const std::string& index_path,
                                              const std::string& query,
-                                             size_t top_k) {
+                                             size_t top_k,
+                                             const themis::query::RequestContext&
+                                                 request) {
+  const auto stopped = request.stopReason();
+  if (stopped == themis::query::StopReason::Cancelled) {
+    return {QueryState::kCancelled, {}, "request cancelled before query"};
+  }
+  if (stopped == themis::query::StopReason::DeadlineExceeded) {
+    return {QueryState::kTimeout, {}, "request deadline exceeded before query"};
+  }
   if (!query_executor_) {
     return {QueryState::kNotConfigured, {},
             "dual-read query adapter is not configured"};
   }
 
   try {
-    auto outcome = query_executor_(index_path, query, top_k);
+    auto outcome = query_executor_(index_path, query, top_k, request);
+    const auto late_stop = request.stopReason();
+    if (late_stop == themis::query::StopReason::Cancelled) {
+      return {QueryState::kCancelled, {},
+              "request cancelled while adapter was executing"};
+    }
+    if (late_stop == themis::query::StopReason::DeadlineExceeded) {
+      return {QueryState::kTimeout, {},
+              "request deadline exceeded while adapter was executing"};
+    }
     if (outcome.results.size() > top_k) {
       return {QueryState::kMalformed, {},
               "query adapter returned more results than top_k"};
@@ -214,8 +251,13 @@ RetrievalMetrics DualReadValidator::ComputeMetrics(
 DualReadValidator::ValidationResult
 DualReadValidator::ValidateQueryWithGroundTruth(
     const std::map<std::string, std::vector<std::string>>& ground_truth,
-    const std::string& query, size_t top_k) {
+    const RetrievalEvidenceIdentity& judgment_identity,
+    const std::string& query, size_t top_k,
+    const themis::query::RequestContext& request) {
   ValidationResult result;
+  result.expected_current_identity = expected_current_identity_;
+  result.expected_previous_identity = expected_previous_identity_;
+  result.judgment_identity = judgment_identity;
   if (current_index_path_.empty() || previous_index_path_.empty()) {
     result.diagnostic = "current and previous index identities must be non-empty";
     return result;
@@ -250,8 +292,14 @@ DualReadValidator::ValidateQueryWithGroundTruth(
     return result;
   }
 
-  result.current = ExecuteQuery(current_index_path_, query, top_k);
-  result.previous = ExecuteQuery(previous_index_path_, query, top_k);
+  result.current = ExecuteQuery(current_index_path_, query, top_k, request);
+  if (result.current.state == QueryState::kComplete) {
+    result.previous = ExecuteQuery(previous_index_path_, query, top_k, request);
+  } else {
+    result.previous =
+        {QueryState::kNotConfigured, {},
+         "baseline query not started after current-side failure"};
+  }
   if (result.current.state == QueryState::kMalformed ||
       result.previous.state == QueryState::kMalformed) {
     result.state = ValidationState::kInvalid;
@@ -270,6 +318,24 @@ DualReadValidator::ValidateQueryWithGroundTruth(
         result.current.state != QueryState::kComplete
             ? "current query did not complete: " + result.current.diagnostic
             : "previous query did not complete: " + result.previous.diagnostic;
+    return result;
+  }
+
+  const auto identity_matches = [](const IndexIdentity& expected,
+                                   const IndexIdentity& observed) {
+    const auto field_matches = [](const std::string& wanted,
+                                  const std::string& actual) {
+      return wanted.empty() || wanted == actual;
+    };
+    return field_matches(expected.index_id, observed.index_id) &&
+           field_matches(expected.generation, observed.generation) &&
+           field_matches(expected.corpus_digest, observed.corpus_digest) &&
+           field_matches(expected.model_id, observed.model_id);
+  };
+  if (!identity_matches(expected_current_identity_, result.current.identity) ||
+      !identity_matches(expected_previous_identity_, result.previous.identity)) {
+    result.state = ValidationState::kDegraded;
+    result.diagnostic = "query adapter identity does not match expected evidence";
     return result;
   }
 
@@ -313,16 +379,31 @@ DualReadValidator::ValidateQueryWithGroundTruth(
 
 DualReadValidator::ValidationResult DualReadValidator::ValidateQuery(
     const std::string& query, size_t top_k) {
+  return ValidateQuery(query, top_k, themis::query::RequestContext{});
+}
+
+DualReadValidator::ValidationResult DualReadValidator::ValidateQuery(
+    const std::string& query, size_t top_k,
+    const themis::query::RequestContext& request) {
   std::map<std::string, std::vector<std::string>> snapshot;
+  RetrievalEvidenceIdentity judgment_identity;
   {
     std::shared_lock lock(ground_truth_mutex_);
     snapshot = ground_truth_cache_;
+    judgment_identity = judgment_identity_;
   }
-  return ValidateQueryWithGroundTruth(snapshot, query, top_k);
+  return ValidateQueryWithGroundTruth(snapshot, judgment_identity, query, top_k,
+                                      request);
 }
 
 DualReadValidator::BatchValidationResult DualReadValidator::ValidateQueryBatch(
     const std::vector<std::string>& queries, size_t top_k) {
+  return ValidateQueryBatch(queries, top_k, themis::query::RequestContext{});
+}
+
+DualReadValidator::BatchValidationResult DualReadValidator::ValidateQueryBatch(
+    const std::vector<std::string>& queries, size_t top_k,
+    const themis::query::RequestContext& request) {
   const auto start = std::chrono::steady_clock::now();
   BatchValidationResult result;
   if (queries.size() > kMaxBatchQueries) {
@@ -331,9 +412,11 @@ DualReadValidator::BatchValidationResult DualReadValidator::ValidateQueryBatch(
   }
 
   std::map<std::string, std::vector<std::string>> snapshot;
+  RetrievalEvidenceIdentity judgment_identity;
   {
     std::shared_lock lock(ground_truth_mutex_);
     snapshot = ground_truth_cache_;
+    judgment_identity = judgment_identity_;
   }
 
   double recall = 0.0;
@@ -341,7 +424,15 @@ DualReadValidator::BatchValidationResult DualReadValidator::ValidateQueryBatch(
   double mrr = 0.0;
   size_t retained_results = 0;
   for (size_t index = 0; index < queries.size(); ++index) {
-    auto validation = ValidateQueryWithGroundTruth(snapshot, queries[index], top_k);
+    if (request.shouldStop()) {
+      result.state = ValidationState::kDegraded;
+      result.failed_query_index = index;
+      result.diagnostic =
+          request.isCancelled() ? "batch cancelled" : "batch deadline exceeded";
+      break;
+    }
+    auto validation = ValidateQueryWithGroundTruth(
+        snapshot, judgment_identity, queries[index], top_k, request);
     const auto additional_results =
         validation.current.results.size() + validation.previous.results.size();
     if (additional_results > kMaxRetainedResults - retained_results) {
@@ -412,8 +503,15 @@ std::vector<std::string> DualReadValidator::GetGroundTruth(
 
 void DualReadValidator::SetGroundTruth(
     const std::map<std::string, std::vector<std::string>>& query_judgments) {
+  SetGroundTruth(query_judgments, {});
+}
+
+void DualReadValidator::SetGroundTruth(
+    const std::map<std::string, std::vector<std::string>>& query_judgments,
+    RetrievalEvidenceIdentity identity) {
   std::unique_lock lock(ground_truth_mutex_);
   ground_truth_cache_ = query_judgments;
+  judgment_identity_ = std::move(identity);
 }
 
 }  // namespace themis::retrieval

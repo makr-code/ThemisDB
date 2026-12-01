@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <limits>
 #include <map>
 #include <string>
@@ -213,7 +214,7 @@ TEST(DualReadValidatorTest, BatchStopsOnFailureWithoutPartialAggregate) {
   EXPECT_EQ(batch.state, ValidationState::kDegraded);
   EXPECT_EQ(batch.failed_query_index, 1u);
   EXPECT_EQ(batch.completed_query_count, 1u);
-  EXPECT_EQ(calls, 4);
+  EXPECT_EQ(calls, 3);
   EXPECT_DOUBLE_EQ(batch.aggregate_metrics.recall_at_10, 0.0);
   EXPECT_DOUBLE_EQ(batch.aggregate_metrics.ndcg_at_10, 0.0);
   EXPECT_DOUBLE_EQ(batch.aggregate_metrics.mrr_at_10, 0.0);
@@ -282,4 +283,116 @@ TEST(DualReadValidatorTest, GroundTruthCanBeReplaced) {
   EXPECT_TRUE(validator.GetGroundTruth("query1").empty());
   EXPECT_EQ(validator.GetGroundTruth("query2"),
             (std::vector<std::string>{"doc2"}));
+}
+
+TEST(DualReadValidatorTest, PreCancelledContextSkipsAdapterAndFailsClosed) {
+  int calls = 0;
+  auto token = std::make_shared<themis::query::QueryCancellationToken>();
+  token->cancel();
+  DualReadValidator validator(
+      "current", "previous",
+      [&calls](const std::string&, const std::string&, size_t) {
+        ++calls;
+        return Complete({Result("doc1", 1)});
+      });
+  validator.SetGroundTruth({{"query1", {"doc1"}}});
+
+  const auto validation = validator.ValidateQuery(
+      "query1", 10, themis::query::RequestContext(token));
+  EXPECT_EQ(validation.state, ValidationState::kDegraded);
+  EXPECT_EQ(validation.current.state, QueryState::kCancelled);
+  EXPECT_EQ(calls, 0);
+  EXPECT_TRUE(validation.metric_deltas.empty());
+}
+
+TEST(DualReadValidatorTest, CancellationAfterCurrentSideSkipsBaseline) {
+  int calls = 0;
+  auto token = std::make_shared<themis::query::QueryCancellationToken>();
+  DualReadValidator validator("current", "previous");
+  validator.SetContextQueryExecutor(
+      [&calls, token](const std::string&, const std::string&, size_t,
+                      const themis::query::RequestContext& request) {
+        ++calls;
+        EXPECT_EQ(request.token(), token);
+        token->cancel();
+        return Complete({Result("doc1", 1)});
+      });
+  validator.SetGroundTruth({{"query1", {"doc1"}}});
+
+  const auto validation = validator.ValidateQuery(
+      "query1", 10, themis::query::RequestContext(token));
+  EXPECT_EQ(validation.state, ValidationState::kDegraded);
+  EXPECT_EQ(validation.current.state, QueryState::kCancelled);
+  EXPECT_EQ(calls, 1);
+}
+
+TEST(DualReadValidatorTest, ExpiredDeadlineIsTimeout) {
+  int calls = 0;
+  DualReadValidator validator(
+      "current", "previous",
+      [&calls](const std::string&, const std::string&, size_t) {
+        ++calls;
+        return Complete({Result("doc1", 1)});
+      });
+  validator.SetGroundTruth({{"query1", {"doc1"}}});
+  themis::query::RequestContext expired(
+      nullptr, themis::query::RequestContext::Clock::now() -
+                   std::chrono::milliseconds(1));
+
+  const auto validation = validator.ValidateQuery("query1", 10, expired);
+  EXPECT_EQ(validation.state, ValidationState::kDegraded);
+  EXPECT_EQ(validation.current.state, QueryState::kTimeout);
+  EXPECT_EQ(calls, 0);
+}
+
+TEST(DualReadValidatorTest, BatchStopsAtCancellationWithoutPartialAggregate) {
+  int calls = 0;
+  auto token = std::make_shared<themis::query::QueryCancellationToken>();
+  DualReadValidator validator("current", "previous");
+  validator.SetContextQueryExecutor(
+      [&calls, token](const std::string&, const std::string&, size_t,
+                      const themis::query::RequestContext&) {
+        ++calls;
+        if (calls == 3) {
+          token->cancel();
+        }
+        return Complete({Result("doc1", 1)});
+      });
+  validator.SetGroundTruth(
+      {{"query1", {"doc1"}}, {"query2", {"doc1"}}, {"query3", {"doc1"}}});
+
+  const auto batch = validator.ValidateQueryBatch(
+      {"query1", "query2", "query3"}, 10,
+      themis::query::RequestContext(token));
+  EXPECT_EQ(batch.state, ValidationState::kDegraded);
+  EXPECT_EQ(batch.failed_query_index, 1u);
+  EXPECT_EQ(batch.completed_query_count, 1u);
+  EXPECT_EQ(batch.query_results.size(), 2u);
+  EXPECT_EQ(calls, 3);
+  EXPECT_DOUBLE_EQ(batch.aggregate_metrics.recall_at_10, 0.0);
+}
+
+TEST(DualReadValidatorTest, IdentityMismatchIsDegradedAndNeverMeasured) {
+  DualReadValidator validator("current-v1", "previous-v1");
+  validator.SetContextQueryExecutor(
+      [](const std::string& index, const std::string&, size_t,
+         const themis::query::RequestContext&) {
+        QueryOutcome outcome =
+            Complete({Result("doc1", 1)});
+        outcome.identity = {index, index == "current-v1" ? "gen-wrong" : "gen-0",
+                            "corpus-1", "model-1"};
+        return outcome;
+      });
+  validator.SetExpectedIndexIdentities(
+      {"current-v1", "gen-1", "corpus-1", "model-1"},
+      {"previous-v1", "gen-0", "corpus-1", "model-1"});
+  validator.SetGroundTruth(
+      {{"query1", {"doc1"}}}, {"judgments-v1", "sha256:judgment"});
+
+  const auto validation = validator.ValidateQuery("query1");
+  EXPECT_EQ(validation.state, ValidationState::kDegraded);
+  EXPECT_NE(validation.diagnostic.find("identity"), std::string::npos);
+  EXPECT_EQ(validation.expected_current_identity.generation, "gen-1");
+  EXPECT_EQ(validation.judgment_identity.judgment_version, "judgments-v1");
+  EXPECT_TRUE(validation.metric_deltas.empty());
 }
