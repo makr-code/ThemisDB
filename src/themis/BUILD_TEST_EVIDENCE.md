@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,15 @@ Human_Author: "unknown"
 > `test_themis_highcardinality_stress.cpp`,
 > `test_themis_integration.cpp`, and
 > `test_themis_wire_protocol_server.cpp`.
+>
+> **Focused validation attempt (2026-12-01):** documentation metadata tests
+> passed (`13/13`). A diagnostic CMake configure with tests enabled was
+> attempted with `THEMIS_ALLOW_MISSING_ROCKSDB=ON`,
+> `THEMIS_DIAGNOSTIC_MODE=ON`, and an empty `CMAKE_TOOLCHAIN_FILE`; configuration
+> stopped because `fmt` was unavailable. Dependency installation could not be
+> performed in the sandbox. Therefore the current commit has no completed C++
+> build or CTest evidence. The added focused tests remain registered through
+> the existing module glob.
 > No build, test, or benchmark execution was performed for this documentation
 > review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness
