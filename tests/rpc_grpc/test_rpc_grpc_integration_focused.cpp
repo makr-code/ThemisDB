@@ -105,7 +105,8 @@ std::filesystem::path certificateDirectory() {
 
 std::shared_ptr<grpc::Channel> makeTlsChannel(
     const std::string& address,
-    bool with_client_certificate) {
+    bool with_client_certificate,
+    const std::string& server_name = "test.themisdb.com") {
     const auto certificate_dir = certificateDirectory();
     grpc::SslCredentialsOptions options;
     options.pem_root_certs = loadText(certificate_dir / "ca_cert.pem");
@@ -114,7 +115,7 @@ std::shared_ptr<grpc::Channel> makeTlsChannel(
         options.pem_private_key = loadText(certificate_dir / "test_key_2048.pem");
     }
     grpc::ChannelArguments arguments;
-    arguments.SetString(GRPC_SSL_TARGET_NAME_OVERRIDE_ARG, "test.themisdb.com");
+    arguments.SetString(GRPC_SSL_TARGET_NAME_OVERRIDE_ARG, server_name);
     return grpc::CreateCustomChannel(
         address, grpc::SslCredentials(options), arguments);
 }
@@ -384,7 +385,7 @@ TEST(GrpcPluginIntegration, INT09_TlsReloadRestartsListener) {
         (certificate_dir / "ca_cert.pem").string()));
     EXPECT_TRUE(server.isRunning());
     EXPECT_TRUE(waitUntilReady(
-        makeTlsChannel("127.0.0.1:52356", false)));
+        makeTlsChannel("127.0.0.1:52356", false, "test-3072.themisdb.com")));
 
     EXPECT_FALSE(server.reloadTls(
         (certificate_dir / "missing_cert.pem").string(),

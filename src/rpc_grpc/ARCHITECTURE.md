@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -30,8 +30,10 @@ It is separate from the built-in API gRPC server in `src/api`.
 server consumes externally owned service pointers and provides a gRPC listener
 to clients. The host serializes lifecycle calls and keeps services alive.
 `auth_required` is a client-certificate requirement, not application-level
-authorization; the optional admin listener uses insecure credentials. Build,
-host wiring, error and streaming limits remain distinct from built-in gRPC.
+authorization. The optional admin listener reuses the main TLS/mTLS credential
+object; plaintext is limited to development loopback binds and fails closed in
+production. Build, host wiring, error and streaming limits remain distinct
+from built-in gRPC.
 Registration of a `grpc::Service` pointer does not by itself establish which
 schema or metadata operations the host publishes.
 [`tests/rpc_grpc`](../../tests/rpc_grpc/) contains test sources, not a current
