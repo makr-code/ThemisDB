@@ -17,9 +17,6 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-12-01
 Status: Active
 
-Inventory hashes below are historical snapshot values, not verified hashes of
-the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
-
 ## C++ test source registration evidence (TST-03)
 
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
@@ -482,7 +479,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `0b1d4d7e950a5ef9`
+- Hash: `0891b0f4c8b456bf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -492,7 +489,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `b0673b55f807cc34`
+- Hash: `748e18d8b5838685`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -715,6 +712,16 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - Hash: `2dae37d283b05287`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-ctest-evidence-monitor.yml
+- Kategorie: build_test_ci
+- Hash: `74e1bb2c4aa30f4f`
+- Titel: (binary or unreadable)
+
+## .github/workflows/maintenance-developer-diaries.yml
+- Kategorie: build_test_ci
+- Hash: `d2898956cfb47439`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-docs-db-build.yml
 - Kategorie: build_test_ci
 - Hash: `c902cb537996f423`
@@ -767,7 +774,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `520474af229e3280`
+- Hash: `c217352a91d3f5e6`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml
@@ -817,7 +824,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/release-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `848d7791c895a720`
+- Hash: `46b981aa7cbb8c21`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-promote.yml
@@ -828,14 +835,4 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 ## .github/workflows/release-rollback.yml
 - Kategorie: build_test_ci
 - Hash: `fa6423b3a69ad992`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distribution.yml
-- Kategorie: build_test_ci
-- Hash: `4c944ec7392aab37`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distro-approval.yml
-- Kategorie: build_test_ci
-- Hash: `fb7f48f20ee286bb`
 - Titel: (binary or unreadable)

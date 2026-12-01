@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `509253f02e55f877`
+- Hash: `62d9309a963a265c`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -68,12 +68,12 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `4759a97bdfd4c8a3`
+- Hash: `c5a10a93d2265f87`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
-  - <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
-  - **Version:** 2.4.0-alpha
-  - **Last Updated:** 2026-11-30 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
+  - ---
+  - Author: "ThemisDB Contributors"
+  - Created: "2026-02-19"
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
@@ -302,12 +302,12 @@ Status: Active
 
 ## ai_context/api_contracts/README.md
 - Kategorie: governance_and_docs
-- Hash: `adf2beee7887a42e`
+- Hash: `70fc3bed0f057a3d`
 - Titel: API Contracts (machine-readable)
 - Auszug:
-  - Datum: 2026-10-29
-  - Status: Active
-  - Bezug: Maschinenlesbare API-Vertragsuebersichten fuer AI-Agenten
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-10-29"
 
 ## ai_context/api_contracts/api.md
 - Kategorie: governance_and_docs
@@ -327,6 +327,15 @@ Status: Active
   - **Status:** Active
   - **Module:** auth (Authentication, authorization, principal contracts)
 
+## ai_context/api_contracts/excerpt_api_contracts.md
+- Kategorie: governance_and_docs
+- Hash: `263f0d8af1de56ed`
+- Titel: Excerpt API contracts
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-11-30"
+
 ## ai_context/api_contracts/index.md
 - Kategorie: governance_and_docs
 - Hash: `cc1eb2ce4c672ffe`
@@ -338,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `81a4c31cc4dc9df0`
+- Hash: `5576d12a419a35d8`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -347,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `c92a8250d778b772`
+- Hash: `7e85ac1381f528d8`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -356,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `3c1693ca83977614`
+- Hash: `fda32c30ebeb0c44`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -435,9 +444,18 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/LLM_L_WIKI.md
+- Kategorie: governance_and_docs
+- Hash: `153125ba0b877b23`
+- Titel: LLM-L-Wiki module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `19f601c2c784b721`
+- Hash: `8721601148b62f75`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -509,7 +527,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/PROMPT_ENGINEERING.md
 - Kategorie: governance_and_docs
-- Hash: `cb4e42e9e8d1328e`
+- Hash: `687437d213dbc7f0`
 - Titel: Prompt Engineering — Developer LLM Wiki
 - Auszug:
   - ---
@@ -536,7 +554,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `78d2d47536fb7284`
+- Hash: `de99eace2f68feb8`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -704,21 +722,3 @@ Status: Active
   - **Date:** 2026-09-04 07:31 – 07:45 UTC
   - **Duration:** ~14 minutes
   - **Status:** ✅ **COMPLETE** (101.4% of target achieved)
-
-## docs/ARCHIVED/ai-working-history/08_BATCH_8_PHASE4_SIGN_COMPARE_HARDENING_2026_09_04.md
-- Kategorie: governance_and_docs
-- Hash: `8c48b296ac2ce76d`
-- Titel: Batch 8 Phase 4: Sign-Compare Hardening Execution Plan
-- Auszug:
-  - **Date:** 2026-09-04 07:31 UTC
-  - **Scope:** Fix -Wsign-compare warnings (target: 19,849 instances across 1,698 files)
-  - **Target:** Q3 2026 hardening completion
-
-## docs/ARCHIVED/ai-working-history/A2_REMEDIATION_COMPLETION.md
-- Kategorie: governance_and_docs
-- Hash: `c0736e515c4be679`
-- Titel: Phase 2: A2 Critical Findings Remediation — Completion Report
-- Auszug:
-  - **Date**: 2026-08-07T15:42:27Z
-  - **Status**: IMPLEMENTATION IN PROGRESS
-  - **Phase**: Phase 2 A2 Remediation (Aug 15-21)
