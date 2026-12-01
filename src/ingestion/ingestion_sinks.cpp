@@ -358,22 +358,82 @@ void InMemoryDocWriter::clear() {
 
 Result<void> IngestionSinkBundle::writeAll(const BaseEntitySet& entity_set,
                                             const std::string& collection) const {
+    std::string outcomes;
+    Error first_error;
+    bool failed = false;
+    bool attempted_any = false;
+
+    const auto append_outcome = [&outcomes](const std::string& outcome) {
+        if (!outcomes.empty()) {
+            outcomes += "; ";
+        }
+        outcomes += outcome;
+    };
+    const auto record_failure =
+        [&failed, &first_error, &append_outcome](const std::string& sink,
+                                                  const Error& error) {
+            if (!failed) {
+                first_error = error;
+                failed = true;
+            }
+            constexpr std::size_t kMaxSinkErrorLength = 256;
+            std::string message = error.message();
+            if (message.size() > kMaxSinkErrorLength) {
+                constexpr std::size_t kEllipsisLength = 3;
+                message.resize(kMaxSinkErrorLength - kEllipsisLength);
+                message += "...";
+            }
+            append_outcome(sink + "=failed(" + message + ")");
+        };
+
     if (graph) {
-        auto r = graph->write(entity_set);
-        if (!r) {
-          return r;
+        attempted_any = true;
+        const auto r = graph->write(entity_set);
+        if (r) {
+            append_outcome("graph=succeeded");
+        } else {
+            record_failure("graph", r.error());
         }
+    } else {
+        append_outcome("graph=skipped(null)");
     }
+
     if (vector && !entity_set.chunks.empty()) {
-        auto r = vector->writeVectors(entity_set.chunks);
-        if (!r) {
-          return r;
+        attempted_any = true;
+        const auto r = vector->writeVectors(entity_set.chunks);
+        if (r) {
+            append_outcome("vector=succeeded");
+        } else {
+            record_failure("vector", r.error());
         }
+    } else if (!vector) {
+        append_outcome("vector=skipped(null)");
+    } else {
+        append_outcome("vector=skipped(empty-chunks)");
     }
+
     if (doc) {
-        auto r = doc->writeDocument(entity_set, collection);
-        if (!r) return Result<void>{tl::make_unexpected(r.error())};
+        attempted_any = true;
+        const auto r = doc->writeDocument(entity_set, collection);
+        if (r) {
+            append_outcome("document=succeeded");
+        } else {
+            record_failure("document", r.error());
+        }
+    } else {
+        append_outcome("document=skipped(null)");
     }
+
+    if (failed) {
+        return ErrVoid(first_error.code(),
+                       "IngestionSinkBundle::writeAll partial outcome: " + outcomes);
+    }
+    if (!attempted_any) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+            "IngestionSinkBundle::writeAll: no applicable sink; " + outcomes);
+    }
+
     return {};
 }
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-12"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,23 @@ implementation details in `src/ingestion/` may change independently.
 | `WorkflowEngine` | [`workflow_engine.h`](../../include/ingestion/workflow_engine.h) | Load profiles and execute ordered steps against `ExtractionContext`. |
 | `IngestionCoordinator` | [`ingestion_coordinator.h`](../../include/ingestion/ingestion_coordinator.h) | Assign source work to worker nodes and aggregate partial reports. |
 | Sink interfaces | [`ingestion_sinks.h`](../../include/ingestion/ingestion_sinks.h) | Write graph entities/relations, vectors, or documents through injected adapters. |
+
+### Cross-sink publication
+
+`IngestionSinkBundle::writeAll()` attempts each configured graph, vector, and
+document sink at most once, in that order. A null sink is skipped; an empty
+chunk list skips the vector sink. It never retries inside the call.
+
+The operation is not a cross-sink transaction. A sink failure is returned, but
+later configured sinks are still attempted and earlier successful writes are
+not rolled back. The error retains the first failing sink's error code and
+reports the graph/vector/document outcome for every configured or skipped sink.
+Backend error text is truncated to 256 bytes per sink so the aggregate remains
+bounded before being returned.
+If no sink is applicable—for example, every sink is null—the call fails
+instead of reporting a successful no-op.
+Callers must treat a failure as potentially partial and reconcile using the
+backend-specific source, chunk, and document identities.
 
 ### Persistent vector sink source rows
 
