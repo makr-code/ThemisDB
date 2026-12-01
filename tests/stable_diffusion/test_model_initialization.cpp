@@ -49,12 +49,25 @@ TEST(StableDiffusionModelInitialization, PluginInitializesInStubModeWithoutModel
     EXPECT_TRUE(plugin.initialize("", {}));
     EXPECT_TRUE(plugin.isInitialized());
     EXPECT_EQ(plugin.getModelId(), "stub");
+    EXPECT_EQ(plugin.getBackendMode(), "stub");
+    EXPECT_TRUE(plugin.isDegraded());
+    EXPECT_EQ(plugin.getStatistics()["backend_mode"], "stub");
 }
 
-TEST(StableDiffusionModelInitialization, PluginUsesIncomingModelIdDuringInitialization) {
+TEST(StableDiffusionModelInitialization, StubBackendRejectsRequestedModelPath) {
     SDPlugin plugin(std::make_unique<SDStubGenerator>(), SDPromptSanitizer({}));
-    EXPECT_TRUE(plugin.initialize("/models/safetensors/model.safetensors", {}));
-    EXPECT_EQ(plugin.getModelId(), "/models/safetensors/model.safetensors");
+    EXPECT_FALSE(plugin.initialize("/models/safetensors/model.safetensors", {}));
+    EXPECT_FALSE(plugin.isInitialized());
+    EXPECT_NE(plugin.getModelId(), "/models/safetensors/model.safetensors");
+}
+
+TEST(StableDiffusionModelInitialization, InvalidPolicyFileFailsClosed) {
+    SDPlugin plugin(std::make_unique<InMemorySDGenerator>(), SDPromptSanitizer({"fallback"}));
+    EXPECT_FALSE(plugin.initialize("", {
+        {"blocked_keywords_file", "/path/that/does/not/exist/policy.txt"}
+    }));
+    EXPECT_FALSE(plugin.isInitialized());
+    EXPECT_FALSE(plugin.generate("fallback prompt", {}).success);
 }
 
 TEST(StableDiffusionModelInitialization, BlockedKeywordsFileOverridesDefaultPolicy) {

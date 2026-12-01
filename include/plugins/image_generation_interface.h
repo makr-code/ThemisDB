@@ -34,13 +34,15 @@ struct GeneratedImage {
     int         width = 0;
     int         height = 0;
     std::string model_id;
+    std::string backend_mode = "uninitialized";
+    bool        degraded = true;
     std::string plugin_version;
     std::string sampler;
     uint64_t    seed_used = 0;
     int64_t     generation_timestamp = 0;   // Unix epoch milliseconds; mandatory
     std::string prompt_hash;                // FNV-1a 64-bit hex fingerprint of the sanitised prompt
     std::optional<std::string> perceptual_hash; // Optional deterministic perceptual hash metadata
-    bool        success = true;
+    bool        success = false;
     std::string error_message;
 };
 
@@ -150,6 +152,11 @@ public:
 
     virtual std::string getModelId() const = 0;
     virtual std::string getPluginVersion() const = 0;
+    /// @brief Stable backend identity used to distinguish native inference from explicit degraded modes.
+    /// @return A non-empty mode such as "native", "stub", or "test".
+    virtual std::string getBackendMode() const { return "unknown"; }
+    /// @brief Report whether successful results are not produced by the advertised native model.
+    [[nodiscard]] virtual bool isDegraded() const { return true; }
     virtual json        getStatistics() const = 0;
 };
 

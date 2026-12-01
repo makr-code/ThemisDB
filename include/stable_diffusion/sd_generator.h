@@ -40,6 +40,13 @@ public:
     virtual bool initialize(const SDConfig& cfg) = 0;
     virtual bool isInitialized() const = 0;
 
+    /// @brief Stable identity for the active execution strategy.
+    [[nodiscard]] virtual std::string getBackendMode() const { return "unknown"; }
+    [[nodiscard]] virtual bool supportsModelLoading() const { return false; }
+    [[nodiscard]] virtual bool supportsImg2Img() const { return false; }
+    [[nodiscard]] virtual bool supportsControlNet() const { return false; }
+    [[nodiscard]] virtual bool supportsLoRA() const { return false; }
+
     /**
      * @brief Optionally apply a LoRA adapter for subsequent generation calls.
      *
@@ -77,8 +84,8 @@ public:
     /**
      * @brief Img2Img: generate raw RGB pixel data conditioned on an input image.
      *
-     * Default implementation ignores the input image and delegates to generate().
-     * SDCppGenerator will override this with real denoising inference.
+     * The default implementation fails closed. Generators must opt into img2img
+     * by overriding this method and supportsImg2Img().
      *
      * @param prompt         Sanitized text prompt.
      * @param cfg            Img2Img config (includes input_image_rgb, strength, mask).
@@ -87,12 +94,10 @@ public:
      * @param out_seed       Seed actually used.
      * @return Raw RGB byte buffer (width * height * 3 bytes).
      */
-    virtual std::vector<uint8_t> generateImg2Img(const std::string& prompt,
-                                                  const Img2ImgConfig& cfg,
-                                                  int& out_width, int& out_height,
-                                                  uint64_t& out_seed) {
-        // Default: fall back to regular text-to-image
-        return generate(prompt, cfg, out_width, out_height, out_seed);
+    virtual std::vector<uint8_t> generateImg2Img(const std::string&,
+                                                  const Img2ImgConfig&,
+                                                  int&, int&, uint64_t&) {
+        throw std::runtime_error("image-to-image generation is not supported by this backend");
     }
 
     virtual std::string getModelId() const = 0;
@@ -109,6 +114,9 @@ public:
  */
 class SDStubGenerator : public ISDGenerator {
 public:
+    [[nodiscard]] std::string getBackendMode() const override { return "stub"; }
+    [[nodiscard]] bool supportsImg2Img() const override { return true; }
+
     bool initialize(const SDConfig& cfg) override {
         model_id_    = cfg.model_path.empty() ? "stub" : cfg.model_path;
         initialized_ = true;
@@ -164,6 +172,12 @@ private:
  */
 class InMemorySDGenerator : public ISDGenerator {
 public:
+    [[nodiscard]] std::string getBackendMode() const override { return "test"; }
+    [[nodiscard]] bool supportsModelLoading() const override { return true; }
+    [[nodiscard]] bool supportsImg2Img() const override { return true; }
+    [[nodiscard]] bool supportsControlNet() const override { return true; }
+    [[nodiscard]] bool supportsLoRA() const override { return true; }
+
     void setNextPixels(std::vector<uint8_t> px, int w, int h, uint64_t seed = 42) {
         next_px_   = std::move(px);
         next_w_    = w;
@@ -283,6 +297,12 @@ private:
  */
 class SDCppGenerator : public ISDGenerator {
 public:
+    [[nodiscard]] std::string getBackendMode() const override { return "native"; }
+    [[nodiscard]] bool supportsModelLoading() const override { return true; }
+    [[nodiscard]] bool supportsImg2Img() const override { return true; }
+    [[nodiscard]] bool supportsControlNet() const override { return true; }
+    [[nodiscard]] bool supportsLoRA() const override { return true; }
+
     ~SDCppGenerator() override {
         std::lock_guard<std::mutex> lock(api_mutex_);
         if (ctx_) {
@@ -443,6 +463,11 @@ public:
         out_h    = static_cast<int>(images[0].height);
         out_seed = static_cast<uint64_t>(actual_seed);
 
+        if (images[0].channel != 3u) {
+            std::free(images[0].data);
+            std::free(images);
+            throw std::runtime_error("SDCppGenerator: txt2img returned non-RGB image");
+        }
         const size_t n = static_cast<size_t>(out_w) * out_h * images[0].channel;
         std::vector<uint8_t> rgb(images[0].data, images[0].data + n);
         std::free(images[0].data);
@@ -555,6 +580,11 @@ public:
         out_h    = static_cast<int>(images[0].height);
         out_seed = static_cast<uint64_t>(actual_seed);
 
+        if (images[0].channel != 3u) {
+            std::free(images[0].data);
+            std::free(images);
+            throw std::runtime_error("SDCppGenerator: img2img returned non-RGB image");
+        }
         const size_t n = static_cast<size_t>(out_w) * out_h * images[0].channel;
         std::vector<uint8_t> rgb(images[0].data, images[0].data + n);
         std::free(images[0].data);

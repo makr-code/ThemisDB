@@ -102,6 +102,8 @@ public:
 
     std::string getModelId() const override;
     std::string getPluginVersion() const override { return "2.3.0"; }
+    std::string getBackendMode() const override;
+    [[nodiscard]] bool isDegraded() const override;
     nlohmann::json getStatistics() const override;
 
 private:
@@ -121,10 +123,12 @@ private:
     GeneratedImage generateImg2ImgLocked(const std::string& prompt,
                                          const Img2ImgConfig& cfg);
     static bool validateGenerationDimensions(int width, int height, std::string& error_out);
+    static bool validateGenerationRequest(const SDGenerationConfig& cfg, std::string& error_out);
     static bool validateRgbBufferShape(const std::vector<uint8_t>& rgb,
                                        int width,
                                        int height,
                                        std::string& error_out);
+    void populateBackendMetadata(GeneratedImage& img) const;
     static std::string normalizeLowerHex(const std::string& hex);
 
     static std::string sha256Hex(const std::string& input);

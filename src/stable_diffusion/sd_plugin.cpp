@@ -23,6 +23,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <string_view>
 
 namespace themis {
 namespace imggen {
@@ -52,8 +53,14 @@ SDPlugin::SDPlugin(std::unique_ptr<ISDGenerator> generator, SDPromptSanitizer sa
  */
 
 bool SDPlugin::initialize(const std::string& model_path, const nlohmann::json& config) {
-    model_path_ = model_path;
-    SDConfig cfg = SDConfig::fromJson(config);
+    initialized_ = false;
+    model_path_.clear();
+    SDConfig cfg;
+    try {
+        cfg = SDConfig::fromJson(config);
+    } catch (const std::exception&) {
+        return false;
+    }
     cfg.model_path = model_path;
     sanitizer_ = base_sanitizer_;
 
@@ -62,29 +69,40 @@ bool SDPlugin::initialize(const std::string& model_path, const nlohmann::json& c
         try {
             sanitizer_ = SDPromptSanitizer::fromFile(cfg.blocked_keywords_file);
         } catch (...) {
-            // Non-fatal – proceed with empty sanitizer
+            return false;
         }
+    }
+
+    if (!model_path.empty()
+            && (!generator_ || !generator_->supportsModelLoading())) {
+        return false;
     }
 
     if (!cfg.model_sha256.empty() && !cfg.model_path.empty()) {
 #if defined(THEMIS_SD_ENABLE_SHA256)
         const std::string expected = normalizeLowerHex(cfg.model_sha256);
+        if (expected.size() != 64
+                || !std::all_of(expected.begin(), expected.end(), [](unsigned char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                })) {
+            return false;
+        }
         const std::string actual = themis::utils::calculateSHA256(cfg.model_path);
         if (actual.empty()) {
-            initialized_ = false;
             return false;
         }
         if (actual != expected) {
-            initialized_ = false;
             return false;
         }
 #else
-        // SHA-256 gate disabled at build time (THEMIS_SD_ENABLE_SHA256 not set).
-        // model_sha256 in config is ignored; build with THEMIS_SD_ENABLE_SHA256=ON to enforce it.
-        (void)cfg.model_sha256;
+        return false;
 #endif
     }
 
+    model_path_ = model_path;
+    if (!generator_) {
+        return false;
+    }
     initialized_ = generator_->initialize(cfg);
     return initialized_;
 }
@@ -122,6 +140,30 @@ bool SDPlugin::validateGenerationDimensions(int width, int height, std::string& 
     return true;
 }
 
+bool SDPlugin::validateGenerationRequest(const SDGenerationConfig& cfg,
+                                        std::string& error_out) {
+    constexpr int kMaxSteps = 1000;
+    if (cfg.steps <= 0 || cfg.steps > kMaxSteps) {
+        error_out = "invalid generation steps";
+        return false;
+    }
+    if (!std::isfinite(cfg.cfg_scale) || cfg.cfg_scale <= 0.0f) {
+        error_out = "invalid cfg scale";
+        return false;
+    }
+    static constexpr std::array<std::string_view, 8> kSupportedSamplers{
+        "euler", "euler_a", "heun", "dpm2",
+        "dpm++2s_a", "dpm++2m", "dpm++2mv2", "lcm"
+    };
+    if (std::find(kSupportedSamplers.begin(), kSupportedSamplers.end(),
+                  std::string_view(cfg.sampler)) == kSupportedSamplers.end()) {
+        error_out = "unsupported sampler";
+        return false;
+    }
+    error_out.clear();
+    return true;
+}
+
 /**
  * @brief Validate Rgb Buffer Shape.
  * @param[in] rgb Input parameter.
@@ -139,9 +181,16 @@ bool SDPlugin::validateRgbBufferShape(const std::vector<uint8_t>& rgb,
         return false;
     }
     const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 3;
-    if (rgb.size() < expected) {
-        error_out = "generator returned undersized RGB buffer";
+    if (rgb.size() != expected) {
+        error_out = "generator returned invalid RGB buffer size";
         return false;
+    }
+
+    void SDPlugin::populateBackendMetadata(GeneratedImage& img) const {
+        img.model_id = getModelId();
+        img.backend_mode = getBackendMode();
+        img.degraded = isDegraded();
+        img.plugin_version = getPluginVersion();
     }
     error_out.clear();
     return true;
@@ -391,12 +440,19 @@ std::vector<uint8_t> SDPlugin::encodeMinimalPng(const std::vector<uint8_t>& rgb,
 GeneratedImage SDPlugin::generateLocked(const std::string& prompt,
                                          const SDGenerationConfig& cfg) {
     GeneratedImage img;
-    img.plugin_version = getPluginVersion();
+    populateBackendMetadata(img);
 
     if (!initialized_) {
         ++error_count_;
         img.success = false;
         img.error_message = "SDPlugin not initialized";
+        return img;
+    }
+
+    if (prompt.empty()) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = "empty prompt";
         return img;
     }
 
@@ -422,13 +478,25 @@ GeneratedImage SDPlugin::generateLocked(const std::string& prompt,
     img.prompt_hash = sha256Hex(sanitized);
 
     std::string dim_error = {};
+    if (!validateGenerationRequest(cfg, dim_error)) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = dim_error;
+        return img;
+    }
     if (!validateGenerationDimensions(cfg.width, cfg.height, dim_error)) {
         ++error_count_;
         img.success = false;
         img.error_message = dim_error;
         return img;
     }
-    if (!cfg.control_image_rgb.empty()) {
+    if (!cfg.control_image_rgb.empty() || !cfg.control_model_path.empty()) {
+        if (!generator_->supportsControlNet()) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "backend does not support ControlNet";
+            return img;
+        }
         std::string control_error = {};
         if (!validateRgbBufferShape(cfg.control_image_rgb,
                                     cfg.control_width,
@@ -446,11 +514,19 @@ GeneratedImage SDPlugin::generateLocked(const std::string& prompt,
         img.error_message = "invalid control strength";
         return img;
     }
-    if ((!cfg.lora_adapter_path.empty() && (!std::isfinite(cfg.lora_scale) || cfg.lora_scale <= 0.0f))) {
-        ++error_count_;
-        img.success = false;
-        img.error_message = "invalid LoRA scale";
-        return img;
+    if (!cfg.lora_adapter_path.empty()) {
+        if (!generator_->supportsLoRA()) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "backend does not support LoRA";
+            return img;
+        }
+        if (!std::isfinite(cfg.lora_scale) || cfg.lora_scale <= 0.0f) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "invalid LoRA scale";
+            return img;
+        }
     }
 
     try {
@@ -557,12 +633,26 @@ GeneratedImage SDPlugin::generateImg2Img(const std::string& prompt,
 GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
                                                const Img2ImgConfig& cfg) {
     GeneratedImage img;
-    img.plugin_version = getPluginVersion();
+    populateBackendMetadata(img);
 
     if (!initialized_) {
         ++error_count_;
         img.success = false;
         img.error_message = "SDPlugin not initialized";
+        return img;
+    }
+
+    if (prompt.empty()) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = "empty prompt";
+        return img;
+    }
+
+    if (!generator_->supportsImg2Img()) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = "backend does not support image-to-image generation";
         return img;
     }
 
@@ -588,6 +678,12 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
     img.prompt_hash = sha256Hex(sanitized);
 
     std::string input_error = {};
+    if (!validateGenerationRequest(cfg, input_error)) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = input_error;
+        return img;
+    }
     if (!validateRgbBufferShape(cfg.input_image_rgb,
                                 cfg.input_width,
                                 cfg.input_height,
@@ -606,7 +702,13 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
         img.error_message = dim_error;
         return img;
     }
-    if (!cfg.control_image_rgb.empty()) {
+    if (!cfg.control_image_rgb.empty() || !cfg.control_model_path.empty()) {
+        if (!generator_->supportsControlNet()) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "backend does not support ControlNet";
+            return img;
+        }
         std::string control_error = {};
         if (!validateRgbBufferShape(cfg.control_image_rgb,
                                     cfg.control_width,
@@ -624,11 +726,31 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
         img.error_message = "invalid control strength";
         return img;
     }
-    if ((!cfg.lora_adapter_path.empty() && (!std::isfinite(cfg.lora_scale) || cfg.lora_scale <= 0.0f))) {
+    if (!std::isfinite(cfg.strength) || cfg.strength < 0.0f || cfg.strength > 1.0f) {
         ++error_count_;
         img.success = false;
-        img.error_message = "invalid LoRA scale";
+        img.error_message = "invalid img2img strength";
         return img;
+    }
+    if (!cfg.mask_rgb.empty()) {
+        ++error_count_;
+        img.success = false;
+        img.error_message = "img2img masks are not supported";
+        return img;
+    }
+    if (!cfg.lora_adapter_path.empty()) {
+        if (!generator_->supportsLoRA()) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "backend does not support LoRA";
+            return img;
+        }
+        if (!std::isfinite(cfg.lora_scale) || cfg.lora_scale <= 0.0f) {
+            ++error_count_;
+            img.success = false;
+            img.error_message = "invalid LoRA scale";
+            return img;
+        }
     }
 
     try {
@@ -682,11 +804,21 @@ std::string SDPlugin::getModelId() const {
     return generator_ ? generator_->getModelId() : model_path_;
 }
 
+std::string SDPlugin::getBackendMode() const {
+    return generator_ ? generator_->getBackendMode() : "unavailable";
+}
+
+bool SDPlugin::isDegraded() const {
+    return getBackendMode() != "native";
+}
+
 nlohmann::json SDPlugin::getStatistics() const {
     return {
         {"plugin",           "stable_diffusion"},
         {"plugin_version",   getPluginVersion()},
         {"model_id",         getModelId()},
+        {"backend_mode",     getBackendMode()},
+        {"degraded",         isDegraded()},
         {"initialized",      initialized_},
         {"generation_count", generation_count_},
         {"blocked_count",    blocked_count_},
