@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,9 +27,11 @@ production approval.
   dimension; operation status must be checked by the caller.
 - Use a query dimension consistent with the initialized index. Dimension
   mismatch is returned as a failed `Status`.
-- The direct-commit `addEntity()` overload currently does not check vector
-  length; callers requiring dimension safety must validate before using it. The
-  `WriteBatchWrapper` and MVCC overloads perform that dimension check.
+- Manager-owned direct and batch writes require the `embedding` field, the
+  configured dimension, and finite values. Check the returned `Status`.
+- External `WriteBatchWrapper` and MVCC mutation overloads are rejected until
+  commit-aware publication exists; they must not be treated as supported
+  transactional vector writes.
 - Treat entity field, RocksDB, persistence, and optional encryption failures as
   operation failures; do not report success when the manager returns an error.
 - Determine optional HNSW/advanced backend availability from the build and
@@ -41,16 +43,15 @@ The public API uses `VectorIndexManager::Status`; the former E5400-series error
 codes in this module's older documentation are not part of the verified API
 contract.
 
-The source does not establish NaN/Inf rejection. Do not claim finite-value
-validation until it is verified in code and covered by tests.
+The source rejects NaN/Inf values in `detail::validateVectorWrite`. Do not claim
+executed regression coverage until overload-level tests are retained.
 
 ## Test and release evidence
 
 - Run the focused vector-search CTest selection from a configured,
   repository-supported preset.
-- A run that reports `No tests were found!` is not validation evidence. The
-  requested preset invocation on 2026-11-11 found no registered tests in this
-  checkout.
+- A run that reports `No tests were found!` is not validation evidence. Use a
+  test-enabled preset and retain the focused CTest result.
 - Include runtime-backed tests for the deployment's chosen backend and
   persistence configuration.
 - Keep the flat-index high-cardinality and soak fixtures distinct from

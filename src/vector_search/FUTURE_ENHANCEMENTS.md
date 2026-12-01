@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,8 +48,8 @@ Exact model backend not verifiable from final document text alone.
 - Implement and test field-specific routing for `searchMultiField()` (or narrow
   its contract), and define behavior for currently unused `index_name` and
   `ef_search` fields before advertising them as functional configuration.
-- Close the direct-commit `addEntity()` dimension-validation gap and verify
-  finite-value handling with focused tests.
+- Retain focused tests for manager-owned write validation, including every
+  mutation overload, mismatched dimensions, and NaN/Inf values.
 - Validate the current distributed-index behavior, including the hash-based
   `RANGE` alias, shard balancing, and behavior after a shard failure.
 - Define a migration and recovery plan before changing persisted index formats
@@ -60,13 +60,13 @@ Exact model backend not verifiable from final document text alone.
 - Run the repository-supported focused CTest selection after configuring and
   building the test targets.
 - Treat a CTest invocation that reports `No tests were found!` as missing
-  evidence, not a pass; the 2026-11-11 `windows-release` invocation had no
-  registered tests in this checkout.
+  evidence, not a pass; use and retain a test-enabled preset.
 - Keep the flat-index stress/soak fixtures labeled as fixture-level evidence.
 - Add or identify integration coverage that exercises `VectorIndexManager`
   against RocksDB for lifecycle, search, persistence, and recovery.
-- Add tests that distinguish direct-commit, `WriteBatchWrapper`, and MVCC
-  dimension validation, and exercise field-specific routing if implemented.
+- Add or identify tests that distinguish manager-owned direct/batch validation
+  from rejected external `WriteBatchWrapper` and MVCC writes, and exercise
+  field-specific routing if implemented.
 - Validate distributed work with partition, empty-shard, removal, and failure
   cases before asserting deployment readiness.
 

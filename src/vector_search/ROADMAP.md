@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -100,9 +100,9 @@ approval; they are planning ranges, not schedule commitments.
   - [ ] Retain regression evidence for direct and manager-owned batch dimension
     and finite-value validation, and external batch/MVCC rejection; revisit
     those paths only with commit-aware publication (Target: v2.5.0; proposed).
-  - [ ] Verify and test the policy for NaN/Inf vectors and search results,
-    malformed vectors, invalid `k`, and dimension mismatch; fail with the
-    existing status/result contracts (Target: v2.5.0).
+  - [ ] Retain focused tests for the implemented NaN/Inf and dimension-write
+    rejection, plus malformed queries, invalid `k`, and dimension mismatch;
+    fail with the existing status/result contracts (Target: v2.5.0).
   - [ ] Decide and document whether `searchMultiField()` performs actual
     field-specific routing; implement and test the selected contract, including
     `require_all_fields`, `index_name`, and `ef_search`, or narrow the API
@@ -340,8 +340,8 @@ approved by this roadmap.
   selection (Target: Q4 2026).
 - [~] Define the deployment and recovery contract for distributed indexing
   separately from the current in-process sharding implementation (Target: Q1 2027).
-- [~] Verify current write validation and define actual multi-field routing and
-  `SearchConfig` field behavior (Target: Q4 2026).
+- [~] Retain write-validation test evidence and define actual multi-field
+  routing and `SearchConfig` field behavior (Target: Q4 2026).
 
 ## Implementation Phases
 
@@ -364,8 +364,8 @@ approved by this roadmap.
 
 - [x] Document initialization, dimension, storage, and optional-backend failure
   paths using the public `Status` contract.
-- [ ] Verify and document numeric-value validation behavior from the actual
-  runtime before making finite-value guarantees.
+- [ ] Retain focused execution evidence for numeric-value validation from the
+  actual runtime.
 - [ ] Retain validation regression evidence and define actual behavior for
   multi-field routing and currently unused
   `SearchConfig` fields.
@@ -380,8 +380,9 @@ approved by this roadmap.
   repository-supported preset and attach the result to the issue.
 - [ ] Add or identify runtime-backed tests for production index lifecycle,
   search, persistence, and advanced-backend behavior.
-- [ ] Add focused tests for insertion-overload dimension checks, finite-value
-  handling, and field-specific routing/configuration behavior.
+- [ ] Add or identify focused tests for manager-owned insertion-overload
+  dimension and finite-value checks, external transaction rejection, and
+  field-specific routing/configuration behavior.
 
 ### Phase 5: Performance / Hardening
 
@@ -422,16 +423,16 @@ approved by this roadmap.
 - `ai_working/sourcecode_graph.json` is absent in this checkout. The generated
   compliance report at `ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json`
   has a stale module-doc inventory.
-- Direct writes call `validateVectorWrite` for dimensions and finite values;
-  external batch/MVCC adds are rejected. Test execution remains to be verified
+- Manager-owned direct and batch writes call `validateVectorWrite` for fields,
+  dimensions, and finite values; external batch/MVCC mutations are rejected.
+  Test execution remains to be verified
   ([source](../index/vector_index.cpp), [header](../../include/index/vector_index.h)).
 - `searchMultiField()` does not perform field-specific routing, and the
   `SearchConfig::index_name` and `ef_search` fields are unused.
-- The `windows-release` configure preset disables tests in this checkout;
-  the 2026-11-11 requested CTest invocation found no registered tests in the
-  current tree. Focused tests require a test-enabled preset, a configured and
-  built tree, and retained CTest evidence. The direct-Doxygen checker also
-  reports non-zero documentation counters; see [audit](AUDIT.md).
+- The `windows-release` configure preset disables tests. Focused tests require
+  a test-enabled preset, a configured and built tree, and retained CTest
+  evidence. The direct-Doxygen checker must be evaluated from its detailed
+  counters, not only its exit status; see [audit](AUDIT.md).
 
 ## Breaking Changes
 

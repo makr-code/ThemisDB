@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-18"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,10 @@ query expansions, or keyword scores. Its `searchMultiField()` API does not
 currently route to field-specific indexes. Optional advanced and distributed
 index implementations also live in the shared index subsystem and have
 separate capability and readiness limits.
+
+Manager-owned writes validate the `embedding` field, configured dimension, and
+finite values. External batch and MVCC vector writes are rejected until
+commit-aware cache/index publication is implemented.
 
 ## Quickstart (Build/Run)
 
