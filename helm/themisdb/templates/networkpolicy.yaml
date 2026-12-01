@@ -16,7 +16,7 @@ spec:
   ingress:
     # Allow HTTP API traffic from this namespace and explicitly listed peers.
     - ports:
-        - port: {{ .Values.service.port }}
+        - port: {{ .Values.service.targetPort }}
           protocol: TCP
       {{- if not .Values.networkPolicy.allowAllIngress }}
       from:
@@ -40,6 +40,23 @@ spec:
     - ports:
         - port: {{ .Values.themisdb.healthPort | default 8081 }}
           protocol: TCP
+
+    # Allow configured peer ports only from pods in this ThemisDB release.
+    {{- if or .Values.networkPolicy.storageEgressPorts .Values.networkPolicy.storageUdpEgressPorts }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "themisdb.selectorLabels" . | nindent 14 }}
+      ports:
+        {{- range .Values.networkPolicy.storageEgressPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+        {{- range .Values.networkPolicy.storageUdpEgressPorts }}
+        - port: {{ . }}
+          protocol: UDP
+        {{- end }}
+    {{- end }}
 
   egress:
     # Allow DNS only to the configured cluster DNS pods.

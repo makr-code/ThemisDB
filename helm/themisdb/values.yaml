@@ -242,9 +242,9 @@ vpa:
     memory: 8Gi
 
 # NetworkPolicy configuration.
-# When enabled, restricts ingress/egress to the minimum required surface.
+# Restricts ingress/egress to the configured allowlist by default.
 networkPolicy:
-  enabled: false
+  enabled: true
   # API requests are allowed from pods in the release namespace. Add entries
   # here for ingress controllers or clients in other namespaces.
   additionalIngressPeers: []

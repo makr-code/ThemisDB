@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-11-09"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -103,11 +103,11 @@ See `values.yaml` for the full list of configurable parameters.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `networkPolicy.enabled` | Enable NetworkPolicy | `false` |
+| `networkPolicy.enabled` | Enable NetworkPolicy | `true` |
 | `networkPolicy.prometheusNamespace` | Namespace allowed to scrape metrics | `"monitoring"` |
 | `networkPolicy.allowAllIngress` | Allow all ingress (no podSelector filter) | `false` |
-| `networkPolicy.storageEgressPorts` | TCP peer ports allowed in egress | `[8766]` |
-| `networkPolicy.storageUdpEgressPorts` | UDP peer ports allowed in egress | `[8769]` |
+| `networkPolicy.storageEgressPorts` | TCP peer ports allowed in both directions between release pods | `[8766]` |
+| `networkPolicy.storageUdpEgressPorts` | UDP peer ports allowed in both directions between release pods | `[8769]` |
 | `networkPolicy.additionalIngressPeers` | Additional NetworkPolicy peers for API ingress | `[]` |
 | `networkPolicy.dnsNamespaceSelector` / `dnsPodSelector` | Cluster DNS destination selectors | `kube-system` / `k8s-app=kube-dns` |
 | `networkPolicy.allowHttpsEgress` | Allow HTTPS (443) egress | `false` |
@@ -151,9 +151,9 @@ image:
 
 ## Production availability and network policy profile
 
-The chart defaults remain suitable for development: one replica, no disruption
-budget or scheduling constraints, and NetworkPolicy disabled. To opt in to the
-production HA/network baseline, use the separate profile:
+The chart defaults use one replica, no disruption budget or scheduling
+constraints, and an enabled NetworkPolicy. To opt in to the production HA
+baseline, use the separate profile:
 
 ```bash
 helm install themisdb ./helm/themisdb \
@@ -162,17 +162,21 @@ helm install themisdb ./helm/themisdb \
 ```
 
 The profile sets three replicas, `minAvailable: 2`, preferred pod anti-affinity,
-and hostname topology spread. The enabled NetworkPolicy permits API traffic
-from pods in the release namespace, metrics traffic from the configured
-monitoring namespace, and health probes on the health port. Add
+and hostname topology spread. Both profiles' NetworkPolicy permits API traffic
+to `service.targetPort` from all pods in the release namespace, metrics traffic from the configured
+monitoring namespace, and traffic from any source on the health port. Add
 `networkPolicy.additionalIngressPeers` for ingress controllers or clients in
-other namespaces. Egress is limited to cluster DNS on TCP/UDP 53 and the
-configured TCP/UDP ports to pods in this release; HTTPS is denied unless
-explicitly enabled. NetworkPolicy selects the ThemisDB pods for both ingress
-and egress, so other ingress and egress traffic is denied by default. The
-health-probe rule is port-scoped because node-originated probe identity varies
-by CNI. Verify the DNS selector labels and required replication ports against
-the target cluster and CNI before rollout.
+other namespaces. Ingress and egress on the configured TCP/UDP peer ports are
+restricted to pods of the same release in the same namespace. Egress also
+permits cluster DNS on TCP/UDP 53; HTTPS is denied unless explicitly enabled.
+Other traffic is denied by this policy, but Kubernetes policies are additive:
+other policies selecting these pods may allow more. The unrestricted health
+rule is port-scoped because node-originated probe identity varies by CNI; the
+base profile probes the API port, while the production profile probes the
+health port. Verify probes, DNS selector labels, client access, and required
+peer ports against the target cluster and CNI before rollout. Setting
+`networkPolicy.enabled=false` omits this chart's policy, relaxing isolation
+unless another policy selects the pods.
 
 Run the chart checks with:
 
@@ -212,8 +216,19 @@ helm upgrade themisdb themisdb/themisdb
   `values.yaml` accordingly.
 - ServiceMonitor now references the named port `metrics` on the Service.
   Ensure `metrics.serviceMonitor.enabled=true` and the Prometheus Operator is installed.
-- New optional resources: `NetworkPolicy`, `VPA`, Grafana `ConfigMaps`.
-  All are disabled by default — no action needed on upgrade.
+- This version introduced optional `NetworkPolicy`, `VPA`, and Grafana
+  `ConfigMaps`. The current chart enables NetworkPolicy by default.
+
+### NetworkPolicy default change
+
+Fresh installs and upgrades that adopt the current chart defaults create a
+NetworkPolicy even without `values-production.yaml`. Existing values, including
+values retained by `helm upgrade --reuse-values`, may still set
+`networkPolicy.enabled=false`. Review effective values before upgrading.
+Clients outside the release namespace, nonstandard DNS, and external services
+may stop working until their access is configured and validated. For a
+deliberate opt-out set `networkPolicy.enabled=false`; this removes the chart's
+isolation policy and requires an alternative protection or an accepted risk.
 
 ### Production profile upgrade and rollback
 

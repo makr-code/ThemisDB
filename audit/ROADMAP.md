@@ -1060,7 +1060,14 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   registriert. Offen bleiben der explizite `kubeconform`-CI-Schritt sowie Nachweise im Zielcluster
   für mindestens drei Ready-Replikas, CNI-/Peer-Ingress-Verhalten, persistente Volumes,
   Datenkonsistenz und Failover; der Kind-Smoke-Test belegt diese Laufzeiteigenschaften nicht.
-- [ ] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) – `helm/themisdb/values.yaml:241`.
+- [~] **P1 · OPS-08 – NetworkPolicy im Produktionsprofil aktiv** (Target: M1) –
+  [#8220](https://github.com/makr-code/ThemisDB/issues/8220): Chart-Default und Produktionsprofil
+  aktivieren die Policy; Allowlist und Upgrade-Auswirkungen stehen in
+  [`helm/themisdb/README.md`](../helm/themisdb/README.md), Render-Regressionen in
+  `helm/themisdb/tests/test_rendered_profiles.py`. Der Kind-Smoke belegt nur
+  Ressourcen/Admission, nicht die Paketdurchsetzung. Ziel-CNI mit positiven und
+  negativen Client-, DNS-, Probe- und Peer-Verbindungen sowie Maintainer-Freigabe
+  bleiben für den Abschluss offen.
 - [ ] **P1 · OPS-16 – ServiceMonitor und PrometheusRule** (Target: M1) – Produktionsprofil mit Alerts für
   WAL-Recovery-Status, Replikationsverzug, In-Doubt-Transaktionen, Readiness, Speicherbudget-Abbrüche.
 - [ ] **P0 · OPS-12 (+ P1 OPS-17/OPS-18) – Versions-Gate** (Target: M0 · 2026-11-20) – `helm/themisdb/Chart.yaml` (`appVersion`),
