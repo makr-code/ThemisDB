@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -131,6 +131,12 @@ readiness or end-to-end integration.
 ### Phase 4: Tests
 - [x] expand focused regressions for adaptive flush, range-query, and encryption edge scenarios (Completed 2026-07-29 — test_timeseries_contract_hardening_focused.cpp, TSCH-01..TSCH-16)
 - [x] extend deterministic stress fixtures for concurrent ingest/query workloads (Completed 2026-07-29)
+- [~] **STO-08 temporal correctness evidence:** production-backed ordering,
+  delimiter validation, large-window aggregation, concurrent acknowledged
+  ingestion, restart, compressed retention boundary, and compaction failure
+  recovery are registered in
+  `tests/timeseries/test_sto08_temporal_correctness.cpp`; focused CTest and
+  coverage artifacts remain required before closure (Target: v3.0.0)
 
 ### Phase 5: Performance and Hardening
 - [x] lock benchmark-backed release gates for timeseries hot paths (Completed 2026-07-29 — bench_timeseries_release_gates.cpp, TSRG-01..TSRG-06)
@@ -160,6 +166,8 @@ readiness or end-to-end integration.
 - runtime behavior depends on workload shape, flush configuration, and storage profile.
 - selected flush, retention, and encrypted chunk edge scenarios need continued hardening.
 - benchmark depth should continue expanding for broader timeseries workloads.
+- STO-08 focused execution and measured benchmark artifacts remain release
+  evidence gates; source registration alone is not acceptance evidence.
 
 ## Breaking Changes
 
