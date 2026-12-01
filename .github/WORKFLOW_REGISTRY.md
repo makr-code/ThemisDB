@@ -322,7 +322,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `benchmark-performance-gate.yml` | Benchmark: Performance Gate (Manual dry-run by default; scheduled tracker updates remain live) | quality |
 | `gate-release-benchmark-validation.yml` | Gate: Release Benchmark Coverage Validation (Release benchmark coverage decision gate) | quality-gate |
 
-### 4. MAINTENANCE & GOVERNANCE (21 Workflows)
+### 4. MAINTENANCE & GOVERNANCE (22 Workflows)
 
 | Workflow | Purpose | Category |
 |----------|---------|----------|
@@ -339,6 +339,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `maintenance-workflow-guardrails-observe.yml` | Maintenance: Workflow Guardrails [Observe] (Workflow policy observability) | governance |
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
 | `maintenance-soll-ist-gap-issues.yml` | Maintenance: SOLL-IST Gap Issues (Roadmap vs. reality tracking) | governance |
+| `maintenance-developer-diaries.yml` | Maintenance: Developer Diaries (Preview-first module diary, issue synchronization, review-only develop PR) | docs |
 | `maintenance-ai-working.yml` | Maintenance: AI Working Cleanup - LLM Wiki (AI context cleanup) | automation |
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |
 | `maintenance-docs-db-build.yml` | Maintenance: Docs-to-ThemisDB Database Build (Documentation database sync) | automation |
@@ -393,10 +394,10 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | **BUILD & MAINLINE** | 13 | ✅ All documented |
 | **GATES: PR VALIDATION** | 23 | ✅ All documented |
 | **RELEASE & PUBLICATION** | 21 | ✅ All documented |
-| **MAINTENANCE & GOVERNANCE** | 21 | ✅ All documented |
+| **MAINTENANCE & GOVERNANCE** | 22 | ✅ All documented |
 | **SECURITY** | 9 | ✅ All documented |
 | **REUSABLE WORKFLOWS** | 4 | ✅ All documented |
-| **TOTAL** | **90** | ✅ **100% Registry Sync** |
+| **TOTAL** | **91** | ✅ **100% Registry Sync** |
 
 ## Complete Workflow Redesign and Consolidation Plan
 
@@ -486,6 +487,7 @@ Purpose:
 - [maintenance-build-issues.yml](.github/workflows/maintenance-build-issues.yml)
 - [maintenance-housekeeping.yml](.github/workflows/maintenance-housekeeping.yml)
 - [maintenance-ai-working.yml](.github/workflows/maintenance-ai-working.yml)
+- [maintenance-developer-diaries.yml](.github/workflows/maintenance-developer-diaries.yml)
 - [maintenance-docs.yml](.github/workflows/maintenance-docs.yml)
 
 Purpose:
