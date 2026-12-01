@@ -467,24 +467,28 @@ ProtobufBootstrapState collectProtobufBootstrapState(
     const WireProtocolSession::AqlQueryContextFn& aql_query_context_fn,
     const WireProtocolSession::GeoQueryContextFn& geo_query_context_fn,
     const WireProtocolSession::TimeseriesQueryContextFn& timeseries_query_context_fn,
-    const WireProtocolSession::GraphTraverseContextFn& graph_traverse_context_fn) {
+    const WireProtocolSession::GraphTraverseContextFn& graph_traverse_context_fn,
+    bool requires_authenticated_context) {
     auto state = ProtobufBootstrapState{};
-    state.has_aql =
-        static_cast<bool>(aql_query_fn) || static_cast<bool>(aql_query_context_fn);
-    state.has_geo =
-        static_cast<bool>(geo_query_fn) || static_cast<bool>(geo_query_context_fn);
-    state.has_timeseries =
-        static_cast<bool>(timeseries_query_fn) ||
-        static_cast<bool>(timeseries_query_context_fn);
-    state.has_graph =
-        static_cast<bool>(graph_traverse_fn) ||
-        static_cast<bool>(graph_traverse_context_fn);
-
-    std::lock_guard<std::mutex> lock(s_bridge_mutex);
-    state.has_aql = state.has_aql || static_cast<bool>(s_query_aql_fn);
-    state.has_geo = state.has_geo || static_cast<bool>(s_geo_query_fn);
-    state.has_timeseries = state.has_timeseries || static_cast<bool>(s_timeseries_query_fn);
-    state.has_graph = state.has_graph || static_cast<bool>(s_graph_traverse_fn);
+    state.has_aql = static_cast<bool>(aql_query_context_fn);
+    state.has_geo = static_cast<bool>(geo_query_context_fn);
+    state.has_timeseries = static_cast<bool>(timeseries_query_context_fn);
+    state.has_graph = static_cast<bool>(graph_traverse_context_fn);
+    if (!requires_authenticated_context) {
+        state.has_aql = state.has_aql || static_cast<bool>(aql_query_fn);
+        state.has_geo = state.has_geo || static_cast<bool>(geo_query_fn);
+        state.has_timeseries =
+            state.has_timeseries || static_cast<bool>(timeseries_query_fn);
+        state.has_graph =
+            state.has_graph || static_cast<bool>(graph_traverse_fn);
+        std::lock_guard<std::mutex> lock(s_bridge_mutex);
+        state.has_aql = state.has_aql || static_cast<bool>(s_query_aql_fn);
+        state.has_geo = state.has_geo || static_cast<bool>(s_geo_query_fn);
+        state.has_timeseries =
+            state.has_timeseries || static_cast<bool>(s_timeseries_query_fn);
+        state.has_graph =
+            state.has_graph || static_cast<bool>(s_graph_traverse_fn);
+    }
     return state;
 }
 
@@ -602,11 +606,6 @@ void WireProtocolSession::close(const std::string& /*reason*/) {
     {
         std::lock_guard<std::mutex> lock(session_mutex_);
         if (disconnect_notified_) {
-          return;
-        }
-        if (verified->expires_at != std::chrono::system_clock::time_point{} &&
-          verified->expires_at <= std::chrono::system_clock::now()) {
-          send_error(0x0401, "Authentication rejected: expired credential");
           return;
         }
         disconnect_notified_ = true;
@@ -1262,6 +1261,11 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
     if (!verified || verified->subject.empty() ||
         verified->tenant_id.empty()) {
         send_error(0x0401, "Authentication rejected: invalid or expired credential");
+        return;
+    }
+    if (verified->expires_at != std::chrono::system_clock::time_point{} &&
+        verified->expires_at <= std::chrono::system_clock::now()) {
+        send_error(0x0401, "Authentication rejected: expired credential");
         return;
     }
     if (!req.namespace_().empty() &&
@@ -1930,7 +1934,8 @@ void WireProtocolServer::start() {
         const auto bootstrap_state = collectProtobufBootstrapState(
             aql_query_fn_, geo_query_fn_, timeseries_query_fn_, graph_traverse_fn_,
             aql_query_context_fn_, geo_query_context_fn_,
-            timeseries_query_context_fn_, graph_traverse_context_fn_);
+            timeseries_query_context_fn_, graph_traverse_context_fn_,
+            static_cast<bool>(authentication_fn_));
         if (!network::wire_bootstrap::validateRequiredBackends(
                 "WireV1",
                 {
