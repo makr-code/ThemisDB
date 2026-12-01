@@ -77,12 +77,14 @@ enum class ImportErrorCode : uint32_t {
     INVALID_UTF8             = 502,
     PERMISSION_DENIED        = 503,  ///< Caller's permission_check callback returned false
     SCHEMA_VALIDATION_FAILED = 504,  ///< Row value does not match the auto-detected schema type
+    INVALID_CONFIGURATION    = 505,  ///< Importer configuration or options are invalid
 
     // SQL parsing errors – extended range (206)
     BINARY_COPY_FORMAT   = 206,  ///< Binary (non-text) COPY data detected; unsupported
 
     // Timeout / deadline errors (110-119)
     DEADLINE_EXCEEDED    = 110,  ///< Import operation exceeded configured import_timeout_ms
+    IMPORT_CANCELLED     = 111,  ///< Import stopped by cancellation or row callback
 
     // Conflict resolution errors (600-699)
     CONFLICT_ERROR       = 600,  ///< FAILURE strategy triggered on key conflict

@@ -20,6 +20,7 @@
 #include <thread>
 #include <future>
 #include <cctype>
+#include <unordered_set>
 
 #ifdef ARROW_ENABLED
 #include <arrow/api.h>
@@ -105,53 +106,89 @@ std::vector<std::string> FlatFileImporter::getSupportedTypes() const {
  */
 bool FlatFileImporter::initialize(const std::string& config) {
     cancelled_ = false;
-    format_    = FlatFileFormat::AUTO;
-    delimiter_ = ',';
-    quote_char_ = '"';
-    has_header_ = true;
-    table_name_.clear();
+    FlatFileFormat next_format = FlatFileFormat::AUTO;
+    char next_delimiter = ',';
+    char next_quote_char = '"';
+    bool next_has_header = true;
+    std::string next_table_name;
 
     if (!config.empty() && config != "{}") {
         try {
-            auto cfg = json::parse(config);
+            const auto cfg = json::parse(config);
+            if (!cfg.is_object()) {
+                THEMIS_WARN("FlatFile Importer: config must be a JSON object");
+                return false;
+            }
 
             if (cfg.contains("format")) {
                 std::string fmt = cfg["format"].get<std::string>();
-                if (fmt == "csv") {
-                  format_ = FlatFileFormat::CSV;
+                std::transform(fmt.begin(), fmt.end(), fmt.begin(),
+                               [](unsigned char c) {
+                                   return static_cast<char>(std::tolower(c));
+                               });
+                if (fmt == "auto") {
+                  next_format = FlatFileFormat::AUTO;
                 }
-                else if (fmt == "tsv")   format_ = FlatFileFormat::TSV;
+                else if (fmt == "csv") {
+                  next_format = FlatFileFormat::CSV;
+                }
+                else if (fmt == "tsv")   next_format = FlatFileFormat::TSV;
                 else if (fmt == "jsonl" ||
-                         fmt == "ndjson") format_ = FlatFileFormat::JSONL;
-                else if (fmt == "parquet") format_ = FlatFileFormat::PARQUET;
+                         fmt == "ndjson") next_format = FlatFileFormat::JSONL;
+                else if (fmt == "parquet") next_format = FlatFileFormat::PARQUET;
+                else {
+                    THEMIS_WARN("FlatFile Importer: unsupported format: {}",
+                                fmt);
+                    return false;
+                }
             }
 
             if (cfg.contains("delimiter")) {
-                std::string d = cfg["delimiter"].get<std::string>();
-                if (!d.empty()) {
-                  delimiter_ = d[0];
+                const std::string d = cfg["delimiter"].get<std::string>();
+                if (d.size() != 1 || d[0] == '\n' || d[0] == '\r' ||
+                    d[0] == '\0') {
+                    THEMIS_WARN(
+                        "FlatFile Importer: delimiter must be one non-line-break byte");
+                    return false;
                 }
+                next_delimiter = d[0];
             }
 
             if (cfg.contains("quote_char")) {
-                std::string q = cfg["quote_char"].get<std::string>();
-                if (!q.empty()) {
-                  quote_char_ = q[0];
+                const std::string q = cfg["quote_char"].get<std::string>();
+                if (q.size() != 1 || q[0] == '\n' || q[0] == '\r' ||
+                    q[0] == '\0') {
+                    THEMIS_WARN(
+                        "FlatFile Importer: quote_char must be one non-line-break byte");
+                    return false;
                 }
+                next_quote_char = q[0];
+            }
+
+            if (next_delimiter == next_quote_char) {
+                THEMIS_WARN(
+                    "FlatFile Importer: delimiter and quote_char must differ");
+                return false;
             }
 
             if (cfg.contains("has_header")) {
-                has_header_ = cfg["has_header"].get<bool>();
+                next_has_header = cfg["has_header"].get<bool>();
             }
 
             if (cfg.contains("table_name")) {
-                table_name_ = cfg["table_name"].get<std::string>();
+                next_table_name = cfg["table_name"].get<std::string>();
             }
         } catch (const std::exception& e) {
-            THEMIS_INFO("FlatFile Importer: invalid config JSON: {}", e.what());
+            THEMIS_WARN("FlatFile Importer: invalid config JSON: {}", e.what());
             return false;
         }
     }
+
+    format_ = next_format;
+    delimiter_ = next_delimiter;
+    quote_char_ = next_quote_char;
+    has_header_ = next_has_header;
+    table_name_ = std::move(next_table_name);
 
     THEMIS_INFO("FlatFile Importer initialized");
     return true;
@@ -249,6 +286,15 @@ bool FlatFileImporter::validateSource(const std::string& source_path,
 #endif // ARROW_ENABLED
     }
 
+#ifndef ARROW_ENABLED
+    if (fmt == FlatFileFormat::PARQUET) {
+        errors.push_back(
+            "Parquet validation requires Apache Arrow "
+            "(rebuild ThemisDB with ARROW_ENABLED)");
+        return false;
+    }
+#endif
+
     THEMIS_INFO("FlatFile source validation successful: {}", source_path);
     return true;
 }
@@ -282,8 +328,21 @@ ImportStats FlatFileImporter::importData(
         }
     }
 
+    if (options.batch_size == 0) {
+        addError(stats, ImportErrorCode::INVALID_CONFIGURATION,
+                 ImportErrorSeverity::CRITICAL,
+                 "ImportOptions.batch_size must be greater than zero");
+        return stats;
+    }
+
     if (options.dry_run) {
         THEMIS_INFO("DRY RUN MODE - No data will be imported");
+    } else if (!options.streaming_row_callback) {
+        addError(
+            stats, ImportErrorCode::INVALID_CONFIGURATION,
+            ImportErrorSeverity::CRITICAL,
+            "Flat-file import requires streaming_row_callback as a row sink");
+        return stats;
     }
 
     // Resolve format and logical table name.
@@ -322,6 +381,14 @@ ImportStats FlatFileImporter::importData(
         addError(stats, ImportErrorCode::FILE_READ_FAILED,
                  ImportErrorSeverity::CRITICAL,
                  "Failed to read flat-file: " + source_path);
+    }
+
+    if (cancelled_) {
+        addError(stats, ImportErrorCode::IMPORT_CANCELLED,
+                  ImportErrorSeverity::WARNING,
+                  "Flat-file import stopped by cancellation");
+        stats.warnings.push_back(
+            "Flat-file import stopped with partial progress");
     }
 
     auto end_time = std::chrono::steady_clock::now();
@@ -880,6 +947,18 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
               col = it->second;
             }
         }
+
+        std::unordered_set<std::string> mapped_columns;
+        for (const auto& column : columns) {
+            if (!mapped_columns.insert(column).second) {
+                addError(
+                    stats, ImportErrorCode::IMPORT_SCHEMA_MISMATCH,
+                    ImportErrorSeverity::CRITICAL,
+                    "Duplicate CSV column name after mapping: " + column,
+                    "line " + std::to_string(line_number));
+                return false;
+            }
+        }
     }
 
     stats.tables_processed++;
@@ -971,12 +1050,18 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
 
         auto fields = parseCsvRow(line, delim, quote_char_);
 
-        // Column count mismatch – pad with empty or truncate
-        while ( fields.size() <columns.size()) {
-          fields.emplace_back();
-        }
-        if (fields.size() > columns.size()) {
-          fields.resize(columns.size());
+        if (fields.size() != columns.size()) {
+            addError(
+                stats, ImportErrorCode::COLUMN_COUNT_MISMATCH,
+                ImportErrorSeverity::FAILURE,
+                "CSV row has " + std::to_string(fields.size()) +
+                    " fields; expected " + std::to_string(columns.size()),
+                "line " + std::to_string(line_number));
+            stats.failed_records++;
+            if (!options.continue_on_error) {
+              return false;
+            }
+            continue;
         }
 
         // Schema validation (type-mismatch warnings)
@@ -1017,6 +1102,12 @@ bool FlatFileImporter::importCsvFile(const std::string& path,
             if (!options.streaming_row_callback(table, entity)) {
                 THEMIS_INFO("Streaming callback aborted import at line {}",
                             line_number);
+                addError(stats, ImportErrorCode::IMPORT_CANCELLED,
+                         ImportErrorSeverity::WARNING,
+                         "Streaming row callback stopped the import",
+                         "line " + std::to_string(line_number));
+                stats.warnings.push_back(
+                    "Flat-file import stopped with partial progress");
                 return true;
             }
         }
@@ -1232,10 +1323,29 @@ bool FlatFileImporter::importJsonlFile(const std::string& path,
         // Apply column_mappings: rename keys
         if (!options.column_mappings.empty()) {
             json remapped = json::object();
+            bool mapping_collision = false;
             for (auto& [key, val] : entity.items()) {
                 auto it = options.column_mappings.find(key);
-                remapped[it != options.column_mappings.end() ? it->second : key]
-                    = val;
+                const std::string mapped_key =
+                    it != options.column_mappings.end() ? it->second : key;
+                if (remapped.contains(mapped_key)) {
+                    addError(
+                        stats, ImportErrorCode::IMPORT_SCHEMA_MISMATCH,
+                        ImportErrorSeverity::FAILURE,
+                        "JSONL column mapping collision for key: " +
+                            mapped_key,
+                        "line " + std::to_string(line_number));
+                    mapping_collision = true;
+                    break;
+                }
+                remapped[mapped_key] = val;
+            }
+            if (mapping_collision) {
+                stats.failed_records++;
+                if (!options.continue_on_error) {
+                  return false;
+                }
+                continue;
             }
             entity = std::move(remapped);
         }
@@ -1285,6 +1395,12 @@ bool FlatFileImporter::importJsonlFile(const std::string& path,
             if (!options.streaming_row_callback(table, entity)) {
                 THEMIS_INFO("Streaming callback aborted import at line {}",
                             line_number);
+                addError(stats, ImportErrorCode::IMPORT_CANCELLED,
+                         ImportErrorSeverity::WARNING,
+                         "Streaming row callback stopped the import",
+                         "line " + std::to_string(line_number));
+                stats.warnings.push_back(
+                    "Flat-file JSONL import stopped with partial progress");
                 return true;
             }
         }
@@ -1546,6 +1662,13 @@ bool FlatFileImporter::importParquetFile(const std::string& path,
                     THEMIS_INFO(
                         "Streaming callback aborted Parquet import at row {}",
                         row_index);
+                    addError(
+                        stats, ImportErrorCode::IMPORT_CANCELLED,
+                        ImportErrorSeverity::WARNING,
+                        "Streaming row callback stopped the Parquet import",
+                        "row " + std::to_string(row_index));
+                    stats.warnings.push_back(
+                        "Parquet import stopped with partial progress");
                     return true;
                 }
             }
