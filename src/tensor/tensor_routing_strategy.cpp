@@ -8,10 +8,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <ctime>
-#include <iomanip>
 #include <limits>
-#include <sstream>
+#include <string_view>
 #include <unordered_map>
 
 namespace themis {
@@ -22,34 +20,90 @@ namespace tensor {
 // ============================================================================
 
 /**
- * @brief Parse ISO-8601 timestamp string and return seconds since Unix epoch.
+ * @brief Parse a UTC ISO-8601 timestamp and return seconds since Unix epoch.
  * 
- * Supports formats: "2026-09-23T18:19:50Z" or "2026-09-23T18:19:50.728Z"
+ * Supports `YYYY-MM-DDTHH:MM:SSZ` and fractional seconds. Invalid dates,
+ * times, suffixes, and incomplete fractions are rejected.
  * 
  * @param iso_timestamp ISO-8601 timestamp string
  * @return Time as seconds since Unix epoch, or 0 if parsing fails
  */
 static double parseISO8601(const std::string& iso_timestamp) noexcept {
-    if (iso_timestamp.empty()) {
+    const std::string_view timestamp(iso_timestamp);
+    if (timestamp.size() < 20 ||
+        timestamp[4] != '-' || timestamp[7] != '-' ||
+        timestamp[10] != 'T' || timestamp[13] != ':' ||
+        timestamp[16] != ':') {
         return 0.0;
     }
-    
-    std::tm tm = {};
-    std::istringstream ss(iso_timestamp);
-    
-    // Try parsing with fractional seconds
-    ss >> std::get_time(&tm, "%Y-%m-%dT%H:%M:%S");
-    if (ss.fail()) {
-        return 0.0;  // Parsing failed
+
+    const auto parse_digits = [&timestamp](std::size_t offset,
+                                          std::size_t count,
+                                          int& value) noexcept {
+        value = 0;
+        if (offset + count > timestamp.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            const char digit = timestamp[offset + i];
+            if (digit < '0' || digit > '9') {
+                return false;
+            }
+            value = value * 10 + (digit - '0');
+        }
+        return true;
+    };
+
+    int year_value = 0;
+    int month_value = 0;
+    int day_value = 0;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    if (!parse_digits(0, 4, year_value) ||
+        !parse_digits(5, 2, month_value) ||
+        !parse_digits(8, 2, day_value) ||
+        !parse_digits(11, 2, hour) ||
+        !parse_digits(14, 2, minute) ||
+        !parse_digits(17, 2, second) ||
+        year_value == 0 || hour > 23 || minute > 59 || second > 59) {
+        return 0.0;
     }
-    
-    // Convert to time_t (seconds since epoch)
-    time_t t = std::mktime(&tm);
-    if (t == -1) {
-        return 0.0;  // mktime failed
+
+    const std::chrono::year_month_day date{
+        std::chrono::year{year_value},
+        std::chrono::month{static_cast<unsigned>(month_value)},
+        std::chrono::day{static_cast<unsigned>(day_value)}};
+    if (!date.ok()) {
+        return 0.0;
     }
-    
-    return static_cast<double>(t);
+
+    std::size_t suffix = 19;
+    double fractional_seconds = 0.0;
+    if (timestamp[suffix] == '.') {
+        ++suffix;
+        if (suffix == timestamp.size() || timestamp[suffix] == 'Z') {
+            return 0.0;
+        }
+        double place_value = 0.1;
+        while (suffix < timestamp.size() && timestamp[suffix] != 'Z') {
+            const char digit = timestamp[suffix++];
+            if (digit < '0' || digit > '9') {
+                return 0.0;
+            }
+            fractional_seconds += static_cast<double>(digit - '0') * place_value;
+            place_value *= 0.1;
+        }
+    }
+    if (suffix != timestamp.size() - 1 || timestamp[suffix] != 'Z') {
+        return 0.0;
+    }
+
+    const auto days_since_epoch =
+        std::chrono::sys_days{date}.time_since_epoch();
+    return std::chrono::duration<double>(days_since_epoch).count() +
+           static_cast<double>(hour * 3600 + minute * 60 + second) +
+           fractional_seconds;
 }
 
 /**
@@ -69,9 +123,10 @@ static float computeFreshnessDecay(double created_at_timestamp) noexcept {
         return 0.0f;  // Invalid timestamp
     }
     
-    auto now = std::chrono::system_clock::now();
-    auto now_timestamp = std::chrono::system_clock::to_time_t(now);
-    double age_seconds = static_cast<double>(now_timestamp) - created_at_timestamp;
+    const auto now = std::chrono::system_clock::now();
+    const double now_timestamp =
+        std::chrono::duration<double>(now.time_since_epoch()).count();
+    const double age_seconds = now_timestamp - created_at_timestamp;
     
     if (age_seconds < 0.0) {
         return 0.0f;  // Future timestamp (invalid)
@@ -361,6 +416,22 @@ bool ShardAwareRouting::shouldRetryOnFailure(
 // AdaptiveRouting implementation
 // ============================================================================
 
+AdaptiveRouting::AdaptiveRouting(const AdaptiveRouting& other) {
+    std::lock_guard lock(other.metrics_mutex_);
+    metrics_ = other.metrics_;
+}
+
+AdaptiveRouting& AdaptiveRouting::operator=(const AdaptiveRouting& other) {
+    if (this == &other) {
+        return *this;
+    }
+
+    std::scoped_lock lock(metrics_mutex_, other.metrics_mutex_);
+    auto copied_metrics = other.metrics_;
+    metrics_.swap(copied_metrics);
+    return *this;
+}
+
 std::string AdaptiveRouting::name() const noexcept {
     return "ADAPTIVE";
 }
@@ -375,54 +446,77 @@ RoutingDecision AdaptiveRouting::route(
     (void)candidate_count;
 
     RoutingDecision decision;
-    
-    // Implement adaptive learning based on observed performance metrics
+    std::unordered_map<std::string, RouteMetrics> metrics_snapshot;
+    {
+        std::lock_guard lock(metrics_mutex_);
+        metrics_snapshot = metrics_;
+    }
+
+    constexpr double kMaximumNormalizedLatency = 1000.0;
+    constexpr double kLatencyPenalty = 0.1;
+    double best_score = 0.0;
     float best_success_rate = 0.0f;
-    float best_avg_latency = std::numeric_limits<float>::max();
-    std::string best_target = "GRAPH_VALIDATION";  // Default fallback
-    
-    // Analyze learned metrics from past routing decisions
-    for (const auto& [target, metrics] : metrics_) {
-        // Weighting formula: prefer targets with high success rate and low latency
-        // Score = success_rate - (normalized_latency * 0.1)
-        float normalized_latency = metrics.avg_latency_ms > 0.0f ? 
-            std::min(1.0f, metrics.avg_latency_ms / 1000.0f) : 0.0f;
-        float target_score = metrics.success_rate - (normalized_latency * 0.1f);
-        
-        if (target_score > best_success_rate - (best_avg_latency / 1000.0f) * 0.1f) {
+    float best_avg_latency = 0.0f;
+    std::uint64_t best_observation_count = 0;
+    bool has_positive_observation = false;
+    std::string best_target = "GRAPH_VALIDATION";
+
+    for (const auto& [target, metrics] : metrics_snapshot) {
+        if (target.empty() || metrics.observation_count == 0 ||
+            !std::isfinite(metrics.success_rate) ||
+            !std::isfinite(metrics.avg_latency_ms) ||
+            metrics.success_rate < 0.0f || metrics.success_rate > 1.0f ||
+            metrics.avg_latency_ms < 0.0f) {
+            continue;
+        }
+
+        const double normalized_latency = std::clamp(
+            static_cast<double>(metrics.avg_latency_ms) /
+                kMaximumNormalizedLatency,
+            0.0,
+            1.0);
+        const double score = static_cast<double>(metrics.success_rate) -
+                             normalized_latency * kLatencyPenalty;
+        if (score > best_score ||
+            (has_positive_observation && score == best_score &&
+             target < best_target)) {
+            best_score = score;
             best_target = target;
             best_success_rate = metrics.success_rate;
             best_avg_latency = metrics.avg_latency_ms;
+            best_observation_count = metrics.observation_count;
+            has_positive_observation = true;
         }
     }
-    
-    // Compute confidence based on observed success rate and number of observations
-    float confidence = best_success_rate;
-    if (!metrics_.empty()) {
-        auto it = metrics_.find(best_target);
-        if (it != metrics_.end() && it->second.observation_count > 0) {
-            // Confidence increases with more observations (up to a cap at 100 observations)
-            int obs_count = std::min(100, it->second.observation_count);
-            confidence = best_success_rate * (0.5f + 0.5f * obs_count / 100.0f);
-        }
+
+    float confidence = 0.0f;
+    if (has_positive_observation) {
+        const auto confidence_observations =
+            std::min<std::uint64_t>(100, best_observation_count);
+        confidence = best_success_rate *
+            (0.5f + 0.5f * static_cast<float>(confidence_observations) / 100.0f);
     }
-    
+
     decision.primary_target = best_target;
     decision.fallback_target = (best_target == "GRAPH_VALIDATION") ? "FALLBACK" : "GRAPH_VALIDATION";
     decision.confidence = std::clamp(confidence, 0.5f, 0.95f);  // Keep in reasonable range
     decision.expected_latency_ms = best_avg_latency;
-    decision.reason = "Adaptive routing based on " + std::to_string(
-        metrics_.empty() ? 0 : metrics_[best_target].observation_count) + " learned observations";
+    decision.reason = "Adaptive routing based on " +
+                      std::to_string(best_observation_count) +
+                      " learned observations";
     decision.reason_code = "ADAPTIVE_LEARNED";
-    
+
     // Cache based on high confidence in learned routing
     decision.enable_caching = (confidence >= 0.8f);
     decision.cache_ttl_seconds = decision.enable_caching ? 1800 : 600;
-    
+
     // Priority reflects compression efficiency + confidence
+    const float safe_compression_ratio =
+        std::isfinite(compression_ratio) && compression_ratio > 0.0f
+            ? std::max(0.1f, compression_ratio)
+            : 0.1f;
     decision.priority = static_cast<uint8_t>(std::clamp(
-        confidence * 100.0f * std::max(0.1f, compression_ratio) / 2.0f, 
-        10.0f, 100.0f));
+        confidence * 100.0f * safe_compression_ratio / 2.0f, 10.0f, 100.0f));
 
     return decision;
 }
@@ -438,21 +532,34 @@ bool AdaptiveRouting::shouldRetryOnFailure(
 void AdaptiveRouting::recordOutcome(
     const RoutingDecision& decision,
     bool                   success,
-    float                  latency_ms) noexcept {
+    float                  latency_ms) {
+    if (decision.primary_target.empty() ||
+        !std::isfinite(latency_ms) || latency_ms < 0.0f) {
+        return;
+    }
 
+    std::lock_guard lock(metrics_mutex_);
     auto& metrics = metrics_[decision.primary_target];
-    
+
     if (metrics.observation_count == 0) {
         metrics.success_rate = success ? 1.0f : 0.0f;
         metrics.avg_latency_ms = latency_ms;
     } else {
-        metrics.success_rate = (metrics.success_rate * metrics.observation_count + 
-                               (success ? 1.0f : 0.0f)) / (metrics.observation_count + 1);
-        metrics.avg_latency_ms = (metrics.avg_latency_ms * metrics.observation_count + 
-                                 latency_ms) / (metrics.observation_count + 1);
+        const double next_count =
+            static_cast<double>(metrics.observation_count) + 1.0;
+        const double success_delta =
+            (success ? 1.0 : 0.0) - metrics.success_rate;
+        const double latency_delta =
+            static_cast<double>(latency_ms) - metrics.avg_latency_ms;
+        metrics.success_rate = static_cast<float>(
+            metrics.success_rate + success_delta / next_count);
+        metrics.avg_latency_ms = static_cast<float>(
+            metrics.avg_latency_ms + latency_delta / next_count);
     }
-    
-    metrics.observation_count++;
+
+    if (metrics.observation_count < std::numeric_limits<std::uint64_t>::max()) {
+        ++metrics.observation_count;
+    }
 }
 
 // ============================================================================

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,13 +21,31 @@ This module exposes a small set of public tensor-facing contracts that are used 
 ### Compression strategies
 
 - `TTDecompositionStrategy::compress()` performs TT-SVD on dense input and
-  reports the decomposer's measured relative error. It returns `success=false`
-  with the measured metrics if the error is non-finite or exceeds
-  `config.tt_epsilon`; it rejects non-finite data, invalid or overflowing mode
-  shapes, invalid rank limits, and epsilon values outside finite `(0, 1]`.
+  returns the serialized TTTrain payload in `compressed_data`. Its compressed
+  size and ratio include the complete serialized representation, not only the
+  core parameters. It reports the decomposer's measured relative error and
+  retains the payload and measured metrics with `success=false` if the error is
+  non-finite or exceeds `config.tt_epsilon`; it rejects non-finite data, invalid
+  or overflowing mode shapes, invalid rank limits, and epsilon values outside
+  finite `(0, 1]`.
 - `TTDecompositionStrategy::compressTTTrain()` currently returns an explicit
   unsuccessful result: TT rounding is not implemented by this strategy, so it
   does not claim synthetic compressed sizes, ranks, or error metrics.
+- `CompressionFactory` synchronizes registered strategy lookup and replacement.
+  Each `create()` result is uniquely owned but forwards to the shared registered
+  implementation; replacing a registration does not invalidate existing
+  handles. Calls through different handles are not serialized, so custom
+  strategy implementations must provide their own required call safety.
+- `RankBasedPrioritization` parses strict UTC ISO timestamps (optionally with
+  fractional seconds); invalid, unsupported-offset, or future values receive
+  zero freshness rather than being interpreted in the host's local timezone.
+- `AdaptiveRouting` synchronizes outcome recording and route snapshots, ignores
+  empty targets and invalid latencies, and breaks equal positive scores by
+  target name. Copies retain independent snapshots of learned metrics;
+  `recordOutcome()` is potentially throwing so allocation or synchronization
+  failures propagate instead of terminating. Direct calls remain compatible;
+  callers storing a pointer to its former `noexcept` member-function type must
+  update that type.
 
 ### `TensorIndexManager`
 

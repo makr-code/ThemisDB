@@ -3,6 +3,9 @@ Author: "ThemisDB Team"
 Created: "2026-10-31"
 Last Updated: "2026-11-30"
 Status: "review"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Documentation_Milestone: "DOC-WEEKLY-2026-W49"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -37,7 +40,7 @@ performance threshold has passed.
 
 ## In Progress
 
-- [ ] **P1: Apply provider/consumer and plugin trust contracts to RPC**
+- [ ] **RPC-FLOW-04 — P1: Apply provider/consumer and plugin host contracts to RPC**
   (Target: v3.0.0, proposed). Align host registration and service lifetimes
   with the [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md),
   separately verifying artifact admission, explicit RPC publication and
@@ -46,6 +49,31 @@ performance threshold has passed.
   production exposure. Test live authorized/denied requests, build-disabled
   behavior, registered-service ownership, cancellation and shutdown with
   in-flight streams.
+  - **Files / evidence:** [grpc_plugin.cpp:296–371](grpc_plugin.cpp),
+    [main_server.cpp:2753,2865–2876,3624–3631](../main_server.cpp),
+    [themisdb_grpc_service.cpp:2147–2251](../api/themisdb_grpc_service.cpp),
+    [typed factory](../../include/api/themisdb_grpc_service_factory.h),
+    [plugin build](CMakeLists.txt), [API build](../../cmake/CMakeLists.txt).
+  - **Observed → target:** plugin registration borrows opaque service pointers;
+    built-in main uses a direct builder and the storage/transaction-only
+    constructor, so its AQL engine is absent. No-proto callback services have
+    host-defined schema/lifetime, not built-in AQL semantics. Specify the
+    supported composition explicitly: directly inject existing typed providers
+    only where intended, otherwise publish accurate unavailable capability;
+    retain owners through handler completion and stop/join before destruction.
+    Do not add a service locator, universal facade or a provider wrapper layer.
+  - **Errors / edges:** null/late/duplicate registration, missing proto/provider,
+    callback failure or stale returned pointer, blocked backend during stop/
+    reload, concurrent lifecycle calls and deadline expiry during teardown.
+    Coordinate bounded stop with v2.5.0 Wave 2 rather than promise a new deadline.
+  - **Acceptance / registration uncertainty:** use the actual supported host
+    and generated client to prove intended service availability, disabled/
+    missing-provider outcomes and owner retention with an in-flight call
+    through stop/reload. The existing
+    [plugin integration suite](../../tests/rpc_grpc/test_rpc_grpc_integration_focused.cpp)
+    starts an empty listener, not these requests; API loopback fixtures inject
+    test providers. Record enabled/disabled configured targets and CTest output,
+    including proto-target presence; neither source suite closes host wiring.
 - [~] Establish live-server benchmark scenarios and a representative-hardware
   baseline before setting absolute throughput or latency promises (Target:
   v2.5.0 Wave 1).
@@ -124,9 +152,79 @@ evidence.
   - [ ] Specify a programmatic registration/lifecycle error result and align it
     with `RpcGrpcError` only after a compatibility review of
     `IRPCServer`/plugin callers.
-  - [ ] Define stream queue capacity, zero-capacity validation, write failure
-    propagation, cancellation/deadline semantics, and service lifetime
-    responsibilities; implement only the agreed contract.
+  - [ ] **RPC-FLOW-01 — P0: Preserve AQL request identity and execution settings**
+    (Target: v2.5.0 Wave 2; refines the existing runtime-contract work).
+    - **Files / evidence:** [proto/themisdb.proto:236–256](../../proto/themisdb.proto),
+      [ExecuteAQL / StreamAQL:990–1143](../api/themisdb_grpc_service.cpp),
+      [IQueryEngine:91–158](../../include/themis/base/interfaces/query_interface.h).
+    - **Observed → target:** both methods forward `"{}"` instead of `bind_vars`,
+      ignore `max_results`, `batch_size`, `timeout_ms`, `full_count`, and validate
+      but do not pass an active transaction. Preserve JSON value types and
+      millisecond units using the existing typed provider where supported;
+      explicitly reject unsupported non-default settings/transaction binding
+      rather than imply they took effect. Agree API-owner compatibility first.
+    - **Errors / edges:** invalid JSON binds, absent/default/negative options,
+      overflow, gRPC versus requested timeout precedence, stale transaction
+      and legacy provider support. Existing gRPC cancellation propagation is
+      already present; do not replace it or claim mid-call legacy interruption.
+    - **Acceptance / registration uncertainty:** generated-client unary and
+      streaming calls with a real query provider must prove number/bool/array/
+      object/null binds, exact result limits, requested timeout and chosen
+      transaction visibility or explicit unsupported status. Extend
+      [API loopback tests](../../tests/api/test_api_grpc_search_cancellation.cpp);
+      [API CMake:13–41](../../tests/api/CMakeLists.txt) currently requires
+      `THEMIS_ENABLE_GRPC`, `themis_api_proto`, `gRPC::grpc++`. Confirm configured
+      CTest registration; test-provider cancellation cases are not this proof.
+  - [ ] **RPC-FLOW-02 — P0: Make AQL result shape and stream completion truthful**
+    (Target: v2.5.0 Wave 2; refines timeout/error and streaming contract work).
+    - **Files / evidence:** [proto/themisdb.proto:258–279](../../proto/themisdb.proto),
+      [result mapping:1047–1197](../api/themisdb_grpc_service.cpp),
+      [query result interface](../../include/themis/base/interfaces/query_interface.h).
+    - **Observed → target:** raw non-JSON fallback is reported as successful JSON
+      bytes, unary statistics are unset and all stream `has_more` values remain
+      false. The backend returns one whole string, not a cursor or typed partial
+      outcome. Specify supported array/scalar/envelope shape and malformed-data
+      errors; map only producer-backed counts/units, and define completion from
+      final transport status (including empty results). Review any schema change
+      with API owners; no universal result wrapper is requested.
+    - **Errors / edges:** parse/allocation failure, large or single oversized row,
+      successful empty result versus failure, stop after partial delivery and
+      failed `Write` (already checked by `StreamAQL`). A retry repeats execution;
+      do not promise rollback/deduplication or idempotency for arbitrary AQL.
+    - **Acceptance / registration uncertainty:** real generated-client/provider
+      integration must compare unary/streamed ordered row identity and JSON
+      types, empty/scalar/malformed outputs, declared statistics and final
+      status after disconnect/deadline. Slow readers must show bounded chosen
+      resource policy; current full materialization is not backpressure to the
+      provider. Existing [API cancellation tests](../../tests/api/test_api_grpc_search_cancellation.cpp)
+      use test engines; confirm/extend their conditional registration and attach
+      real-provider evidence separately, not timing claims from fixture tests.
+  - [ ] **RPC-FLOW-03 — P0: Define adapter write and in-flight completion**
+    (Target: v2.5.0 Wave 2; refines the existing stream queue/cancellation task).
+    - **Files / evidence:** [bidi_stream_adapter.h:65–166](bidi_stream_adapter.h),
+      [mock stream tests](../../tests/test_bidi_stream_adapter.cpp),
+      [test registration:18744–18779](../../tests/CMakeLists.txt).
+    - **Observed → target:** `write()` reports true despite ignored failed
+      `Stream::Write`; multiple flushers may write concurrently outside the
+      queue lock. Define a single active writer, queue count/byte/in-flight
+      bounds, zero-capacity rejection and failure propagation. Specify who
+      cancels blocked I/O, returns final RPC status and joins handlers before
+      destroying stream/request state; `finish()` currently only stores status
+      and wakes queue waiters. Keep the helper optional and directly composed.
+    - **Errors / edges:** read EOF versus cancellation, failed write, finish
+      racing enqueue/flush, repeated finish status, handler exception, retained
+      moved-request reference, full queue and blocked read/write at stop.
+    - **Acceptance / registration uncertainty:** register an explicit test-owned
+      protobuf bidi service on a real plugin listener; disconnect/stop a slow
+      reader and assert write failure, no overlapping writes, chosen delivery
+      order and bounded teardown with all owners retained. Retain focused
+      failure/concurrency tests too. `BidiStreamAdapterTests` checks the absent
+      `tests/bidi/test_bidi_stream_adapter.cpp`; root and legacy copies use a
+      mock whose `Write` always succeeds. Resolve registration and report exact
+      CTest cases; no production helper instantiation was found in `src/`.
+      The root aggregate excludes the adapter-test basename at
+      [tests CMake:855](../../tests/CMakeLists.txt), so its root copy is not a
+      fallback registration.
   - [ ] Add a configurable graceful-stop deadline and deterministic behavior
     when in-flight calls exceed it.
 - **Dependencies:** Wave 1 workload parameters; review of
@@ -328,6 +426,10 @@ evidence.
 - A valid `admin_port` binds a second listener with insecure credentials.
 - `BidiStreamAdapter` does not interrupt an in-flight gRPC read/write on finish;
   zero queue depth can leave a writer waiting until finish.
+- `RPC-FLOW-01`–`04` remain open source-derived request/result/helper/host
+  contracts; the [architecture flow review](ARCHITECTURE.md) distinguishes
+  built-in AQL, host callbacks and the optional plugin. This review does not
+  reopen document-key/version mutation work owned by the API roadmap.
 - Metrics are manually recorded and are not exposed through a scrape endpoint.
 - Module benchmark sources do not establish live gRPC latency or passed
   p95/p99 thresholds.

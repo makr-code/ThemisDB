@@ -268,7 +268,7 @@ std::vector<float> EmbeddedLLM::embed(const std::string& text) {
         throw std::runtime_error("Embedding model backend is not configured");
     }
 
-    auto embedding = wrapper_->embed(text);
+    auto embedding = wrapper_->managedEmbed(text);
     validateAndNormalizeEmbedding(embedding);
     {
         std::lock_guard<std::mutex> lk(cache_mutex_);
@@ -416,7 +416,7 @@ InferenceResponse EmbeddedLLM::generateFull(const InferenceRequest& request) {
     }
 
     try {
-        return wrapper_->generate(safe_req);
+        return wrapper_->managedGenerate(safe_req);
     } catch (const std::exception& e) {
         InferenceResponse resp;
         resp.request_id = safe_req.request_id;

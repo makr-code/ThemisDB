@@ -128,6 +128,22 @@ The repository has a `joinThreadWithin()` helper that returns after a timeout th
 
 A bounded join alone cannot prove object lifetime. Safe shutdown requires coordinated cancellation, cooperative waits, a complete worker drain, and destruction only after no worker may access the object.
 
+### G. WAL Recovery and Cache Retention
+
+The serving cache retains at most 10,000 WAL entries. In the 2026-11-30
+diagnostic snapshot, callback-based sharding coordinators reconstructed
+physically scanned entries independently of that cache and rejected detected
+incomplete replay, uncertain writes and incomplete tails. Tests exercised an
+older transaction beyond the cache boundary. Cache-dependent global and
+distributed transaction managers instead rejected incomplete cached history;
+this avoids silent omission but can block recovery even when the older records
+are present. These are distinct recovery paths, not a single consolidated WAL.
+
+The checks cannot distinguish a wholly deleted WAL directory from a legitimate
+first start without an external expected-generation or progress anchor. Neither
+the diagnostic tests nor a successful flush demonstrate power-loss durability,
+transaction-aware retention, or coordinated multi-process recovery.
+
 ---
 
 ## V. Experimental Evidence
@@ -145,6 +161,8 @@ A bounded join alone cannot prove object lifetime. Safe shutdown requires coordi
 | E9 | Global transaction CTest | passed | proves malformed timestamp fail-closed behavior |
 | E10 | Unified report tests | isolated header-level GoogleTest suite passed 8/8 | exercises exception reporting and incomplete-count flags, not a system readiness gate |
 | E11 | Lifecycle gate attempt | 26 CrossShard baseline failures; gate not retained | no broad lifecycle fix accepted |
+| E12 | Sharding 2PC focused executable | 109/109 passed in a Windows isolated build | includes callback replay past cache eviction and rejection of detected WAL gaps/tails; not a clean build or crash-durability proof |
+| E13 | Distributed transaction suite | 85 passed, 2 performance tests skipped in an isolated WSL-linked build | includes real WAL eviction and incomplete-tail fail-closed cases; not a configured CTest or full system test |
 
 ### A. Marker Observation
 
@@ -249,6 +267,8 @@ Tests must be marked strict evidence, and diagnostic dependency mode must not be
 - In-process Raft objects are not equivalent to process-crash and mixed-host recoveries.
 - Strict CTest success is not evidence of a clean full repository build.
 - A timeout or WAL pass may hide tail behavior; repeated runs are evidence, not proof.
+- E12 and E13 used additional uncommitted changes on `2e3ce182ab`; that commit
+  alone cannot reproduce those results, and subsequent changes require retesting.
 - Private/enterprise plugin boundaries and deployment-specific storage are outside this repository evidence.
 
 ---

@@ -14,8 +14,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace themis {
@@ -144,6 +146,9 @@ public:
  * 
  * Combines ranking score with temporal freshness to prioritize
  * recently updated, highly-ranked candidates.
+ * @note `created_at` timestamps are interpreted as UTC in
+ *       `YYYY-MM-DDTHH:MM:SSZ` form, with optional fractional seconds. Invalid,
+ *       unsupported-offset, and future timestamps receive zero freshness.
  */
 class RankBasedPrioritization : public IPrioritizationStrategy {
 public:
@@ -312,11 +317,46 @@ public:
  * 
  * Learns from past routing decisions and their outcomes to optimize
  * future routing in similar query scenarios.
+ * @note route() and recordOutcome() synchronize access to learned metrics.
+ *       Copying the strategy snapshots its metrics; subsequent observations
+ *       remain independent.
  */
 class AdaptiveRouting : public IRoutingStrategy {
 public:
+    AdaptiveRouting() = default;
+
+    /**
+     * @brief Copy an adaptive strategy and its current metrics snapshot.
+     * @param other Strategy whose learned metrics are copied.
+     * @throws std::bad_alloc if copying the metrics snapshot cannot allocate.
+     * @throws std::system_error if locking the source metrics fails.
+     */
+    AdaptiveRouting(const AdaptiveRouting& other);
+
+    /**
+     * @brief Replace this strategy's learned metrics with a locked snapshot.
+     * @param other Strategy whose current metrics are copied.
+     * @return Reference to this strategy.
+     * @throws std::bad_alloc if copying the metrics snapshot cannot allocate.
+     * @throws std::system_error if locking either metrics state fails.
+     */
+    AdaptiveRouting& operator=(const AdaptiveRouting& other);
+
     std::string name() const noexcept override;
 
+    /**
+     * @brief Select the best observed target using success and latency metrics.
+     * @param summaries Tensor summaries; currently not used by adaptive metrics.
+     * @param candidate_count Number of candidates; currently not used by adaptive metrics.
+     * @param compression_ratio Achieved compression ratio, used to compute priority.
+     * @param query_context Original ANN context; currently not used by adaptive metrics.
+     * @return A deterministic decision based on a synchronized metrics snapshot;
+     *         defaults to GRAPH_VALIDATION when no positive-scoring observation exists.
+     * @note Score is success_rate - 0.1 * min(avg_latency_ms / 1000, 1);
+     *       equal positive scores select the lexicographically smaller target.
+     * @throws std::bad_alloc if a metrics snapshot cannot be allocated.
+     * @throws std::system_error if locking the metrics state fails.
+     */
     RoutingDecision route(
         const std::vector<BaseTensorSummary>& summaries,
         std::size_t                           candidate_count,
@@ -333,21 +373,25 @@ public:
      * 
      * @param decision      The routing decision made.
      * @param success       Whether the downstream processing succeeded.
-     * @param latency_ms    Observed latency in milliseconds.
+     * @param latency_ms    Observed latency in milliseconds; must be finite and non-negative.
+     * @note Empty targets and invalid latencies are ignored. Calls are synchronized.
+     * @throws std::bad_alloc if a new target's metrics cannot be stored.
+     * @throws std::system_error if locking the metrics state fails.
      */
     void recordOutcome(
         const RoutingDecision& decision,
         bool                   success,
-        float                  latency_ms) noexcept;
+        float                  latency_ms);
 
 private:
     struct RouteMetrics {
         float success_rate = 0.0f;
         float avg_latency_ms = 0.0f;
-        int observation_count = 0;
+        std::uint64_t observation_count = 0;
     };
 
-    mutable std::unordered_map<std::string, RouteMetrics> metrics_;
+    mutable std::mutex metrics_mutex_;
+    std::unordered_map<std::string, RouteMetrics> metrics_;
 };
 
 // ============================================================================

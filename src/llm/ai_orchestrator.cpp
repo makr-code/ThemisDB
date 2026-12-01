@@ -1158,7 +1158,7 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
     req.prompt            = assemblePrompt(ctx.query, {}, mode);
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp = impl_->plugin->generate(req);
+    InferenceResponse resp = impl_->plugin->managedGenerate(req);
     auto t_llm_end = std::chrono::steady_clock::now();
 
     result.success                    = true;
@@ -1322,7 +1322,7 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
             query::VectorGeoQuery vector_query;
             vector_query.table = ctx.extra.value("collection", std::string{"default"});
             vector_query.vector_field = ctx.extra.value("vector_field", std::string{"embedding"});
-            vector_query.query_vector = impl_->plugin->embed(ctx.query);
+            vector_query.query_vector = impl_->plugin->managedEmbed(ctx.query);
             retrieval_request.query = std::move(vector_query);
             retrieval_request.max_candidates = static_cast<std::size_t>(effective_top_k);
         }
@@ -1681,7 +1681,7 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     rag_ctx.documents        = docs;
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp   = impl_->plugin->generateRAG(rag_ctx, req);
+    InferenceResponse resp   = impl_->plugin->managedGenerateRAG(rag_ctx, req);
     auto t_llm_end = std::chrono::steady_clock::now();
     if (!resp.success) {
         throw std::runtime_error("RAG generation failed: " + resp.error_message);

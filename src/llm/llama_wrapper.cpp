@@ -32,6 +32,7 @@
 #include <fstream>
 #include <filesystem>
 #include <optional>
+#include <limits>
 #include <fcntl.h>
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -367,6 +368,19 @@ void LlamaWrapper::validateConfig(const Config& config) {
     }
     if (config.n_threads <= 0) {
         throw std::invalid_argument("n_threads must be positive");
+    }
+    const bool has_inference_vram_config =
+        !config.inference_vram_device_id.empty() ||
+        config.inference_vram_budget_mb != 0 ||
+        config.inference_vram_reservation_mb != 0;
+    if (has_inference_vram_config &&
+        (config.inference_vram_device_id.empty() ||
+         config.inference_vram_budget_mb == 0 ||
+         config.inference_vram_reservation_mb == 0 ||
+         config.inference_vram_reservation_mb > config.inference_vram_budget_mb)) {
+        throw std::invalid_argument(
+            "GPU inference admission requires a device ID, positive budget and "
+            "positive reservation no greater than the budget");
     }
     
     // Validate prefix cache config if enabled
@@ -2061,6 +2075,27 @@ LLMCapabilities LlamaWrapper::getCapabilities() const {
 #endif
     
     return caps;
+}
+
+std::optional<InferenceMemoryEstimate> LlamaWrapper::estimatePeakInferenceVram(
+    const InferenceRequest& request, InferenceWorkload workload) const {
+    (void)request;
+    (void)workload;
+    constexpr size_t bytes_per_mb = 1024U * 1024U;
+    if (config_.n_gpu_layers <= 0 ||
+        config_.inference_vram_device_id.empty() ||
+        config_.inference_vram_budget_mb == 0 ||
+        config_.inference_vram_reservation_mb == 0 ||
+        config_.inference_vram_budget_mb >
+            std::numeric_limits<size_t>::max() / bytes_per_mb ||
+        config_.inference_vram_reservation_mb >
+            std::numeric_limits<size_t>::max() / bytes_per_mb) {
+        return std::nullopt;
+    }
+    return InferenceMemoryEstimate{
+        config_.inference_vram_device_id,
+        config_.inference_vram_reservation_mb * bytes_per_mb,
+        config_.inference_vram_budget_mb * bytes_per_mb};
 }
 
 json LlamaWrapper::getMemoryStats() const {

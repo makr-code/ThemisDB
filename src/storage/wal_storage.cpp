@@ -1087,6 +1087,12 @@ Result<void> WALStorage::replaySegment(const std::string& path,
                         "invalid WAL entry type at byte " +
                             std::to_string(offset) + " in " + path);
         }
+        if (klen > config_.max_key_bytes || vlen > config_.max_value_bytes) {
+            return fail(RecoveryStatus::Corrupted,
+                        errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                        "WAL record exceeds configured replay allocation limits at byte " +
+                            std::to_string(offset) + " in " + path);
+        }
 
         const uint64_t frame_size =
             static_cast<uint64_t>(header_size) + klen + vlen +
@@ -1338,6 +1344,11 @@ Result<void> WALStorage::rotateIfNeeded() {
 Result<uint64_t> WALStorage::appendEntry(EntryType type,
                                           std::string_view key,
                                           std::string_view value) {
+    if (key.size() > config_.max_key_bytes ||
+        value.size() > config_.max_value_bytes) {
+        return Err<uint64_t>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                             "WAL record exceeds configured allocation limits");
+    }
     std::lock_guard<std::mutex> lock(mutex_);
 
     // Rotate first so we never start a new segment half-way through an entry.

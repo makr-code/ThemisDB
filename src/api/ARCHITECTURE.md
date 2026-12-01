@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot coding agent"
+AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -13,18 +13,29 @@ SOT_Domain: "api-contract"
 Canonical_References:
   - "README.md"
   - "API.md"
+  - "../../include/server/graphql_api_handler.h"
+  - "../../include/server/http_server.h"
   - "../../include/api/graphql.h"
   - "../../include/api/graphql_aql_resolver.h"
   - "../../include/api/grpc_server.h"
   - "../../include/api/ws_handler.h"
   - "../../include/api/api_transport_policy.h"
   - "../../include/api/tracing_middleware.h"
+  - "../../include/api/otlp_exporter.h"
+  - "../server/http_server.cpp"
+  - "../server/graphql_api_handler.cpp"
   - "graphql.cpp"
   - "graphql_aql_resolver.cpp"
   - "grpc_server.cpp"
   - "ws_handler.cpp"
+  - "tracing_middleware.cpp"
+  - "otlp_exporter.cpp"
+  - "../observability/opentelemetry_tracer.cpp"
+  - "../../tests/aql/test_aql_graphql_integration.cpp"
+  - "../../tests/aql/CMakeLists.txt"
+  - "../../tests/api/CMakeLists.txt"
 Related_Issue: "#7167 (closes #7091)"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -75,9 +86,74 @@ not rule out other host-registered services or indirect query paths; see the
    by the server's `WebSocketSession`; `GraphQLWsHandler` is a separate frame
    processor. No construction or dispatch of that GraphQL handler was found
    in the inspected `src/` server paths.
-4. Tracing middleware records correlation/span information and may enqueue it for OTLP export.
+4. API `TracingMiddleware` may enqueue spans only when an exporter is attached; the HTTP host's default construction and separate `OpenTelemetryTracer` path are distinguished below.
 
 See [`graphql.cpp`](graphql.cpp), [`graphql_aql_resolver.cpp`](graphql_aql_resolver.cpp), [`grpc_server.cpp`](grpc_server.cpp), [`ws_handler.cpp`](ws_handler.cpp), and [`tracing_middleware.cpp`](tracing_middleware.cpp).
+
+## Source-backed functional paths (reviewed 2026-12-01)
+
+### HTTP GraphQL to AQL
+
+The HTTP host registers `/graphql` and `/api/v1/graphql` and dispatches them
+to `GraphQLApiHandler`. It constructs a `QueryEngine` only when both storage
+and the secondary index are available; otherwise it constructs the handler
+without an engine. The handler retains a raw, non-owning `QueryEngine*`, while
+the host owns the engine and creates it before the handler; member declaration
+order keeps the handler ahead of its provider during destruction
+([host construction and route dispatch](../server/http_server.cpp#L1887),
+[route matching](../server/http_server.cpp#L4865),
+[handler pointer](../../include/server/graphql_api_handler.h#L30),
+[host member ownership/order](../../include/server/http_server.h#L1863),
+[handler dispatch](../server/http_server.cpp#L9502)).
+
+For a configured engine, `handlePost()` parses the GraphQL document, converts
+request variables, injects AQL resolvers and executes the operation. Both
+`aql` and `aqlMutation` use the same resolver factory/runner path; this API
+surface does not itself add a distinct transaction or commit result.
+Resolver AQL failures become executor errors; the normal executor-error
+response includes `errors` and `data` while retaining HTTP 200. In contrast,
+when the engine pointer is null, the resolver returns GraphQL `null` without
+an error, so a valid AQL field can look like a successful null result. The
+existing resolver test explicitly expects this null behavior. These outcomes
+are source behavior, not proof of storage mutation or transaction durability
+([handler](../server/graphql_api_handler.cpp#L155),
+[resolver](graphql_aql_resolver.cpp#L332),
+[executor error mapping](graphql.cpp#L987),
+[focused resolver test](../../tests/aql/test_aql_graphql_integration.cpp#L145)).
+that test source is discovered and registered by the AQL focused-test CMake
+file; the API focused suite separately globs `tests/api/test_*.cpp`
+([AQL test registration](../../tests/aql/CMakeLists.txt#L161),
+[API test discovery](../../tests/api/CMakeLists.txt#L3)).
+
+### Correlation and OTLP export are separate compositions
+
+`HttpServer` constructs `TracingMiddleware` with its default constructor and
+uses it for request correlation context; the GraphQL handler instead starts
+spans through `utils::Tracer`. Separately, configured
+`OpenTelemetryTracer` constructs and owns an `api::OtlpExporter`, then
+enqueues completed `SpanData` through a weak exporter reference. These paths
+must not be described as one wired server-to-collector pipeline without
+separate host evidence
+([HTTP construction/use](../server/http_server.cpp#L2306),
+[GraphQL span source](../server/graphql_api_handler.cpp#L158),
+[OTLP consumer](../observability/opentelemetry_tracer.cpp#L276)).
+
+At component level, `TracingMiddleware` copies its incoming or generated
+correlation ID into `SpanData::trace_id`. The exporter removes dashes,
+lowercases, pads or truncates that value, but does not validate that every
+character is hexadecimal; if `span_id` is absent, it derives one from the
+trace ID. `flushBatch()` counts a span as exported after a successful curl
+call and HTTP 2xx; it does not parse the response body for an OTLP
+`partialSuccess` rejection count. Thus the counter means transport-level
+2xx, not proven acceptance of every span. Queue saturation drops the oldest
+queued span and increments the drop count. The HTTP host's default middleware
+construction does not attach this exporter. Keep this component contract
+distinct from database-operation success and coordinate identity/delivery
+semantics with the [observability roadmap](../observability/ROADMAP.md)
+([middleware mapping](tracing_middleware.cpp#L40),
+[ID normalization](otlp_exporter.cpp#L68),
+[enqueue/drop](otlp_exporter.cpp#L303),
+[export response accounting](otlp_exporter.cpp#L528)).
 
 `ThemisDBGrpcService` delegates transactional document reads and writes to
 `TransactionManager::Transaction`. Its transactional `GetDocument` currently

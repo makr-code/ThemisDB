@@ -74,6 +74,43 @@ The artifact implementation is built from [`src/lora_package.cc`](src/lora_packa
    Ed25519 verifier internally; callers cannot replace it.
 4. Product deployment calls the RAG quality controller and then an independent deployment authorization callback. The quality controller is not authorization; no owner/RBAC policy or current composition wiring is claimed.
 
+## Dual-read observation and comparison contracts
+
+Source inspection on 2026-11-30 covers the dual-read helper below, not a new
+audit of the separate signed-artifact implementation. This module is not
+the provider of RAG search hits or prompt context.
+
+| Path | Actual data and consumer contract | Gap / owning task |
+|---|---|---|
+| Caller -> current/previous query -> validation result | Construction stores two path strings. `ValidateQuery()` copies judgments keyed only by query text, calls the empty executor twice and returns both lists plus current metrics. Previous recall is recomputed only for logging. | No executed index generation, corpus/model identity, side-specific completion or returned baseline/delta proves a comparison. [RET-FUNC-01](ROADMAP.md#ret-func-01--real-query-identity-and-completion) refines the existing live-adapter work; empty placeholders must not become canary evidence. |
+| Result vectors / judgments -> metric helpers -> regression decision | Helpers use vector position and binary ID membership, not `rank` or `relevance_score`. Recall and nDCG count repeated relevant result IDs; judgment-vector length supplies the denominator. `ComputeDeltas(baseline)` is signed baseline-minus-current, matching the regression loss direction. | With judgments `[a]`, results `[a,a]` would produce recall 2 and nDCG above 1. This is a helper-level risk once real results exist, not observed live retrieval. Public regression helpers do not validate non-finite/out-of-range metrics or tolerance. [RET-FUNC-02](ROADMAP.md#ret-func-02--valid-metric-input-and-evidence) owns valid input, missing-evidence and cutoff semantics. |
+| Judgment replacement -> sequential batch -> retained results / macro average | `SetGroundTruth()` replaces an unsynchronized map; each query reads/copies it separately. Batch validation retains both result vectors per query, averages every query's three metrics and leaves aggregate count fields at their default zero. | Missing judgments enter as zero-quality observations; batches lack a pinned judgment generation, cancellation and result-memory bound. Concurrent replacement is not a supported safe snapshot. [RET-FUNC-03](ROADMAP.md#ret-func-03--batch-snapshot-and-resource-contract) owns concurrency, aggregation and bounded execution. |
+
+Evidence: [public result/metric contracts](../../include/retrieval/dual_read_validator.h),
+[metric and validation implementation](dual_read_validator.cpp) (lines 24-40,
+58-183 and 185-243). No live result currently reaches the private metric
+helpers through `ExecuteQuery()`. A missing judgment and a deliberately
+judged-empty query both currently return an empty vector; neither should
+silently establish sufficient evidence for a future rollout gate.
+
+The [library source list](CMakeLists.txt) excludes the validator. Its
+[focused test registration](../../tests/retrieval/CMakeLists.txt) adds the
+validator source explicitly and requires `themis_retrieval`; the
+[test source](../../tests/retrieval/test_dual_read_validator.cpp) asserts the
+empty-query behavior and separately tests manually constructed metrics.
+These fixtures do not establish current/previous index execution. Semantic
+reference lookup returned header/implementation references and the test
+fixture, not an application consumer; this is indexed-workspace evidence,
+not a claim that external embedding applications cannot exist.
+
+**Minimal target:** use the approved existing query owner's typed interface,
+preserve immutable query/index/judgment identity and explicit per-side
+completion, and keep metric arithmetic in this helper. Define one ordering,
+cutoff and evidence-validity contract before connecting it to a canary
+consumer. Do not invent another search engine, generic provider wrapper or
+coupling to prompt construction. Actual configured builds, live-index
+integration, concurrency and performance evidence remain open.
+
 ## Failure domains and edge cases
 
 - Empty ground truth produces zero-valued metric calculations; the placeholder query path also produces empty result sets.

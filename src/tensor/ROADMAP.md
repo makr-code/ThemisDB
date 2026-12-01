@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -378,19 +378,31 @@ not prove a successful build. Reconcile this aggregate with release owners.
 ## Wave 3 Gap-Closure Tracking (2026-08-31)
 
 - [~] `compression_strategy.cpp` — `compress()` validates dense input and
-  reports measured error; `compressTTTrain()` explicitly rejects unsupported
-  TT rounding rather than reporting a fixed 2× ratio. Focused source tests are
-  present, with runtime validation pending (W2; Target: v2.5.0).
-- [~] `compression_strategy.cpp` — `registerStrategy()` populates a registry,
-  but `create()` constructs a `unique_ptr` from its `shared_ptr`'s raw pointer.
-  Correct ownership and concurrency semantics (W2; Target: v2.5.0).
-- [~] `tensor_routing_strategy.cpp` — freshness decay and `AdaptiveRouting`
-  outcome metrics exist; validate timestamps, concurrency and selection behavior
-  rather than assuming these paths are unimplemented (W2–W4).
+  returns a deserializable TTTrain payload with serialized-byte size/ratio and
+  measured error; `compressTTTrain()` explicitly rejects unsupported TT rounding
+  rather than reporting a fixed 2× ratio. Focused source tests are present, with
+  runtime validation pending (W2; Target: v2.5.0).
+- [~] `compression_strategy.cpp` — registered implementations now have
+  synchronized lookup/replacement and uniquely owned forwarding handles;
+  existing handles retain the replaced implementation. Focused lifetime and
+  concurrent-access tests are present, with runtime validation pending (W2;
+  Target: v2.5.0).
+- [~] `tensor_routing_strategy.cpp` — `RankBasedPrioritization` now parses
+  strict UTC timestamps and rejects malformed, unsupported-offset, or future
+  values as stale. `AdaptiveRouting` synchronizes metric recording/snapshots,
+  filters invalid outcomes, selects by a consistent success/latency score, and
+  breaks positive-score ties deterministically. Focused source tests cover
+  timestamp, selection, copy, and concurrent access cases; runtime validation
+  remains pending (W2–W4).
 
 ## Breaking Changes
 
-No breaking tensor contract planned. Any contract-breaking change requires migration notes and changelog entry before merge.
+`AdaptiveRouting::recordOutcome()` no longer declares `noexcept`, allowing
+allocation and synchronization failures to propagate instead of terminating.
+Direct calls remain source-compatible; callers storing a pointer to its former
+`noexcept` member-function type must update that type. See the Unreleased
+changelog entry for the migration note. No other breaking tensor contract is
+planned.
 
 ## Paper Evidence Baseline (for TN-ROPE Track)
 

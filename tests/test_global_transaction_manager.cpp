@@ -231,7 +231,7 @@ protected:
     std::string wal_directory_;
 };
 
-TEST_F(GlobalTransactionManagerTest, EvictedRealWalHistoryBlocksReadinessRepeatedly) {
+TEST_F(GlobalTransactionManagerTest, EvictedRealWalHistoryReplaysWithoutCacheLoss) {
     gtm_.reset();
     for (const auto type : {WALEntryType::BEGIN_TX, WALEntryType::COMMIT_TX,
                             WALEntryType::ABORT_TX}) {
@@ -255,6 +255,21 @@ TEST_F(GlobalTransactionManagerTest, EvictedRealWalHistoryBlocksReadinessRepeate
                                  {"commit_timestamp_ns", 1}};
                 wal.append(decision);
             }
+            WALEntry completed_begin;
+            completed_begin.type = WALEntryType::BEGIN_TX;
+            completed_begin.transaction_id = "already-completed";
+            completed_begin.data = {{"regions", {"region"}}};
+            wal.append(completed_begin);
+            WALEntry completed_decision;
+            completed_decision.type = WALEntryType::ABORT_TX;
+            completed_decision.transaction_id = "already-completed";
+            completed_decision.data = {{"decision", "abort"}};
+            wal.append(completed_decision);
+            WALEntry completion;
+            completion.type = WALEntryType::ABORT_TX;
+            completion.transaction_id = "already-completed";
+            completion.data = {{"phase", "complete"}};
+            wal.append(completion);
             WALEntry filler;
             filler.type = WALEntryType::CHECKPOINT;
             for (int i = 0; i < 10001; ++i) {
@@ -270,10 +285,22 @@ TEST_F(GlobalTransactionManagerTest, EvictedRealWalHistoryBlocksReadinessRepeate
         cfg.wal_directory = dir;
         cfg.sync_wal_writes = false;
         GlobalTransactionManager recovered("coord", truetime_, cfg);
+        MockRegionParticipant region;
+        recovered.registerRegion("region", &region);
         for (int i = 0; i < 2; ++i) {
             const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
-            EXPECT_TRUE(report.startupBlocked());
-            EXPECT_TRUE(report.recovery_failed);
+            EXPECT_FALSE(report.recovery_failed);
+            EXPECT_EQ(recovered.getTransactionState("already-completed"),
+                      GlobalTxnState::COMPLETED);
+            if (type == WALEntryType::BEGIN_TX) {
+                EXPECT_TRUE(report.startupBlocked());
+                EXPECT_EQ(region.commitCount(), 0);
+                EXPECT_EQ(region.abortCount(), 0);
+            } else {
+                EXPECT_TRUE(report.ready_for_service);
+                EXPECT_EQ(region.commitCount(), type == WALEntryType::COMMIT_TX ? 1 : 0);
+                EXPECT_EQ(region.abortCount(), type == WALEntryType::ABORT_TX ? 1 : 0);
+            }
         }
     }
 }
@@ -321,8 +348,8 @@ TEST_F(GlobalTransactionManagerTest, NewEntriesCanEvictHistoryAfterSuccessfulRec
     const auto id = gtm_->beginTransaction({"region"});
     ASSERT_TRUE(gtm_->abort(id));
     const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({gtm_.get()});
-    EXPECT_TRUE(report.startupBlocked());
-    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_TRUE(report.ready_for_service);
+    EXPECT_FALSE(report.recovery_failed);
 }
 
 TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) {
@@ -345,9 +372,13 @@ TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) 
     GlobalTransactionManager::Config cfg;
     cfg.wal_directory = wal_directory_;
     GlobalTransactionManager recovered("coord", truetime_, cfg);
+    MockRegionParticipant region;
+    recovered.registerRegion("region", &region);
     const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
     EXPECT_TRUE(report.startupBlocked());
     EXPECT_TRUE(report.recovery_failed);
+    EXPECT_EQ(region.commitCount(), 0);
+    EXPECT_EQ(region.abortCount(), 0);
 }
 
 TEST_F(GlobalTransactionManagerTest, IncompletePhysicalTailIsPreservedAcrossOpenAttempts) {

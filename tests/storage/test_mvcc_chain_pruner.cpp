@@ -155,6 +155,33 @@ TEST_F(MVCCChainPrunerTest, PruneKeyRetainsPinnedVersionWhileMigratingOthers) {
     EXPECT_TRUE(pins->release(pin->lease_id));
 }
 
+TEST_F(MVCCChainPrunerTest, PruneKeyDoesNotArchiveBinaryKeyExtension) {
+    auto pins = std::make_shared<MVCCSnapshotPinRegistry>(rocksdb_);
+    mvcc_->setSnapshotPinRegistry(pins);
+    const std::string key = "a";
+    const auto extended = key + std::string("\0x", 2);
+    mvcc_->putWithTimestamp(key, {'a'}, HLCTimestamp(10));
+    mvcc_->putWithTimestamp(key, {'b'}, HLCTimestamp(20));
+    mvcc_->putWithTimestamp(key, {'c'}, HLCTimestamp(30));
+    mvcc_->putWithTimestamp(extended, {'x'}, HLCTimestamp(15));
+    const auto pin = pins->acquire(HLCTimestamp(15), "pruner-binary-key");
+    ASSERT_TRUE(pin);
+
+    const auto stats = pruner_->pruneKey(key, HLCTimestamp(40), {});
+    EXPECT_EQ(stats.versions_migrated, 1u);
+    EXPECT_EQ(stats.versions_deleted, 1u);
+    EXPECT_EQ(countTierVersions("mvcc", key), 1u);
+    const auto pinned = mvcc_->getVersionAtTimestamp(key, HLCTimestamp(15));
+    ASSERT_TRUE(pinned);
+    ASSERT_TRUE(pinned->has_value());
+    EXPECT_EQ(pinned->value().value, (std::vector<uint8_t>{'a'}));
+    const auto other = mvcc_->getVersionAtTimestamp(extended, HLCTimestamp(15));
+    ASSERT_TRUE(other);
+    ASSERT_TRUE(other->has_value());
+    EXPECT_EQ(other->value().value, (std::vector<uint8_t>{'x'}));
+    EXPECT_TRUE(pins->release(pin->lease_id));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // MCP-02: pruneKey respects min_versions_to_keep
 // ─────────────────────────────────────────────────────────────────────────────

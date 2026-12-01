@@ -48,16 +48,16 @@ namespace themis {
  *
  *     <base_key> '\x00' <8-byte-big-endian-HLC-timestamp>
  *
- * The null-byte separator `\x00` terminates the logical key, and the 8-byte
- * big-endian timestamp ensures that RocksDB's bytewise comparator sorts
- * versions in chronological order.  A prefix scan over `<base_key>\x00`
- * therefore traverses all versions of that key from oldest to newest.
+ * The null-byte separator `\x00` is followed by an 8-byte big-endian
+ * timestamp. A prefix scan over `<base_key>\x00` also encounters longer
+ * binary keys containing that prefix; only entries of exactly prefix length
+ * plus 8 belong to the requested key. Those entries are ordered by timestamp.
  *
  * To find the latest version at-or-before timestamp T:
  *   1. Seek to `<base_key>\x00<T+1_be>` (exclusive upper bound).
  *   2. Step one entry backward with Prev().
- *   3. If the resulting key still starts with `<base_key>\x00`, it is the
- *      answer; otherwise the key has no version at or before T.
+ *   3. Step backward past longer keys until finding an exact-length version
+ *      for the requested key, or leaving its prefix.
  *
  * ## Thread safety
  *

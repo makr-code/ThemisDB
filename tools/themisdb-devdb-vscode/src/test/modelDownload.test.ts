@@ -17,7 +17,7 @@ function response(status: number, chunks: Buffer[], headers: Record<string, stri
 async function fixture(fn: (dir: string) => Promise<void>) {
   const dir = resolve(process.cwd(), `.model-test-${randomBytes(8).toString("hex")}`);
   await fs.mkdir(dir);
-  try { await fn(dir); } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  try { await fn(dir); } finally { await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 
 test("source and filename reject credentials, non-HF hosts and unsafe paths", () => {

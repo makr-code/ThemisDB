@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -678,6 +678,286 @@ observable invalidation/loss and bounded shutdown. Reuse existing middleware,
 providers and collectors; do not infer a shared principal, complete trace or
 successful data application from similarly named interfaces or counters.
 Runtime, concurrency and performance evidence remains open.
+
+#### Failover activation and governance-effect contracts
+
+Observed health, selected candidates and completed role labels are different
+contracts from an authoritative serving writer. Policy decisions, requested
+transformations and lineage events likewise do not establish completed data
+effects. The following chains retain their source/build and wiring limits.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Replica health -> automatic failover decision -> candidate | Readiness/heartbeat age is keyed by node ID, not durable applied term/LSN. Candidate selection combines separate health/replica snapshots; heartbeat initialization and the local loop do not establish received peer progress. | Automatic decisions can reuse stale counters, queue duplicates and ignore configured target/automatic-enable behavior. [FO-OBS-01](../failover/ROADMAP.md) owns observation identity/freshness and revalidation; existing replication tasks retain delivery/apply authority. |
+| Promotion/recovery/DR -> role/fencing/callback effects -> serving consumer | The inspected promotion helper campaigns locally only for the local target; demotion can return true without changing role. Local fencing bumps are not propagated as writer credentials. DR adapters return proofs but lack complete cluster/shard/node/epoch and durable-versus-applied scope. | Completion checks and recovery callbacks do not prove the selected writer, catch-up or routing read-back; later DR failure does not compensate earlier effects. [FO-ACTIVATE-02, FO-LIFECYCLE-03 and FO-DR-04](../failover/ROADMAP.md) own authoritative activation, bounded lifecycle/rejoin and scoped effect proof. Production construction/source inclusion of the inspected managers was not established; focused tests compile them separately. |
+| Policy load/edit -> evaluation snapshot -> decision/masking-policy consumer | Direct loads mutate the management map before conversion completes; staged reload differs. Evaluation uses an immutable snapshot while edits/reports use the management map. Generation hashing covers IDs rather than changed effects/versions, and decision/masking policy are copied separately. | Publication can expose different policy states. Priority ordering does not select one winning rule: effects aggregate, no-match permits and aggregation leaves `allowed` unchanged; classification ordering also differs across implementations. [GOV-DATA-01/02](../governance/ROADMAP.md) own coherent generation/publication and explicit precedence/default semantics. |
+| Masking/retention metadata or permitted model request -> actual transform/lineage consumer | Mask rules match string leaf names at every depth, without full resource/path/type identity; non-string values pass through. Production masker calls were not established. Model requests record lineage before export/training completes and then retrieve the last event for the job. | Returned policy is not proof of transformed/deleted data. Failed or concurrent lineage append can associate a different event, and downstream traversal lacks visited/cancellation bounds. [GOV-DATA-03/04](../governance/ROADMAP.md) own field-accurate application and exact event/effect correlation; distinct server/export engine types are not interchangeable injection evidence. |
+
+The [failover architecture](../failover/ARCHITECTURE.md) and
+[runtime governance architecture](../governance/ARCHITECTURE.md) retain
+source traces and activation caveats. The minimal target is preserving a
+scoped decision generation through confirmed effects and independent
+read-back, without adding a universal failover/policy facade. Do not equate
+healthy with caught-up, a promotion result with the serving writer, or
+permitted requests with applied transformations. Runtime, rejoin/recovery
+and performance evidence remains open.
+
+#### GPU residency and cache/storage-placement contracts
+
+`access_model` means access/age-based cache and storage placement, not
+authorization, roles or permissions; its historical rollout-batch placement
+does not change that responsibility. GPU quota accounting and physical
+residency are also different providers, even when both report byte counts.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Shared GPU ledger -> vector-index admission -> host/device allocations | The ledger records bytes, tag and optional tenant, not allocation/device/location identity. Vector indexes use per-index tags in the tenant-quota slot and charge estimated float bytes; host vectors and backend allocations have separate ownership. | Release by byte count need not identify the original reservation, and estimates are not physical residency. Partial batch/load effects can survive failure. [GPU-RES-01/02](../gpu/ROADMAP.md) own owner-bound reservation/release identity, actual tenant scope and distinct logical/physical statistics. |
+| Active LLM allocator / LoRA pool -> spill/restore/use -> release/shutdown | LLM allocators resolve devices and can allocate CUDA or host memory; pinned-host requests can fall back to ordinary host allocation. Active handles lack per-call device identity. LoRA reserves before alignment but releases aligned block sizes, while freed blocks can remain physically cached. | Transfer status is not returned through spill/restore; failed CUDA copy attempts host `memcpy` and processing can continue. Device reset, borrowed allocator pointers and external stream completion need explicit lifetime contracts. [GPU-RES-03/04](../gpu/ROADMAP.md) own transfer/device outcomes and alignment/pool residency accounting, not acceleration metric parity. |
+| Cache eviction event -> optional access coordinator -> queued demotion | The cache emits key/tier/size/count/age/reason before erasure, without a completion result. Coordinator `RETAIN` is a label, not a veto; queued work later fetches the value. No production coordinator composition was established in the inspected source scope. | The evicted value or a newer replacement can differ from what the queued consumer reads. [ACM-FUNC-01/02](../access_model/ROADMAP.md) own actual opt-in wiring/listener lifetime and version-preserving eviction handoff, or explicitly retain an unintegrated library. |
+| Tiered-storage observation / explicit plan -> policy -> cross-tier copy/move | Observations mix pre-/post-read counts, classify warm storage as `L2_EPISODIC` and provide elapsed read age. Coordinator evaluation ignores supplied/configured windows; queued work has no policy generation. Explicit promotion bypasses event policy; process-local demotion plans are consumed before I/O. | Decisions and source-tier/count semantics can diverge; plan grace is not enforced and adapter calls lack a key version or cross-tier transaction. [ACM-FUNC-03/04](../access_model/ROADMAP.md) own observation units/tier identity, policy/plan freshness and explicit partial/conflict outcomes. |
+
+The [GPU architecture](../gpu/ARCHITECTURE.md) and
+[access-model architecture](../access_model/ARCHITECTURE.md) retain source
+traces, build gates and wiring limits. The minimal target is preserving owner,
+location, value/version and acknowledged completion through admission,
+movement and release. Keep estimated quotas separate from allocated memory,
+policy decisions separate from actual placement and logical free separate
+from physical release. Reuse existing allocators/adapters rather than adding
+a universal resource wrapper; runtime, hardware and performance evidence stays
+open.
+
+#### Network delivery and gRPC completion contracts
+
+Receiving or acknowledging a request does not establish backend completion,
+and returning bytes does not establish a complete, decodable response.
+Transport publication, backend composition and in-flight ownership remain
+separate responsibilities in these source-traced paths.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| TCP frame -> session worker -> RocksDB GET/BATCH_GET -> TCP/WS response | TCP consumes a `TMDB` frame but emits bare JSON without response framing/request ID. Workers read a mutable session payload after asynchronous dispatch while reads resume. WS text correlates by ID; binary success/error payload codecs differ. | A later request can replace queued input; concurrent replies need explicit correlation/ordering and client-decodable boundaries. Oversized TCP input resumes header parsing without consuming the declared body. [NET-FLOW-01/02](../network/ROADMAP.md) own immutable admitted input and explicit per-transport codec/completion contracts, not another storage wrapper. |
+| Listener/session admission or UDP packet -> queued work -> send/callback/shutdown | TCP's timer is armed from accept, worker/send queues lack count/byte admission bounds and one-per-IP tracking does not represent every socket. UDP sends OK before callback/enqueue, deduplicates by IP/sequence and has no built-in storage consumer; callback failure does not revise the ACK. | In-flight session work needs completion before the raw server owner disappears. Producer/worker quiescence, failed sends, bounded UDP batches and accepted-versus-delivered counters are separate contracts. [NET-FLOW-03/04](../network/ROADMAP.md) own session identity/deadlines, bounded drain and explicit UDP delivery semantics. |
+| ExecuteAQL / StreamAQL protobuf -> injected query engine -> rows/status | Both methods pass empty bind parameters, omit requested options and validate but do not pass the transaction. Provider output is fully materialized as string/JSON before stream writes; cancellation propagation exists but depends on provider cooperation. | Ignored inputs, unset unary statistics, successful raw non-JSON fallback and default-false `has_more` do not establish query/completeness parity. Checked stream-write failure cannot retract delivered rows; clients need final RPC status. [RPC-FLOW-01/02](../rpc_grpc/ROADMAP.md) own effective inputs and result/completion semantics, including actual backend rather than socket-only backpressure. |
+| Host/plugin service publication or bidi queue -> gRPC write -> lifetime/completion | The built-in host directly registers a storage/transaction-only API service, without a query provider; the plugin publishes host-supplied services separately. Bidi adapter flush ignores failed writes, permits overlap and excludes popped in-flight messages from queue bounds. Its `finish()` does not itself cancel I/O or complete an RPC. | Listener readiness is not application-method availability or successful delivery. [RPC-FLOW-03/04](../rpc_grpc/ROADMAP.md) own serialized acknowledged writes, bounded in-flight accounting and explicit borrowed-service/provider lifetimes. Query cancellation loopback fixtures use test engines; profile-specific target availability and the adapter test-registration gap remain open. |
+
+The [network architecture](../network/ARCHITECTURE.md) and
+[gRPC architecture](../rpc_grpc/ARCHITECTURE.md) retain source/header,
+composition and build/test evidence. Network listener construction was not
+established in the inspected host scope; UDP source inclusion was found in
+its focused test rather than the inspected production lists. Generated gRPC
+service code and host-supplied callbacks are distinct publication paths, not
+proof that AQL is available through the built-in host.
+
+The minimal target is direct typed provider injection, transport-owned codecs
+and sessions, immutable admitted inputs, explicit result/final-status
+semantics and bounded completion before owner destruction. Do not add a
+universal transport facade or treat an ACK, queued write or open listener as
+a durable data effect. Real-ingress, concurrency, configured-profile and
+performance evidence remains open; the wiki inventory snapshot does not
+attest the current shared worktree.
+
+#### Dual-read evidence and effective-prompt contracts
+
+The `retrieval` module's dual-read helper is not the producer of general
+search hits or RAG context. Its separate signed-artifact library was not
+re-audited in this pass. Prompt-template publication, effective model input
+and execution feedback likewise have distinct owners and identities.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Current/previous path strings and query-keyed judgments -> dual-read helper -> comparison consumer | The executor returns empty lists, not live index results; validation returns current metrics and both lists, but no returned baseline/delta or executed generation identity. The focused test compiles this source explicitly, whereas the artifact library excludes it. | Empty output is not evidence that two real indexes were compared. [RET-FUNC-01](../retrieval/ROADMAP.md) refines the existing approved-query-owner work with pinned identities, side-specific completion and unavailable-versus-successfully-empty outcomes. No production query consumer was found by the indexed symbol lookup. |
+| Supplied IDs / mutable judgments -> fixed-cutoff metrics -> batch/regression decision | Helpers count duplicate relevant results, use vector position rather than rank/score and accept unvalidated public metric/tolerance values. Missing and judged-empty queries collapse to empty judgments. Batches independently read an unsynchronized map, retain both result lists and macro-average all queries while leaving aggregate counts zero. | Duplicate inputs can inflate normalized helper metrics above 1 once real inputs exist; missing evidence and mixed judgment generations must not become rollout approval. [RET-FUNC-02/03](../retrieval/ROADMAP.md) own valid inputs/cutoffs, signed delta direction, pinned batch evidence and bounded results/cancellation. These are source-level helper contracts, not measured live-ranking failures. |
+| HTTP or optimizer template publication -> manager RAM / RocksDB / version head -> effective execution input | Duplicate creation can retain old RAM content but persist/return supplied content; DB-first reads do not hydrate RAM-dependent updates after restart. Hooks reread templates, ignore `active`, render manager content and retain a previous head ID rather than the newly committed snapshot ID. | HTTP creation can report 201 after invalid creation; template identity is not one coherent executable revision. Sequential substitution can reinterpret inserted cross-key placeholders. [PRM-FUNC-01/02](../prompt_engineering/ROADMAP.md) own checked publication and one immutable template/context/revision snapshot, preserving explicit roles and source identity where needed. |
+| Context chunks / budget reservation -> caller-owned model handoff -> completion/feedback | Standalone formatting admits an oversized first chunk and omits framing overhead. Reservation callbacks capture a raw manager; reset leaves old callbacks able to debit new allocations. Completion accepts duplicate/unknown IDs, lacks partial/cancel/abandonment semantics and cannot return reflected output. | [PRM-FUNC-03/04](../prompt_engineering/ROADMAP.md) own full-input bounds, reservation generation/lifetime and exactly correlated host outcomes. Actual LLM RAG preparation uses separate budgeting and bypasses the facade hook pair; bounded source inspection did not establish a production hook-pair caller. |
+
+The [retrieval architecture](../retrieval/ARCHITECTURE.md) and
+[prompt-engineering architecture](../prompt_engineering/ARCHITECTURE.md)
+retain source links, test-registration limits and existing-work ownership.
+The minimal target is preserving explicit evidence validity and immutable
+identity through the existing query owner, manager/version/compiler/budget
+components and actual model host. Do not invent a retrieval engine or add a
+generic prompt/provider wrapper. An empty comparison, stored template,
+committed snapshot or completion counter is not proof of the corresponding
+real query or model execution. Live-index, model-backed, concurrency and
+performance evidence remains open.
+
+#### Skill packages and extraction-effect contracts
+
+Agent Skills supplies explicitly loaded guidance, not an execution engine.
+Toolbox means ingestion/extraction composition, not the LLM ToolRegistry.
+Neither package selection nor extracted entities establish authorized,
+completed effects in a model, graph, vector index or other store.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Configured skill roots -> validated manifest metadata -> published snapshot -> selected load | Refresh builds a replacement privately and preserves previous metadata on failure; readers retain shared snapshots. Load rereads current filesystem content and compares name/description, not a pinned body revision. | Stable metadata is not immutable instructions: body-only edits can change loaded guidance without changing the selected descriptor. Failed refresh preserves metadata, not previous files. [SKILL-FUNC-01/03](../agent_skills/ROADMAP.md) own selected content identity, multi-call snapshot lifetime and trusted-root replacement contracts. |
+| Selected skill/resource -> bounded file read -> optional LLM adapter -> host | Resource reads return current bytes without loading/revalidating the manifest. Per-file limits do not bound aggregate discovery, concurrency or memory; buffered read-ahead is not a physical read cap. Adapter output omits package-root provenance and resource output echoes the requested path. | [SKILL-FUNC-02/04](../agent_skills/ROADMAP.md) own measured discovery/read budgets and explicit host handoff. Existing mode checks and delegated execution are separate paths; loaded package text grants no execution authority. No production activation caller was established in bounded `src`/`include`/`examples` searches. |
+| Toolbox builder/profile/backend -> workflow context -> nodes/edges/chunks | Defaults register NER/LLM with the then-null backend; later member replacement need not change those steps. Engine replacement also changes its registry. Minimal extraction context omits source identity; the content bridge forwards original MIME, ignores collection and does not preserve all content/chunk/edge mappings. | Effective configuration is not proved by an accessor, and vector/node ID schemes are not an established join. [TBX-FUNC-01/02](../toolbox/ROADMAP.md) own actual registered-step execution, explicit source/document/chunk identity, detected-MIME/collection semantics and relation/provider readback. |
+| Stored/assembled content -> enrichment -> independent writers or synchronous streaming callback | Bridge success includes missing/empty assembly or failed optional writes; `sinks_written` means any success. Graph and vector writes are independent, with no cross-provider rollback or bridge retry. Streaming materializes chunks and emits borrowed nodes, without final status/cancellation. | AQL payload enrichment can ignore graph-write failure; repeated enrichment can repeat effects. A shared engine per extraction does not protect escaped registry references or freeze a whole stream. [TBX-FUNC-03/04](../toolbox/ROADMAP.md) own partial/persisted outcomes, reconciliation and operation/callback lifetime with bounded work. |
+
+The [Agent Skills architecture](../agent_skills/ARCHITECTURE.md) and
+[toolbox architecture](../toolbox/ARCHITECTURE.md) retain source traces,
+build gates and fixture limits. The registry core is a separate static target;
+optional adapter linkage is not runtime activation. The inspected toolbox
+host initializes a tensor-backed global instance only in its configured
+`tensor_index` branch, without loading profiles or composing content/AQL
+bridges there. Tensor storage does not prove graph/vector sink integration.
+
+The minimal target is direct existing registry/host and
+toolbox/engine/content/writer composition, preserving selected bytes,
+effective dependencies, source identity and acknowledged per-provider effects.
+Do not add another guidance executor, tool registry or universal wrapper.
+Real host activation, filesystem/replacement concurrency, provider durability,
+retry reconciliation and measured resource/performance evidence remain open.
+
+#### Voice media and image-result contracts
+
+Accepted media bytes, initialized components and successful response labels
+do not establish decoded input, executed inference or caller-correlated
+output. Assistant, browser audio, OCR and object detection are distinct
+source-traced paths, not one end-to-end media pipeline.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| HTTP audio/text -> assistant STT/LLM/TTS -> JSON/audio response | STT conversion is passthrough; WAV channel averaging does not resample to the assumed 16 kHz. Assistant initialization provisions a different LLM object from command dispatch. HTTP can label empty output successful/WAV; a batch-fallback transcript does not enter the collected segment callbacks. | Media format, sample rate, active provider and returned transcript/audio need one explicit outcome contract. A generation timeout checked after completion is not backend cancellation. [VOICE-FUNC-01/02](../voice/ROADMAP.md) own effective dependencies, conversion and truthful partial/error/response semantics. |
+| Browser frame -> validated accumulation -> partial/final callback -> utterance/session completion | Injected transcription handles partials, but finalization fabricates final text/confidence and TTS emits transcript bytes. Repeated partial requests resubmit accumulated audio; pending entries survive utterance flush. Pressure is a flag, and manager callbacks execute under its mutex. | Partial provider success is not a real final transcript or synthesized audio. [VOICE-FUNC-03/04](../voice/ROADMAP.md) own consistent provider-backed finalization, utterance identity, bounded accumulated work, cancellation and callback/session lifetime; no live WebSocket or model execution is established by these interfaces. |
+| Image bytes/configuration -> OCR geometry or YOLO tensor -> text/boxes/classes | OCR ignores metadata, infers square raw dimensions without decoding and compares documented percentage thresholds with normalized confidence. YOLO stretches decoded input into RGB float32 CHW, but configurable dimensions/labels feed a fixed 8400-anchor parser with minimum-size-only output checks and unchecked dimension products. | Input geometry, confidence units, model tensor shape and complete coordinate/class output need explicit validation. [IMG-FUNC-01/02](../image_analysis/ROADMAP.md) own known-image geometry/threshold fixtures and shape/size/result-completeness acceptance; synthetic fixtures cannot prove native-model correctness. |
+| Requested image backend/options -> initialization/inference -> cached result/shutdown | Reported backend can retain a requested provider that was not actually configured; initialization need not establish inference availability. Base/concrete omitted thresholds differ. YOLO shutdown resets the session in retained in-flight implementation snapshots; OCR cached text can outlive not-ready calls/shutdown. | [IMG-FUNC-03/04](../image_analysis/ROADMAP.md) own effective capabilities/defaults, caller-correlated results and draining before resource reset. An implementation snapshot is not independent native-session lifetime, and a prior OCR transcript is not evidence for the current image. |
+
+The [voice architecture](../voice/ARCHITECTURE.md) and
+[image-analysis architecture](../image_analysis/ARCHITECTURE.md) retain source
+locations, schema/build distinctions and test limits. Voice source and API
+handler gates differ; inspected host construction does not establish handler
+or browser publication. Image plugins have optional native dependencies and
+local build targets, while production manager/caller wiring remains
+unestablished. Focused no-model tests, scripted partial callbacks and simulated
+journeys do not qualify these serving paths.
+
+The minimal target is direct existing host/assistant/callback and typed image
+backend composition, preserving actual media format, source/utterance identity,
+effective provider/model settings and explicit completion. Do not add a
+universal media wrapper or count fabricated output as inference. Native-model,
+real-ingress, lifecycle/concurrency and measured resource/performance evidence
+remain open.
+
+#### Embedding-space and generated-image contracts
+
+The current ONNX-CLIP implementation generates deterministic reference
+vectors, not learned CLIP embeddings. Stable Diffusion has a separate
+generator strategy and optional native path. Model labels, linked runtime
+libraries and output bytes do not themselves establish the requested
+provider, model generation or effective processing settings.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Image/text input -> captured CLIP configuration -> vector/result | Image/text vectors ignore model artifact bytes and backend; changing the model name can relabel unchanged output. The lowercase single-token text path cancels its own hash seed, yielding the same vector for `dog` and `cat` at equal dimension. Results lack artifact/snapshot/embedding-space identity. | Nonpositive dimensions silently become 512; positive dimensions are uncapped, metadata arithmetic is unchecked and zero/non-finite normalization outcomes lack explicit rejection. The [CLIP-FUNC-01–04 backlog](../onnx_clip/ROADMAP.md) owns actual model/space identity, input/shape validity and explicit failure before any model-backed serving claim. Reference fixtures cannot prove semantic quality. |
+| Image batch or reload -> CLIP snapshot -> ordered outcomes/counters/drain | Batch preserves order/individual failure but omits metadata, retains all outputs and holds one mutex. Item timings repeat whole-batch integral milliseconds; attempted-item counters and request-duration numerators mix units. Management access/reinitialization and copied reload counters do not share one coherent state boundary. | Chunking does not bound total `O(N*D*sizeof(float))` output memory. A false drain result can follow successful publication; old-work completion and copied counters need distinct outcomes. The [same functional backlog](../onnx_clip/ROADMAP.md) owns aggregate bounds, metric units and publication/drain semantics without inventing another snapshot wrapper. |
+| SD initialization/request or img2img source -> generator -> PNG/result metadata | Initialization JSON does not become later request defaults. Unknown samplers execute as Euler A while results echo the supplied name; LoRA scale causes context recreation without a corresponding native operation. Img2img strength is unchecked, masks ignored and output copied with native channels before packed-RGB interpretation. | [SD-FUNC-01/02](../stable_diffusion/ROADMAP.md) own requested-versus-effective settings, supported source/mask/strength behavior and exact channel/PNG output acceptance. The typed result has no selectable format/MIME field; do not infer alternate encodings or applied options from echoed metadata. |
+| SD batch/result/statistics -> native reinitialization / adapter shutdown -> consumer lifetime | Batch serializes and materializes every result without aggregate work/output bounds. Results lack request/model-generation/source-image identity; statistics read unsynchronized counters. Failed native reinitialization loses the previous live context; adapter shutdown invalidates borrowed pointers. | [SD-FUNC-03/04](../stable_diffusion/ROADMAP.md) own explicit completion/provenance, bounded batch work and safe lifecycle/borrowed ownership. Static module output and conditional image-generation exports differ from PluginManager's `createPlugin` ABI; registrar helpers alone do not prove admitted native serving integration. |
+
+The [ONNX-CLIP architecture](../onnx_clip/ARCHITECTURE.md) and
+[Stable Diffusion architecture](../stable_diffusion/ARCHITECTURE.md) retain
+source/header evidence, build gates and test limitations. Bounded CLIP
+searches did not establish an active manager/export consumer; runtime linkage
+and generated-byte fixtures are not inference evidence. Stable Diffusion's
+native acceptance is opt-in and its configured build/ABI/model execution
+remains unverified.
+
+The minimal target is direct existing typed backend/generator composition
+with explicit effective configuration, immutable model/space identity,
+caller-correlated output and acknowledged publication/drain outcomes. Do not
+add a universal multimodal wrapper or introduce another reference-serving
+fallback. Actual host activation, learned/native inference, lifecycle
+concurrency and measured resource/performance evidence remain open.
+
+#### Transcription identity and token-event contracts
+
+Whisper file/PCM transcription and LLM token delivery have separate owners.
+The `llm_streaming` directory owns documentation, not a runtime module:
+formatters/callback bridges belong to `llm` and response publication to
+`server`. A successful callback or terminal marker is not proof of complete,
+correctly timed transcription or successful inference.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| WAV/FFmpeg file -> decoded samples/rate -> native transcription | WAV retains the declared rate, clips truncated data and discards incomplete frames. Native transcription uses that rate for duration rather than normalization/admission. FFmpeg reads discard unaligned tails and can accept nonzero exit after receiving samples; Windows pipe mode and command assumptions differ. | [WHISPER-FUNC-01/04](../whisper/ROADMAP.md) own exact admitted PCM/rate/frame semantics, decode completeness and explicit process outcomes. WAV materialization is unbounded by configuration; the FFmpeg output cap does not bound process completion or total memory. Decode deadlines/cancellation must be separate from sample limits. |
+| Model/options initialization or PCM/VAD -> language/segments -> synchronous callback/final result | Reinitialization can return success before checking new model/digest/options. Language detection reads prior context state without processing supplied PCM. VAD concatenation drops source offsets and trusts injected ranges; native streaming inherits completed-text callbacks with zero-default timestamps. | [WHISPER-FUNC-02/03](../whisper/ROADMAP.md) own effective model/configuration and source-timed segment outcomes. Callbacks run under the request mutex; re-entry, exceptions, silence and partial delivery need explicit handling. Adapter replacement also requires host-owned drain; no cross-call utterance/final-flush or durable source association is established. |
+| Provider deltas/final result -> intended GET or OpenAI SSE adapter -> buffered response | Provider status can be discarded into successful done/`stop`. Bridges can emit deltas and later the complete text again; OpenAI finalization hardcodes stop and omits usage. GET exception handling retains buffered partials while OpenAI handling discards them. | [STREAM-FUNC-01/02](../llm_streaming/ROADMAP.md) refine truthful failure/finish/usage and exactly-once text reconstruction at the consumer, not a second inference engine. The existing GET target-dispatch mismatch and buffered `string_body` delivery remain prerequisites, not resolved streaming transport. |
+| Native token pieces -> UTF-8/SSE formatting -> sink / borrowed callback lifetime | Fixed token-piece buffers and split UTF-8 can lose events despite generation success. Callback bridge retries can repeat accepted events; native callbacks swallow standard exceptions. EmbeddedLLM invokes callbacks under its mutex, and server callbacks borrow stack-owned state. | [STREAM-FUNC-03/04](../llm_streaming/ROADMAP.md) own incremental decoding, explicit sink acceptance/failure, ordering and bounded completion before borrowed state expires. Atomic event indices alone do not serialize delivery, and terminal formatting is not cancellation/disconnect propagation. |
+
+The [Whisper architecture](../whisper/ARCHITECTURE.md) and
+[LLM-streaming architecture](../llm_streaming/ARCHITECTURE.md) retain source
+locations, build-source ownership and test limitations. Static plugin and
+focused fixture registration do not establish native model execution or
+host activation. LLM source sets differ by build profile; helper/adapter
+tests and local stress simulations do not prove successful parsed SSE
+reconstruction or delivery over an actual connection.
+
+The minimal target is direct existing reader/transcriber/plugin composition
+and server/LLM callback/result handling, preserving actual input rate,
+source offsets, effective model identity, text bytes and one truthful terminal
+outcome. Do not introduce a universal stream wrapper or treat successful
+empty/stub output as inference. Native-provider, real-ingress, partial-error,
+lifecycle/concurrency and measured resource/performance evidence remain open.
+
+#### Native llama.cpp and LLM-Wiki data contracts
+
+The llama.cpp plugin and the LLM-Wiki module are independent providers.
+Static build inclusion, a wrapper pointer or a successful in-memory result
+does not establish real model inference, durable wiki publication or
+production host registration.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Configured model path/options -> wrapper load -> generate/embed/LoRA | Load records effective path/context and forwards selected wrapper options. A non-empty path rejects unavailable wrapper in non-stub builds; stub/empty paths can set loaded readiness without a real runtime. The registrar creates/forwards a plugin and ignores configured-path load failure. | The [LLAMACPP-FUNC-01/04 backlog](../llama_cpp/ROADMAP.md) owns ready-state truth, registrar propagation and real embedding/LoRA residency. Static capability names, FNV-64 checks and injected/stub callbacks are not cryptographic, model or backend evidence. |
+| Generate request/policy/deadline -> wrapper pointer -> generation result | Policy is an optional callback, not authentication or authorization. The plugin snapshots a raw wrapper pointer, releases the lifecycle mutex and dispatches after unlocking; unload/reload can change wrapper lifetime. `generateBatch()` is sequential. | [LLAMACPP-FUNC-02](../llama_cpp/ROADMAP.md) owns in-flight pinning, unload/reload/shutdown and truthful generation status. RAG assembly and provider exceptions need separate result semantics rather than a universal wrapper or synthetic fallback. |
+| RAG documents/chunks -> assembler budget -> augmented request -> generate | RAG converts supplied documents to chunks, fits selected context and dispatches through `generate()`. tensor_hybrid/tensor_prefix affect prompt assembly only; retriever identity and used-source evidence are not returned as an atomic generation contract. | [LLAMACPP-FUNC-03](../llama_cpp/ROADMAP.md) owns partial/failure and resource outcomes for prompt assembly and generation. Empty, unavailable or malformed assembly must not become successful model text or an inferred retrieval-quality result. |
+| SDK ingest/glob -> placeholder chunk -> raw/page/state/index/log -> memory append | Ingest creates fixed text and keys raw files by basename and pages/state by title slug. Copy/page/state/index/log writes are separate operations; copy failures can be warnings and counts need not prove writes. Re-ingest appends memory entries after attempted workspace work. | [LLMWIKI-FUNC-01](../llm_wiki/ROADMAP.md) owns source/revision identity, collision handling, bounded ingest and one explicit per-artifact acknowledgement/restart contract. Fixed chunk text is not source-derived content. |
+| Core query or direct orchestrator reader -> chunks/index/page/log | Core `query()` scans locked in-memory chunks and ignores public top-k/min-score/workspace/save options. A separate reader overload can honor some options and save a page/log, but it is not called by core plugin `query()` and can hold locks across I/O. | [LLMWIKI-FUNC-02/03](../llm_wiki/ROADMAP.md) own one named provider contract, option-aware result/status, source/revision attribution, cancellation and lock/lifetime behavior. Replay, save-only success and backend-empty outcomes need separate definitions. |
+| Process policy/edition/workspace/optional RocksDB -> ingest/query/shutdown | Policy reload validates and retains prior policy on failure. Edition and pattern screening are compile/content controls, not tenant authorization. RocksDB and index providers are separate optional implementations; neither CMake presence nor wrapper construction establishes activation or caller scope. | [LLMWIKI-FUNC-04](../llm_wiki/ROADMAP.md) owns caller/tenant/workspace authority, fail-open/fail-closed policy outcomes and provider activation. Host binding, private-plugin composition and recovery remain unverified. |
+
+The [llama_cpp architecture](../llama_cpp/ARCHITECTURE.md) and
+[LLM-Wiki architecture](../llm_wiki/ARCHITECTURE.md) retain source,
+build-gate and test evidence. llama.cpp's static target and registrar helpers
+do not prove server startup or native DLL admission. LLM-Wiki's focused tests
+mix core/private sources or use fake/in-process readers; no configured CTest
+or benchmark result closes ingestion, retrieval or durability gates.
+
+The minimal target is direct existing wrapper/plugin/assembler and
+workspace/index/store composition, preserving model identity, in-flight
+ownership, source/revision identity and acknowledged per-artifact effects.
+Do not add a universal model/wiki facade or infer real inference/durability
+from capability declarations. Real backend, host wiring, concurrency,
+recovery and measured resource/performance evidence remain open.
+
+#### AQL authoring, protocol adaptation and request effects
+
+AQL assistance, direct query execution and protocol adaptation are distinct
+flows. A valid translation or GraphQL response is not evidence that a query
+passed host policy, committed a mutation or produced a durable effect.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Natural-language request -> AQL translation -> parser/schema checks -> caller | Translation accepts string inputs and returns a string plus diagnostics. The parser service reports parse success/errors, not a typed AST or execution result; optional schema checks are lexical. No source-backed connection was found from `translateNLToAQL()` to the direct HTTP query route. | [AQL-FUNC-01/02](../aql/ROADMAP.md) own consistent normal/streaming validation and a typed intent/result contract. Parser acceptance must remain distinct from authorization, semantic checks and execution; do not silently compose a translation into a write path. |
+| Streaming translation -> validator/retry -> partial and final chunks | The streaming path uses `AQLQueryValidator` even when a parser service is configured, and retries can forward partial chunks. Its validation and output contract therefore differs from ordinary translation. | [AQL-FUNC-01](../aql/ROADMAP.md) owns explicit validation parity/versioning, retry and partial-output behavior; caller cancellation and output bounds remain acceptance requirements. |
+| Authenticated RAG HTTP request -> collection-restricted QueryEngine -> retrieval/generation response | The route checks access, applies request context and calls `executeRAG()`. This is retrieval and response generation, not NL-to-AQL translation followed by query execution. | Keep route authorization and retrieval outcomes host-owned; test route behavior separately from parser/translation. Existing focused test source is not evidence of a configured or passing runtime test. |
+| GraphQL `aql`/`aqlMutation` -> resolver -> host QueryEngine -> GraphQL body | The HTTP host conditionally creates the engine; without it, the resolver returns `null` without an error. Query errors can be represented in a GraphQL response body with HTTP 200. `aqlMutation` shares the resolver and does not establish a separate commit acknowledgement. | [API-FUNC-01](../api/ROADMAP.md) owns explicit missing-provider and effect/error semantics at this adapter boundary. Preserve host-owned engine composition; do not equate transport success, a GraphQL payload or shared query/mutation routing with committed mutation effects. |
+| Tracing middleware / GraphQL tracing -> OTLP exporter -> collector | The HTTP tracing middleware and configured `OpenTelemetryTracer` exporter are separate paths. The API exporter treats HTTP 2xx as exported without interpreting OTLP partial-success details. | The API roadmap's existing Wave 3 exporter work owns acknowledgement/partial-success semantics. Separate middleware observations from collector acceptance; no live collector or delivery evidence was established. |
+
+The [AQL architecture](../aql/ARCHITECTURE.md) and [API architecture](../api/ARCHITECTURE.md)
+retain source locations, host boundaries and test limitations. The [AQL
+roadmap](../aql/ROADMAP.md) tracks translation/streaming consistency, typed
+contracts and an explicit host-composition decision; the [API roadmap](../api/ROADMAP.md)
+tracks resolver-provider and exporter acknowledgement semantics. Source
+registration and focused test files do not establish configured test results,
+runtime mutation persistence or representative latency/resource behavior.
+
+The minimal target is direct composition of the existing parser, query engine,
+resolver and exporter at their owning hosts, with typed outcomes and explicit
+provider-unavailable, partial, cancellation and commit semantics. Do not add a
+universal query/transport facade or infer execution/persistence from parsing
+or HTTP status. Host-policy, runtime, commit, collector and performance
+evidence remain open.
 
 ### Phase 2 — composition and operation contracts
 

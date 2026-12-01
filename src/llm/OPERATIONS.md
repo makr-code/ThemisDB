@@ -1,25 +1,57 @@
 # LLM Module - Operations & Troubleshooting Guide
 
-<!-- Status: complete | validated: 2026-08-17 -->
+<!-- Status: audit preview | in-tree plugin dispatches use shared count and configured GPU-VRAM admission; runtime evidence pending -->
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md · CONFIGURATION.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-08-17
+Last Updated: 2026-12-01
 Module Path: src/llm/
 
 ---
 
 ## Table of Contents
 
-1. [Model Loading Runbook](#model-loading-runbook)
-2. [Error Handling Strategies](#error-handling-strategies)
-3. [Performance Tuning](#performance-tuning)
-4. [Debugging Checklist](#debugging-checklist)
-5. [Common Issues & Solutions](#common-issues--solutions)
-6. [Monitoring & Observability](#monitoring--observability)
-7. [Emergency Recovery](#emergency-recovery)
-
+1. [Managed Inference Admission](#managed-inference-admission)
+2. [Model Loading Runbook](#model-loading-runbook)
+3. [Error Handling Strategies](#error-handling-strategies)
+4. [Performance Tuning](#performance-tuning)
+5. [Debugging Checklist](#debugging-checklist)
+6. [Common Issues & Solutions](#common-issues--solutions)
+7. [Monitoring & Observability](#monitoring--observability)
+8. [Emergency Recovery](#emergency-recovery)
 ---
+
+## Managed Inference Admission
+
+All in-tree managed plugin dispatches, including manager and direct engine,
+orchestrator, subagent, speculative-draft, generation, RAG and embedding paths,
+share a process-wide non-queueing limit of 8 active calls and a limit of 4 per
+resolved model. Rejection raises `InferenceAdmissionRejected`; HTTP handlers
+map it to 429 with `Retry-After: 1`. No request is queued, evicted or retried
+automatically. Calls made by external consumers directly to the primitive
+`generate`, `generateRAG` or `embed` plugin methods bypass this in-tree managed
+dispatch contract.
+
+GPU-backed plugins must report a device ID, peak incremental VRAM reservation
+and configured device inference budget for each managed operation. The budget
+is transient inference headroom and must exclude resident model/adapter memory.
+Reservations for the same device are aggregated across plugin instances and
+released when the managed call exits, including exceptions. Missing, invalid,
+over-budget or aggregate-over-budget estimates are rejected; there is no
+fallback to CPU, queueing or model eviction.
+
+`LlamaCppPlugin` reads `inference_vram_device_id`,
+`inference_vram_budget_mb` and `inference_vram_reservation_mb` from its model
+configuration. The reservation is a conservative configured per-call upper
+bound, not an automatic measurement; configure it to cover the peak transient
+allocation for the supported request envelope. GPU dispatch fails closed when
+any value is missing or invalid. Continue monitoring actual device telemetry:
+admission accounting is a configured bound, not a hardware measurement or
+proof that the device has no other VRAM consumers.
+
+The shared admission behavior has focused regression coverage, but execution,
+real-model, TSan, platform and hardware evidence remain pending. Do not treat
+these source-level limits as a throughput or production-readiness claim.
 
 ## Model Loading Runbook
 
@@ -893,5 +925,5 @@ llm.enableTracing(TracingConfig{
 
 ---
 
-**Last Updated:** 2026-08-17 (Phase 6)
-**Status:** PRODUCTION (Wave 5 GA)
+**Last Updated:** 2026-12-01
+**Status:** AUDIT PREVIEW (in-tree shared count and configured VRAM admission implemented; build/runtime evidence remains open)

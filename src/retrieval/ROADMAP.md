@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-06"
-Last Updated: "2026-11-07"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,12 +44,14 @@ remain authoritative for release scope and status.
 
 ## Current Status
 
-**Assessment as of 2026-11-07:** retrieval is a narrow artifact-governance
+**Baseline assessment as of 2026-11-07; dual-read path rechecked 2026-11-30:**
+retrieval is a narrow artifact-governance
 library plus an unconnected dual-read metric helper. It is not a production
 vector, keyword, hybrid, reranking, embedding, or RAG retrieval engine. Overall
 retrieval-engine maturity is **prototype / integration-incomplete**; the signed
 LoRA artifact registry has implemented fail-closed checks, but lacks application
-composition and operational ownership evidence.
+composition and operational ownership evidence. The latest pass covers the
+dual-read contracts; it does not re-audit the separate signed-artifact path.
 
 | Area | Source-backed state | Evidence and limitation |
 |---|---|---|
@@ -64,10 +66,11 @@ baseline is established. The module-specific research note leaves the real
 query API, component ownership, workload, hardware, and retrieval-engine scope
 unresolved; these remain blocking decisions rather than implicit assumptions.
 
-The compiled Developer LLM Wiki status is dated 2026-11-02 and reports a large
-source delta. This roadmap therefore uses the checked-in source and module
-evidence above as primary evidence; refresh the wiki before relying on its
-summaries.
+The [Developer LLM Wiki status](../../ai_context/developer_llm_wiki/WIKI_STATUS.json)
+reports an incremental snapshot generated at 2026-11-30T19:03:26+00:00 with
+8126 sources and one changed source, `STORAGE.md`. It does not attest the
+current shared worktree or these dual-read observations. Source/header and
+build/test definitions remain primary evidence.
 
 ## Research Basis and Applicability
 
@@ -114,14 +117,74 @@ search, RAG, embedding or shard execution.
 
 - **Goal:** make the existing validator query real current and previous indexes through the approved owner interface, and return meaningful comparisons.
 - **Tasks:**
-  - [ ] Replace the empty `ExecuteQuery()` behavior with the approved adapter; return explicit errors for unavailable, timed-out, unauthorized or malformed results rather than successful empty results (Target: TBD).
-  - [ ] Return per-query current/previous metric values and deltas, preserve the caller's `top_k`, and document empty judgment and result semantics (Target: TBD).
-  - [ ] Add deterministic adapter integration tests for result ordering, exact-match fixtures, empty and missing judgments, duplicate IDs, timeout/error, and index-version mismatch (Target: TBD).
+  - [ ] **RET-FUNC-01:** Replace the empty `ExecuteQuery()` behavior with the approved query interface; preserve query/index identity and explicit per-side unavailable, timeout, cancellation, denied and malformed outcomes rather than successful empty comparisons (Target: TBD).
+  - [ ] **RET-FUNC-02:** Return current/previous metric values and signed deltas with valid distinct-ID/ranking/cutoff and evidence semantics; preserve `top_k` without treating unknown judgments as measured zero quality (Target: TBD).
+  - [ ] **RET-FUNC-03:** Define pinned batch judgments, supported concurrency, aggregation and resource limits; add deterministic provider integration tests for those contracts and their failure cases (Target: TBD).
 - **Dependencies:** Wave 1 API, owner, and metric contract; real test index/provider.
 - **Effort:** 3–6 person-weeks, depending on adapter availability.
 - **Risks and trade-offs:** query fan-out can add load and tail latency; production dual reads must have bounded timeouts, cancellation, sampling and an explicit policy for a failed side.
 - **Success metrics:** 100% of deterministic integration fixtures return the expected IDs and current/previous deltas; no path reports a successful comparison when either query execution failed; `top_k` is honored for all tested values.
 - **Validation:** focused unit tests for metric edge cases; integration tests against the owning index API; timeout/failure injection; ThreadSanitizer for concurrent validation if shared state remains.
+
+##### RET-FUNC-01 — real query identity and completion
+
+**Scope / source evidence:** [validator header](../../include/retrieval/dual_read_validator.h),
+[implementation](dual_read_validator.cpp), lines 129-183, and
+[library registration](CMakeLists.txt). Index path strings are not pinned
+generations; the empty executor returns neither read status nor an actual
+provider/corpus/model identity. Returned metrics cover only the current side.
+
+**Work / acceptance:** refine the Wave 1 owner-approved interface rather than
+adding another retrieval layer. Carry an immutable request and current,
+baseline and judgment identities through both side outcomes; define partial
+failure and cancellation before rollout use. No failed/unexecuted side may
+produce a successful comparison. Focused integration must prove distinct
+real current/previous results, generation mismatch handling, empty successful
+results versus unavailable reads, and propagated deadline/cancellation.
+
+##### RET-FUNC-02 — valid metric input and evidence
+
+**Scope / source evidence:** [metric implementation](dual_read_validator.cpp),
+lines 24-40 and 58-160, and
+[current tests](../../tests/retrieval/test_dual_read_validator.cpp).
+Repeated relevant results inflate recall/nDCG; vector order, not supplied
+rank/score, defines position. Missing and judged-empty ground truth collapse
+to the same representation. Public regression helpers accept arbitrary
+metrics/tolerance; delta signs are baseline minus current, not magnitudes.
+
+**Work / acceptance:** specify rejection or canonicalization of duplicate IDs,
+rank/order and judgment multiplicity; valid normalized metrics must stay in
+`[0,1]`. Distinguish missing evidence from measured zero and define requested
+`top_k` versus fixed `@10` coverage. Reject invalid/non-finite metric or
+tolerance inputs explicitly rather than passing a quality gate. Fixtures
+must cover `[a,a]` against `[a]`, duplicate judgments, rank/vector disagreement,
+cutoffs below/above 10, unknown versus judged-empty queries, NaN/infinity,
+negative tolerance and both improvement/regression delta signs.
+
+##### RET-FUNC-03 — batch snapshot and resource contract
+
+**Scope / source evidence:** [batch and judgment methods](dual_read_validator.cpp),
+lines 185-243. Map replacement/read has no synchronization or revision;
+sequential queries can observe different judgment sets. Batches retain all
+result lists, average all query metrics and leave aggregate counts zero.
+
+**Work / acceptance:** pin a judgment snapshot for a batch or enforce an
+explicit immutable-use lifetime; document the selected concurrency contract.
+Define macro-average denominator, evidence exclusions and count semantics,
+plus bounded query/result bytes and cancellation checkpoints. Preserve
+explicit batch failure without returning success-shaped partial aggregates.
+Barrier-controlled replacement tests must prove coherent supported behavior;
+missing/empty and one-side failures must produce the specified aggregate
+status and denominator. Recorded peak retained data must stay within the
+configured limit, and cancellation must stop further provider calls.
+
+These are refinements of the existing three Wave 2 tasks, not extra parallel
+query implementations. [Focused registration](../../tests/retrieval/CMakeLists.txt)
+explicitly compiles `dual_read_validator.cpp` into
+`module_retrieval_test_dual_read_validator_focused`, registered as
+`test_dual_read_validator_retrieval_FocusedTests`. The existing test proves
+empty placeholder outputs, not the new acceptance cases. Configured build,
+live-index and resource/concurrency results remain unverified.
 
 #### Wave 3 — representative retrieval quality and performance baseline
 
@@ -234,7 +297,8 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 - The checked-in retrieval YAML has no pinned keys; production artifact-store initialization requires administrator-provisioned pins. Key provisioning/rotation, owner/RBAC policy and application callback composition are outside this module today.
 - No workload owner, relevance judgments, supported index contract, representative hardware, service SLO or approved release thresholds are identified in the module sources.
 - Root `ROADMAP.md` currently contains a source-inventory row reporting retrieval as zero LOC/tests, while `MODULE_INDEX.md` claims p95/p99 and memory gates are locked. These claims conflict with the inspected module source and `PERFORMANCE_EXPECTATIONS.md`; this module roadmap does not silently promote or reconcile root release status. Reconcile those aggregates before using them as release evidence.
-- The Developer LLM Wiki freshness/delta signal needs refresh; module sources are authoritative for this plan.
+- Duplicate-result arithmetic, missing-evidence status and unsynchronized judgment replacement remain helper-level risks; the current empty executor is not evidence that these future live-input contracts are correct.
+- The Developer LLM Wiki snapshot does not attest the current worktree; module sources are authoritative for this plan.
 
 ## Breaking Changes
 

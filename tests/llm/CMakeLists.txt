@@ -128,7 +128,8 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     # cases that can only report GTEST_SKIP when the feature is disabled.
     if(NOT THEMIS_ENABLE_LLM
        AND (_stem STREQUAL "test_gpu_lora_integration"
-            OR _stem STREQUAL "test_lora_adapters"))
+            OR _stem STREQUAL "test_lora_adapters"
+            OR _stem STREQUAL "test_llm_inference_admission"))
         message(STATUS "Not registering ${_stem}: THEMIS_ENABLE_LLM is OFF")
         continue()
     endif()
@@ -545,6 +546,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_llm_inference_admission" AND TARGET themis_llm)
+        target_link_libraries(${_target} PRIVATE themis_llm)
+    endif()
     if(_stem IN_LIST _llm_legacy_focused_stems)
         target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)
         if(TARGET themis_llm)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,6 +41,36 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   enabled transports, including built-in gRPC and its distinct plugin-hosted
   RPC counterpart. Existing optional or unwired adapters must remain
   explicitly unavailable until their own gates pass.
+- [ ] **P1: Make GraphQL AQL provider availability and result semantics explicit (API-FUNC-01)**
+  (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
+  - **Scope / files:** `src/server/http_server.cpp`,
+    `src/server/graphql_api_handler.cpp`,
+    `include/server/graphql_api_handler.h`,
+    `src/api/graphql_aql_resolver.cpp`, `src/api/graphql.cpp`,
+    `tests/aql/test_aql_graphql_integration.cpp`, and focused server tests.
+  - **Source evidence:** the host creates a `QueryEngine` only when storage
+    and the secondary index exist; otherwise it creates a default handler
+    with a null engine. The AQL resolver returns `Value::null()` without an
+    error when that provider is absent. `aqlMutation` delegates to the same
+    resolver as `aql`; executor errors are represented in the GraphQL body,
+    while the handler's normal executor response uses HTTP 200. The existing
+    no-engine test asserts the null result, not a live endpoint contract.
+  - **Observed vs target:** today an unavailable AQL provider can appear as
+    successful `data: null`; this API surface does not separately report a
+    GraphQL mutation commit outcome. Define an explicit unavailable-provider
+    response and distinguish resolver execution errors from storage or
+    transaction completion. Keep `QueryEngine` host-owned and its borrowed
+    lifetime explicit; do not add a generic transport facade.
+  - **Validation:** run the focused AQL integration target and a real
+    `GraphQLApiHandler`/HTTP route test with absent and configured engines;
+    exercise query variables, resolver failure, and mutation persistence.
+  - **Acceptance criteria:**
+    - [ ] An absent engine cannot silently satisfy `aql` or `aqlMutation`
+      with a successful null result; preserve unrelated static version fields.
+    - [ ] A configured engine's query and mutation results, resolver errors,
+      HTTP status, and resulting stored state are asserted separately.
+    - [ ] Tests cover host-owned engine lifetime through request completion;
+      no result is described as committed unless storage evidence establishes it.
 - [ ] **P0: Make GraphQL subscription callbacks lifetime-safe**
   (Target: v2.5.0). `GraphQLWsHandler` captures a raw `this`; a callback may
   pass `alive_` before `reset()` destroys the handler. `Changefeed` snapshots
@@ -277,7 +307,7 @@ These are engineering standards and systems research, not a claim that the modul
 - **Goal:** Make overload, protocol degradation, and telemetry loss observable without coupling telemetry delivery to database-operation success.
 - **Tasks:**
   - [ ] Define ownership and emit/test request-duration and active-request signals for API-owned adapters, using OpenTelemetry HTTP semantic conventions where applicable (Target: v2.5.0).
-  - [ ] Ensure exporter queue depth, retries, and dropped-span counts are observable and documented with operator actions; keep metric attributes low-cardinality and exclude payloads, query strings, and client identifiers (Target: v2.5.0).
+  - [ ] Ensure exporter queue depth, retries, and dropped-span counts are observable and documented with operator actions; define `exportedSpanCount()` as transport-level HTTP 2xx unless OTLP response-body/partial-success accounting is implemented, validate the trace/span identifier contract at the `TracingMiddleware`→exporter boundary, and keep metric attributes low-cardinality without payloads, query strings, or client identifiers. Coordinate cross-tracer wiring with the observability owner rather than introducing a duplicate facade (Target: v2.5.0).
   - [ ] Validate protocol capability and configuration reporting for enabled/disabled gRPC, WebSocket, and OTLP builds (Target: v2.5.0).
   - [ ] Bound stop-time exporter draining by the configured batch size and verify producer shutdown, enqueue races, and retry exhaustion with lifecycle tests (Target: v2.5.0).
 - **Dependencies:** Wave 1 baseline; coordination with `src/server/` and `src/observability/` for listener-owned metrics and existing telemetry conventions.
@@ -335,6 +365,7 @@ Any public breaking change below requires consumer inventory, an approved migrat
 - Transport validation does not enforce the declared 8192-byte header-value constant or validate Content-Type values. The shared policy is opt-in and does not provide authentication/authorization. Production-route coverage remains a server/auth integration gate.
 - `ITransportContract::classifyFailure()` has a default `None` result for any input. Until a compatibility-reviewed contract change, callers must not treat that default as validation; use `TransportContractValidator::validate()` or the configured middleware.
 - OTLP endpoint/TLS/auth configuration is not fully validated at construction. A bad collector endpoint causes telemetry loss, reported by dropped counts/logs, without failing database requests; deployment health must monitor this separately.
+- `TracingMiddleware` copies the correlation ID into `SpanData::trace_id`; the exporter strips dashes and normalizes length/case but does not validate hexadecimal characters, and derives an absent `span_id` from the trace ID. The exporter counts HTTP 2xx without interpreting OTLP partial-success response details. This is component behavior, not proof the HTTP host exports these spans; reconcile identity and delivery semantics with the open observability tracing contract task.
 - The OTLP worker's final stop-time drain can exceed `batch_size`; `stop()` joins after synchronous retry work, and concurrent enqueue during shutdown is not covered by a production lifecycle test. Callers must stop producers first; bounded shutdown remains a Wave 3 release gate.
 - The roadmap's prior statement that representative p95/p99 baselines exist is not supported by the benchmark source and performance-expectations document reviewed here; a linked result artifact is required to resolve the discrepancy.
 - HTTP routing and general authentication are owned outside `api`; production route installation of transport/auth middleware, GraphQL safe-limit configuration, and allow-list enforcement remain to be verified with `server` and `auth`. Optional gRPC/WebSocket support also means build-profile coverage is required.

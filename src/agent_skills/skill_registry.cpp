@@ -6,6 +6,7 @@
 #include "agent_skills/skill_registry.h"
 
 #include <yaml-cpp/yaml.h>
+#include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
@@ -13,8 +14,11 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 
@@ -25,6 +29,33 @@ namespace fs = std::filesystem;
 using ::themis::errors::ErrorCode;
 
 constexpr std::string_view kSkillFileName = "SKILL.md";
+
+[[nodiscard]] ::themis::Result<std::string> sha256Hex(std::string_view contents) {
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned int digest_size = 0;
+    EVP_MD_CTX* context = EVP_MD_CTX_new();
+    if (!context) {
+        return skillError<std::string>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot allocate a package digest context");
+    }
+    struct ContextDeleter {
+        void operator()(EVP_MD_CTX* value) const noexcept { EVP_MD_CTX_free(value); }
+    };
+    std::unique_ptr<EVP_MD_CTX, ContextDeleter> owned_context(context);
+    if (EVP_DigestInit_ex(owned_context.get(), EVP_sha256(), nullptr) != 1 ||
+        EVP_DigestUpdate(owned_context.get(), contents.data(), contents.size()) != 1 ||
+        EVP_DigestFinal_ex(owned_context.get(), digest.data(), &digest_size) != 1 ||
+        digest_size != 32) {
+        return skillError<std::string>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot compute a package digest");
+    }
+    std::ostringstream hex;
+    hex << std::hex << std::setfill('0');
+    for (unsigned int index = 0; index < digest_size; ++index) {
+        hex << std::setw(2) << static_cast<unsigned int>(digest[index]);
+    }
+    return hex.str();
+}
 
 template <typename T>
 [[nodiscard]] ::themis::Result<T> skillError(ErrorCode code,
@@ -543,6 +574,28 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                     if (!parsed) {
                         return ::tl::unexpected(parsed.error());
                     }
+                    if (options_.max_instruction_bytes >
+                        std::numeric_limits<std::size_t>::max() -
+                            options_.max_frontmatter_bytes) {
+                        return skillError<std::size_t>(
+                            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+                            "configured size limits overflow");
+                    }
+                    const auto maximum_manifest_bytes =
+                        options_.max_frontmatter_bytes +
+                        options_.max_instruction_bytes;
+                    auto manifest_contents = readLimitedFile(
+                        canonical_manifest,
+                        maximum_manifest_bytes,
+                        ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+                    if (!manifest_contents) {
+                        return ::tl::unexpected(manifest_contents.error());
+                    }
+                    auto revision = sha256Hex(*manifest_contents);
+                    if (!revision) {
+                        return ::tl::unexpected(revision.error());
+                    }
+                    parsed->descriptor.revision_sha256 = std::move(*revision);
                     const bool inserted = discovered.emplace(
                         parsed->descriptor.name, parsed->descriptor).second;
                     if (!inserted) {
@@ -637,6 +690,15 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
             ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
             "manifest changed after the last successful refresh");
     }
+    auto revision = sha256Hex(*contents);
+    if (!revision) {
+        return ::tl::unexpected(revision.error());
+    }
+    if (*revision != descriptor->revision_sha256) {
+        return skillError<SkillDocument>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "skill revision changed after the last successful refresh");
+    }
 
     const auto body_size = contents->size() - parsed->body_offset;
     if (body_size > options_.max_instruction_bytes) {
@@ -652,9 +714,19 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
 ::themis::Result<std::string> SkillRegistry::readResource(
     std::string_view name,
     std::string_view relative_path) const {
+    auto revision = readResourceWithRevision(name, relative_path);
+    if (!revision) {
+        return ::tl::unexpected(revision.error());
+    }
+    return std::move(revision->content);
+}
+
+::themis::Result<SkillResource> SkillRegistry::readResourceWithRevision(
+    std::string_view name,
+    std::string_view relative_path) const {
     const auto current = snapshot();
     if (!current) {
-        return skillError<std::string>(
+        return skillError<SkillResource>(
             ErrorCode::ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED,
             "refresh must succeed before reading resources");
     }
@@ -665,7 +737,7 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
 
     if (!isValidUtf8(relative_path) ||
         relative_path.find('\0') != std::string_view::npos) {
-        return skillError<std::string>(
+        return skillError<SkillResource>(
             ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
             "resource path must be valid UTF-8 without NUL bytes");
     }
@@ -674,7 +746,7 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     try {
         requested_path = fs::u8path(relative_path.begin(), relative_path.end());
     } catch (const std::range_error&) {
-        return skillError<std::string>(
+        return skillError<SkillResource>(
             ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
             "resource path cannot be represented by the filesystem");
     }
@@ -682,8 +754,48 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     if (!safe_path) {
         return ::tl::unexpected(safe_path.error());
     }
-    return readLimitedFile(
+    const auto manifest_path = canonicalPackageFile(
+        descriptor->package_root, fs::path("SKILL.md"));
+    if (!manifest_path) {
+        return ::tl::unexpected(manifest_path.error());
+    }
+    if (options_.max_instruction_bytes >
+        std::numeric_limits<std::size_t>::max() -
+            options_.max_frontmatter_bytes) {
+        return skillError<SkillResource>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "configured size limits overflow");
+    }
+    const auto manifest_max =
+        options_.max_frontmatter_bytes + options_.max_instruction_bytes;
+    auto manifest = readLimitedFile(
+        *manifest_path, manifest_max, ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+    if (!manifest) {
+        return ::tl::unexpected(manifest.error());
+    }
+    auto manifest_revision = sha256Hex(*manifest);
+    if (!manifest_revision) {
+        return ::tl::unexpected(manifest_revision.error());
+    }
+    if (*manifest_revision != descriptor->revision_sha256) {
+        return skillError<SkillResource>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "skill revision changed after the last successful refresh");
+    }
+    auto content = readLimitedFile(
         *safe_path, options_.max_resource_bytes, ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+    if (!content) {
+        return ::tl::unexpected(content.error());
+    }
+    auto resource_revision = sha256Hex(*content);
+    if (!resource_revision) {
+        return ::tl::unexpected(resource_revision.error());
+    }
+    return SkillResource{
+        std::move(*content),
+        std::move(*manifest_revision),
+        std::move(*resource_revision),
+    };
 }
 
 } // namespace themis::llm

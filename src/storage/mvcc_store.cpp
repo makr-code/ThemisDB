@@ -269,33 +269,18 @@ std::optional<std::vector<uint8_t>> MVCCStore::getAtTimestamp(
         it.Prev();
     }
 
-    if (!it.Valid()) {
-        return std::nullopt;
+    while (it.Valid()) {
+        const auto found_key = it.key();
+        if (found_key.substr(0, prefix.size()) != prefix) {
+            break;
+        }
+        if (found_key.size() == prefix.size() + 8 && decodeTimestamp(found_key) <= ts) {
+            const auto raw_val = it.value();
+            return std::vector<uint8_t>(raw_val.begin(), raw_val.end());
+        }
+        it.Prev();
     }
-
-    std::string_view found_key = it.key();
-
-    // Verify the found key belongs to the same base key (shares the prefix).
-    if (found_key.size() <prefix.size() ||
-        found_key.substr(0,prefix.size()) != std::string_view(prefix)) {
-        return std::nullopt;
-    }
-
-    // Decode the timestamp and verify it is within the requested range.
-    HLCTimestamp found_ts = decodeTimestamp(found_key);
-    if (found_ts > ts) {
-        return std::nullopt;
-    }
-
-    std::string_view raw_val = it.value();
-    // null_dereference scanner alerts (lines 225/226, 244/245): raw_val is a
-    // std::string_view into a RocksDB iterator value; it.value() is non-null when the
-    // iterator is valid (validated above); reinterpret_cast to const uint8_t* on a
-    // valid string_view data() pointer is safe — false positives.
-    return std::vector<uint8_t>(
-        reinterpret_cast<const uint8_t*>(raw_val.data()),
-        reinterpret_cast<const uint8_t*>(raw_val.data()) + raw_val.size() 
-    );
+    return std::nullopt;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -309,6 +294,7 @@ void MVCCStore::scanVersions(
     std::string prefix = encodeVersionPrefix(key);
 
     db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+        if (vkey.size() != prefix.size() + 8) return true;
         VersionEntry entry;
         entry.timestamp = decodeTimestamp(vkey);
         entry.value.assign(
@@ -353,6 +339,7 @@ uint64_t MVCCStore::gcVersionsBefore(
     std::vector<std::string> all_keys;
     std::vector<HLCTimestamp> all_ts;
     db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+        if (vkey.size() != prefix.size() + 8) return true;
         all_keys.emplace_back(vkey);
         all_ts.push_back(decodeTimestamp(vkey));
         return true;
@@ -428,7 +415,9 @@ uint64_t MVCCStore::deleteVersionsGuarded(std::string_view key,
         pinned = pins->pinnedTimestamps();
     }
     std::vector<HLCTimestamp> chain;
-    db_->scanPrefix(encodeVersionPrefix(key), [&](std::string_view vkey, std::string_view) -> bool {
+    const auto prefix = encodeVersionPrefix(key);
+    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+        if (vkey.size() != prefix.size() + 8) return true;
         chain.push_back(decodeTimestamp(vkey));
         return true;
     });
@@ -616,6 +605,7 @@ MVCCStore::SnapshotReader::selectVisiblePrefix(
         for (iterator.Seek(version_prefix); iterator.Valid(); iterator.Next()) {
             const auto version_key = iterator.key();
             if (version_key.substr(0, version_prefix.size()) != version_prefix) break;
+            if (version_key.size() != version_prefix.size() + 8) continue;
             const auto ts = MVCCStore::decodeTimestamp(version_key);
             if (ts > timestamp) break;
             const auto value = iterator.value();
@@ -790,6 +780,7 @@ Result<std::optional<MVCCStore::VersionEntry>> MVCCStore::getVersionAtTimestamp(
     std::optional<VersionEntry> visible;
     const auto prefix = encodeVersionPrefix(key);
     auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+        if (vkey.size() != prefix.size() + 8) return true;
         const auto timestamp = decodeTimestamp(vkey);
         if (timestamp > ts) {
             return false;  // ascending order: nothing later can be visible

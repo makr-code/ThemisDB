@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -25,9 +25,9 @@ source_weight: 60
 
 ## Structure Metrics
 - C/C++ Files (scanned): 88
-- Compounds: 313
-- Classes/Structs: 162
-- Namespaces: 53
+- Compounds: 315
+- Classes/Structs: 163
+- Namespaces: 54
 - File Compounds: 88
 
 ## Namespaces
@@ -74,6 +74,7 @@ source_weight: 60
 - themis::tensor::@115064224116165262301050250013236345364252373176
 - themis::tensor::@122110030307354375007364216210377246126170122076
 - themis::tensor::@122201077220107214156354334314026072042177266317
+- themis::tensor::@145104112274170346371151373136101162141322304355
 - themis::tensor::@170120241167261222346334351053016151066200013362
 - themis::tensor::@242301343362157112136142124264375000074033027352
 - themis::tensor::@267210114317170070345020074065217306267125046034
@@ -160,6 +161,7 @@ source_weight: 60
 - themis::tensor::UTRConverter
 - themis::tensor::bench::TensorPipelineFixture
 - themis::tensor::test::FederatedTensorSummariesTest
+- themis::tensor::test::RegistryTestCompressionStrategy
 - themis::tensor::test::TensorEdgeCaseHandlerFixture
 - themis::tensor::test::TensorMidLayerIntegrationTest
 - themis::tensor::test::Test
@@ -258,7 +260,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1169
+- Functions extracted: 1183
 
 ### ChaosInjector
 
@@ -3703,7 +3705,7 @@ source_weight: 60
 - Details: a Input parameter. b Input parameter. Return value. Calls: empty(), std::min(), size(), std::sqrt().
 
 #### `float computeFreshnessDecay(double created_at_timestamp) noexcept`
-- Source: `src/tensor/tensor_routing_strategy.cpp`:67
+- Source: `src/tensor/tensor_routing_strategy.cpp`:121
 - Brief: Compute freshness score based on age of tensor (0.0=stale, 1.0=fresh).
 - Parameters:
   - `created_at_timestamp` (double): Creation time in seconds since epoch
@@ -3803,11 +3805,6 @@ source_weight: 60
 - Return: Return value.
 - Details: Return value. Calls: lock().
 
-#### `std::unordered_map< std::string, std::shared_ptr< ICompressionStrategy > > & getStrategyRegistry()`
-- Source: `src/tensor/compression_strategy.cpp`:350
-- Brief: n/a
-- Parameters: none
-
 #### `const char * incidentClassToString(TensorIncidentClass incident_class) noexcept`
 - Source: `include/tensor/tensor_error_handling.h`:506
 - Brief: Convert incident class to human-readable string for logging.
@@ -3829,12 +3826,12 @@ source_weight: 60
   - `code` (TensorErrorCode): n/a
 
 #### `double parseISO8601(const std::string &iso_timestamp) noexcept`
-- Source: `src/tensor/tensor_routing_strategy.cpp`:32
-- Brief: Parse ISO-8601 timestamp string and return seconds since Unix epoch.
+- Source: `src/tensor/tensor_routing_strategy.cpp`:31
+- Brief: Parse a UTC ISO-8601 timestamp and return seconds since Unix epoch.
 - Parameters:
   - `iso_timestamp` (const std::string &): ISO-8601 timestamp string
 - Return: Time as seconds since Unix epoch, or 0 if parsing fails
-- Details: Supports formats: "2026-09-23T18:19:50Z" or "2026-09-23T18:19:50.728Z" iso_timestamp ISO-8601 timestamp string Time as seconds since Unix epoch, or 0 if parsing fails
+- Details: Supports YYYY-MM-DDTHH:MM:SSZ and fractional seconds. Invalid dates, times, suffixes, and incomplete fractions are rejected. iso_timestamp ISO-8601 timestamp string Time as seconds since Unix epoch, or 0 if parsing fails
 
 ### themis::tensor::AdapterRepository
 
@@ -3989,35 +3986,67 @@ source_weight: 60
 
 ### themis::tensor::AdaptiveRouting
 
+#### `AdaptiveRouting()=default`
+- Source: `include/tensor/tensor_routing_strategy.h`:326
+- Brief: n/a
+- Parameters: none
+
+#### `AdaptiveRouting(const AdaptiveRouting &other)`
+- Source: `include/tensor/tensor_routing_strategy.h`:334
+- Brief: Copy an adaptive strategy and its current metrics snapshot.
+- Parameters:
+  - `other` (const AdaptiveRouting &): Strategy whose learned metrics are copied.
+- Throws:
+  - std::bad_alloc: if copying the metrics snapshot cannot allocate.
+  - std::system_error: if locking the source metrics fails.
+- Details: other Strategy whose learned metrics are copied. std::bad_alloc if copying the metrics snapshot cannot allocate. std::system_error if locking the source metrics fails.
+
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:318
+- Source: `include/tensor/tensor_routing_strategy.h`:345
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
-#### `void recordOutcome(const RoutingDecision &decision, bool success, float latency_ms) noexcept`
-- Source: `include/tensor/tensor_routing_strategy.h`:338
+#### `AdaptiveRouting & operator=(const AdaptiveRouting &other)`
+- Source: `include/tensor/tensor_routing_strategy.h`:343
+- Brief: Replace this strategy's learned metrics with a locked snapshot.
+- Parameters:
+  - `other` (const AdaptiveRouting &): Strategy whose current metrics are copied.
+- Return: Reference to this strategy.
+- Throws:
+  - std::bad_alloc: if copying the metrics snapshot cannot allocate.
+  - std::system_error: if locking either metrics state fails.
+- Details: other Strategy whose current metrics are copied. Reference to this strategy. std::bad_alloc if copying the metrics snapshot cannot allocate. std::system_error if locking either metrics state fails.
+
+#### `void recordOutcome(const RoutingDecision &decision, bool success, float latency_ms)`
+- Source: `include/tensor/tensor_routing_strategy.h`:381
 - Brief: Record the outcome of a routing decision for learning.
 - Parameters:
   - `decision` (const RoutingDecision &): The routing decision made.
   - `success` (bool): Whether the downstream processing succeeded.
-  - `latency_ms` (float): Observed latency in milliseconds.
-- Details: decision The routing decision made. success Whether the downstream processing succeeded. latency_ms Observed latency in milliseconds.
+  - `latency_ms` (float): Observed latency in milliseconds; must be finite and non-negative.
+- Throws:
+  - std::bad_alloc: if a new target's metrics cannot be stored.
+  - std::system_error: if locking the metrics state fails.
+- Details: decision The routing decision made. success Whether the downstream processing succeeded. latency_ms Observed latency in milliseconds; must be finite and non-negative. Empty targets and invalid latencies are ignored. Calls are synchronized. std::bad_alloc if a new target's metrics cannot be stored. std::system_error if locking the metrics state fails.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:320
-- Brief: Make a routing decision for tensor-layer results.
+- Source: `include/tensor/tensor_routing_strategy.h`:360
+- Brief: Select the best observed target using success and latency metrics.
 - Parameters:
-  - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
-  - `candidate_count` (std::size_t): Total candidates before compression.
-  - `compression_ratio` (float): Achieved compression ratio.
-  - `query_context` (const index::AnnQueryContext &): Original ANN query context.
-- Return: Routing decision specifying where to forward results.
-- Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
+  - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries; currently not used by adaptive metrics.
+  - `candidate_count` (std::size_t): Number of candidates; currently not used by adaptive metrics.
+  - `compression_ratio` (float): Achieved compression ratio, used to compute priority.
+  - `query_context` (const index::AnnQueryContext &): Original ANN context; currently not used by adaptive metrics.
+- Return: A deterministic decision based on a synchronized metrics snapshot; defaults to GRAPH_VALIDATION when no positive-scoring observation exists.
+- Throws:
+  - std::bad_alloc: if a metrics snapshot cannot be allocated.
+  - std::system_error: if locking the metrics state fails.
+- Details: summaries Tensor summaries; currently not used by adaptive metrics. candidate_count Number of candidates; currently not used by adaptive metrics. compression_ratio Achieved compression ratio, used to compute priority. query_context Original ANN context; currently not used by adaptive metrics. A deterministic decision based on a synchronized metrics snapshot; defaults to GRAPH_VALIDATION when no positive-scoring observation exists. Score is success_rate - 0.1 * min(avg_latency_ms / 1000, 1); equal positive scores select the lexicographically smaller target. std::bad_alloc if a metrics snapshot cannot be allocated. std::system_error if locking the metrics state fails.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:326
+- Source: `include/tensor/tensor_routing_strategy.h`:366
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -4074,20 +4103,20 @@ source_weight: 60
 ### themis::tensor::CompressionFactory
 
 #### `std::unique_ptr< ICompressionStrategy > create(const std::string &strategy_name)`
-- Source: `include/tensor/compression_strategy.h`:326
+- Source: `include/tensor/compression_strategy.h`:340
 - Brief: Create a compression strategy by name.
 - Parameters:
-  - `strategy_name` (const std::string &): Name of the strategy.
-- Return: Pointer to strategy, or nullptr if name not recognized.
-- Details: Create. strategy_name Strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8"). Pointer to strategy, or nullptr if name not recognized. strategy_name Name of the strategy. Return value. Calls: find().
+  - `strategy_name` (const std::string &): Built-in or registered strategy name.
+- Return: An owned strategy instance/handle, or nullptr if the name is unknown. Registered handles retain the implementation even if it is later replaced in the registry.
+- Details: strategy_name Built-in or registered strategy name. An owned strategy instance/handle, or nullptr if the name is unknown. Registered handles retain the implementation even if it is later replaced in the registry. Registry access is synchronized; invoking a returned registered strategy is not serialized by the factory.
 
 #### `void registerStrategy(const std::string &name, std::unique_ptr< ICompressionStrategy > strategy)`
-- Source: `include/tensor/compression_strategy.h`:335
-- Brief: Register a custom compression strategy.
+- Source: `include/tensor/compression_strategy.h`:352
+- Brief: Register or replace a custom compression strategy.
 - Parameters:
-  - `name` (const std::string &): Input parameter.
-  - `strategy` (std::unique_ptr< ICompressionStrategy >): Input parameter.
-- Details: Register Strategy. name Strategy name for lookup. strategy Strategy implementation (ownership transferred). name Input parameter. strategy Input parameter. Implements registerStrategy without additional internal calls.
+  - `name` (const std::string &): Strategy name for lookup; an empty name is permitted.
+  - `strategy` (std::unique_ptr< ICompressionStrategy >): Strategy implementation whose ownership is transferred; a null strategy is ignored.
+- Details: name Strategy name for lookup; an empty name is permitted. strategy Strategy implementation whose ownership is transferred; a null strategy is ignored. Existing handles remain valid after replacement. New handles share the registered implementation through an owned forwarding object. Concurrent registration and lookup are synchronized.
 
 ### themis::tensor::CompressionGuard
 
@@ -4183,14 +4212,14 @@ source_weight: 60
 ### themis::tensor::CostBasedPrioritization
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:185
+- Source: `include/tensor/tensor_routing_strategy.h`:190
 - Brief: Get the name of this prioritization strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `std::vector< float > prioritize(const std::vector< const BaseTensorSummary * > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:187
+- Source: `include/tensor/tensor_routing_strategy.h`:192
 - Brief: Compute priority scores for candidates.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to prioritize.
@@ -4198,7 +4227,7 @@ source_weight: 60
 - Details: summaries Vector of tensor summaries to prioritize. Vector of priority scores (0.0-1.0), same length as summaries.
 
 #### `bool sort(std::vector< BaseTensorSummary > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:190
+- Source: `include/tensor/tensor_routing_strategy.h`:195
 - Brief: Sort summaries by priority (highest first).
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Vector of summaries to sort (modified in-place).
@@ -4820,13 +4849,13 @@ source_weight: 60
 ### themis::tensor::HashingStrategy
 
 #### `HashingStrategy(uint8_t bits=64)`
-- Source: `include/tensor/compression_strategy.h`:288
+- Source: `include/tensor/compression_strategy.h`:294
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:292
+- Source: `include/tensor/compression_strategy.h`:298
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -4837,7 +4866,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:298
+- Source: `include/tensor/compression_strategy.h`:304
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -4846,7 +4875,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:302
+- Source: `include/tensor/compression_strategy.h`:308
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -4856,7 +4885,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:290
+- Source: `include/tensor/compression_strategy.h`:296
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -5326,14 +5355,14 @@ source_weight: 60
 ### themis::tensor::IPrioritizationStrategy
 
 #### `std::string name() const noexcept=0`
-- Source: `include/tensor/tensor_routing_strategy.h`:92
+- Source: `include/tensor/tensor_routing_strategy.h`:94
 - Brief: Get the name of this prioritization strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `std::vector< float > prioritize(const std::vector< const BaseTensorSummary * > &summaries) const =0`
-- Source: `include/tensor/tensor_routing_strategy.h`:100
+- Source: `include/tensor/tensor_routing_strategy.h`:102
 - Brief: Compute priority scores for candidates.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to prioritize.
@@ -5341,7 +5370,7 @@ source_weight: 60
 - Details: summaries Vector of tensor summaries to prioritize. Vector of priority scores (0.0-1.0), same length as summaries.
 
 #### `bool sort(std::vector< BaseTensorSummary > &summaries) const =0`
-- Source: `include/tensor/tensor_routing_strategy.h`:109
+- Source: `include/tensor/tensor_routing_strategy.h`:111
 - Brief: Sort summaries by priority (highest first).
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Vector of summaries to sort (modified in-place).
@@ -5349,7 +5378,7 @@ source_weight: 60
 - Details: summaries Vector of summaries to sort (modified in-place). true if sorting was successful.
 
 #### `~IPrioritizationStrategy()=default`
-- Source: `include/tensor/tensor_routing_strategy.h`:86
+- Source: `include/tensor/tensor_routing_strategy.h`:88
 - Brief: n/a
 - Parameters: none
 
@@ -5398,14 +5427,14 @@ source_weight: 60
 ### themis::tensor::IRoutingStrategy
 
 #### `std::string name() const noexcept=0`
-- Source: `include/tensor/tensor_routing_strategy.h`:211
+- Source: `include/tensor/tensor_routing_strategy.h`:216
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const =0`
-- Source: `include/tensor/tensor_routing_strategy.h`:222
+- Source: `include/tensor/tensor_routing_strategy.h`:227
 - Brief: Make a routing decision for tensor-layer results.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
@@ -5416,7 +5445,7 @@ source_weight: 60
 - Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept=0`
-- Source: `include/tensor/tensor_routing_strategy.h`:236
+- Source: `include/tensor/tensor_routing_strategy.h`:241
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -5426,7 +5455,7 @@ source_weight: 60
 - Details: reason Failure reason from primary path. attempt_count Number of retry attempts so far. max_attempts Maximum allowed retry attempts. true if should retry with fallback strategy.
 
 #### `~IRoutingStrategy()=default`
-- Source: `include/tensor/tensor_routing_strategy.h`:205
+- Source: `include/tensor/tensor_routing_strategy.h`:210
 - Brief: n/a
 - Parameters: none
 
@@ -5838,14 +5867,14 @@ source_weight: 60
 ### themis::tensor::QualityBasedRouting
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:260
+- Source: `include/tensor/tensor_routing_strategy.h`:265
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:262
+- Source: `include/tensor/tensor_routing_strategy.h`:267
 - Brief: Make a routing decision for tensor-layer results.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
@@ -5856,7 +5885,7 @@ source_weight: 60
 - Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:268
+- Source: `include/tensor/tensor_routing_strategy.h`:273
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -5868,13 +5897,13 @@ source_weight: 60
 ### themis::tensor::QuantizationStrategy
 
 #### `QuantizationStrategy(uint8_t bits=8)`
-- Source: `include/tensor/compression_strategy.h`:218
+- Source: `include/tensor/compression_strategy.h`:224
 - Brief: n/a
 - Parameters:
   - `bits` (uint8_t): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:222
+- Source: `include/tensor/compression_strategy.h`:228
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -5885,7 +5914,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:228
+- Source: `include/tensor/compression_strategy.h`:234
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -5894,7 +5923,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:232
+- Source: `include/tensor/compression_strategy.h`:238
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -5904,7 +5933,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:220
+- Source: `include/tensor/compression_strategy.h`:226
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -5913,14 +5942,14 @@ source_weight: 60
 ### themis::tensor::RankBasedPrioritization
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:159
+- Source: `include/tensor/tensor_routing_strategy.h`:164
 - Brief: Get the name of this prioritization strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `std::vector< float > prioritize(const std::vector< const BaseTensorSummary * > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:161
+- Source: `include/tensor/tensor_routing_strategy.h`:166
 - Brief: Compute priority scores for candidates.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to prioritize.
@@ -5928,7 +5957,7 @@ source_weight: 60
 - Details: summaries Vector of tensor summaries to prioritize. Vector of priority scores (0.0-1.0), same length as summaries.
 
 #### `bool sort(std::vector< BaseTensorSummary > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:164
+- Source: `include/tensor/tensor_routing_strategy.h`:169
 - Brief: Sort summaries by priority (highest first).
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Vector of summaries to sort (modified in-place).
@@ -5993,7 +6022,7 @@ source_weight: 60
 ### themis::tensor::RoutingFactory
 
 #### `std::unique_ptr< IPrioritizationStrategy > createPrioritization(const std::string &strategy_name)`
-- Source: `include/tensor/tensor_routing_strategy.h`:377
+- Source: `include/tensor/tensor_routing_strategy.h`:421
 - Brief: Create a prioritization strategy by name.
 - Parameters:
   - `strategy_name` (const std::string &): Name of the strategy.
@@ -6001,7 +6030,7 @@ source_weight: 60
 - Details: Create Prioritization. strategy_name Strategy name (e.g., "SIMILARITY_BASED", "RANK_BASED"). Pointer to strategy, or nullptr if name not recognized. strategy_name Name of the strategy. Return value. Implements createPrioritization without additional internal calls.
 
 #### `std::unique_ptr< IRoutingStrategy > createRouting(const std::string &strategy_name)`
-- Source: `include/tensor/tensor_routing_strategy.h`:368
+- Source: `include/tensor/tensor_routing_strategy.h`:412
 - Brief: Create a routing strategy by name.
 - Parameters:
   - `strategy_name` (const std::string &): Name of the strategy.
@@ -6051,13 +6080,13 @@ source_weight: 60
 ### themis::tensor::SamplingStrategy
 
 #### `SamplingStrategy(float ratio=0.5f)`
-- Source: `include/tensor/compression_strategy.h`:253
+- Source: `include/tensor/compression_strategy.h`:259
 - Brief: n/a
 - Parameters:
   - `ratio` (float): n/a
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:257
+- Source: `include/tensor/compression_strategy.h`:263
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -6068,7 +6097,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:263
+- Source: `include/tensor/compression_strategy.h`:269
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -6077,7 +6106,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:267
+- Source: `include/tensor/compression_strategy.h`:273
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -6087,7 +6116,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/compression_strategy.h`:255
+- Source: `include/tensor/compression_strategy.h`:261
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
@@ -6096,14 +6125,14 @@ source_weight: 60
 ### themis::tensor::ShardAwareRouting
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:292
+- Source: `include/tensor/tensor_routing_strategy.h`:297
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:294
+- Source: `include/tensor/tensor_routing_strategy.h`:299
 - Brief: Make a routing decision for tensor-layer results.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
@@ -6114,7 +6143,7 @@ source_weight: 60
 - Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:300
+- Source: `include/tensor/tensor_routing_strategy.h`:305
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -6192,14 +6221,14 @@ source_weight: 60
 ### themis::tensor::SimilarityBasedPrioritization
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_routing_strategy.h`:130
+- Source: `include/tensor/tensor_routing_strategy.h`:132
 - Brief: Get the name of this prioritization strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `std::vector< float > prioritize(const std::vector< const BaseTensorSummary * > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:132
+- Source: `include/tensor/tensor_routing_strategy.h`:134
 - Brief: Compute priority scores for candidates.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to prioritize.
@@ -6207,7 +6236,7 @@ source_weight: 60
 - Details: summaries Vector of tensor summaries to prioritize. Vector of priority scores (0.0-1.0), same length as summaries.
 
 #### `bool sort(std::vector< BaseTensorSummary > &summaries) const override`
-- Source: `include/tensor/tensor_routing_strategy.h`:135
+- Source: `include/tensor/tensor_routing_strategy.h`:137
 - Brief: Sort summaries by priority (highest first).
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Vector of summaries to sort (modified in-place).
@@ -6344,18 +6373,20 @@ source_weight: 60
 - Parameters: none
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:183
+- Source: `include/tensor/compression_strategy.h`:189
 - Brief: Decompose dense input with TT-SVD and report measured results.
 - Parameters:
   - `data` (const float *): Dense float input; must contain dim finite elements.
   - `dim` (std::size_t): Number of input elements; must be non-zero.
   - `mode_sizes` (const std::vector< size_t > &): At least two positive tensor dimensions whose product must equal dim.
   - `config` (const CompressionConfig &): TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1.
-- Return: Compression metrics including the measured relative error. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon.
-- Details: data Dense float input; must contain dim finite elements. dim Number of input elements; must be non-zero. mode_sizes At least two positive tensor dimensions whose product must equal dim. config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1. Compression metrics including the measured relative error. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon. A tolerance violation retains measured metrics and sets error_message; it is never hidden by clamping the reported error.
+- Return: Compression metrics, measured relative error, and serialized TTTrain bytes in compressed_data. original_size and compressed_size count the dense input and complete serialized representation, respectively. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon; measured payload and metrics are retained on tolerance failure.
+- Throws:
+  - std::bad_alloc: if allocating the dense work buffer, TT cores, or serialized result fails.
+- Details: data Dense float input; must contain dim finite elements. dim Number of input elements; must be non-zero. mode_sizes At least two positive tensor dimensions whose product must equal dim. config TT epsilon must be finite and in (0, 1]; max_tt_rank must be at least -1. Compression metrics, measured relative error, and serialized TTTrain bytes in compressed_data. original_size and compressed_size count the dense input and complete serialized representation, respectively. success is false for invalid input or when the error is non-finite or exceeds tt_epsilon; measured payload and metrics are retained on tolerance failure. A tolerance violation retains measured metrics and sets error_message; it is never hidden by clamping the reported error. The compression ratio includes TT serialization metadata rather than estimating core storage alone. std::bad_alloc if allocating the dense work buffer, TT cores, or serialized result fails.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:196
+- Source: `include/tensor/compression_strategy.h`:202
 - Brief: Reject TT-on-TT recompression because this strategy has no TT-rounding path.
 - Parameters:
   - `train` (const storage::TTTrain &): Existing TT representation; it is not modified.
@@ -6364,7 +6395,7 @@ source_weight: 60
 - Details: train Existing TT representation; it is not modified. config Requested tolerance and rank limit; neither is applied. An unsuccessful result with an explanatory error and no compression metrics. Use compress() for dense inputs. This method does not invent an achieved ratio.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/compression_strategy.h`:200
+- Source: `include/tensor/compression_strategy.h`:206
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -7963,99 +7994,134 @@ source_weight: 60
 
 ### themis::tensor::test
 
+#### `TEST(AdaptiveRoutingTest, ConcurrentOutcomesAndRoutingAreSafe)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:630
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveRoutingTest): n/a
+  - `<unnamed>` (ConcurrentOutcomesAndRoutingAreSafe): n/a
+
+#### `TEST(AdaptiveRoutingTest, CopiesKeepIndependentMetricSnapshots)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:610
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveRoutingTest): n/a
+  - `<unnamed>` (CopiesKeepIndependentMetricSnapshots): n/a
+
 #### `TEST(AdaptiveRoutingTest, RecordOutcome)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:361
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:550
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (RecordOutcome): n/a
 
+#### `TEST(AdaptiveRoutingTest, UsesFiniteBaselineAndDeterministicScoring)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:568
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveRoutingTest): n/a
+  - `<unnamed>` (UsesFiniteBaselineAndDeterministicScoring): n/a
+
+#### `TEST(CompressionFactoryTest, ConcurrentCreateAndReplacementRemainValid)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:334
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionFactoryTest): n/a
+  - `<unnamed>` (ConcurrentCreateAndReplacementRemainValid): n/a
+
 #### `TEST(CompressionFactoryTest, CreateInvalidStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:210
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:297
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateInvalidStrategy): n/a
 
 #### `TEST(CompressionFactoryTest, CreateValidStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:198
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:285
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateValidStrategies): n/a
 
+#### `TEST(CompressionFactoryTest, RegisteredHandlesRetainSafeSharedOwnershipOnReplacement)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:302
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CompressionFactoryTest): n/a
+  - `<unnamed>` (RegisteredHandlesRetainSafeSharedOwnershipOnReplacement): n/a
+
 #### `TEST(CompressionStrategyTest, HashingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:183
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:270
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (HashingStrategy): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT16)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:158
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT16): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT8)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:145
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT8): n/a
 
 #### `TEST(CompressionStrategyTest, SamplingStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:167
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:254
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (SamplingStrategy): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionBasic)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:29
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionBasic): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionEstimate)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:117
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionEstimate): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidEpsilon)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:68
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:155
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidEpsilon): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:79
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:166
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsModeProductOverflow)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:104
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:191
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsModeProductOverflow): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:44
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:129
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionReportsAndRejectsToleranceViolation): n/a
 
 #### `TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:128
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:215
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
@@ -8132,91 +8198,98 @@ source_weight: 60
   - `<unnamed>` (SaveLoadRemoveAndTenantIsolation): n/a
 
 #### `TEST(PrioritizationTest, CostBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:313
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:502
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (CostBased): n/a
 
 #### `TEST(PrioritizationTest, RankBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:301
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:460
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBased): n/a
 
+#### `TEST(PrioritizationTest, RankBasedParsesStrictUtcTimestamps)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:472
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PrioritizationTest): n/a
+  - `<unnamed>` (RankBasedParsesStrictUtcTimestamps): n/a
+
 #### `TEST(PrioritizationTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:280
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:439
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyDetectionTest, CompositeDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:488
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:780
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (CompositeDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, ContentHashDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:430
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:722
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (ContentHashDetector): n/a
 
 #### `TEST(RedundancyDetectionTest, EmbeddingBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:453
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:745
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (EmbeddingBased): n/a
 
 #### `TEST(RedundancyDetectionTest, MetadataBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:473
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:765
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (MetadataBased): n/a
 
 #### `TEST(RedundancyDetectionTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:402
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:694
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyFactoryTest, CreateDetectors)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:501
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:793
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyFactoryTest): n/a
   - `<unnamed>` (CreateDetectors): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidPrioritizationStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:387
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:679
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidPrioritizationStrategies): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidRoutingStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:376
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:668
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidRoutingStrategies): n/a
 
 #### `TEST(RoutingStrategyTest, QualityBasedRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:326
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:515
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
   - `<unnamed>` (QualityBasedRouting): n/a
 
 #### `TEST(RoutingStrategyTest, ShardAwareRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:344
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:533
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
@@ -8349,28 +8422,28 @@ source_weight: 60
   - `<unnamed>` (EmitsPrometheusAndDetectsSloViolation): n/a
 
 #### `TEST(TensorSummaryTypesTest, AdapterSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:219
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:378
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (AdapterSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, BaseSummaryMetadata)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:263
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:422
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (BaseSummaryMetadata): n/a
 
 #### `TEST(TensorSummaryTypesTest, PackageSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:234
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:393
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (PackageSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, ShardSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:249
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:408
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
@@ -8831,6 +8904,12 @@ source_weight: 60
 - Parameters:
   - `shape` (const std::vector< std::size_t > &): n/a
 
+#### `std::string utcTimestamp(std::chrono::seconds offset=std::chrono::seconds{0})`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:34
+- Brief: n/a
+- Parameters:
+  - `offset` (std::chrono::seconds): n/a
+
 ### themis::tensor::test::FederatedTensorSummariesTest
 
 #### `void SetUp() override`
@@ -8862,6 +8941,52 @@ source_weight: 60
 - Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:94
 - Brief: n/a
 - Parameters: none
+
+### themis::tensor::test::RegistryTestCompressionStrategy
+
+#### `RegistryTestCompressionStrategy(std::string strategy_name, std::shared_ptr< std::atomic< std::size_t > > call_count)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:55
+- Brief: n/a
+- Parameters:
+  - `strategy_name` (std::string): n/a
+  - `call_count` (std::shared_ptr< std::atomic< std::size_t > >): n/a
+
+#### `CompressionResult compress(const float *, std::size_t, const std::vector< size_t > &, const CompressionConfig &) const override`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:65
+- Brief: Compress a candidate represented as a flat vector.
+- Parameters:
+  - `data` (const float *): Flat vector data (dim elements of float).
+  - `dim` (std::size_t): Vector dimension.
+  - `mode_sizes` (const std::vector< size_t > &): Tensor mode sizes (for reshape operations).
+  - `config` (const CompressionConfig &): Compression configuration parameters.
+- Return: Compression result with success flag and metrics.
+- Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
+
+#### `CompressionResult compressTTTrain(const storage::TTTrain &, const CompressionConfig &) const override`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:76
+- Brief: Compress a Tensor-Train representation.
+- Parameters:
+  - `train` (const storage::TTTrain &): TT-format candidate.
+  - `config` (const CompressionConfig &): Compression configuration parameters.
+- Return: Compression result.
+- Details: train TT-format candidate. config Compression configuration parameters. Compression result.
+
+#### `float estimateRatio(const float *, std::size_t, const CompressionConfig &) const override`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:85
+- Brief: Estimate compression ratio without performing actual compression.
+- Parameters:
+  - `data` (const float *): Sample data (may be partial).
+  - `dim` (std::size_t): Vector dimension.
+  - `config` (const CompressionConfig &): Compression configuration parameters.
+- Return: Estimated compression ratio.
+- Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
+
+#### `std::string name() const noexcept override`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:61
+- Brief: Get the name of this compression strategy.
+- Parameters: none
+- Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
+- Details: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 
 ### themis::tensor::test::TensorEdgeCaseHandlerFixture
 

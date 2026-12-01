@@ -63,6 +63,98 @@ destruction; bounded queue rejection and non-atomic cross-tier failures are
 described below. [`tests/access_model`](../../tests/access_model/) contains
 focused test sources, not evidence that they passed in this worktree.
 
+### Source-verified placement rules and decision ownership (2026-11-30)
+
+This module's “access” is **data-tier placement**, not authorization. It owns
+no principal, tenant, group, role, permission, action, relationship graph,
+allow/deny decision, or policy-version identity. A key is an opaque exact
+`std::string`; neither events nor transfer options supply a tenant or object
+version. An embedding host must establish any required namespace, authorization,
+and adapter semantics itself. `UNKNOWN` is a tier sentinel, not an
+authorization outcome.
+
+The compiled coordinator is an opt-in library, not proof of a running host:
+[`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) includes its sources in
+`themis_core`; [`CMakeLists.txt`](CMakeLists.txt) also declares a standalone
+target. In the inspected C++ source, construction of the coordinator occurs in
+tests and a benchmark, not a production host; no production `AccessTier`
+implementation or listener bridge was found in the inspected `src/` and
+`include/`. The
+[`cache/storage integration tests`](../../tests/access_model/test_cache_storage_integration.cpp)
+use listener mocks; CAI-07 calls a mock directly and CAI-08 is skipped. These
+are bounded search findings, not proof about external embedding applications.
+In particular no RocksDB-to-coordinator decision path is established here.
+
+**Rule mutation → in-memory policy → event decision.**
+[`AgeBasedPolicy`](../../include/access_model/age_based_policy.h) defaults to
+cache age days 1/7/14, storage age days 14/30/45/90, count thresholds
+10/5/2 and storage 3, and a 24-hour storage window. `setAgePolicy` validates
+then copies the whole policy under the coordinator mutex; invalid input throws
+without replacement. `setPromotionThresholds` updates only the L1 and storage
+counts under that mutex and does not set `policy_set_`. A fresh coordinator
+therefore observes events but schedules nothing until `setAgePolicy` succeeds.
+There is no durable policy, policy generation, automatic reload, or policy
+version recorded with a task. Event decisions and policy replacement serialize
+on the mutex, but accepted work is not re-evaluated after a replacement.
+See [`age_based_policy.cpp`](age_based_policy.cpp) and
+[`access_coordinator.cpp`](access_coordinator.cpp).
+
+**Cache eviction → decision → asynchronous transfer, if a host wires it.**
+[`AdaptiveQueryCache`](../cache/adaptive_query_cache.cpp) emits `(exact key,
+L1/L2, size, count, elapsed seconds, reason)` before erasing the entry; elapsed
+wall-clock milliseconds are clamped to zero on backward movement and truncated
+to seconds. A host-supplied listener bridge may forward to `onEviction`. With
+policy active the coordinator decides `RETAIN` for count >= L1 threshold;
+otherwise `DEMOTE` to `STORAGE_WARM` only when age is strictly greater than
+`hot_zero_access_days * 86400`; otherwise `DEFER`. No destination or a
+stopped/full queue records failure, but the callback returns `void`. A worker
+later reads the source by key, writes the destination and invalidates the
+source. The callback carries neither value nor version and does not wait for
+the worker: the cache may erase or change that key before the read/invalidation.
+`RETAIN` is only a coordinator decision label, not a veto of cache erasure.
+The event path's strict `>` comparison treats a zero threshold as zero seconds,
+whereas the policy's inline storage age helper treats zero as disabled; other
+policy predicates use `>=` at the age boundary.
+The host owns listener lifetime, and unregistering a listener alone is not
+proof that a cache callback which already copied its raw pointer has finished.
+
+**Storage observation → decision → asynchronous copy, if a host wires it.**
+[`TieredStorageManager::get`](../storage/tiered_storage.cpp) emits warm/cold
+events with key, tier, count and a wall-clock duration since write. Its tracked
+fast path snapshots before `recordRead`, so that event count precedes the
+current read; its fallback snapshots after the read. The migration cycle emits
+`L2_EPISODIC` for a warm-storage entry and uses time since last read instead.
+`onHotAccess` compares count >= storage threshold, ignoring both the event
+window and configured `storage_promotion_window`; cold goes to warm only if
+warm is registered, otherwise to L3, and other source tiers target L3. A
+registered target yields an asynchronous copy, retaining the source. It does
+not return a decision to the listener caller. Storage's independent migration
+cycle also applies its own size and age rules; a coordinator policy update does
+not update those rules.
+
+**Explicit requests and result lifetime.** `promoteAsync(key, from, to, size)`
+validates inputs and queue admission, then returns a future of `PromotionResult`;
+it does not evaluate the age policy. `planDemotion` stores a one-shot,
+process-local plan by `plan-N`; `executeDemotion` removes it before synchronous
+I/O and returns `nullopt` for unknown/consumed IDs or a success/failure result.
+The plan's declared 600-second grace and scheduled time are not checked by
+`executeDemotion`; its standalone executable-time helper is unused. Transfer
+reads a string value then puts it before optional invalidation, without
+version/CAS or per-key serialization. Thus the mutex protects coordinator
+containers, not a cross-adapter snapshot; concurrent updates and transitions
+need explicit adapter/host reconciliation. Event decision records and worker
+completion records use separately generated correlation IDs. Plans, policy,
+metrics and transition history are process-local; there is no restart recovery
+in this module. See [`promotion_demotion.h`](../../include/access_model/promotion_demotion.h)
+and [`promotion_demotion.cpp`](promotion_demotion.cpp).
+
+**Source-based cost risks, not measurements:** event evaluation, logging and
+key-metric maintenance run under one coordinator mutex; when the 10,000-key
+retention bound is full, a new key scans retained entries for the oldest, and
+transition retention erases from the front of a vector. Storage `get` copies a
+tracker snapshot and may do so again on fallback. Their workload impact and
+adapter latency remain unmeasured; no benchmark or runtime test was run here.
+
 **Target:** Document and compose each tier provider explicitly without
 confusing this data-placement module with caller authorization. See
 [ROADMAP.md](ROADMAP.md) and the
@@ -70,14 +162,16 @@ confusing this data-placement module with caller authorization. See
 
 ## Datenfluss
 
-1. A listener event or explicit request identifies a key, source tier,
-   destination tier, and size.
-2. The coordinator validates tier registration and evaluates the applicable
-   policy before queue admission.
-3. A worker calls source `get()` and destination `put()`. For demotion, source
-   invalidation follows only after destination placement succeeds.
+1. A listener event provides a key and source tier; policy selects a target.
+   An explicit request instead supplies source and destination and bypasses
+   event-policy evaluation.
+2. Qualifying event work and explicit promotions use bounded queue admission;
+   explicit planned demotions execute synchronously when the host calls
+   `executeDemotion`.
+3. The executing thread calls source `get()` and destination `put()`. For
+   demotion, source invalidation follows only after destination placement succeeds.
 4. The coordinator records success/failure counters, latency, and a bounded
-   transition record.
+   transition record; callbacks themselves have no result channel.
 
 ## Sequenz (kritischer Ablauf)
 
@@ -89,7 +183,9 @@ sequenceDiagram
     participant D as Destination AccessTier
     Host->>C: initialize, configure policy, start
     Host->>C: request demotion(key)
-    C->>C: validate tiers and admit bounded work
+    C->>C: create one-shot plan
+    Host->>C: execute demotion(plan_id)
+    C->>C: consume plan
     C->>S: get(key)
     S-->>C: value or error
     C->>D: put(key, value)

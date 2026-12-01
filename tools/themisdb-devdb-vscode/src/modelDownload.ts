@@ -70,8 +70,35 @@ export interface DownloadOptions {
 }
 
 export async function downloadModel(options: DownloadOptions, get: Request = request): Promise<string> {
-  let url = validateSource(options.source);
+  const url = validateSource(options.source);
   validateFilename(options.filename);
+  return downloadFile(options, get, url, redirectUrl, true);
+}
+
+export async function downloadRelease(options: DownloadOptions, get: Request = request): Promise<string> {
+  const url = new URL(options.source);
+  if (url.protocol !== "https:" || url.host !== "github.com" || url.username || url.password ||
+      url.search || url.hash ||
+      !/^\/makr-code\/ThemisDB\/releases\/download\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(url.pathname) ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(zip|tar\.gz)$/.test(options.filename) ||
+      options.maxBytes > 2 * 1024 ** 3) {
+    throw new Error("Invalid official release download.");
+  }
+  return downloadFile(options, get, url, (location, from) => {
+    const next = new URL(location, from);
+    if (next.protocol !== "https:" || next.port || next.username || next.password || next.hash ||
+        !["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].includes(next.hostname)) {
+      throw new Error("Invalid download redirect.");
+    }
+    return next;
+  }, false);
+}
+
+async function downloadFile(
+  options: DownloadOptions, get: Request, initialUrl: URL,
+  redirect: (location: string, from: URL) => URL, requireGguf: boolean
+): Promise<string> {
+  let url = initialUrl;
   if (!/^[0-9a-f]{64}$/i.test(options.sha256)) throw new Error("A trusted SHA-256 digest is required.");
   if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1 || options.maxBytes > MAX_MODEL_BYTES) {
     throw new Error("Invalid size limit.");
@@ -91,7 +118,7 @@ export async function downloadModel(options: DownloadOptions, get: Request = req
         response.destroy();
         response = undefined;
         if (!location || redirects >= 5) throw new Error("Missing redirect location or redirect limit exceeded.");
-        url = redirectUrl(location, url);
+        url = redirect(location, url);
         continue;
       }
       if (response.statusCode !== 200) throw new Error(`Download failed (HTTP ${response.statusCode ?? "unknown"}).`);
@@ -109,7 +136,7 @@ export async function downloadModel(options: DownloadOptions, get: Request = req
         options.signal.throwIfAborted();
         total += chunk.length;
         if (total > options.maxBytes) throw new Error("Download exceeds the selected size limit.");
-        if (magic.length < 4) {
+        if (requireGguf && magic.length < 4) {
           magic = Buffer.concat([magic, chunk.subarray(0, 4 - magic.length)]);
           if (magic.length === 4 && !magic.equals(Buffer.from("GGUF"))) {
             throw new Error("Invalid GGUF magic bytes; download discarded.");

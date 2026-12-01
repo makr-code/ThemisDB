@@ -76,6 +76,9 @@ plus the benchmark in `benchmarks/llm_streaming/`, use local stubs; those
 fixtures do not call the helper or a network/model backend.
 `tests/llm/test_llm_aql_explain_stream_api.cpp` checks unauthenticated route
 handling but not successful authenticated generation or event delivery.
+`tests/llm/test_openai_compat_adapter.cpp` additionally checks parsed formatter
+payloads, policy/lifecycle logs and HTTP 429 admission behavior, not successful
+provider-to-consumer SSE reconstruction.
 
 ## Concrete helper and runtime flows
 
@@ -110,6 +113,129 @@ to arrive in index order. `formatSseEvent` can also be called directly with a
 caller-provided index and `done` flag. `formatDoneEvent` and
 `formatChunkedData` are independent formatting helpers; no orchestration
 between them is implemented here.
+
+## Source-traced event contracts (2026-11-30)
+
+This bounded review follows three flows, not a new streaming runtime.
+References below are repository line ranges at review time. C++ semantic tools
+were not exposed; evidence is from bounded source reads/searches, not execution.
+Source level: **level1**; SOT: **module-behavior / api-contract**, with
+**build-test** ownership evidence. Sync milestone: `DOC-WEEKLY-2026-49`.
+
+### 1. Typed callback -> helper -> caller sink
+
+[`streaming_handler.cpp:31–138`](../llm/streaming_handler.cpp#L31-L138)
+escapes JSON control bytes and emits
+`data: {"id":...,"token":...,"index":...,"done":false}`. The `id` is
+inside JSON, **not** an SSE `id:` field; the callback assigns indices from zero
+but supplies neither status, usage nor a terminal event. It does not interpret
+delta versus cumulative text. `formatDoneEvent()` independently emits `[DONE]`.
+Non-control bytes pass through unchanged, so valid UTF-8 is not established by
+escaping alone. A sink exception escapes after consuming an index; copies can
+interleave sink execution. Capturing a sink by value retains the function,
+not any objects it borrows. No production helper caller was established.
+These refine the existing callback task:
+[STREAM-FUNC-03](ROADMAP.md#stream-func-03--utf-8-and-parseable-event-payloads)
+and [STREAM-FUNC-04](ROADMAP.md#stream-func-04--sink-failure-callback-lifetime-and-bounded-accumulation).
+
+### 2. Intended GET -> EmbeddedLLM -> token formatter -> complete body
+
+Dispatch/query mismatch above remains a prerequisite, not a second new issue.
+In the handler body,
+[`llm_api_handler.cpp:921–963`](../server/llm_api_handler.cpp#L921-L963)
+adds `retry: 3000`, collects token events, then adds `event: done` on a
+nonthrowing return; thrown standard exceptions instead append `event: error`
+and still return HTTP 200. Already accumulated events survive that catch.
+However,
+[`embedded_llm.cpp:301–324,360–438`](../llm/embedded_llm.cpp#L301-L438)
+reduces `InferenceResponse` to `.text`: safety/no-backend failures and caught
+provider exceptions can return `success=false` without throwing. The GET
+consumer then reports done, losing the failure status.
+
+Native regular callbacks contain individual detokenized pieces, not cumulative
+text ([`llama_wrapper.cpp:3339–3393`](../llm/llama_wrapper.cpp#L3339-L3393)).
+The EmbeddedLLM bridge passes the callback into `generate_full_fn_`, then
+callbacks with the whole nonempty response again; a bridge that already emitted
+`"A"`, `"B"` and returns `"AB"` yields `"ABAB"` to a concatenating consumer.
+[`formatStreamTokenAsSSE:2700–2712`](../llm/llama_wrapper.cpp#L2700-L2712)
+uses JSON `dump()` for `type:"token"`, `token` and optional `request_id`,
+without index, finish reason, usage or terminal status. In contrast,
+[`embedded_llm_stub.cpp:254–277`](../llm/embedded_llm_stub.cpp#L254-L277)
+generates once and emits only `event: done` with empty text and an unescaped
+request ID; the GET handler would append another done. This is a build-specific
+observation, not an approved fallback contract.
+See [STREAM-FUNC-01](ROADMAP.md#stream-func-01--truthful-provider-outcome-and-terminal-contract)
+and [STREAM-FUNC-02](ROADMAP.md#stream-func-02--exactly-once-text-and-correlated-completion-fields).
+
+### 3. OpenAI POST -> plugin manager -> callback chunks -> complete body
+
+[`llm_api_handler.cpp:2421–2489`](../server/llm_api_handler.cpp#L2421-L2489)
+captures body/IDs by reference and installs a callback. The
+[`plugin manager:392–418`](../llm/llm_plugin_manager.cpp#L392-L418)
+validates inputs/admission and calls the selected plugin directly. The handler
+discards its returned `InferenceResponse`, so a returned failure (including
+partial text) still becomes HTTP 200, a final `"stop"` chunk and `[DONE]`.
+Admission exceptions return 429; other exceptions return JSON 500 and discard
+the buffered partial SSE. Buffered callbacks are not delivered partial output.
+
+[`openai_compat_adapter.cpp:285–355`](../llm/openai_compat_adapter.cpp#L285-L355)
+keeps completion ID, requested model and timestamp stable; `choices[0].index`
+is a **choice** index, not a sequence number. Each input string becomes
+`delta.content` with null finish reason. Finalization hardcodes `"stop"`;
+usage and effective provider model are not taken from the result.
+[`LlamaCppPlugin::generate:298–439`](../llama_cpp/llama_cpp_plugin.cpp#L298-L439)
+returns failures for unloaded/deadline/cancelled requests, overwrites native
+return status to success, and re-emits full bridge text after any bridge
+callbacks. Its bridge callback retry can repeat an event if a sink accepted
+data before throwing; native wrapper callbacks instead catch standard
+exceptions and continue. Native regular null-logit/decode breaks also reach
+`success=true` (wrapper range above); upstream outcome work belongs with
+[`llm/INF-C2`](../llm/ROADMAP.md#inference-chain-contract-reconciliation),
+not a parallel transport-core audit.
+
+Single-token detokenization uses a fixed 256-byte buffer and drops nonpositive
+or >=256 lengths
+([`llama_wrapper.cpp:2458–2489`](../llm/llama_wrapper.cpp#L2458-L2489)).
+It does not join incomplete UTF-8 byte sequences across callbacks. A split
+multibyte character can therefore fail strict JSON serialization; the native
+callback catch can log and skip that fragment while generation succeeds.
+These are source-derived error cases, not a model-backed reproduction.
+
+### Ownership, failure and direct-composition target
+
+- **Host gap:** the inspected
+  [`HttpServer` block:6107–6142,7117–7133](../server/http_server.cpp#L6107-L7133)
+  implements other `/api/v1/llm/` operations directly. No construction or
+  delegation to `LLMApiHandler`, or publication of these two streaming paths,
+  was established in the inspected `src`/`include` C++ sources. Direct handler
+  dispatch and source inclusion do not prove a deployed route.
+- **Build:** [`ModularBuild.cmake:1335–1337,1557,1673–1706`](../../cmake/ModularBuild.cmake#L1673-L1706)
+  lists the helper, gates the server handler on `THEMIS_ENABLE_LLM`, and removes
+  real EmbeddedLLM in modular LLM builds in favor of the API stub source set.
+  Active link selection/native model execution was not validated.
+- **Tests:** [`tests/CMakeLists.txt:15058–15091`](../../tests/CMakeLists.txt#L15058-L15091)
+  registers `LlmStreamingHandlerFocusedTests` and
+  `LlmOpenAICompatAdapterFocusedTests` under `THEMIS_ENABLE_LLM`.
+  [`OpenAI tests:867–958`](../../tests/llm/test_openai_compat_adapter.cpp#L867-L958)
+  accept complete-or-failed lifecycle logs and separately test 429 saturation;
+  they do not parse successful route output from a real provider. Stub
+  stress/soak/benchmark coverage below remains separate.
+- **Target, not implemented:** server owns response/terminal decisions and any
+  byte budget; llm owns provider delta/outcome and callback lifetime. Compose
+  the existing typed callback, provider result and protocol-specific formatter
+  directly; reuse compatible helper primitives, not incompatible schemas.
+  Specify synchronous completion/no callbacks after return (or explicit owned
+  drain), serialize the actual consumer if required, and propagate sink failure
+  without blind replay. Do not introduce an llm_streaming implementation,
+  universal result/facade/locator, or a second inference scheduler.
+  Reentrant bridge callbacks currently execute under EmbeddedLLM's
+  `callback_mutex_`; calls back into lock-taking APIs can deadlock. Stack body
+  captures require callback quiescence, not just an atomic index.
+  `reserve(64 * 1024)` is capacity preparation, not a response limit; token
+  limits do not bound arbitrary bridge event count/bytes. Only demonstrated
+  accumulation motivates a server byte budget; no invented queue/SLO is implied.
+  [STREAM-FUNC-01–04](ROADMAP.md#bounded-functional-contract-packets) refine
+  the existing correctness/callback work; no readiness gate is closed.
 
 ## Design topics, not implemented guarantees
 
@@ -154,6 +280,6 @@ streaming or transport validation.
 - `tests/integration/CMakeLists.txt`
 - `benchmarks/llm_streaming/CMakeLists.txt`
 
-**TODO / assumption:** verify the HTTP handler's buffering and failure behavior
-with route-level tests, then decide whether incremental transport writes and
-disconnect cancellation are required.
+**Open work:** execute [STREAM-FUNC-01–04](ROADMAP.md#bounded-functional-contract-packets)
+against parsed actual-consumer output before the existing transport decision.
+Incremental writes/disconnect cancellation remain separate owner-approved work.

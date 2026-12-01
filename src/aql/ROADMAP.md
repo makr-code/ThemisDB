@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-13"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,16 @@ versioned, held-out natural-language-to-AQL quality corpus. These facts prevent
 the historical microbenchmark numbers or test-file counts from establishing
 production accuracy, end-to-end provider latency, or release readiness.
 
+The source-backed call-flow review also found that regular translation and
+streaming translation do not share the same validator: the regular method
+uses the parser service by default, while streaming uses string-level checks
+and forwards partial output on every attempt. The handler returns candidate
+text; no production `src/` caller connecting `translateNLToAQL()` to
+`POST /query/aql` was found. The authenticated AQL RAG route is a distinct
+retrieval/generation path, not generated-query execution. The schema string
+and optional collection checker used during translation are not substitutes
+for host authorization.
+
 The RAG consumer now exposes a request-scoped typed retrieval-context overload
 and denies retrieval when no trusted collection authorizer is supplied. The
 legacy overload is source-compatible but fails closed. `HttpServer` now exposes
@@ -75,7 +85,7 @@ module work.
 | Validity by construction | PICARD demonstrates that incremental parsing can constrain generated SQL token sequences; it reduces invalid syntax but does not prove user intent or permissions. | `LLMAQLHandler` uses parser-backed validation when available, otherwise a weaker string-level fallback; the default validation mode is `WARN_ONLY` (`include/aql/llm_aql_handler.h`, `src/aql/llm_aql_handler.cpp`). | v2.5.0: test and expose strict parser-backed acceptance and make fallback status explicit. v3.0.0: assess provider-supported structured/constrained output behind a versioned contract. |
 | Performance and scale | Vectorized query-processing research and TPC-H illustrate the importance of workload- and hardware-specific evaluation; those execution-engine results do not directly measure this assistance module. | Six benchmark targets are registered by `benchmarks/aql/CMakeLists.txt`; the translation and consolidated gate sources use mocks. No current representative-hardware run was verified. | Keep local helper/parser overhead separate from provider latency, corpus quality, and downstream query execution. Publish run configuration and percentile distributions. |
 | Security and resilience | OWASP identifies prompt injection as a persistent LLM-application risk; syntactic parsing is not a security or authorization boundary. | The module bounds/sanitizes prompt inputs and validates generated output, but host authorization remains required and must be checked at every execution/tool boundary (`src/aql/SECURITY.md`, `src/aql/PRODUCTION_REQUIREMENTS.md`). | v2.5.0: adversarial, degraded-provider, timeout, cancellation, and host-boundary integration tests. v3.0.0: typed policy/result boundary and privacy-reviewed telemetry. |
-| Governance and maintainability | Reproducible evaluation requires fixed input/schema/provider settings, held-out data, and documented run metadata. | Test registration is source-driven (`tests/aql/CMakeLists.txt`); stale roadmap entries cite historical runs, and the 2026-11-02 wiki inventory reports 1,450 removed sources and 26 changed sources. | Treat code/tests/benchmarks as primary evidence, refresh wiki inventory, retain dated run manifests, and require human review for corpus labels and breaking API decisions. |
+| Governance and maintainability | Reproducible evaluation requires fixed input/schema/provider settings, held-out data, and documented run metadata. | Test registration is source-driven (`tests/aql/CMakeLists.txt`); the `WIKI_STATUS.json` snapshot generated 2026-11-30 is inventory metadata only, not current worktree evidence. | Treat code/tests/benchmarks as primary evidence, refresh wiki inventory, retain dated run manifests, and require human review for corpus labels and breaking API decisions. |
 
 ### Research References
 
@@ -144,19 +154,66 @@ provider latency; review data provenance and privacy.
   request-lifetime safety under cooperative timeout (Target: v2.5.0). The route
   and regression source exist, but focused build/test evidence and cross-consumer
   evidence parity remain pending.
-- [ ] Add focused contract coverage for parser-backed validation, explicit
-  parser-disabled behavior, each validation mode, empty/over-limit input,
-  retries, and final-versus-partial streaming results (Target: v2.5.0).
-- [ ] Make the selected validation mode and parser/string-fallback status
-  observable in typed results/diagnostics without logging prompt or query
-  contents; document strict `REJECT_ON_ERROR` deployment configuration
-  (Target: v2.5.0).
-- [ ] Verify and test authorization at every host execution and agent-tool
-  boundary; generated AQL, parser success, and confidence scores must never
-  grant permission (Target: v2.5.0).
-- [ ] Add adversarial and resilience cases for direct/retrieved prompt injection,
-  malformed provider output, provider outage, timeout, cancellation, circuit
-  breaker transitions, and bounded context under concurrency (Target: v2.5.0).
+- [ ] **AQL-FUNC-01 — Translation validation parity (v2.5.0):** observed
+  contract: `translateNLToAQL()` uses `AQLParserService` unless explicitly
+  disabled, while `translateNLToAQLStreaming()` currently calls only
+  `AQLQueryValidator`; streaming callbacks receive partial chunks from retries.
+  Target: make parser selection, validation mode, retry count, and final-result
+  behavior explicit and consistent, or document and version an intentional
+  difference. Files: `include/aql/llm_aql_handler.h`,
+  `src/aql/llm_aql_handler.cpp`, `tests/aql/test_aql_translation_recovery.cpp`,
+  `tests/aql/test_llm_aql_handler_phase03.cpp`, and
+  `tests/aql/test_aql_streaming_translation_contract.cpp` (new).
+  Acceptance: cover parser success/failure/absence, empty and over-limit input,
+  all three modes, retry exhaustion, and callback output across retry attempts;
+  assert partial chunks are never returned as the final result and no
+  parser-invalid candidate is reported as parser-validated.
+- [ ] **AQL-FUNC-03 — Host execution/admission boundary (v2.5.0):** observed
+  contract: translation returns candidate AQL but has no production caller
+  connecting it to `QueryApiHandler`; `POST /query/aql` separately parses and
+  executes request-supplied AQL, and `/api/v1/llm/aql/rag` performs retrieval
+  rather than generated-AQL execution. Target: obtain a host/API-owner
+  decision on an explicit composition; only if approved, connect translation
+  output to the existing query admission/execution path. Otherwise retain
+  separate APIs and record the cross-owner dependency. Keep request-derived
+  authorization, schema provenance, parser admission, query execution,
+  cancellation/deadline mapping, and partial-result/error semantics distinct.
+  Files: `src/server/query_api_handler.cpp`,
+  `src/server/http_server.cpp`, `src/aql/llm_aql_handler.cpp`, and
+  `tests/server/test_aql_translation_execution_admission.cpp` (new).
+  Acceptance: if composition is approved, demonstrate positive and negative
+  host authorization, parser rejection, execution failure, and
+  deadline/cancellation outcomes; prove translation or parser success alone
+  never executes or authorizes a query. If deferred by the host owner, keep
+  the APIs separate and record the named owner and blocking dependency.
+  Do not add a generic wrapper, auto-execution path, or infer trust from
+  caller-supplied schema text.
+- [ ] **AQL-FUNC-04 — Bounded context and measurable local cost (v2.5.0):**
+  observed contract: `AQLConversationSession` appends to an unbounded vector,
+  separately from token-bounded `AQLConversationContext`; translation has no
+  request deadline/cancellation argument, and parser latency is reduced to
+  whole milliseconds before recording. Target: define explicit retention and
+  cancellation/lifetime behavior for any production-used conversation path,
+  including explicit caller behavior where translation itself cannot accept a
+  request cancellation token, and preserve sub-millisecond validation
+  measurements separately from provider latency. Files:
+  `include/aql/llm_aql_handler.h`,
+  `src/aql/llm_aql_handler.cpp`, `src/aql/llm_metrics_collector.cpp`,
+  `include/aql/aql_conversation_context.h`,
+  `src/aql/aql_conversation_context.cpp`,
+  `tests/aql/test_aql_conversation_context.cpp`,
+  `tests/aql/test_aql_conversation_concurrency.cpp`, and
+  `benchmarks/aql/bench_aql_translation.cpp`.
+  Acceptance: test the chosen turn/token/byte bound and concurrent reset/append
+  behavior; assert the documented cancellation contract (unsupported caller
+  requests reject, or a future typed request propagates cancellation); do not
+  claim translation cancellation while its signature lacks that input.
+  Benchmark local parser/validator time separately from provider round trips
+  and report measurement units and percentiles.
+- [ ] Add adversarial coverage for direct/retrieved prompt injection, malformed
+  provider output, provider outage, and circuit-breaker transitions (Target:
+  v2.5.0); coordinate shared HTTP/RAG lifetime and policy checks with the host
+  route owner rather than treating AQL parser acceptance as authorization.
 
 **Dependencies:** Wave 1 fixtures; `query::AQLParserService`; host integration
 owners for executable/tool routes.
@@ -206,10 +263,24 @@ from the query engine and host application into `aql`.
 
 #### Wave 4 — Typed Intent and Result Contract (P1)
 
-- [ ] Design a versioned typed request/result contract separating user intent,
-  schema snapshot/version, candidate query, parser diagnostics, policy outcome,
-  and confidence/review signals; define ownership, lifetime, cancellation, and
-  error semantics (Target: v3.0.0).
+- [ ] **AQL-FUNC-02 — Versioned typed intent/result contract (v3.0.0):**
+  observed contract: the public translation inputs are strings and ordinary
+  output is a query string; parser diagnostics and validation source are not
+  returned as a typed outcome, while the confidence variant adds only an
+  advisory score. Target: design a versioned typed request/result that
+  separates user intent, trusted schema snapshot/version, candidate query,
+  parser diagnostics and parser identity, policy decision delegated to the
+  host, downstream execution outcome only when supplied by that host,
+  confidence/review signals, provider provenance, cancellation, deadline, and
+  ownership/lifetime. Files: `include/aql/llm_aql_handler.h`,
+  `src/aql/llm_aql_handler.cpp`, `include/query/aql_parser_service.h`,
+  `src/query/aql_parser_service.cpp`, `src/aql/API.md`,
+  `tests/aql/test_aql_api_stability.cpp`, and
+  `tests/aql/test_aql_translation_result_contract.cpp` (new).
+  Acceptance: compatibility review covers every result/error state and parser
+  fallback; policy and execution outcomes cannot be inferred from syntax
+  success or confidence; no universal result type, service locator, or
+  per-operation pass-through wrapper is introduced.
 - [ ] Prototype AST-backed normalization and schema-aware validation through
   query-module interfaces; keep semantic-equivalence checks distinct from
   syntax acceptance (Target: v3.0.0).
@@ -297,8 +368,10 @@ and hardware/provider profile.
   not measure real user intent or authorization.
 - Effort estimates are engineering-week ranges, exclude procurement/provider
   access, and must be re-estimated after Wave 1 discovery.
-- The developer wiki inventory is dated 2026-11-02 and reports substantial
-  source deltas; refresh it before relying on its source counts as current.
+- `ai_context/developer_llm_wiki/WIKI_STATUS.json` records an incremental
+  snapshot generated 2026-11-30; its source counts and delta describe the wiki
+  inventory only, not current worktree behavior. Read canonical source before
+  relying on any inventory summary.
 
 **Historical sync report (2026-07-19):** The following completion and evidence
 claims reflect that report, not a current audit. Revalidation requirements are

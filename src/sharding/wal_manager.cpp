@@ -16,6 +16,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -117,11 +118,15 @@ WALEntry WALEntry::deserialize(const std::vector<uint8_t>& bytes) {
         data_len = (data_len << 8) | bytes[pos++];
     }
 
-    if (pos + data_len > bytes.size()) {
+    if (pos + data_len != bytes.size()) {
         throw std::runtime_error("WAL entry truncated: data overruns buffer");
     }
     std::string data_str(bytes.begin() + pos, bytes.begin() + pos + data_len);
     entry.data = nlohmann::json::parse(data_str);
+    if (entry.type < WALEntryType::INSERT ||
+        entry.type > WALEntryType::PREPARE_TX) {
+        throw std::runtime_error("WAL entry has unsupported type");
+    }
 
     return entry;
 }
@@ -136,6 +141,10 @@ size_t WALEntry::size() const {
 
 WALManager::WALManager(const WALManagerConfig& config)
     : config_(config), current_lsn_(1, 0), oldest_lsn_(1, 0) {
+    if (config_.max_entry_bytes == 0 ||
+        config_.max_entry_bytes > std::numeric_limits<uint32_t>::max()) {
+        throw std::invalid_argument("WAL max_entry_bytes is outside the supported range");
+    }
     std::error_code ec = {};
     std::filesystem::create_directories(config_.wal_directory, ec);
 
@@ -144,28 +153,62 @@ WALManager::WALManager(const WALManagerConfig& config)
     durability_cfg.rotation_threshold_bytes = config_.segment_size;
     durability_cfg.fsync_on_write = config_.sync_on_write;
     durability_cfg.reject_incomplete_tail = config_.reject_incomplete_tail;
+    durability_cfg.max_key_bytes = 4096;
+    durability_cfg.max_value_bytes =
+        static_cast<uint32_t>(config_.max_entry_bytes);
 
     uint64_t previous_sequence = 0;
+    uint64_t recovery_records = 0;
+    uint64_t recovery_bytes = 0;
     auto open_res = themis::WALStorage::open(
         durability_cfg,
-        [this, &previous_sequence](const themis::WALStorage::Entry& recovered) {
+        [this, &previous_sequence, &recovery_records, &recovery_bytes](
+            const themis::WALStorage::Entry& recovered) {
             if (recovered.sequence != previous_sequence + 1) {
+                recovery_replay_complete_ = false;
                 complete_history_ = false;
             }
             previous_sequence = recovered.sequence;
+            current_lsn_ = sequenceToLsn(recovered.sequence + 1);
+            ++recovery_records;
+            if (recovery_records > config_.max_recovery_records ||
+                recovered.value.size() >
+                    config_.max_recovery_bytes - recovery_bytes) {
+                recovery_replay_complete_ = false;
+                complete_history_ = false;
+                return false;
+            }
+            recovery_bytes += recovered.value.size();
             if (recovered.type != themis::WALStorage::EntryType::PUT) {
                 return true;
             }
+            if (recovered.key != "wal_entry") {
+                recovery_replay_complete_ = false;
+                complete_history_ = false;
+                return false;
+            }
+            if (recovered.value.size() > config_.max_entry_bytes) {
+                recovery_replay_complete_ = false;
+                complete_history_ = false;
+                return false;
+            }
 
             std::vector<uint8_t> payload(recovered.value.begin(), recovered.value.end());
-            WALEntry entry = WALEntry::deserialize(payload);
+            WALEntry entry;
+            try {
+                entry = WALEntry::deserialize(payload);
+            } catch (...) {
+                recovery_replay_complete_ = false;
+                complete_history_ = false;
+                return false;
+            }
             entry.lsn = sequenceToLsn(recovered.sequence);
             if (config_.recovery_callback && !config_.recovery_callback(entry)) {
                 return false;
             }
             entries_.push_back(entry);
+            cached_bytes_ += payload.size();
             trimInMemoryEntries();
-            current_lsn_ = sequenceToLsn(recovered.sequence + 1);
             total_entries_++;
             total_bytes_ += payload.size();
             return true;
@@ -180,6 +223,7 @@ WALManager::WALManager(const WALManagerConfig& config)
 
     durability_wal_ = std::move(*open_res);
     if (recovery_result_.status != themis::WALStorage::RecoveryStatus::Complete) {
+        recovery_replay_complete_ = false;
         complete_history_ = false;
     }
     if (!entries_.empty()) {
@@ -205,6 +249,9 @@ LSN WALManager::append(const WALEntry& entry) {
     ).count();
 
     const auto payload = entry_copy.serialize();
+    if (payload.size() > config_.max_entry_bytes) {
+        throw std::runtime_error("WAL entry exceeds configured max_entry_bytes");
+    }
     std::string value(payload.begin(), payload.end());
     // Any append advances the tail and invalidates our durable-flush marker.
     // Set this before the storage operation so even a partial/failed append
@@ -212,16 +259,26 @@ LSN WALManager::append(const WALEntry& entry) {
     durability_confirmed_ = false;
     const bool history_was_complete = complete_history_;
     complete_history_ = false;
-    auto append_res = durability_wal_->appendPut("wal_entry", value);
+    auto append_res = [&] {
+        try {
+            return durability_wal_->appendPut("wal_entry", value);
+        } catch (...) {
+            recovery_replay_complete_ = false;
+            throw;
+        }
+    }();
     if (!append_res) {
+        recovery_replay_complete_ = false;
         throw std::runtime_error("WALManager durable append failed: " +
                                  append_res.error().context());
     }
 
     entry_copy.lsn = sequenceToLsn(*append_res);
     entries_.push_back(entry_copy);
-    const bool retained_all = entries_.size() <= config_.max_in_memory_entries;
+    cached_bytes_ += payload.size();
+    const auto entries_before_trim = entries_.size();
     trimInMemoryEntries();
+    const bool retained_all = entries_.size() == entries_before_trim;
     current_lsn_ = sequenceToLsn(*append_res + 1);
     if (entries_.size() == 1) {
         oldest_lsn_ = entry_copy.lsn;
@@ -275,6 +332,11 @@ std::vector<WALEntry> WALManager::readCompleteHistory() const {
     return entries_;
 }
 
+bool WALManager::hasCompleteRecoveryReplay() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return recovery_replay_complete_;
+}
+
 LSN WALManager::getCurrentLSN() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return current_lsn_;
@@ -301,6 +363,8 @@ bool WALManager::flushDurable() {
     const bool flushed = flushUnlocked();
     if (flushed) {
         durability_confirmed_ = true;
+    } else {
+        recovery_replay_complete_ = false;
     }
     return flushed;
 }
@@ -348,11 +412,15 @@ LSN WALManager::checkpoint() {
 void WALManager::truncate(const LSN& lsn) {
     std::lock_guard<std::mutex> lock(mutex_);
     // A checkpoint can delete whole segments irrespective of the requested LSN.
+    recovery_replay_complete_ = false;
     complete_history_ = false;
 
     auto first_to_keep = std::lower_bound(
         entries_.begin(), entries_.end(), lsn,
         [](const WALEntry& lhs, const LSN& rhs) { return lhs.lsn < rhs; });
+    for (auto it = entries_.begin(); it != first_to_keep; ++it) {
+        cached_bytes_ -= it->size();
+    }
     entries_.erase(entries_.begin(), first_to_keep);
 
     if (entries_.empty()) {
@@ -394,20 +462,26 @@ void WALManager::trimInMemoryEntries() {
         if (!entries_.empty()) {
             complete_history_ = false;
         }
+        cached_bytes_ = 0;
         entries_.clear();
         oldest_lsn_ = current_lsn_;
         return;
     }
 
-    const auto max_entries = config_.max_in_memory_entries;
-    if (entries_.size() <= max_entries) {
+    size_t drop_count = 0;
+    while (drop_count < entries_.size() &&
+           (entries_.size() - drop_count > config_.max_in_memory_entries ||
+            cached_bytes_ > config_.max_in_memory_bytes)) {
+        cached_bytes_ -= entries_[drop_count].size();
+        ++drop_count;
+    }
+    if (drop_count == 0) {
         if (!entries_.empty()) {
             oldest_lsn_ = entries_.front().lsn;
         }
         return;
     }
 
-    const auto drop_count = entries_.size() - max_entries;
     complete_history_ = false;
     entries_.erase(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(drop_count));
     if (!entries_.empty()) {

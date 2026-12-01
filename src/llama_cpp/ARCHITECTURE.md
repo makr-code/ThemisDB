@@ -93,6 +93,73 @@ include `model_path`, `context_length` or `n_ctx`, `n_gpu_layers`, `n_batch`,
 
 ## Datenfluss
 
+### Source-traced functional paths
+
+The following three paths are the implementation boundary of this review; they
+do not imply that a real llama.cpp model or a server startup path is active.
+
+1. **Load / model identity**
+   [`llama_cpp_plugin.cpp`](llama_cpp_plugin.cpp) reads
+   `context_length` before `n_ctx`, with 4096 as the plugin default, and forwards
+   `n_gpu_layers`, `n_ctx` / `context_length`, `n_batch`, and `n_threads` to
+   `LlamaWrapper::Config`. A non-empty path constructs and loads the wrapper,
+   then optionally compares FNV-64 output with `expected_model_digest`. The
+   plugin sets `model_id_` to the path and `model_loaded_` only after the success
+   branch or an explicitly permitted stub/empty path. `model_loaded_` and wrapper
+   presence are therefore separate conditions: use `hasRealRuntimeLoaded()` for
+   the latter.
+
+   [`llama_cpp_registrar.cpp`](llama_cpp_registrar.cpp) creates the plugin,
+   calls `loadModel()` for a non-empty `model_path`, but discards the boolean
+   result in `createPlugin()` and `registerWithLLMManager()` always transfers
+   ownership and returns true unless creation/registration throws. Only
+   `initFromServerConfig()` focused tests call this startup entry point; a
+   repository call search found no server-startup caller. Direct composition is
+   currently `LlamaCppPlugin -> LlamaWrapper -> llama.cpp bridge`; no host
+   registrar, dynamic-admission or authorization role is established here.
+
+2. **Generate / policy / deadline / cancellation / result**
+   `generate()` snapshots `model_loaded_` and a raw `LlamaWrapper*` under
+   `mutex_`, then snapshots an optional `PolicyFn`. The callback runs before the
+   loaded-state, deadline and primary/additional-cancellation checks. A denial
+   or pre-dispatch rejection returns a `success=false` response and does not call
+   the wrapper or injected callback. The callback is a local policy hook, not
+   authentication or caller authorization.
+
+   Dispatch is live wrapper, then injected `GenerateFn`, then test-only echo,
+   then unavailable-backend failure. A live wrapper exception is converted to
+   `success=false` and is not retried through `GenerateFn`. The wrapper branch
+   forcibly sets `success=true` after `LlamaWrapper::generate()` returns,
+   although the wrapper is not required to set that field itself. Trace and span
+   identifiers are copied into bridge/plugin failures; an injected bridge may
+   supply its own `model_id` / `model_used`, otherwise the plugin path becomes
+   both physical and response identity. Stream callbacks are best-effort:
+   bad allocation aborts the callback retry path, while other exceptions are
+   retried twice and increment `stream_retry_count`; the final callback failure
+   increments `error_count` but does not manufacture a second terminal response.
+
+3. **RAG and embed / LoRA lifecycle**
+   `generateRAG()` snapshots loaded state and effective context length,
+   sanitizes the query and evidence, validates finite relevance and RAG mode,
+   bounds tensor modes to 1--16 slots and 80--1,200 chars per slot, and calls
+   `RAGContextAssembler` with a response reservation before forwarding the
+   augmented request through `generate()`. It returns a partial assembly
+   metadata contract (`rag_documents_used`, `rag_context_truncated`,
+   `rag_blocked_documents`), but no separate retriever identity or
+   caller authorization is established. If no evidence fits or the prompt plus
+   reservation exceeds the window, preparation throws `invalid_argument`;
+   `generateRAG()` does not catch it, so callers receive an exception rather
+   than a typed `InferenceResponse`.
+
+   `embed()` holds the plugin mutex and chooses the live wrapper before an
+   injected `EmbedFn`; empty/zero/non-finite vectors throw. Identified embedding
+   also requires both a real wrapper and an empty-text guard. LoRA load/unload
+   call the live wrapper; stub builds keep only metadata, and
+   `importLoRA()` validates 8-byte to 2-GiB bounds plus GGUF magic but does not
+   prove weights were admitted if no wrapper exists. `exportLoRA()` is empty
+   without a wrapper. These are testable data contracts, not model-backed
+   deployment evidence.
+
 ### Generation
 
 `generate()` snapshots the model-loaded flag, then evaluates an installed
@@ -194,6 +261,60 @@ Performance counters (`inference_count`, `error_count`, and
 `stream_retry_count`) are atomic. `getCapabilities()` advertises static interface
 support and is not a readiness probe; statistics expose counters and model
 metadata, not latency histograms.
+
+## Source-supported risk and target trace
+
+### LLAMACPP-FUNC-01 — registrar and real-backend readiness
+
+`createPlugin()` calls `loadModel()` but ignores its result
+([llama_cpp_registrar.cpp:16-27](llama_cpp_registrar.cpp#L16-L27)); focused
+startup tests only prove that stub-mode `/stub/model.gguf` can be accepted
+([test_llama_cpp_registrar_integration_focused.cpp:93-108](../../src/llama_cpp/tests/test_llama_cpp_registrar_integration_focused.cpp#L93-L108)).
+The static target and `THEMIS_ENABLE_LLM` gate are in
+[`CMakeLists.txt`](CMakeLists.txt), while server startup has no confirmed caller.
+Target: make configured-path load failure observable and reject registration
+before ownership transfer, separate no-config/stub behavior from production
+no-wrapper behavior, and add a real-wrapper/host-call acceptance test.
+
+### LLAMACPP-FUNC-02 — generation identity and in-flight lifetime
+
+`generate()` reads a raw wrapper pointer outside the lifecycle lock
+([llama_cpp_plugin.cpp:328-388](llama_cpp_plugin.cpp#L328-L388)). It does not pin
+or borrow the wrapper across `unloadModel()`/reload, and wrapper destruction
+can race an in-flight call despite mutex-protected lifecycle state
+([llama_cpp_plugin.cpp:149-158](llama_cpp_plugin.cpp#L149-L158)).
+`generateBatch()` is a loop over `generate()` and has no queue/admission limit
+([llama_cpp_plugin.cpp:928-935](llama_cpp_plugin.cpp#L928-L935)).
+Target: typed shared/lifetime ownership or a pinned call guard, explicit
+model-generation identity per dispatch, and bounded batch/deadline behavior;
+policy remains a callback, not authorization.
+
+### LLAMACPP-FUNC-03 — RAG assembly and partial/failure semantics
+
+`prepareRAGRequest()` throws for invalid budgets, modes, scores, blocked
+templates or when no evidence fits; it does not convert those cases into
+`InferenceResponse` status
+([rag_helpers.cpp:12-138](../../src/llm/rag_helpers.cpp#L12-L138)).
+Evidence assembly is deterministic and budget-bounded, but candidate retrieval,
+tenant/document authorization and actual model identity remain outside this
+module ([RAG production requirements](../../src/rag/PRODUCTION_REQUIREMENTS.md)).
+Target: document or expose a typed no-partial-failure contract at the plugin
+boundary, preserve existing RAG metadata, and test exception, truncation,
+blocked-context and deadline paths without adding a universal result wrapper.
+
+### LLAMACPP-FUNC-04 — embedding and LoRA truthful lifecycle
+
+`embed()` and identified embedding require either a live wrapper or an injected
+embed callback and reject invalid vectors
+([llama_cpp_plugin.cpp:546-590](llama_cpp_plugin.cpp#L546-L590)).
+The `embedIdentified()` contract additionally requires real wrapper identity,
+but load can still report success for empty/stub states.
+LoRA metadata-only registry and validation-only import success are test modes,
+not loaded adapters
+([llama_cpp_plugin.cpp:207-268](llama_cpp_plugin.cpp#L207-L268),
+[llama_cpp_plugin.cpp:715-736](llama_cpp_plugin.cpp#L715-L736)).
+Target: separate backend presence from adapter residency and embedding identity,
+and prove real-wrapper load/unload/import/export plus reload race behavior.
 
 ## Validation and tests
 
