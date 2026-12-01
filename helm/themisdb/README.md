@@ -196,6 +196,9 @@ helm/themisdb/tests/smoke-kind.sh
 
 These checks run in the `Gate: Helm Chart` workflow for chart changes on
 supported branches.
+The Kind smoke disables the Operator custom resources because the test cluster
+does not install Prometheus Operator CRDs; their production rendering and
+selectors are covered by the Python chart tests.
 
 The NetworkPolicy tests verify the rendered allow/deny rules; validate actual
 packet enforcement with the CNI used by the target cluster. The Kind smoke test
