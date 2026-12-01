@@ -16,6 +16,7 @@
 #include <thread>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 #ifdef THEMIS_ENABLE_CURL
 #include <curl/curl.h>
@@ -37,7 +38,8 @@ ScraperPlugin::ScraperPlugin()
     , writer_(std::make_shared<InMemoryScraperMetadataWriter>())
     , search_engine_(std::make_shared<HtmlSearchEngine>())
     , js_renderer_(nullptr)
-    , api_client_(std::make_shared<HttpScraperApiClient>()) {}
+    , api_client_(std::make_shared<HttpScraperApiClient>())
+    , diagnostic_sink_(std::make_shared<NullScraperDiagnosticSink>()) {}
 
 ScraperPlugin::ScraperPlugin(
     std::shared_ptr<IScraperLLMEvaluator>   evaluator,
@@ -49,7 +51,8 @@ ScraperPlugin::ScraperPlugin(
     , writer_(std::move(writer))
     , search_engine_(std::move(search_engine))
     , js_renderer_(std::move(js_renderer))
-    , api_client_(std::move(api_client)) {}
+    , api_client_(std::move(api_client))
+    , diagnostic_sink_(std::make_shared<NullScraperDiagnosticSink>()) {}
 
 // ============================================================================
 // Dependency injection
@@ -60,43 +63,72 @@ ScraperPlugin::ScraperPlugin(
  * @param[in] e Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setEvaluator(std::shared_ptr<IScraperLLMEvaluator> e)   { evaluator_     = std::move(e); }
+void ScraperPlugin::setEvaluator(std::shared_ptr<IScraperLLMEvaluator> e) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    evaluator_ = std::move(e);
+}
 /**
  * @brief Set Writer.
  * @param[in] w Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setWriter(std::shared_ptr<IScraperMetadataWriter> w)     { writer_        = std::move(w); }
+void ScraperPlugin::setWriter(std::shared_ptr<IScraperMetadataWriter> w) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    writer_ = std::move(w);
+}
 /**
  * @brief Set Search Engine.
  * @param[in] s Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setSearchEngine(std::shared_ptr<IScraperSearchEngine> s) { search_engine_ = std::move(s); }
+void ScraperPlugin::setSearchEngine(std::shared_ptr<IScraperSearchEngine> s) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    search_engine_ = std::move(s);
+}
 /**
  * @brief Set Js Renderer.
  * @param[in] r Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setJsRenderer(std::shared_ptr<IScraperJSRenderer> r)     { js_renderer_   = std::move(r); }
+void ScraperPlugin::setJsRenderer(std::shared_ptr<IScraperJSRenderer> r) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    js_renderer_ = std::move(r);
+}
 /**
  * @brief Set Api Client.
  * @param[in] c Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setApiClient(std::shared_ptr<IScraperApiClient> c)       { api_client_    = std::move(c); }
+void ScraperPlugin::setApiClient(std::shared_ptr<IScraperApiClient> c) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    api_client_ = std::move(c);
+}
 /**
  * @brief Set Http Fetch.
  * @param[in] fn Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setHttpFetch(HttpFn fn)                                   { http_fn_       = std::move(fn); }
+void ScraperPlugin::setHttpFetch(HttpFn fn) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    http_fn_ = std::move(fn);
+}
 /**
  * @brief Set Burst Controller.
  * @param[in] bc Input parameter.
  * @details Calls: std::move().
  */
-void ScraperPlugin::setBurstController(std::shared_ptr<BurstCrawlController> bc) { burst_controller_ = std::move(bc); }
+void ScraperPlugin::setBurstController(std::shared_ptr<BurstCrawlController> bc) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    burst_controller_ = std::move(bc);
+}
+
+void ScraperPlugin::setDiagnosticSink(
+    std::shared_ptr<IScraperDiagnosticSink> sink) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    diagnostic_sink_ = sink
+        ? std::move(sink)
+        : std::make_shared<NullScraperDiagnosticSink>();
+}
 
 // ============================================================================
 // initialize()
@@ -110,9 +142,57 @@ void ScraperPlugin::setBurstController(std::shared_ptr<BurstCrawlController> bc)
  */
 bool ScraperPlugin::initialize(const ScraperConfig& config) {
     std::lock_guard<std::mutex> lk(mutex_);
-    config_ = config;
+    initialized_ = false;
     results_.clear();
     stats_ = ScraperRunStats{};
+    pages_attempted_ = 0;
+
+    UrlPolicy policy(config);
+    const bool invalid_limits =
+        config.crawl_options.max_depth <= 0 ||
+        config.crawl_options.max_pages <= 0 ||
+        config.crawl_options.request_delay_ms < 0 ||
+        config.crawl_options.js_timeout_ms <= 0 ||
+        config.search_options.max_result_pages < 0 ||
+        !std::isfinite(config.llm_options.quality_threshold) ||
+        config.llm_options.quality_threshold < 0.0 ||
+        config.llm_options.quality_threshold > 1.0;
+    if (invalid_limits) {
+        reportDiagnostic(ScraperError::kInternalError,
+                         ScraperFaultSeverity::kFatal, "",
+                         "Invalid scraper limits or quality threshold");
+        return false;
+    }
+    if (!evaluator_ || !writer_) {
+        reportDiagnostic(ScraperError::kInternalError,
+                         ScraperFaultSeverity::kFatal, "",
+                         "Required evaluator or metadata writer is unavailable");
+        return false;
+    }
+    if (config.search_options.enabled && !config.seed_urls.empty() && !search_engine_) {
+        reportDiagnostic(ScraperError::kInternalError,
+                         ScraperFaultSeverity::kFatal, "",
+                         "Search is enabled but no search engine is available");
+        return false;
+    }
+    if ((config.crawl_options.render_mode == ScraperRenderMode::API_JSON ||
+         config.crawl_options.render_mode == ScraperRenderMode::API_GRAPHQL) &&
+        !api_client_) {
+        reportDiagnostic(ScraperError::kInternalError,
+                         ScraperFaultSeverity::kFatal, "",
+                         "API render mode requires an API client");
+        return false;
+    }
+    for (const auto& url : config.seed_urls) {
+        if (url.empty() || !policy.isAllowed(url)) {
+            reportDiagnostic(ScraperError::kSourceNotFound,
+                             ScraperFaultSeverity::kFatal, url,
+                             "Configured seed URL is empty or denied by URL policy");
+            return false;
+        }
+    }
+
+    config_ = config;
 
     // Set up JS renderer if configured
     if (config_.crawl_options.render_mode == ScraperRenderMode::JS_RENDERED &&
@@ -123,14 +203,43 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
                 config_.crawl_options.js_renderer_cmd);
         }
     }
+    if (config_.crawl_options.render_mode == ScraperRenderMode::JS_RENDERED &&
+        (!js_renderer_ || !js_renderer_->isAvailable())) {
+        reportDiagnostic(ScraperError::kRenderTimeout,
+                         ScraperFaultSeverity::kFatal, "",
+                         "JS render mode requested without an available renderer");
+        return false;
+    }
 
     // Load gov catalog overrides
     if (!config_.gov_sources.custom_catalog_path.empty()) {
         try {
             gov_catalog_.loadFromFile(config_.gov_sources.custom_catalog_path);
         } catch (const std::exception& e) {
-            // Non-fatal: log and continue with built-in catalog
-            (void)e;
+            reportDiagnostic(ScraperError::kSourceNotFound,
+                             ScraperFaultSeverity::kFatal, "",
+                             std::string("Configured source catalog failed to load: ") +
+                                 e.what());
+            return false;
+        }
+    }
+
+    for (const auto& id : config_.gov_sources.source_ids) {
+        const auto* source = gov_catalog_.findById(id);
+        if (!source) {
+            reportDiagnostic(ScraperError::kSourceNotFound,
+                             ScraperFaultSeverity::kFatal, "",
+                             "Configured source id is unknown: " + id);
+            return false;
+        }
+        const std::string url = source->search_url.empty()
+            ? source->base_url
+            : source->search_url;
+        if (url.empty() || !policy.isAllowed(url)) {
+            reportDiagnostic(ScraperError::kSourceNotFound,
+                             ScraperFaultSeverity::kFatal, url,
+                             "Configured catalog source URL is invalid or denied: " + id);
+            return false;
         }
     }
 
@@ -139,6 +248,7 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
 }
 
 bool ScraperPlugin::isInitialized() const {
+    std::lock_guard<std::mutex> lk(mutex_);
     return initialized_;
 }
 
@@ -154,6 +264,8 @@ void ScraperPlugin::reset() {
     std::lock_guard<std::mutex> lk(mutex_);
     results_.clear();
     stats_ = ScraperRunStats{};
+    initialized_ = false;
+    pages_attempted_ = 0;
 }
 
 const std::vector<ScrapedDocument>& ScraperPlugin::getResults() const {
@@ -164,7 +276,7 @@ const std::vector<ScrapedDocument>& ScraperPlugin::getResults() const {
 // collectSeeds()
 // ============================================================================
 
-std::vector<std::pair<std::string, std::string>> ScraperPlugin::collectSeeds() const {
+std::vector<std::pair<std::string, std::string>> ScraperPlugin::collectSeeds() {
     std::vector<std::pair<std::string, std::string>> seeds;
     /**
      * @brief Policy.
@@ -209,8 +321,12 @@ std::vector<std::pair<std::string, std::string>> ScraperPlugin::collectSeeds() c
     for (const auto* src : gov_sources) {
         const std::string& url = src->search_url.empty()
                                ? src->base_url : src->search_url;
-        if (!url.empty()) {
+        if (!url.empty() && policy.isAllowed(url)) {
           seeds.emplace_back(url, src->id);
+        } else {
+            reportDiagnostic(ScraperError::kSourceNotFound,
+                             ScraperFaultSeverity::kWarning, url,
+                             "Catalog source skipped by URL policy: " + src->id);
         }
     }
 
@@ -235,23 +351,78 @@ struct CurlBuf {
      * @details Calls: append().
      */
     static std::size_t write(char* p, std::size_t sz, std::size_t nmemb, void* ud) {
-        static_cast<CurlBuf*>(ud)->data.append(p, sz * nmemb);
-        return sz * nmemb;
+        auto* buffer = static_cast<CurlBuf*>(ud);
+        const std::size_t bytes = sz * nmemb;
+        if (bytes > kMaxPageContentBytes - buffer->data.size()) {
+            return 0;
+        }
+        buffer->data.append(p, bytes);
+        return bytes;
     }
 };
 #endif
 } // anonymous namespace
 
+void ScraperPlugin::reportDiagnostic(
+        ScraperError error,
+        ScraperFaultSeverity severity,
+        const std::string& url,
+        const std::string& message) const {
+    ++stats_.degraded_operations;
+    auto event = makeDiagnosticEvent(error, url, message);
+    event.severity = severity;
+    diagnostic_sink_->emit(event);
+}
+
+bool ScraperPlugin::tryAcquirePageBudget(const std::string& url) const {
+    if (pages_attempted_ >=
+        static_cast<std::size_t>(config_.crawl_options.max_pages)) {
+        reportDiagnostic(ScraperError::kPaginationLimit,
+                         ScraperFaultSeverity::kWarning, url,
+                         "Crawl-wide max_pages budget exhausted");
+        return false;
+    }
+    ++pages_attempted_;
+    return true;
+}
+
 std::string ScraperPlugin::fetchPage(const std::string& url) const {
+    if (!tryAcquirePageBudget(url)) {
+        return {};
+    }
+
     // Injected function takes priority (tests)
     if (http_fn_) {
-        try { return http_fn_(url, config_.crawl_options.user_agent); }
-        catch (...) { return {}; }
+        try {
+            const auto result = http_fn_(url, config_.crawl_options.user_agent);
+            if (result.size() > kMaxPageContentBytes) {
+                reportDiagnostic(ScraperError::kFetchFailed,
+                                 ScraperFaultSeverity::kError, url,
+                                 "HTTP response exceeded maximum page size");
+                return {};
+            }
+            return result;
+        } catch (const std::exception& e) {
+            reportDiagnostic(ScraperError::kFetchFailed,
+                             ScraperFaultSeverity::kError, url,
+                             std::string("HTTP fetch threw: ") + e.what());
+            return {};
+        } catch (...) {
+            reportDiagnostic(ScraperError::kFetchFailed,
+                             ScraperFaultSeverity::kError, url,
+                             "HTTP fetch threw an unknown exception");
+            return {};
+        }
     }
 
 #ifdef THEMIS_ENABLE_CURL
     CURL* curl = curl_easy_init();
-    if (!curl) return {};
+    if (!curl) {
+        reportDiagnostic(ScraperError::kFetchFailed,
+                         ScraperFaultSeverity::kError, url,
+                         "curl_easy_init failed");
+        return {};
+    }
     CurlBuf buf;
     curl_easy_setopt(curl, CURLOPT_URL,            url.c_str());
     curl_easy_setopt(curl, CURLOPT_USERAGENT,      config_.crawl_options.user_agent.c_str());
@@ -261,10 +432,27 @@ std::string ScraperPlugin::fetchPage(const std::string& url) const {
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT,        20L);
-    curl_easy_perform(curl);
+    const auto curl_result = curl_easy_perform(curl);
+    long status_code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
     curl_easy_cleanup(curl);
+    if (curl_result != CURLE_OK || status_code >= 400) {
+        reportDiagnostic(ScraperError::kFetchFailed,
+                         ScraperFaultSeverity::kError, url,
+                         "HTTP fetch failed with curl/status error");
+        return {};
+    }
+    if (buf.data.size() > kMaxPageContentBytes) {
+        reportDiagnostic(ScraperError::kFetchFailed,
+                         ScraperFaultSeverity::kError, url,
+                         "HTTP response exceeded maximum page size");
+        return {};
+    }
     return buf.data;
 #else
+    reportDiagnostic(ScraperError::kFetchFailed,
+                     ScraperFaultSeverity::kWarning, url,
+                     "libcurl capability is unavailable; static fetch degraded to empty");
     return {};
 #endif
 }
@@ -276,7 +464,12 @@ std::string ScraperPlugin::fetchPage(const std::string& url) const {
 /*static*/ std::string ScraperPlugin::extractText(const std::string& html) {
 #ifdef THEMIS_ENABLE_PUGIXML
     pugi::xml_document doc;
-    doc.load_string(html.c_str(), pugi::parse_default | pugi::parse_fragment);
+    const auto parsed = doc.load_string(
+        html.c_str(), pugi::parse_default | pugi::parse_fragment);
+    if (parsed.status != pugi::status_ok &&
+        parsed.status != pugi::status_no_document_element) {
+        return {};
+    }
     std::ostringstream out = {};
     std::function<void(const pugi::xml_node&)> walk = [&](const pugi::xml_node& n) {
         for (const auto& child : n.children()) {
@@ -305,13 +498,13 @@ std::string ScraperPlugin::fetchPage(const std::string& url) const {
             in_tag = true;
             // Detect <script or <style
             if (i + 6 < html.size()) {
-                std::string tag6 = html.substr(i + 1, 6);
-                std::transform(tag6.begin(), tag6.end(), tag6.begin(),
+                std::string tag8 = html.substr(i + 1, 8);
+                std::transform(tag8.begin(), tag8.end(), tag8.begin(),
                                [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
-                if (tag6.compare(0, 6, "script") == 0 ||
-                    tag6.compare(0, 5, "style") == 0) in_script = true;
-                if (tag6.compare(0, 7, "/script") == 0 ||
-                    tag6.compare(0, 6, "/style") == 0) in_script = false;
+                if (tag8.compare(0, 6, "script") == 0 ||
+                    tag8.compare(0, 5, "style") == 0) in_script = true;
+                if (tag8.compare(0, 7, "/script") == 0 ||
+                    tag8.compare(0, 6, "/style") == 0) in_script = false;
             }
             continue;
         }
@@ -374,11 +567,46 @@ void ScraperPlugin::processDocument(
         const std::string& date_issued,
         const std::string& title_hint) {
     const std::string text = extractText(html);
-    if (text.size() < 50) return; // skip near-empty pages
+    if (text.size() < 50) {
+        reportDiagnostic(ScraperError::kParseError,
+                         ScraperFaultSeverity::kError, url,
+                         "Extracted content is too short for quality evaluation");
+        return;
+    }
 
     // LLM evaluation
-    const EvaluationResult eval = evaluator_->evaluate(
-        text, url, config_.gap_context, config_.llm_options.quality_threshold);
+    EvaluationResult eval;
+    try {
+        eval = evaluator_->evaluate(
+            text, url, config_.gap_context, config_.llm_options.quality_threshold);
+    } catch (const std::exception& e) {
+        eval.evaluation_failed = true;
+        eval.discard_reason = std::string("Evaluator threw: ") + e.what();
+    } catch (...) {
+        eval.evaluation_failed = true;
+        eval.discard_reason = "Evaluator threw an unknown exception";
+    }
+    if (!eval.evaluation_failed && !eval.hasValidScores()) {
+        eval.evaluation_failed = true;
+        eval.discard_reason = "Evaluator returned invalid score values";
+    }
+    if (eval.used_fallback) {
+        ++stats_.degraded_operations;
+        auto event = makeDiagnosticEvent(
+            ScraperError::kEvaluationFailed, url,
+            eval.fallback_reason.empty()
+                ? "Evaluator used heuristic fallback"
+                : eval.fallback_reason);
+        event.fault_class = ScraperFaultClass::kEvaluatorPath;
+        event.severity = ScraperFaultSeverity::kWarning;
+        diagnostic_sink_->emit(event);
+    }
+    if (eval.evaluation_failed) {
+        ++stats_.evaluation_errors;
+        reportDiagnostic(ScraperError::kEvaluationFailed,
+                         ScraperFaultSeverity::kError, url,
+                         eval.discard_reason);
+    }
 
     // Simple title extraction: first non-empty line of text or hint
     std::string title = title_hint;
@@ -416,11 +644,23 @@ void ScraperPlugin::processDocument(
         const auto edges = ScraperRecordBuilder::buildEdges(rel, eval);
         const auto vec   = ScraperRecordBuilder::buildVector(rel);
 
-        const WriteResult wr = writer_->write(rel, node, edges, vec);
+        WriteResult wr;
+        try {
+            wr = writer_->write(rel, node, edges, vec);
+        } catch (const std::exception& e) {
+            wr.error = std::string("Writer threw: ") + e.what();
+        } catch (...) {
+            wr.error = "Writer threw an unknown exception";
+        }
         if (wr.success) {
             ++stats_.docs_written;
         } else {
             ++stats_.write_errors;
+            reportDiagnostic(ScraperError::kMetadataWriteFailed,
+                             ScraperFaultSeverity::kError, url,
+                             wr.error.empty()
+                                 ? "Metadata writer reported a partial/failed write"
+                                 : wr.error);
         }
         ++stats_.docs_accepted;
     } else {
@@ -494,7 +734,8 @@ void ScraperPlugin::runSearchLoop(
             }
 
             if (result_html.empty()) {
-              break;
+                ++stats_.fetch_errors;
+                break;
             }
             ++stats_.result_pages_parsed;
 
@@ -516,12 +757,27 @@ void ScraperPlugin::runSearchLoop(
                 std::string doc_html = {};
                 if (config_.crawl_options.render_mode == ScraperRenderMode::JS_RENDERED
                     && js_renderer_ && js_renderer_->isAvailable()) {
+                    if (!tryAcquirePageBudget(item.url)) {
+                        break;
+                    }
                     JsRenderRequest jreq;
                     jreq.url        = item.url;
                     jreq.timeout_ms = config_.crawl_options.js_timeout_ms;
-                    const auto jres = js_renderer_->render(jreq);
+                    JsRenderResult jres;
+                    try {
+                        jres = js_renderer_->render(jreq);
+                    } catch (const std::exception& e) {
+                        jres.error = std::string("Renderer threw: ") + e.what();
+                    } catch (...) {
+                        jres.error = "Renderer threw an unknown exception";
+                    }
                     if (jres.success) {
                       doc_html = jres.html;
+                    } else {
+                        reportDiagnostic(
+                            ScraperError::kRenderTimeout,
+                            ScraperFaultSeverity::kError, item.url,
+                            jres.error.empty() ? "JS renderer failed" : jres.error);
                     }
                 } else {
                     doc_html = fetchPage(item.url);
@@ -531,6 +787,8 @@ void ScraperPlugin::runSearchLoop(
                     ++stats_.urls_visited;
                     processDocument(item.url, doc_html, source_name, gov_source_id,
                                     item.document_type, item.date, item.title);
+                } else {
+                    ++stats_.fetch_errors;
                 }
             }
 
@@ -568,13 +826,42 @@ void ScraperPlugin::runApiLoop(
     const GovDataSource* src = gov_catalog_.findById(gov_source_id);
     if (src && src->search_style == GovSearchStyle::REST_JSON) {
         cfg = govSourceToApiConfig(*src);
+    } else {
+        cfg.pagination_mode = config_.api_options.pagination_mode;
+        cfg.page_param = config_.api_options.page_param;
+        cfg.cursor_field = config_.api_options.cursor_field;
+        cfg.results_field = config_.api_options.results_field;
+        cfg.headers = config_.api_options.headers;
+        cfg.body_template = config_.api_options.body_template;
+        cfg.max_pages = config_.api_options.max_pages;
     }
+    cfg.max_pages = std::min(
+        cfg.max_pages > 0 ? cfg.max_pages : config_.crawl_options.max_pages,
+        config_.crawl_options.max_pages);
 
-    const auto queries = config_.effectiveSearchQueries();
+    auto queries = config_.effectiveSearchQueries();
+    if (queries.empty()) {
+        queries.emplace_back();
+    }
     UrlPolicy policy(config_);
 
     for (const auto& query : queries) {
-        const auto results = api_client_->fetchAll(cfg, query);
+        std::vector<ApiResult> results;
+        try {
+            results = api_client_->fetchAll(cfg, query);
+        } catch (const std::exception& e) {
+            reportDiagnostic(ScraperError::kFetchFailed,
+                             ScraperFaultSeverity::kError, endpoint_url,
+                             std::string("API fetch threw: ") + e.what());
+            ++stats_.fetch_errors;
+            continue;
+        } catch (...) {
+            reportDiagnostic(ScraperError::kFetchFailed,
+                             ScraperFaultSeverity::kError, endpoint_url,
+                             "API fetch threw an unknown exception");
+            ++stats_.fetch_errors;
+            continue;
+        }
         stats_.api_pages_fetched += results.size();
         for (const auto& r : results) {
             if (!policy.isAllowed(r.url) && r.url != endpoint_url) {
@@ -582,9 +869,38 @@ void ScraperPlugin::runApiLoop(
             }
             ++stats_.docs_scraped;
             ++stats_.urls_visited;
-            const EvaluationResult eval = evaluator_->evaluate(
-                r.extracted_text, r.url,
-                config_.gap_context, config_.llm_options.quality_threshold);
+            EvaluationResult eval;
+            try {
+                eval = evaluator_->evaluate(
+                    r.extracted_text, r.url,
+                    config_.gap_context, config_.llm_options.quality_threshold);
+            } catch (const std::exception& e) {
+                eval.evaluation_failed = true;
+                eval.discard_reason = std::string("Evaluator threw: ") + e.what();
+            } catch (...) {
+                eval.evaluation_failed = true;
+                eval.discard_reason = "Evaluator threw an unknown exception";
+            }
+            if (!eval.evaluation_failed && !eval.hasValidScores()) {
+                eval.evaluation_failed = true;
+                eval.discard_reason = "Evaluator returned invalid score values";
+            }
+            if (eval.used_fallback) {
+                ++stats_.degraded_operations;
+                auto event = makeDiagnosticEvent(
+                    ScraperError::kEvaluationFailed, r.url,
+                    eval.fallback_reason.empty()
+                        ? "Evaluator used heuristic fallback"
+                        : eval.fallback_reason);
+                event.severity = ScraperFaultSeverity::kWarning;
+                diagnostic_sink_->emit(event);
+            }
+            if (eval.evaluation_failed) {
+                ++stats_.evaluation_errors;
+                reportDiagnostic(ScraperError::kEvaluationFailed,
+                                 ScraperFaultSeverity::kError, r.url,
+                                 eval.discard_reason);
+            }
             if (!eval.shouldDiscard()) {
                 const auto rel = ScraperRecordBuilder::buildRelational(
                     r.url, r.title, r.extracted_text,
@@ -608,11 +924,26 @@ void ScraperPlugin::runApiLoop(
                 const auto node  = ScraperRecordBuilder::buildNode(rel);
                 const auto edges = ScraperRecordBuilder::buildEdges(rel, eval);
                 const auto vec   = ScraperRecordBuilder::buildVector(rel);
-                const WriteResult wr = writer_->write(rel, node, edges, vec);
+                WriteResult wr;
+                try {
+                    wr = writer_->write(rel, node, edges, vec);
+                } catch (const std::exception& e) {
+                    wr.error = std::string("Writer threw: ") + e.what();
+                } catch (...) {
+                    wr.error = "Writer threw an unknown exception";
+                }
                 if (wr.success) {
                   ++stats_.docs_written;
                 }
-                else            ++stats_.write_errors;
+                else {
+                    ++stats_.write_errors;
+                    reportDiagnostic(
+                        ScraperError::kMetadataWriteFailed,
+                        ScraperFaultSeverity::kError, r.url,
+                        wr.error.empty()
+                            ? "Metadata writer reported a partial/failed write"
+                            : wr.error);
+                }
                 ++stats_.docs_accepted;
             } else {
                 ++stats_.docs_discarded;
@@ -640,15 +971,16 @@ void ScraperPlugin::runApiLoop(
  * @details Calls: lk(), std::chrono::steady_clock::now(), collectSeeds(), policy(), tryAcquire(), empty(), findById(), find().
  */
 ScraperRunStats ScraperPlugin::scrape() {
-    if (!initialized_) {
-      throw std::runtime_error("ScraperPlugin not initialized");
-    }
-
     std::lock_guard<std::mutex> lk(mutex_);
+    if (!initialized_) {
+        throw std::runtime_error("ScraperPlugin not initialized");
+    }
+    results_.clear();
+    stats_ = ScraperRunStats{};
+    pages_attempted_ = 0;
     const auto t0 = std::chrono::steady_clock::now();
 
     const auto seeds = collectSeeds();
-    UrlPolicy policy(config_);
 
     for (const auto& [seed_url, gov_id] : seeds) {
         // Burst-rate guard: skip this seed when the token bucket is exhausted.
@@ -690,19 +1022,40 @@ ScraperRunStats ScraperPlugin::scrape() {
         std::string page_html = {};
         if (config_.crawl_options.render_mode == ScraperRenderMode::JS_RENDERED &&
             js_renderer_ && js_renderer_->isAvailable()) {
+            if (!tryAcquirePageBudget(seed_url)) {
+                break;
+            }
             JsRenderRequest jreq;
             jreq.url        = seed_url;
             jreq.timeout_ms = config_.crawl_options.js_timeout_ms;
-            const auto jres = js_renderer_->render(jreq);
+            JsRenderResult jres;
+            try {
+                jres = js_renderer_->render(jreq);
+            } catch (const std::exception& e) {
+                jres.error = std::string("Renderer threw: ") + e.what();
+            } catch (...) {
+                jres.error = "Renderer threw an unknown exception";
+            }
             if (jres.success) {
               page_html = jres.html;
+            } else {
+                reportDiagnostic(
+                    ScraperError::kRenderTimeout,
+                    ScraperFaultSeverity::kError, seed_url,
+                    jres.error.empty() ? "JS renderer failed" : jres.error);
             }
         } else {
             page_html = fetchPage(seed_url);
         }
 
         if (page_html.empty()) {
-          continue;
+            ++stats_.fetch_errors;
+            if (config_.crawl_options.render_mode != ScraperRenderMode::JS_RENDERED) {
+                reportDiagnostic(ScraperError::kFetchFailed,
+                                 ScraperFaultSeverity::kError, seed_url,
+                                 "Fetch completed without page content");
+            }
+            continue;
         }
         ++stats_.urls_visited;
 
@@ -715,7 +1068,24 @@ ScraperRunStats ScraperPlugin::scrape() {
         }
     }
 
-    writer_->flush();
+    bool flushed = false;
+    try {
+        flushed = writer_->flush();
+    } catch (const std::exception& e) {
+        reportDiagnostic(ScraperError::kMetadataWriteFailed,
+                         ScraperFaultSeverity::kError, "",
+                         std::string("Metadata writer flush threw: ") + e.what());
+    } catch (...) {
+        reportDiagnostic(ScraperError::kMetadataWriteFailed,
+                         ScraperFaultSeverity::kError, "",
+                         "Metadata writer flush threw an unknown exception");
+    }
+    if (!flushed) {
+        ++stats_.flush_errors;
+        reportDiagnostic(ScraperError::kMetadataWriteFailed,
+                         ScraperFaultSeverity::kError, "",
+                         "Metadata writer flush failed");
+    }
 
     const auto t1 = std::chrono::steady_clock::now();
     stats_.elapsed_ms = static_cast<long>(
@@ -726,5 +1096,3 @@ ScraperRunStats ScraperPlugin::scrape() {
 
 } // namespace scraper
 } // namespace themis
-
-

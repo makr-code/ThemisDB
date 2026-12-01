@@ -10,10 +10,12 @@
 
 
 #include "scraper/scraper_api_client.h"
+#include "scraper/scraper_api_contract.h"
 #include <stdexcept>
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
+#include <set>
 
 #ifdef THEMIS_ENABLE_CURL
 #include <curl/curl.h>
@@ -176,10 +178,16 @@ std::string HttpScraperApiClient::buildBody(
           return out;
         }
         for (const auto& item : *arr) {
+            if (!item.is_object()) {
+                continue;
+            }
             ApiResult r;
             r.url        = source_url;
             r.raw_json   = item.dump();
             r.extracted_text = flattenJson(r.raw_json);
+            if (r.extracted_text.find_first_not_of(" \t\r\n") == std::string::npos) {
+                continue;
+            }
             // Common field extraction
             for (const auto& key : {"url","link","href","uri"}) {
                 if (item.contains(key) && item[key].is_string()) {
@@ -228,13 +236,21 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
     int  page   = 1;
     int  offset = 0;
     std::string cursor = {};
+    std::string request_url;
+    std::set<std::string> seen_cursors;
+    std::set<std::string> seen_page_urls;
     const int max_pages = cfg.max_pages > 0 ? cfg.max_pages : 20;
 
     for (int pg = 0; pg < max_pages; ++pg) {
         // Build request
-        const std::string url = (cfg.method == "POST")
-            ? cfg.url
-            : buildGetUrl(cfg, query, page, offset, cursor);
+        const std::string url = !request_url.empty()
+            ? request_url
+            : ((cfg.method == "POST")
+                ? cfg.url
+                : buildGetUrl(cfg, query, page, offset, cursor));
+        if (!seen_page_urls.insert(url).second) {
+            break;
+        }
         const std::string body = (cfg.method == "POST")
             ? buildBody(cfg, query, page, cursor)
             : std::string{};
@@ -248,6 +264,9 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
         }
         if (response.empty()) {
           break;
+        }
+        if (response.size() > kMaxPageContentBytes) {
+            break;
         }
 
         auto batch = parseResultsArray(response, cfg.results_field, url);
@@ -273,19 +292,17 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
                     if (next.empty()) {
                       break;
                     }
-                    // Replace the URL for next iteration
-                    // (use const_cast-friendly approach via local copy)
-                    ApiEndpointConfig next_cfg = cfg;
-                    next_cfg.url = next;
-                    auto rest = fetchAll(next_cfg, query);
-                    all.insert(all.end(), rest.begin(), rest.end());
-                    break;
+                    request_url = std::move(next);
+                    continue;
                 } else {
                     break; // no cursor returned
                 }
             } catch (...) { break; }
             if (cursor.empty()) {
               break;
+            }
+            if (!seen_cursors.insert(cursor).second) {
+                break;
             }
         } else {
             break; // "none"
@@ -326,8 +343,12 @@ struct CurlWriteBuffer {
     static std::size_t write(char* ptr, std::size_t size,
                              std::size_t nmemb, void* userdata) {
         auto* buf = static_cast<CurlWriteBuffer*>(userdata);
-        buf->data.append(ptr, size * nmemb);
-        return size * nmemb;
+        const std::size_t bytes = size * nmemb;
+        if (bytes > kMaxPageContentBytes - buf->data.size()) {
+            return 0;
+        }
+        buf->data.append(ptr, bytes);
+        return bytes;
     }
 };
 } // anonymous namespace
@@ -384,5 +405,3 @@ struct CurlWriteBuffer {
 
 } // namespace scraper
 } // namespace themis
-
-

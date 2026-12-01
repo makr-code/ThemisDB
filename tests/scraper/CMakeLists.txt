@@ -17,17 +17,14 @@ foreach(_src IN LISTS SCRAPER_PREFIX_TEST_SOURCES)
 
     if("${_stem}" STREQUAL "test_scraper_plugin")
         list(APPEND _extra_sources
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_config.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_search_engine.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/gov_source_catalog.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_api_client.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_llm_evaluator.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_metadata_writer.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_js_renderer.cpp
-            ${THEMIS_ROOT_DIR}/plugins/scraper/src/scraper_plugin.cpp
-        )
-        list(APPEND _extra_include_dirs
-            ${THEMIS_ROOT_DIR}/plugins/scraper/include
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_config.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_search_engine.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/gov_source_catalog.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_api_client.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_llm_evaluator.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_metadata_writer.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_js_renderer.cpp
+            ${THEMIS_ROOT_DIR}/src/scraper/scraper_plugin.cpp
         )
     elseif("${_stem}" STREQUAL "test_scraper_v12_features_focused")
         list(APPEND _extra_sources

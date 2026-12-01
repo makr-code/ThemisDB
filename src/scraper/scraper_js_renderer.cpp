@@ -10,6 +10,7 @@
 
 
 #include "scraper/scraper_js_renderer.h"
+#include "scraper/scraper_api_contract.h"
 #include <sstream>
 #include <stdexcept>
 #include <cstdio>
@@ -184,26 +185,83 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
         ::_exit(127); // execvp failed
     }
 
-    // Parent: read from read end until child exits
+    // Parent: read non-blockingly and enforce the caller's timeout.
     ::close(pipefd[1]);
+    if (::fcntl(pipefd[0], F_SETFL,
+                ::fcntl(pipefd[0], F_GETFL, 0) | O_NONBLOCK) == -1) {
+        ::kill(pid, SIGKILL);
+        ::waitpid(pid, nullptr, 0);
+        ::close(pipefd[0]);
+        result.success = false;
+        result.error = "Failed to configure renderer output pipe";
+        return result;
+    }
     std::string html = {};
-    {
-        std::array<char, 4096> buf{};
-        ssize_t n = 0;
-        while ((n = ::read(pipefd[0], buf.data(),buf.size())) > 0)
-            html.append(buf.data(), static_cast<std::size_t>(n));
+    int status = 0;
+    bool child_exited = false;
+    bool timed_out = false;
+    bool output_limit = false;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(req.timeout_ms > 0 ? req.timeout_ms : 1);
+    std::array<char, 4096> buf{};
+    while (true) {
+        const ssize_t n = ::read(
+            pipefd[0], buf.data(), static_cast<std::size_t>(buf.size()));
+        if (n > 0) {
+            const auto bytes = static_cast<std::size_t>(n);
+            if (bytes > kMaxPageContentBytes - html.size()) {
+                output_limit = true;
+                ::kill(pid, SIGKILL);
+                ::waitpid(pid, &status, 0);
+                child_exited = true;
+                break;
+            }
+            html.append(buf.data(), bytes);
+            continue;
+        }
+        if (n == 0) {
+            break;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            break;
+        }
+        if (!child_exited) {
+            const pid_t waited = ::waitpid(pid, &status, WNOHANG);
+            if (waited == pid) {
+                child_exited = true;
+                continue;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            ::kill(pid, SIGKILL);
+            ::waitpid(pid, &status, 0);
+            child_exited = true;
+            break;
+        }
+        if (child_exited) {
+            break;
+        }
+        ::usleep(1000);
     }
     ::close(pipefd[0]);
-
-    int status = 0;
-    ::waitpid(pid, &status, 0);
+    if (!child_exited) {
+        ::waitpid(pid, &status, 0);
+    }
     const int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 
     const auto t1  = std::chrono::steady_clock::now();
     result.elapsed_ms = static_cast<long>(
         std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
 
-    if (exit_code == 0 && !html.empty()) {
+    if (timed_out) {
+        result.success = false;
+        result.error = "Renderer timed out after " +
+            std::to_string(req.timeout_ms) + " ms";
+    } else if (output_limit) {
+        result.success = false;
+        result.error = "Renderer output exceeded maximum page size";
+    } else if (exit_code == 0 && !html.empty()) {
         result.success     = true;
         result.html        = std::move(html);
         result.status_code = 200;
@@ -239,4 +297,3 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
 
 } // namespace scraper
 } // namespace themis
-
