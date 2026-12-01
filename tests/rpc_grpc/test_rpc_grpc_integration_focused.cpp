@@ -25,9 +25,17 @@
 #include "plugins/rpc_plugin_interface.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
+
+#ifdef _WIN32
+#include <stdlib.h>
+#endif
 
 namespace themis {
 namespace plugins {
@@ -36,6 +44,38 @@ namespace grpc_plugin {
 namespace test {
 
 namespace {
+
+#ifdef _WIN32
+int setTestEnv(const char* name, const char* value) {
+    return _putenv_s(name, value ? value : "");
+}
+#else
+int setTestEnv(const char* name, const char* value) {
+    return value ? setenv(name, value, 1) : unsetenv(name);
+}
+#endif
+
+class ScopedEnv {
+public:
+    ScopedEnv(std::string name, const char* value) : name_(std::move(name)) {
+        if (const char* previous = std::getenv(name_.c_str())) {
+            previous_ = previous;
+        }
+        setTestEnv(name_.c_str(), value);
+    }
+
+    ~ScopedEnv() {
+        if (previous_) {
+            setTestEnv(name_.c_str(), previous_->c_str());
+        } else {
+            setTestEnv(name_.c_str(), nullptr);
+        }
+    }
+
+private:
+    std::string name_;
+    std::optional<std::string> previous_;
+};
 
 /// Build a minimal insecure server config bound to a loopback OS-assigned port.
 RPCServerConfig makeLoopbackConfig() {
@@ -49,6 +89,39 @@ RPCServerConfig makeLoopbackConfig() {
     cfg.connection_timeout_ms = 5000;
     cfg.request_timeout_ms    = 5000;
     return cfg;
+}
+
+std::string loadText(const std::filesystem::path& path) {
+    std::ifstream stream(path);
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    return buffer.str();
+}
+
+std::filesystem::path certificateDirectory() {
+    return std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+           "tests" / "data" / "certificates";
+}
+
+std::shared_ptr<grpc::Channel> makeTlsChannel(
+    const std::string& address,
+    bool with_client_certificate) {
+    const auto certificate_dir = certificateDirectory();
+    grpc::SslCredentialsOptions options;
+    options.pem_root_certs = loadText(certificate_dir / "ca_cert.pem");
+    if (with_client_certificate) {
+        options.pem_cert_chain = loadText(certificate_dir / "test_cert.pem");
+        options.pem_private_key = loadText(certificate_dir / "test_key_2048.pem");
+    }
+    grpc::ChannelArguments arguments;
+    arguments.SetString(GRPC_SSL_TARGET_NAME_OVERRIDE_ARG, "test.themisdb.com");
+    return grpc::CreateCustomChannel(
+        address, grpc::SslCredentials(options), arguments);
+}
+
+bool waitUntilReady(const std::shared_ptr<grpc::Channel>& channel) {
+    return channel->WaitForConnected(
+        std::chrono::system_clock::now() + std::chrono::seconds(2));
 }
 
 } // anonymous namespace
@@ -129,6 +202,123 @@ TEST(GrpcPluginIntegration, INT06_InitializeFailClosedMissingCerts) {
     EXPECT_FALSE(server.isRunning());
 }
 
+TEST(GrpcPluginIntegration, INT10_DevelopmentPlaintextAdminRequiresLoopback) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "0");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", "development");
+
+    GRPCServer external_server;
+    RPCServerConfig external_config = makeLoopbackConfig();
+    external_config.host = "0.0.0.0";
+    external_config.extra_config["admin_port"] = "52350";
+    ASSERT_TRUE(external_server.initialize(external_config));
+    EXPECT_FALSE(external_server.start());
+    EXPECT_FALSE(external_server.isRunning());
+    EXPECT_TRUE(external_server.getAdminAddress().empty());
+
+    GRPCServer loopback_server;
+    RPCServerConfig loopback_config = makeLoopbackConfig();
+    loopback_config.extra_config["admin_port"] = "52351";
+    ASSERT_TRUE(loopback_server.initialize(loopback_config));
+    ASSERT_TRUE(loopback_server.start());
+    EXPECT_EQ("127.0.0.1:52351", loopback_server.getAdminAddress());
+    EXPECT_TRUE(waitUntilReady(
+        grpc::CreateChannel(loopback_server.getAdminAddress(),
+                            grpc::InsecureChannelCredentials())));
+    loopback_server.stop();
+}
+
+TEST(GrpcPluginIntegration, INT11_ProductionRejectsPlaintextAdminListener) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "1");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", "production");
+
+    for (const auto& host : {"127.0.0.1", "0.0.0.0"}) {
+        GRPCServer server;
+        RPCServerConfig config = makeLoopbackConfig();
+        config.host = host;
+        config.extra_config["admin_port"] = "52352";
+        ASSERT_TRUE(server.initialize(config));
+        EXPECT_FALSE(server.start());
+        EXPECT_FALSE(server.isRunning());
+        EXPECT_TRUE(server.getAdminAddress().empty());
+    }
+}
+
+TEST(GrpcPluginIntegration, INT12_AdminListenerUsesServerTlsCredentials) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "1");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", "production");
+    const auto certificate_dir = certificateDirectory();
+
+    GRPCServer server;
+    RPCServerConfig config = makeLoopbackConfig();
+    config.host = "0.0.0.0";
+    config.tls_enabled = true;
+    config.auth_required = false;
+    config.tls_cert_path = (certificate_dir / "test_cert.pem").string();
+    config.tls_key_path = (certificate_dir / "test_key_2048.pem").string();
+    config.tls_ca_cert_path = (certificate_dir / "ca_cert.pem").string();
+    config.extra_config["admin_port"] = "52353";
+
+    ASSERT_TRUE(server.initialize(config));
+    ASSERT_TRUE(server.start());
+    EXPECT_TRUE(waitUntilReady(
+        makeTlsChannel("127.0.0.1:52353", false)));
+    EXPECT_FALSE(grpc::CreateChannel(
+        "127.0.0.1:52353",
+        grpc::InsecureChannelCredentials())->WaitForConnected(
+            std::chrono::system_clock::now() + std::chrono::milliseconds(250)));
+    server.stop();
+}
+
+TEST(GrpcPluginIntegration, INT13_AdminListenerUsesMtlsClientPolicy) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "1");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", "production");
+    const auto certificate_dir = certificateDirectory();
+
+    GRPCServer server;
+    RPCServerConfig config = makeLoopbackConfig();
+    config.tls_enabled = true;
+    config.auth_required = true;
+    config.tls_cert_path = (certificate_dir / "test_cert.pem").string();
+    config.tls_key_path = (certificate_dir / "test_key_2048.pem").string();
+    config.tls_ca_cert_path = (certificate_dir / "ca_cert.pem").string();
+    config.extra_config["admin_port"] = "52354";
+
+    ASSERT_TRUE(server.initialize(config));
+    ASSERT_TRUE(server.start());
+    EXPECT_TRUE(waitUntilReady(
+        makeTlsChannel("127.0.0.1:52354", true)));
+    EXPECT_FALSE(makeTlsChannel("127.0.0.1:52354", false)->WaitForConnected(
+        std::chrono::system_clock::now() + std::chrono::milliseconds(250)));
+    server.stop();
+}
+
+TEST(GrpcPluginIntegration, INT14_InvalidTlsFilesDoNotStartAdminListener) {
+    const auto test_dir =
+        std::filesystem::temp_directory_path() / "themis_rpc_grpc_invalid_admin_tls";
+    std::filesystem::remove_all(test_dir);
+    std::filesystem::create_directories(test_dir);
+    const auto cert_path = test_dir / "server.pem";
+    const auto key_path = test_dir / "server-key.pem";
+    const auto ca_path = test_dir / "ca.pem";
+    for (const auto& path : {cert_path, key_path, ca_path}) {
+        std::ofstream(path) << "not a PEM credential";
+    }
+
+    GRPCServer server;
+    RPCServerConfig config = makeLoopbackConfig();
+    config.tls_enabled = true;
+    config.auth_required = true;
+    config.tls_cert_path = cert_path.string();
+    config.tls_key_path = key_path.string();
+    config.tls_ca_cert_path = ca_path.string();
+    config.extra_config["admin_port"] = "52355";
+    ASSERT_TRUE(server.initialize(config));
+    EXPECT_FALSE(server.start());
+    EXPECT_FALSE(server.isRunning());
+    EXPECT_TRUE(server.getAdminAddress().empty());
+    std::filesystem::remove_all(test_dir);
+}
+
 // ============================================================================
 // GRPC-INT-07 — start() / stop() cycle; isRunning() tracks state correctly
 // ============================================================================
@@ -182,6 +372,7 @@ TEST(GrpcPluginIntegration, INT09_TlsReloadRestartsListener) {
     config.tls_cert_path = (certificate_dir / "test_cert.pem").string();
     config.tls_key_path = (certificate_dir / "test_key_2048.pem").string();
     config.tls_ca_cert_path = (certificate_dir / "ca_cert.pem").string();
+    config.extra_config["admin_port"] = "52356";
 
     GRPCServer server;
     ASSERT_TRUE(server.initialize(config));
@@ -192,6 +383,8 @@ TEST(GrpcPluginIntegration, INT09_TlsReloadRestartsListener) {
         (certificate_dir / "test_key_3072.pem").string(),
         (certificate_dir / "ca_cert.pem").string()));
     EXPECT_TRUE(server.isRunning());
+    EXPECT_TRUE(waitUntilReady(
+        makeTlsChannel("127.0.0.1:52356", false)));
 
     EXPECT_FALSE(server.reloadTls(
         (certificate_dir / "missing_cert.pem").string(),
