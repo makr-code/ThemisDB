@@ -13,10 +13,12 @@
  */
 
 #include <gtest/gtest.h>
-#define THEMIS_IMAGE_PLUGIN_DISABLE_EXPORT
 #include "onnx_clip/onnx_clip_plugin.h"
 
 #include <nlohmann/json.hpp>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <cstdio>
@@ -35,8 +37,13 @@ static PluginConfig makeConfig(const std::string& model_path,
 class OnnxClipModelHashTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        // Write a tiny placeholder file so the path exists on disk.
-        tmp_path_ = std::tmpnam(nullptr);  // NOLINT(cert-msc50-cpp)
+        static std::atomic<uint64_t> counter{0};
+        const auto timestamp =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto suffix = std::to_string(timestamp) + "_" +
+                            std::to_string(counter.fetch_add(1));
+        tmp_path_ = (std::filesystem::temp_directory_path() /
+                     ("themis_onnx_clip_hash_" + suffix + ".bin")).string();
         std::ofstream f(tmp_path_, std::ios::binary);
         f.write("dummy", 5);
     }
@@ -51,7 +58,7 @@ protected:
 
 // ── ONNX-HASH-01 ────────────────────────────────────────────────────────────
 // With no fn registered, requesting a digest must not silently succeed.
-TEST_F(OnnxClipModelHashTest, NoHashFnSkipsIntegrityCheck) {
+TEST_F(OnnxClipModelHashTest, NoHashFnFailsIntegrityCheckClosed) {
 #ifdef THEMIS_HAS_OPENSSL
     GTEST_SKIP() << "THEMIS_HAS_OPENSSL is ON — OpenSSL path active; skip.";
 #endif

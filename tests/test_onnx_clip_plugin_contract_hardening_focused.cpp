@@ -531,5 +531,7 @@ TEST_F(OnnxClipContractHardeningTest, EnforcesPayloadBoundsAndCountsOnlySuccesse
     };
     const auto results = plugin.generateEmbeddingBatch(batch);
     ASSERT_EQ(3u, results.size());
-    EXPECT_EQ(2u, plugin.getStatistics()["clip_batch_embeddings_total"].get<uint64_t>());
+    const auto stats = plugin.getStatistics();
+    EXPECT_EQ(2u, stats["clip_batch_embeddings_total"].get<uint64_t>());
+    EXPECT_EQ(2u, stats["total_timed_requests"].get<uint64_t>());
 }

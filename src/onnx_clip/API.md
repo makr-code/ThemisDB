@@ -81,7 +81,7 @@ version performs no model inference.
 
 `getStatistics()` returns `ready`, `backend`, `model_name`, `embedding_dim`,
 `max_batch_size`, `total_inferences`, `total_batches`, `total_images`,
-`total_text_inferences`, `total_errors`, `avg_latency_ms`, `runtime_mode`,
+`total_text_inferences`, `total_timed_requests`, `total_errors`, `avg_latency_ms`, `runtime_mode`,
 `degraded`, `degradation_reason`, `integrity_verified`, `mmap_enabled`,
 `last_error`, `reload_generation`, `reload_drain_timeout_total`, and
 `last_reload_drain_timeout`, plus

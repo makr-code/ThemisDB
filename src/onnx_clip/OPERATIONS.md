@@ -51,9 +51,9 @@ generation, and drain-timeout counters.
 
 The latency fields are integer milliseconds recorded per method call. Very fast
 reference calls can report `0 ms`; `avg_latency_ms` divides accumulated call
-latency by `total_inferences`. A batch adds one call duration while counting
-each image as an inference, so this value is neither a per-call mean nor a
-percentile or provider-only measure.
+latency by `total_timed_requests`, so a batch counts once as a request while its
+items still count separately in `total_inferences`. This is a request-level
+reference mean, not a percentile or provider-only measure.
 The batch counter named `clip_batch_embeddings_total` increases by image item
 count, while `total_batches` increases once per batch API request.
 

@@ -262,6 +262,7 @@ struct ONNXClipPlugin::Impl {
     uint64_t total_errors = 0;
     uint64_t total_images = 0;
     uint64_t total_text_inferences = 0;
+    uint64_t total_timed_requests = 0;
     double total_latency_ms = 0.0;
 
     // Prometheus-style counters (incremented under mutex)
@@ -766,9 +767,13 @@ bool ONNXClipPlugin::initialize(const PluginConfig& config, BackendType backend)
     std::string error;
     auto candidate = buildImpl(config, &backend, error);
     if (!candidate) {
-        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
-        std::lock_guard<std::mutex> current_lock(impl_->mutex);
-        impl_->last_error = error;
+        std::shared_ptr<Impl> current;
+        {
+            std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+            current = impl_;
+        }
+        std::lock_guard<std::mutex> current_lock(current->mutex);
+        current->last_error = error;
         return false;
     }
 
@@ -856,6 +861,7 @@ EmbeddingResult ONNXClipPlugin::generateEmbedding(
 
     snap->total_images++;
     snap->total_inferences++;
+    snap->total_timed_requests++;
     snap->total_latency_ms += static_cast<double>(dt_ms);
     if (result.success) {
         snap->clip_embeddings_total++;
@@ -929,6 +935,7 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
     snap->total_batches++;
     snap->total_images += static_cast<uint64_t>(images.size());
     snap->total_inferences += static_cast<uint64_t>(images.size());
+    snap->total_timed_requests++;
     snap->total_latency_ms += static_cast<double>(dt_ms);
     snap->clip_batch_embeddings_total += successful_items;
 
@@ -982,6 +989,7 @@ EmbeddingResult ONNXClipPlugin::generateTextEmbedding(const std::string& text) {
 
     snap->total_text_inferences++;
     snap->total_inferences++;
+    snap->total_timed_requests++;
     snap->total_latency_ms += static_cast<double>(dt_ms);
     if (result.success) {
         snap->clip_text_embeddings_total++;
@@ -1001,8 +1009,8 @@ nlohmann::json ONNXClipPlugin::getStatistics() const {
     }
     std::lock_guard<std::mutex> lock(snap->mutex);
 
-    const double avg_latency = snap->total_inferences > 0
-        ? snap->total_latency_ms / static_cast<double>(snap->total_inferences)
+    const double avg_latency = snap->total_timed_requests > 0
+        ? snap->total_latency_ms / static_cast<double>(snap->total_timed_requests)
         : 0.0;
 
     return nlohmann::json{
@@ -1024,6 +1032,7 @@ nlohmann::json ONNXClipPlugin::getStatistics() const {
         {"total_batches", snap->total_batches},
         {"total_images", snap->total_images},
         {"total_text_inferences", snap->total_text_inferences},
+        {"total_timed_requests", snap->total_timed_requests},
         {"total_errors", snap->total_errors},
         {"avg_latency_ms", avg_latency},
         {"clip_embeddings_total", snap->clip_embeddings_total},
@@ -1068,36 +1077,44 @@ bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
     std::string error;
     auto new_impl = buildImpl(new_config, nullptr, error);
     if (!new_impl) {
-        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
-        std::lock_guard<std::mutex> current_lock(impl_->mutex);
-        impl_->last_error = error;
+        std::shared_ptr<Impl> current;
+        {
+            std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+            current = impl_;
+        }
+        std::lock_guard<std::mutex> current_lock(current->mutex);
+        current->last_error = error;
         return false;
     }
 
     std::shared_ptr<Impl> old_impl;
     {
         std::lock_guard<std::mutex> pg(impl_swap_mtx_);
-        if (!impl_ || !impl_->ready) {
+        old_impl = impl_;
+    }
+    {
+        std::lock_guard<std::mutex> ol(old_impl->mutex);
+        if (!old_impl->ready) {
             return false;
         }
-        old_impl = impl_;
 
-        {
-            std::lock_guard<std::mutex> ol(old_impl->mutex);
-            new_impl->reload_generation = old_impl->reload_generation + 1;
-            new_impl->reload_drain_timeout_total =
-                old_impl->reload_drain_timeout_total;
-            new_impl->total_inferences          = old_impl->total_inferences;
-            new_impl->total_batches             = old_impl->total_batches;
-            new_impl->total_images              = old_impl->total_images;
-            new_impl->total_text_inferences     = old_impl->total_text_inferences;
-            new_impl->total_errors              = old_impl->total_errors;
-            new_impl->total_latency_ms          = old_impl->total_latency_ms;
-            new_impl->clip_embeddings_total     = old_impl->clip_embeddings_total;
-            new_impl->clip_text_embeddings_total      = old_impl->clip_text_embeddings_total;
-            new_impl->clip_batch_embeddings_total     = old_impl->clip_batch_embeddings_total;
-        }
+        new_impl->reload_generation = old_impl->reload_generation + 1;
+        new_impl->reload_drain_timeout_total =
+            old_impl->reload_drain_timeout_total;
+        new_impl->total_inferences          = old_impl->total_inferences;
+        new_impl->total_batches             = old_impl->total_batches;
+        new_impl->total_images              = old_impl->total_images;
+        new_impl->total_text_inferences     = old_impl->total_text_inferences;
+        new_impl->total_timed_requests      = old_impl->total_timed_requests;
+        new_impl->total_errors              = old_impl->total_errors;
+        new_impl->total_latency_ms          = old_impl->total_latency_ms;
+        new_impl->clip_embeddings_total     = old_impl->clip_embeddings_total;
+        new_impl->clip_text_embeddings_total      = old_impl->clip_text_embeddings_total;
+        new_impl->clip_batch_embeddings_total     = old_impl->clip_batch_embeddings_total;
+    }
 
+    {
+        std::lock_guard<std::mutex> pg(impl_swap_mtx_);
         impl_ = new_impl;  // Publish new Impl; new requests will snap it.
     }
 
