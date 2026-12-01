@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -53,6 +53,22 @@ as evidence of loaded weights or semantic quality.
 - [ ] Complete v3.0.0 Waves 5–7: add only validated acceleration/optimization,
   operational and supply-chain controls, and release acceptance evidence
   (Target: v3.0.0).
+
+### Issue #7533 hardening closure
+
+- [x] Explicitly identify the executable image/text path as a degraded reference
+  mode in `EmbeddingResult` and statistics.
+- [x] Reject unsupported provider labels, invalid configuration types/ranges,
+  partial/unverifiable integrity requests, and requested mmap failures.
+- [x] Publish initialization/reload state atomically, preserve the active
+  generation after candidate rejection, and expose reload drain timeouts.
+- [x] Add focused normal, invalid, degraded, resource-limit, integrity, and
+  failed-reload checks and register the root-level contract tests.
+- [x] Define reproducible safety and bounded-recovery gates in
+  `PERFORMANCE_EXPECTATIONS.md`.
+- [ ] Replace reference vectors with approved learned ONNX image/text inference
+  and record model-backed correctness/retrieval/performance evidence. This item
+  remains open and blocks any semantic CLIP claim.
 
 ## Bounded Functional Contract Packets
 

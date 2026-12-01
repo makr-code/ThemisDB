@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,20 @@ used as plugin latency, throughput, memory, or release-gate evidence.
 The former OC/ONXG/NG tables and benchmark mappings in this file are retired:
 their cited cases and release thresholds are not validated for the current
 implementation. No replacement numeric values are asserted here.
+
+## Reproducible hardening gates
+
+The reference-path safety gates are measurable and must pass before release:
+
+| Gate | Reproducible check |
+|---|---|
+| Contract correctness | `ctest -R 'test_onnx_clip_plugin(_contract_hardening_focused)?_OnnxClipFocused' --output-on-failure`: 100% pass |
+| Normal lifecycle | initialization, readiness, shutdown, batching, and hot reload complete within the registered 120-second CTest timeout |
+| Invalid configuration | wrong types, unsupported providers, out-of-range dimension/batch values, and partial/inaccessible integrity state return failure |
+| Degraded result labeling | every successful reference image/text result has `degraded=true`, a reason, and matching statistics |
+| Resource bounds | image >64 MiB, text >1 MiB, dimension >16384, and batch chunk >4096 are rejected |
+| Recovery bounds | no retry loop exists; mmap and digest attempts are single bounded operations, and reload drain is bounded by 30 seconds with timeout counters |
+| Observability | successful batch counters exclude failed items; initialization/reload rejection sets `last_error` |
 
 ## Evidence required before publishing targets
 

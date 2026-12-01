@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,16 +33,15 @@ algorithm and completing model-backed evaluation.
 
 - Check the return value of `initialize()` and keep the plugin out of traffic on
   failure; separately check `isReady()` after initialization.
-- Set `model.embedding_dim` to the consuming index dimension. Non-positive
-  values silently revert to 512; positive values have no upper clamp.
+- Set `model.embedding_dim` to the consuming index dimension. Present values
+  outside 1–16384 reject initialization.
 - Configure `max_batch_size` to a resource-appropriate positive value. The
-  source clamps it to at least 1, but does not impose an upper limit.
+  accepted range is 1–4096.
 - Enforce maximum input bytes and total batch size at the host/API layer.
   `max_batch_size` bounds sequential processing chunks, not total request or
   result allocation.
-- Treat backend enum/string values and `model.name` as labels/configuration.
-  `BackendType::AUTO` selects CPU; other initialization enums are not runtime
-  provider probes.
+- Treat `model.name` as a label. Only CPU/AUTO initialization values and
+  `cpu`/`auto` reload strings are accepted; other provider labels reject.
 
 ### Artifact integrity
 
@@ -50,18 +49,20 @@ algorithm and completing model-backed evaluation.
   `model.expected_sha256`.
 - In builds with `THEMIS_HAS_OPENSSL`, the source computes SHA-256 and fails
   initialization/reload on read error or mismatch.
-- In builds without OpenSSL, register `ModelHashFn`. If no callback is set, the
-  source skips the digest check. Hardened deployments must fail configuration
-  review rather than assume the expected digest was enforced.
+- In builds without OpenSSL, register `ModelHashFn`. If no callback is set,
+  initialization/reload fails closed whenever an expected digest is supplied.
+- A non-empty expected digest requires a model path and exactly 64 hexadecimal
+  characters. An invalid, unreadable, or mismatched artifact is rejected.
 - Keep artifact paths access-controlled. A digest match proves equality to the
   configured digest only; it does not prove provenance, ONNX validity, or that
   this implementation uses those bytes for inference.
 
 ### Mapping and reload
 
-- `enable_mmap_loading` is a top-level boolean defaulting to false. It attempts
-  read-only file mapping on supported code paths but the pointer is not used by
-  an inference session. It is not a model loading or acceleration guarantee.
+- `enable_mmap_loading` is a top-level boolean defaulting to false. If enabled,
+  it requires `model.path`; mapping failure rejects activation. A successful
+  mapping is observable through `mmap_enabled` but the pointer is not used by an
+  inference session and is not an acceleration guarantee.
 - `reloadModel()` rejects a non-ready current plugin and validates configured
   digest before publication. It publishes the replacement before waiting up to
   30 seconds for old-snapshot requests to drain.
@@ -71,8 +72,11 @@ algorithm and completing model-backed evaluation.
 
 ## Data, availability, and observability
 
-- Reject failed results: empty image bytes and empty text return
+- Reject failed results and reject degraded model semantics unless a caller has
+  an explicit reference-evaluation policy. Empty image bytes and empty text return
   `success=false`; a call when not ready returns a structured failed result.
+- Image payloads above 64 MiB and text payloads above 1 MiB return
+  `success=false`.
 - Do not assume input decoding, MIME validation, semantic quality, or
   image/text-space alignment. These are absent from the source implementation.
 - Store derived vectors only under the host's data access, retention, and

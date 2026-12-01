@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,12 +26,13 @@ assumption that a model was loaded merely because initialization succeeded.
 
 - Initialize before routing requests; `healthCheck()` reports only ready state
   plus positive embedding dimension.
-- The default output dimension is 512. The default sequential chunk size is
-  16 for CPU and 64 for other backend labels. Configured chunk sizes have a
-  minimum of 1 but no source-level maximum.
-- Bound request count and payload bytes in the API/service layer. The batch
-  method retains one result per input; chunking does not bound total request
-  allocation.
+- The only accepted backend is CPU (`AUTO` resolves to CPU). Other provider
+  labels reject initialization/reload.
+- The default output dimension is 512 (valid range 1–16384). The default
+  sequential chunk size is 16 (valid range 1–4096).
+- Image inputs above 64 MiB and text inputs above 1 MiB fail per item. Continue
+  to bound total batch item count at the host/API layer: the batch method retains
+  one result per input, and chunking does not bound total request allocation.
 - Calls on a plugin instance are serialized by its implementation mutex.
   Concurrency at the service layer can therefore queue on a single instance.
 - Shutdown marks the current instance not ready and releases mmap resources.
@@ -44,6 +45,9 @@ error count, average latency, and three counters named
 `clip_embeddings_total`, `clip_text_embeddings_total`, and
 `clip_batch_embeddings_total`. These values are protected by the plugin mutex
 and returned as JSON. They are not exported automatically to Prometheus.
+The snapshot also reports `runtime_mode=reference`, `degraded=true`,
+`degradation_reason`, integrity/mmap activation, `last_error`, reload
+generation, and drain-timeout counters.
 
 The latency fields are integer milliseconds recorded per method call. Very fast
 reference calls can report `0 ms`; `avg_latency_ms` divides accumulated call
@@ -56,13 +60,15 @@ count, while `total_batches` increases once per batch API request.
 ## Routine checks
 
 1. At startup, verify `initialize()` returns true, `isReady()` is true, and
-   `healthCheck()` passes.
+   `healthCheck()` passes, then apply an explicit policy before consuming any
+   output where `degraded=true`.
 2. Verify configured dimension and `max_batch_size` match caller/index
    expectations.
 3. During operation, sample statistics and compare errors/counts with the
    caller's request telemetry; plugin counters do not identify callers.
 4. Before reload, retain the previous configuration and collect a statistics
    snapshot. A false reload result can occur after new-state publication.
+   Inspect `last_error` and `last_reload_drain_timeout` before retrying.
 5. Before enabling real inference in a future implementation, require a
    model-backed validation set, provider-level health checks, and revised
    memory/latency limits.
@@ -74,7 +80,8 @@ model session, emit its own metrics, or undo vector writes in a database. For
 these actions use the host application/database's procedures. If semantic
 quality is unexpected, this source implementation has no learned model to
 recover; escalate as a capability/rollout mismatch rather than retrying the
-same input.
+same input. There is no automatic retry or fallback loop. Requested mmap or
+integrity enforcement fails once with a diagnostic in `last_error`.
 
 See [`RUNBOOK.md`](./RUNBOOK.md) for symptom-specific triage and reload
 rollback conditions.
