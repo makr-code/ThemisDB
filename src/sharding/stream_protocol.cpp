@@ -1500,22 +1500,21 @@ StreamTransferTask::~StreamTransferTask() {
  * @return True if the task was accepted for scheduling.
  */
 bool StreamTransferTask::start() {
-    bool expected = false;
-    if (!started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        return false;
-    }
-
     const auto now = StreamClock::now();
     const auto deadline_ms = config_.timeout_ms > 0
         ? config_.timeout_ms
         : DEFAULT_TIMEOUT_MS;
-    deadline_ = now + std::chrono::milliseconds(deadline_ms);
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        bool expected = false;
+        if (!started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+            return false;
+        }
+        deadline_ = now + std::chrono::milliseconds(deadline_ms);
         progress_.start_time = now;
         progress_.last_activity = now;
+        running_.store(true, std::memory_order_release);
     }
-    running_.store(true, std::memory_order_release);
     if (!scheduleTransferStep(now)) {
         failed_.store(true, std::memory_order_release);
         running_.store(false, std::memory_order_release);
@@ -1546,11 +1545,16 @@ void StreamTransferTask::resume() {
  * @details Calls: store(), notify_all().
  */
 void StreamTransferTask::abort() {
-    running_.store(false, std::memory_order_release);
-    if (!complete_.load(std::memory_order_acquire)) {
-        failed_.store(true, std::memory_order_release);
+    bool was_started = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        running_.store(false, std::memory_order_release);
+        if (!complete_.load(std::memory_order_acquire)) {
+            failed_.store(true, std::memory_order_release);
+        }
+        was_started = started_.load(std::memory_order_acquire);
     }
-    if (started_.load(std::memory_order_acquire)) {
+    if (was_started) {
         StreamTransferScheduler::instance().cancelAndWait(scheduler_owner_id_);
     }
 }
@@ -1597,29 +1601,24 @@ StreamFileProgress StreamTransferTask::getProgress() const {
  * @return True if a current or new step is scheduled.
  */
 bool StreamTransferTask::scheduleTransferStep(StreamClock::time_point when) {
-    uint64_t generation = 0;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!running_.load(std::memory_order_acquire)) {
-            return false;
-        }
-        if (step_scheduled_ && scheduled_at_ <= when) {
-            return true;
-        }
-        if (step_scheduled_) {
-            StreamTransferScheduler::instance().cancelPending(scheduler_owner_id_);
-        }
-        step_scheduled_ = true;
-        scheduled_at_ = when;
-        generation = ++scheduled_generation_;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!running_.load(std::memory_order_acquire)) {
+        return false;
     }
-
+    if (step_scheduled_ && scheduled_at_ <= when) {
+        return true;
+    }
+    if (step_scheduled_) {
+        StreamTransferScheduler::instance().cancelPending(scheduler_owner_id_);
+    }
+    step_scheduled_ = true;
+    scheduled_at_ = when;
+    const auto generation = ++scheduled_generation_;
     const bool accepted = StreamTransferScheduler::instance().schedule(
         scheduler_owner_id_,
         when,
         [this, generation] { transferLoop(generation); });
     if (!accepted) {
-        std::lock_guard<std::mutex> lock(mutex_);
         if (scheduled_generation_ == generation) {
             step_scheduled_ = false;
             running_.store(false, std::memory_order_release);
@@ -1702,38 +1701,43 @@ void StreamTransferTask::transferLoop(uint64_t generation) {
                 const auto chunk = createChunk(*chunk_index);
                 if (!chunk || StreamClock::now() >= deadline_) {
                     mark_failed = true;
-                } else if (sendChunk(*chunk)) {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    if (next_chunk_to_send_ == *chunk_index) {
-                        ++next_chunk_to_send_;
-                    }
-                    if (active_chunk_ == chunk_index) {
-                        active_chunk_.reset();
-                        active_retry_count_ = 0;
-                    }
-                    progress_.bytes_transferred += chunk->uncompressed_size;
-                    ++progress_.chunks_transferred;
-                    progress_.last_activity = StreamClock::now();
                 } else {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    if (active_retry_count_ < std::min(config_.max_retries, kMaxStreamRetryCount) &&
-                        StreamClock::now() < deadline_) {
-                        ++active_retry_count_;
-                        ++progress_.retry_count;
-                        uint64_t delay_ms = std::min<uint32_t>(
-                            config_.retry_delay_ms == 0 ? 1 : config_.retry_delay_ms,
-                            kMaxStreamRetryDelayMs);
-                        for (uint32_t retry = 1; retry < active_retry_count_; ++retry) {
-                            delay_ms = std::min<uint64_t>(delay_ms * 2, kMaxStreamRetryDelayMs);
+                    const bool sent = sendChunk(*chunk);
+                    if (StreamClock::now() >= deadline_) {
+                        mark_failed = true;
+                    } else if (sent) {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        if (next_chunk_to_send_ == *chunk_index) {
+                            ++next_chunk_to_send_;
                         }
-                        next_step = std::min(
-                            StreamClock::now() + std::chrono::milliseconds(delay_ms),
-                            deadline_);
-                    } else {
                         if (active_chunk_ == chunk_index) {
                             active_chunk_.reset();
+                            active_retry_count_ = 0;
                         }
-                        mark_failed = true;
+                        progress_.bytes_transferred += chunk->uncompressed_size;
+                        ++progress_.chunks_transferred;
+                        progress_.last_activity = StreamClock::now();
+                    } else {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        if (active_retry_count_ < std::min(config_.max_retries, kMaxStreamRetryCount) &&
+                            StreamClock::now() < deadline_) {
+                            ++active_retry_count_;
+                            ++progress_.retry_count;
+                            uint64_t delay_ms = std::min<uint32_t>(
+                                config_.retry_delay_ms == 0 ? 1 : config_.retry_delay_ms,
+                                kMaxStreamRetryDelayMs);
+                            for (uint32_t retry = 1; retry < active_retry_count_; ++retry) {
+                                delay_ms = std::min<uint64_t>(delay_ms * 2, kMaxStreamRetryDelayMs);
+                            }
+                            next_step = std::min(
+                                StreamClock::now() + std::chrono::milliseconds(delay_ms),
+                                deadline_);
+                        } else {
+                            if (active_chunk_ == chunk_index) {
+                                active_chunk_.reset();
+                            }
+                            mark_failed = true;
+                        }
                     }
                 }
             }
