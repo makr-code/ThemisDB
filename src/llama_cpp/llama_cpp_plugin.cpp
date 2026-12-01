@@ -77,6 +77,18 @@ bool LlamaCppPlugin::loadModel(const std::string& model_path, const json& config
                 wrapper_cfg.n_batch = config["n_batch"].get<int>();
             if (config.contains("n_threads") && config["n_threads"].is_number())
                 wrapper_cfg.n_threads = config["n_threads"].get<int>();
+            wrapper_cfg.inference_vram_device_id =
+                config.value("inference_vram_device_id", std::string{});
+            if (config.contains("inference_vram_budget_mb") &&
+                config["inference_vram_budget_mb"].is_number_unsigned()) {
+                wrapper_cfg.inference_vram_budget_mb =
+                    config["inference_vram_budget_mb"].get<size_t>();
+            }
+            if (config.contains("inference_vram_reservation_mb") &&
+                config["inference_vram_reservation_mb"].is_number_unsigned()) {
+                wrapper_cfg.inference_vram_reservation_mb =
+                    config["inference_vram_reservation_mb"].get<size_t>();
+            }
             // Disable the response cache to avoid an unconditional RocksDB
             // initialisation during startup (matches LlamaWrapper default comment).
             wrapper_cfg.enable_response_cache = false;
@@ -636,7 +648,28 @@ llm::LLMCapabilities LlamaCppPlugin::getCapabilities() const {
     cap.supports_rag          = true;
     cap.supports_function_call = true;
     cap.plugin_version        = "2.1.0";
+#ifdef THEMIS_LLM_ENABLED
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (wrapper_) {
+        cap.gpu_accelerated = wrapper_->getCapabilities().gpu_accelerated;
+    }
+#endif
     return cap;
+}
+
+std::optional<llm::InferenceMemoryEstimate> LlamaCppPlugin::estimatePeakInferenceVram(
+    const llm::InferenceRequest& request,
+    llm::InferenceWorkload workload) const {
+#ifdef THEMIS_LLM_ENABLED
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (wrapper_) {
+        return wrapper_->estimatePeakInferenceVram(request, workload);
+    }
+#else
+    (void)request;
+    (void)workload;
+#endif
+    return std::nullopt;
 }
 
 json LlamaCppPlugin::getMemoryStats() const {

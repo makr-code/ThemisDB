@@ -131,6 +131,9 @@ public:
     );
 
     llm::LLMCapabilities getCapabilities() const override;
+    [[nodiscard]] std::optional<llm::InferenceMemoryEstimate>
+    estimatePeakInferenceVram(const llm::InferenceRequest& request,
+                              llm::InferenceWorkload workload) const override;
     json getMemoryStats() const override;
     json getPerformanceStats() const override;
 

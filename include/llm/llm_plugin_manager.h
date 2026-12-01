@@ -33,14 +33,6 @@ namespace rocksdb {
 namespace themis {
 namespace llm {
 
-/// @brief Indicates managed inference was rejected because process or model capacity is full.
-/// @note HTTP entry points map this condition to 429 with a `Retry-After` hint.
-class InferenceAdmissionRejected : public std::runtime_error {
-public:
-    InferenceAdmissionRejected()
-        : std::runtime_error("LLM inference capacity is full") {}
-};
-
 // Forward declaration
 class SSMStateRocksDBStore;
 
