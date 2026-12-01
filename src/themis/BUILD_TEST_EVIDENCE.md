@@ -48,6 +48,10 @@ Human_Author: "unknown"
 > real Protobuf credential/authorization tests; no C++ execution result was
 > available in the local environment. The native fixture itself was compiled
 > standalone with C++20 GCC, confirming its translation unit is valid.
+> A later continuation added a canonical `ModuleLoader` denial benchmark and
+> reclassified direct OS loading plus synthetic/UDP wire dispatch as
+> non-gating diagnostics. No representative benchmark run was produced in
+> this environment.
 > No build, test, or benchmark execution was performed for this documentation
 > review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness
