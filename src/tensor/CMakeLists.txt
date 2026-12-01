@@ -33,6 +33,7 @@ set(THEMIS_TENSOR_SOURCES
     tensor_core_bridge.cpp
     dream_candidate_store.cpp
     dream_orchestrator.cpp
+    dream_promotion_controller.cpp
     tensor_error_handling.cpp
     tensor_fingerprint_graph.cpp
     tensor_index.cpp
