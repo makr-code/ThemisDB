@@ -55,7 +55,7 @@ owner.
 | YOLO initialize fails with ONNX enabled | Missing/invalid model path or ONNX session creation error | Verify model provenance, readability, export compatibility, and provider setup; restore known-good model/config |
 | Decode/preprocessing failure | Invalid bytes, unsupported format, or missing OpenCV decode path | Validate input contract upstream; do not silently retry with zero/raw pixels |
 | Inference latency/error rate increases | Input size, provider, model, or resource pressure changed | Compare counters/average latency and deployment baseline; shed or pause image work at the caller boundary |
-| `ready=true` but all operations fail | Stub build or actual runtime failure | Treat as unavailable; verify actual operation result, not readiness flag |
+| `ready=true` but all operations fail | A request-specific decode/inference failure after successful activation | Inspect `error_message` and counters; readiness confirms activation, not that every input/model call succeeds |
 
 ## Recovery and rollback
 

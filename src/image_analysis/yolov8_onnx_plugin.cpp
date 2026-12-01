@@ -68,6 +68,8 @@ constexpr int kDefaultMaxDimension = 4096;
 constexpr std::size_t kDefaultMaxImageBytes = 64U * 1024U * 1024U;
 constexpr std::size_t kMaxSupportedImageBytes = 256U * 1024U * 1024U;
 constexpr int kMaxDetectionsLimit = 10000;
+constexpr std::size_t kMaxLabels = 10000;
+constexpr std::size_t kMaxOutputValues = 50U * 1024U * 1024U;
 
 bool isUnitInterval(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
@@ -104,6 +106,9 @@ static std::vector<std::string> loadLabels(const std::string& path) {
     while (std::getline(in, line)) {
         if (!line.empty()) {
             labels.push_back(line);
+            if (labels.size() > kMaxLabels) {
+                return {};
+            }
         }
     }
     return labels;
@@ -236,6 +241,11 @@ struct YOLOv8OnnxPlugin::Impl {
         }
 
 #ifdef HAVE_ONNXRUNTIME
+#ifndef HAVE_OPENCV
+        initialization_error =
+            "YOLOv8OnnxPlugin requires OpenCV support to decode image input";
+        return false;
+#endif
         if (model_path.empty()) {
             initialization_error = "YOLOv8 model_path is required";
             return false;
@@ -520,6 +530,11 @@ struct YOLOv8OnnxPlugin::Impl {
             return result;
         }
 
+        if (outputs.empty()) {
+            result.success = false;
+            result.error_message = "ONNX inference returned no output tensor";
+            return result;
+        }
         auto tensor_info = outputs[0].GetTensorTypeAndShapeInfo();
         const auto& shape = tensor_info.GetShape();
         if (tensor_info.GetElementType() !=
@@ -544,6 +559,12 @@ struct YOLOv8OnnxPlugin::Impl {
                 return result;
             }
             total *= static_cast<size_t>(d);
+        }
+        if (total > kMaxOutputValues) {
+            result.success = false;
+            result.error_message =
+                "ONNX output tensor exceeds the configured processing budget";
+            return result;
         }
         const float* raw = outputs[0].GetTensorData<float>();
         std::vector<float> raw_vec(raw, raw + total);

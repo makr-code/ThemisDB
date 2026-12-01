@@ -138,6 +138,11 @@ struct TesseractOCRPlugin::Impl {
         }
 
 #ifdef HAVE_TESSERACT
+#ifndef HAVE_OPENCV
+        initialization_error =
+            "TesseractOCRPlugin requires OpenCV support to decode image input";
+        return false;
+#endif
         api = std::make_unique<tesseract::TessBaseAPI>();
         const char* data_dir =
             tessdata_path.empty() ? nullptr : tessdata_path.c_str();
@@ -212,6 +217,14 @@ struct TesseractOCRPlugin::Impl {
         if (ri != nullptr) {
             do {
                 const float word_conf = ri->Confidence(level);
+                if (!std::isfinite(word_conf)) {
+                    delete ri;
+                    api->Clear();
+                    ocr.success = false;
+                    ocr.error_message =
+                        "Tesseract returned a non-finite word confidence";
+                    return ocr;
+                }
                 if ((word_conf / 100.0f) < effective_conf_01) {
                     continue;
                 }
@@ -221,7 +234,16 @@ struct TesseractOCRPlugin::Impl {
                 }
 
                 int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-                ri->BoundingBox(level, &x1, &y1, &x2, &y2);
+                if (!ri->BoundingBox(level, &x1, &y1, &x2, &y2) ||
+                    x2 <= x1 || y2 <= y1 || x1 < 0 || y1 < 0 ||
+                    x2 > img_w || y2 > img_h) {
+                    delete ri;
+                    api->Clear();
+                    ocr.success = false;
+                    ocr.error_message =
+                        "Tesseract returned invalid word bounding-box geometry";
+                    return ocr;
+                }
 
                 OcrWord w;
                 w.text       = std::string(word_ptr.get());

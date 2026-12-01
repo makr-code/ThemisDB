@@ -147,21 +147,19 @@ the functional findings.
    whitelist and `min_confidence`; execution is always CPU. With OpenCV,
    `runOcr()` decodes encoded bytes to grayscale and passes the decoded width,
    height and row stride to Tesseract. `ImageMetadata` is ignored.
-2. Without OpenCV, it instead infers `floor(sqrt(byte_count))` for **both**
-   dimensions and uses one byte/channel with that stride. Non-square tails
-   are unused; supplied metadata cannot express a rectangular raw image here.
-   There is no explicit empty/byte/dimension/product budget before this path.
+2. Initialization requires OpenCV for encoded-image inference. No raw-square
+   interpretation is performed; empty or over-budget vectors and decoder
+   absence return structured failures. Supplied metadata is still ignored.
 3. Full UTF-8 page text is extracted before filtering word results. Words are
    retained when `word_confidence / 100 >= effective_threshold`, and their
-   pixel boxes are divided by decoded (or inferred square) dimensions.
+   pixel boxes are divided by decoded dimensions.
    The bounding-box API return value is not checked. `OcrResult.words` keeps
    confidence on the 0–100 scale; `DetectionResult` uses 0–1 and word text
    as `label`. Filtering boxes does not filter `full_text`.
 4. The typed OCR result is copied into the per-instance last-result cache,
    then mapped to generic detections; the generic result has no transcript.
-   The header documents configured `min_confidence` as 0–100, but the code
-   compares it directly against normalized confidence. A value of `50`
-   therefore differs from a per-call threshold of `0.5`.
+   Configured `min_confidence` and per-call thresholds use normalized 0–1
+   semantics; NaN and out-of-range values fail.
 
 Decoded dimensions are the coordinate reference, not metadata dimensions;
 neither result carries those dimensions or an image/request identity. No EXIF

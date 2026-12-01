@@ -216,6 +216,17 @@ TEST(YOLOv8PluginNoFixtureTest, RejectsInvalidConfiguration) {
               std::string::npos);
 }
 
+TEST(ImageAnalysisConfigTest, ReportsInvalidPresentType) {
+    PluginConfig cfg({{"max_image_bytes", "not-a-number"}});
+    bool valid = true;
+    EXPECT_EQ(cfg.getValidated<std::size_t>("max_image_bytes", 64, valid), 64);
+    EXPECT_FALSE(valid);
+
+    bool missing_valid = true;
+    EXPECT_EQ(cfg.getValidated<int>("optional_limit", 7, missing_valid), 7);
+    EXPECT_TRUE(missing_valid);
+}
+
 // ---------------------------------------------------------------------------
 // TesseractOCR tests
 // ---------------------------------------------------------------------------

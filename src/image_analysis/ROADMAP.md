@@ -59,12 +59,11 @@ simulation, stub or legacy test change is made by this documentation update.
 ### IMG-FUNC-01
 
 - [ ] **OPEN · P0 — Make OCR input geometry, confidence and transcript/box outcomes explicit.**
-  - **Observed → target:** OCR ignores metadata, decodes grayscale only with
-    OpenCV, otherwise invents square dimensions from byte length; configured
-    0–100 confidence is used as though 0–1. Define encoded input versus an
-    explicitly supported raw geometry/stride contract (or reject raw mode),
-    checked dimensions/byte products and one documented threshold conversion.
-    Preserve the distinction between unfiltered page text and filtered words.
+  - **Observed → target:** Metadata remains ignored, while the implemented
+    contract now requires OpenCV, bounds encoded bytes, and uses normalized
+    0–1 confidence. Native rectangular-image and transcript/box acceptance
+    evidence remains open. Preserve the distinction between unfiltered page
+    text and filtered words.
   - **Affected files / evidence:** `src/image_analysis/tesseract_ocr_plugin.cpp`
     lines 97–200, 295–356;
     `include/plugins/tesseract_ocr_plugin.h` lines 15–38, 64–86, 128–146;
@@ -96,11 +95,10 @@ simulation, stub or legacy test change is made by this documentation update.
 ### IMG-FUNC-02
 
 - [ ] **OPEN · P0 — Validate YOLO tensor schema and coordinate/NMS completeness.**
-  - **Observed → target:** configurable input dimensions and label counts feed
-    a fixed 84-channel/8400-anchor parser with only a minimum-size check.
-    Validate float dtype/rank/batch/channel/anchor dimensions before access;
-    support a declared shape set or reject incompatible models at activation.
-    Bind label mapping and stretch/inverse geometry to that model contract.
+  - **Observed → target:** The parser now validates float rank-3
+    `[1, classes+4, anchors]` output and rejects incompatible labels/non-finite
+    values before access. Native shape fixtures and the remaining geometry/NMS
+    quality evidence are still required.
   - **Affected files / evidence:** `src/image_analysis/yolov8_onnx_plugin.cpp`
     lines 177–237, 244–397, 408–456;
     `include/plugins/yolov8_onnx_plugin.h`;
@@ -134,12 +132,11 @@ simulation, stub or legacy test change is made by this documentation update.
 ### IMG-FUNC-03
 
 - [ ] **OPEN · P1 — Align effective options, device and capabilities with execution.**
-  - **Observed → target:** readiness/health and static detection flags can be
-    true without native inference; typed config errors silently default.
-    YOLO advertises an unread mmap option and can echo a non-CPU/CUDA backend
-    without installing that provider. Report only supported/effective
-    capabilities/options and requested-versus-selected provider accurately.
-    Explicitly separate runtime/decoder/model availability from initialization.
+  - **Observed → target:** Missing runtime/decoder/model state now fails
+    readiness, present wrong-typed configuration fails, and explicitly
+    requested CUDA fails if its provider is unavailable. AUTO may still fall
+    back to CPU. Reporting and capability selection still require integration
+    evidence, and the manager remains unimplemented.
   - **Affected files / evidence:** `include/plugins/image_analysis_interface.h`
     lines 217–266, 389–412; `include/plugins/tesseract_ocr_plugin.h`;
     `include/plugins/yolov8_onnx_plugin.h`;
@@ -334,7 +331,7 @@ This plan is a proposed module delivery sequence, not a release commitment or ev
 - **Priority / estimate:** P0; 2–3 person-weeks.
 - **Goal:** Establish exactly which supported builds produce usable real inference, separately from dependency-absent error paths.
 - **Tasks:**
-  - [ ] Register the image-analysis targets in the standard build, or explicitly document and test the supported standalone build path; make feature options and dependency discovery consistent (Target: v2.5.0).
+  - [x] Register the image-analysis targets in the standard build through explicit default-off feature options (Target: v2.5.0).
   - [ ] Add CI/configuration coverage for Tesseract, ONNX Runtime, and OpenCV present/absent combinations that the project elects to support (Target: v2.5.0).
   - [ ] Run focused tests once with optional runtimes absent and once with real runtimes enabled; record compiler, dependency versions, feature flags, model/tessdata identities, and outputs (Target: v2.5.0).
 - **Dependencies:** Maintainer decision on standard-build inclusion; supported OS/compiler matrix; reproducible runtime/model fixtures.
@@ -347,7 +344,7 @@ This plan is a proposed module delivery sequence, not a release commitment or ev
 - **Goal:** Reject invalid or over-budget inputs deterministically and make decoder/runtime behavior explicit.
 - **Tasks:**
   - [ ] Define and enforce limits for encoded bytes, decoded width/height, pixel count, and tensor allocation before inference (Target: v2.5.0).
-  - [ ] Reject empty, malformed, unsupported-format, and oversized inputs with structured errors; remove the silent zero-tensor/no-decode behavior for encoded input when OpenCV is absent, or make raw-pixel input an explicit documented mode (Target: v2.5.0).
+  - [~] Empty and over-budget input plus unavailable decoding return structured errors; native malformed-format fixtures and pre-inference size-boundary assertions remain open (Target: v2.5.0).
   - [ ] Define a deployment path policy for model and label files and a verifiable integrity/provenance record; do not treat an untrusted digest as authenticity proof (Target: v2.5.0).
   - [ ] Add negative tests around size boundaries, malformed payloads, missing/unreadable artifacts, and dependency fallback; run memory/address sanitizers where supported (Target: v2.5.0).
 - **Dependencies:** Wave 1 build matrix; operator agreement on image size/resource defaults and trusted artifact distribution.
