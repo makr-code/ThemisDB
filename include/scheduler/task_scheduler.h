@@ -113,11 +113,9 @@ struct ScheduledTask {
     // ── Starvation prevention via aging ──────────────────────────────────
     /// How many consecutive scheduler ticks this task was ready-but-skipped
     /// (due to the concurrency limit being reached).  When this counter
-    /// reaches the configured `aging_threshold` the scheduler temporarily
-    /// treats the task as having NORMAL priority (LOW→NORMAL) or HIGH
-    /// priority (NORMAL→HIGH) so that it cannot be starved indefinitely by
-    /// higher-priority tasks.  The counter is reset to 0 when the task is
-    /// dispatched or when the task is disabled.
+    /// reaches the configured `aging_threshold`, the scheduler advances the
+    /// task's effective priority by one level per threshold until it reaches
+    /// HIGH. The counter is reset to 0 when the task is dispatched or disabled.
     uint32_t consecutive_skips = 0;
 
     // ── Error categorization ──────────────────────────────────────────────
@@ -132,6 +130,7 @@ struct ScheduledTask {
      * TIMEOUT       – the task exceeded its configured timeout
      * RESOURCE      – the task was rejected due to resource / rate limits
      * SECURITY      – rejected by security validation
+     * CANCELLED     – execution was cancelled during scheduler shutdown
      */
     enum class ErrorCategory {
         NONE,
@@ -139,7 +138,8 @@ struct ScheduledTask {
         PERMANENT,
         TIMEOUT,
         RESOURCE,
-        SECURITY
+        SECURITY,
+        CANCELLED
     };
 
     // Statistics
@@ -153,7 +153,15 @@ struct ScheduledTask {
     std::chrono::system_clock::time_point last_failure_time;
     
     // Resource limits
-    std::chrono::milliseconds timeout{std::chrono::minutes(10)};  // Execution timeout
+    /**
+     * @brief Runtime limit for a completed task attempt.
+     *
+     * The scheduler records a TIMEOUT failure when an attempt returns after
+     * this duration. Function callbacks are synchronous and must cooperate
+     * with external cancellation; the scheduler cannot preempt arbitrary
+     * callback code while it is running.
+     */
+    std::chrono::milliseconds timeout{std::chrono::minutes(10)};
     size_t max_retries = 3;                                        // Max retry attempts on failure (legacy; overridden by retry_policy when set)
 
     /**
@@ -767,6 +775,7 @@ private:
     
     // Scheduler loop
     void schedulerLoop();
+    bool waitForRetryDelay(std::chrono::milliseconds delay);
     
     // Task execution
     void executeTask(std::shared_ptr<ScheduledTask> task);
