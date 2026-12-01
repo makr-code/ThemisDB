@@ -29,6 +29,69 @@
 
 namespace themis {
 
+namespace {
+
+bool hasValidPersistedSchemaShape(const json& value) {
+    if (!value.is_object() || !value.contains("name") ||
+        !value["name"].is_string()) {
+        return false;
+    }
+
+    if ((value.contains("type") && !value["type"].is_string()) ||
+        (value.contains("properties") && !value["properties"].is_array()) ||
+        (value.contains("indexes") && !value["indexes"].is_array())) {
+        return false;
+    }
+    if (value.contains("estimated_row_count")) {
+        const auto& count = value["estimated_row_count"];
+        if (!count.is_number_unsigned() && !count.is_number_integer()) {
+            return false;
+        }
+        if (!count.is_number_unsigned() && count.get<int64_t>() < 0) {
+            return false;
+        }
+    }
+
+    if (value.contains("properties")) {
+        for (const auto& property : value["properties"]) {
+            if (!property.is_object() || !property.contains("name") ||
+                !property["name"].is_string() ||
+                (property.contains("type") && !property["type"].is_string()) ||
+                (property.contains("indexed") && !property["indexed"].is_boolean()) ||
+                (property.contains("nullable") && !property["nullable"].is_boolean()) ||
+                (property.contains("index_type") &&
+                 !property["index_type"].is_string())) {
+                return false;
+            }
+        }
+    }
+
+    if (value.contains("indexes")) {
+        for (const auto& index : value["indexes"]) {
+            if (!index.is_object() || !index.contains("name") ||
+                !index["name"].is_string() ||
+                (index.contains("type") && !index["type"].is_string()) ||
+                (index.contains("unique") && !index["unique"].is_boolean())) {
+                return false;
+            }
+            if (index.contains("columns")) {
+                if (!index["columns"].is_array()) {
+                    return false;
+                }
+                for (const auto& column : index["columns"]) {
+                    if (!column.is_string()) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
 // ============================================================================
 // JSON Serialization Helpers
 // ============================================================================
@@ -1548,8 +1611,32 @@ void SchemaManager::loadCustomSchemas() {
                 const auto value = it->value();
                 std::string schema_json(value.data(), value.data() + value.size() );
                 json j = json::parse(schema_json);
+                if (!hasValidPersistedSchemaShape(j)) {
+                    spdlog::warn(
+                        "SchemaManager: Ignoring custom schema for '{}': invalid JSON shape",
+                        table_name);
+                    it->Next();
+                    continue;
+                }
                 TableSchema schema = parseTableSchema(j);
-                
+
+                if (table_name.empty() || schema.name != table_name) {
+                    spdlog::warn(
+                        "SchemaManager: Ignoring custom schema for '{}': key/name mismatch",
+                        table_name);
+                    it->Next();
+                    continue;
+                }
+
+                const std::string validation_error = validateSchema(schema);
+                if (!validation_error.empty()) {
+                    spdlog::warn(
+                        "SchemaManager: Ignoring invalid custom schema for '{}': {}",
+                        table_name, validation_error);
+                    it->Next();
+                    continue;
+                }
+
                 custom_schemas_[table_name] = schema;
                 loaded++;
                 

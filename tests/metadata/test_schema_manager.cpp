@@ -517,6 +517,43 @@ TEST_F(SchemaManagerTest, CustomSchemaPersistedAcrossInstances) {
     }
 }
 
+TEST_F(SchemaManagerTest, InvalidPersistedOverridesDoNotReplaceDiscoveredSchemas) {
+    const auto putSchemaJson = [this](const std::string& table,
+                                     const std::string& value) {
+        const auto key = "config:schema:" + table;
+        const std::vector<uint8_t> bytes(value.begin(), value.end());
+        return db_->put(key, bytes);
+    };
+
+    ASSERT_TRUE(db_->put(
+        "mismatched:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(db_->put(
+        "invalid:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(db_->put(
+        "wrong_shape:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(putSchemaJson("mismatched",
+        R"({"name":"other","type":"document","properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("invalid",
+        R"({"name":"invalid","type":"unsupported","properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("wrong_shape",
+        R"({"name":"wrong_shape","type":3,"properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("malformed", R"({"name":)"));
+
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    for (const auto& table_name : {"mismatched", "invalid", "wrong_shape"}) {
+        const auto table = schema_mgr.getTable(table_name);
+        ASSERT_TRUE(table.has_value()) << table_name;
+        EXPECT_EQ(table->name, table_name);
+        ASSERT_EQ(table->properties.size(), 1);
+        EXPECT_EQ(table->properties.front().name, "observed");
+    }
+    EXPECT_FALSE(schema_mgr.getTable("malformed").has_value());
+}
+
 TEST_F(SchemaManagerTest, PatchSchemaAddProperty) {
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
