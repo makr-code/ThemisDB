@@ -11,10 +11,10 @@
 
 #include "auth/auth_error.h"
 #include "utils/logger.h"
-#include <random>
-#include <sstream>
-#include <iomanip>
+#include <array>
 #include <regex>
+#include <stdexcept>
+#include <openssl/rand.h>
 
 namespace themis {
 namespace auth {
@@ -243,22 +243,22 @@ std::string AuthError::maskToken(const std::string& token) {
 /**
  * @brief Generate Request Id.
  * @return Return value.
- * @details Calls: local_gen(), local_rd(), dis(), str().
+ * @details Uses OpenSSL RAND_bytes to produce the identifier's random component.
  */
 std::string AuthError::generateRequestId() {
-    // Generate a random request ID (format: auth-XXXXXXXX)
-    static std::random_device local_rd;
-    static std::mt19937 local_gen(local_rd());
-    static std::uniform_int_distribution<> dis(0, 15);
-    
-    std::stringstream ss = {};
-    ss << "auth-";
-    
-    for (int i = 0; i < 8; i++) {
-        ss << std::hex << dis(local_gen);
+    std::array<unsigned char, 4> random_bytes{};
+    if (RAND_bytes(random_bytes.data(), static_cast<int>(random_bytes.size())) != 1) {
+        throw std::runtime_error("AuthError: failed to generate request ID");
     }
-    
-    return ss.str();
+
+    constexpr char hex[] = "0123456789abcdef";
+    std::string request_id{"auth-"};
+    request_id.reserve(13);
+    for (const auto byte : random_bytes) {
+        request_id.push_back(hex[byte >> 4]);
+        request_id.push_back(hex[byte & 0x0F]);
+    }
+    return request_id;
 }
 
 // ============================================================================
@@ -837,5 +837,3 @@ void registerAuthErrors() {
 
 } // namespace auth
 } // namespace themis
-
-

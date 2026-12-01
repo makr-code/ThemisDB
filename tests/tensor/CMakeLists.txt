@@ -1,4 +1,5 @@
 # tensor module tests
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/DreamManifestSchema.cmake")
 
 file(GLOB TENSOR_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
@@ -76,6 +77,7 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    themis_target_dream_manifest_schema(${_target})
     # Avoid linking collisions in the shared `bin/` by placing module test
     # executables into a module-scoped output directory. This prevents
     # LNK1104 when multiple targets attempt to write the same path.

@@ -14,7 +14,6 @@
 #include "security/key_provider.h"
 #include <map>
 #include <mutex>
-#include <random>
 
 namespace themis {
 
@@ -82,7 +81,6 @@ private:
     std::map<std::string, std::map<uint32_t, KeyEntry>> keys_;
     
     mutable std::mutex mutex_;
-    std::mt19937 rng_;
     
     /**
      * @brief Generate Random Key.

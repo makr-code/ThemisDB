@@ -100,8 +100,9 @@ public:
     
     /**
      * @brief Generate Enrollment.
-     * @param[in] user_id Identifier of the user.
-     * @return Return value.
+     * @param[in] user_id Identifier stored with the enrollment; this method does not validate emptiness.
+     * @return Disabled enrollment with a 160-bit TOTP secret and generated recovery codes.
+     * @throws std::runtime_error if OpenSSL cannot provide cryptographic random bytes.
      */
     EnrollmentData generateEnrollment(const std::string& user_id);
     
@@ -150,13 +151,15 @@ private:
     
     /**
      * @brief Generate random secret for TOTP (20 bytes = 160 bits)
-     * @return Return value.
+     * @return Base32 encoding of a 160-bit OpenSSL-generated secret.
+     * @throws std::runtime_error if OpenSSL cannot provide cryptographic random bytes.
      */
     std::string generateSecret() const;
     
     /**
      * @brief Generate single recovery code
-     * @return Return value.
+     * @return An eight-character alphanumeric code sampled without modulo bias.
+     * @throws std::runtime_error if OpenSSL cannot provide cryptographic random bytes.
      */
     std::string generateRecoveryCode() const;
     
