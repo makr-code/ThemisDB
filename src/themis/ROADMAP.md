@@ -36,17 +36,14 @@ readiness and blockers.
 
 ## In Progress
 
-- [~] **P0: Authenticate the Protobuf wire session before dispatch**
-  (Target: v2.5.0). The v1 protocol carries username and namespace, not a
-  verifiable credential, so its caller-supplied values are not an identity.
-  Keep this listener disabled or restrict access at a trusted ingress until
-  real authentication and per-operation/tenant authorization are enforced.
-  The v1 handler now rejects username-only assertions and clears identity
-  state, so no backend callback can be reached through this unsafe exchange.
-  Remaining v3.0.0 work is to define a credential-bearing, versioned exchange,
-  trusted principal propagation to callbacks, credential rotation and
-  revocation, missing-provider and authentication-disabled behavior; review
-  protocol compatibility and migration before changing the wire contract.
+- [~] **P0: Authenticate and authorize the Protobuf wire session before dispatch**
+  (Target: v2.5.0). Authentication version `1` requires a nonempty credential
+  envelope, trusted encrypted ingress attestation, a configured verifier, and
+  a provider-derived tenant-bound principal. Protected operations then require
+  an explicit authorization decision before backend dispatch. Legacy
+  username/namespace-only assertions remain rejected. Remaining work is native
+  TLS ownership, deployed rotation/revocation integration, and passing the
+  immutable trusted context directly into every backend adapter.
   Test real Protobuf frames and configured backends with missing, forged,
   invalid, valid and revoked identities, denied resources and disabled or
   missing dependencies. Assert no backend callback runs on denial. Build
@@ -66,6 +63,9 @@ readiness and blockers.
   missing pins, explicit/default settings, and invalid hash manifests.
   Test supported OS/build profiles and confirm denial occurs before activation;
   document separate normal-path revocation limitations and retain run evidence.
+  The loader now verifies trust and a complete configured hash manifest before
+  the first native load, checks ABI compatibility on the newly loaded handle,
+  and preserves active manifest state after invalid replacement attempts.
 - [?] verify loader/signature policy and trust-edge behavior on supported platforms (Target: v2.5.0; execution evidence pending)
 - [?] validate diagnostics consistency across license, verification, and wire runtime stages (Target: v2.5.0; runtime signal evidence pending)
 - [?] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; representative baseline pending)
@@ -172,7 +172,9 @@ The plan applies research methods to this module; the cited work does not establ
 - **Primary trade-off:** realistic integration evidence is slower and hardware-sensitive, but synthetic throughput cannot validate loader, socket, trust-store, or operator behavior. Keep microbenchmarks for diagnosis; do not use them as substitutes for release gates.
 - **KPI dashboard:** release-gate mapping completeness; test-matrix pass rate; unexpected activation count (target 0); p50/p95/p99 and error latency; throughput; error rate; resource saturation; resolver time/memory by graph size; soak stalls; successful key-rotation/rollback drills. Numeric service SLOs and hardware limits must be set from representative deployment data before the relevant release gate.
 - **Open assumptions:** supported OS/build-mode matrix; 10,000-session and 10,000-module target workload relevance; signing authority, key revocation, and offline behavior; telemetry/retention ownership; public ABI/wire compatibility requirements and downstream module inventory. No hardware runs, tests, or release artifacts were inspected in this update.
-- **Wiki gap:** `ai_context/developer_llm_wiki/` has no curated themis module page. The 2026-11-02 wiki snapshot reports a non-zero source delta; refresh/index work is a separate follow-up. Module-local sources and root SOT take precedence for this plan.
+- **Wiki context:** `ai_context/developer_llm_wiki/THEMIS.md` records the
+  current contract and evidence boundaries. Generated wiki status remains
+  operational context; module-local sources and root SOT take precedence.
 
 ## Implementation Phases
 

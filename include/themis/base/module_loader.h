@@ -338,8 +338,9 @@ struct LoadedModule {
  * 
  * This class loads ThemisDB modular libraries after applying the configured
  * file-hash, metadata/signature, trust, and blacklist/whitelist checks. Whether
- * unsigned modules are accepted depends on the active security policy and
- * explicit loader settings.
+ * unsigned modules are never accepted; security policy cannot be weakened
+ * through the loader API. Signature and configured manifest checks complete
+ * before the native library is opened.
  * 
  * Key features:
  * - SHA-256 hash verification
@@ -694,6 +695,8 @@ private:
     
     // SHA-256 hash manifest for integrity verification (Issue #2471)
     ModuleHashVerifier hashVerifier_;
+    bool hashManifestConfigured_ = false;
+    bool hashManifestValid_ = false;
     
     // Quarantine and backoff tracking
     std::map<std::string, ModuleFailureHistory> failureHistory_;
@@ -710,7 +713,6 @@ private:
     // Staged loading
     bool stagedLoadingEnabled_ = true;     // Default: use staged loading
     std::map<std::string, HealthCheckFunction> healthChecks_;
-    std::map<std::string, ModuleMetadata> metadataCache_;  // Cache to avoid double-loading
 
     // -------------------------------------------------------------------------
     // Watchdog state (Issue #2373)
@@ -734,7 +736,6 @@ private:
     bool isThemisModule(const std::string& filename);
     
     // Metadata extraction
-    ModuleMetadata extractModuleMetadata(const std::string& modulePath);
     std::string getErrorMessage(ModuleErrorCode code) const;
     ErrorCategory categorizeError(ModuleErrorCode code) const;
     
@@ -752,7 +753,6 @@ private:
     bool updateModuleStage(const std::string& moduleName, LoadStage newStage);
     bool runHealthChecks(LoadedModule& module, ModuleVerificationResult& result);
     ModuleMetadata extractMetadataFromHandle(void* handle);
-    ModuleMetadata getCachedMetadata(const std::string& modulePath);
 
     // Watchdog helpers (Issue #2373)
     void watchdogLoop();

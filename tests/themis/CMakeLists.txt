@@ -1,5 +1,13 @@
 # themis module tests
 
+add_library(themis_test_module_security_fixture SHARED
+    themis_module_security_fixture.cpp
+)
+set_target_properties(themis_test_module_security_fixture PROPERTIES
+    OUTPUT_NAME themis_test_module_security_fixture
+    PREFIX "lib"
+)
+
 file(GLOB THEMIS_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
@@ -35,3 +43,12 @@ foreach(_src IN LISTS THEMIS_MODULE_TEST_SOURCES)
         LABELS themis
     )
 endforeach()
+
+if(TARGET module_themis_test_themis_integration_focused)
+    add_dependencies(module_themis_test_themis_integration_focused
+        themis_test_module_security_fixture
+    )
+    target_compile_definitions(module_themis_test_themis_integration_focused PRIVATE
+        THEMIS_TEST_MODULE_FIXTURE_PATH="$<TARGET_FILE:themis_test_module_security_fixture>"
+    )
+endif()

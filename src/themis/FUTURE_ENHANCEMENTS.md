@@ -41,13 +41,18 @@ Exact model backend not verifiable from final document text alone.
 
 ### Wire authentication contract
 
-The v1 Protobuf authentication message is intentionally fail-closed: it
-carries no verifiable credential and cannot establish a principal. A future
-version must add a credential-bearing challenge/response, strict version
-negotiation, principal propagation to backend and authorization callbacks, and
-bounded credential/revocation failure behavior. Missing-provider state must
-return an observable denial and must never preserve a previous asserted
-identity.
+The Protobuf authentication message now has a separately versioned credential
+envelope. The active contract requires authentication version `1`, a
+non-empty scheme and credential, explicit trusted-transport attestation, a
+provider-derived principal, and a per-operation authorization decision.
+The legacy username/namespace fields remain non-authoritative for migration.
+Missing, invalid, expired, revoked, tenant-mismatched and degraded-provider
+states are denied without retries or fallback.
+
+Native TLS termination is still a host/infrastructure responsibility. Future
+work may move that trust boundary into the listener, add credential challenge
+semantics, and carry immutable principal context into every backend callback
+rather than only the authorization boundary.
 
 ## Implementation Notes
 

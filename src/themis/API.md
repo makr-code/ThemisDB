@@ -73,19 +73,31 @@ behavior; this summary is not a substitute for their Doxygen comments.
 
 ## Wire failure and degraded-state contract
 
-- The v1 Protobuf `AuthResponse` carries a username and namespace but no
-  verifiable credential. `WireProtocolSession` therefore rejects every v1
-  authentication attempt, clears any asserted identity, and leaves the
-  session unauthenticated. A nonempty username is not an authenticated
-  principal and must never reach backend callbacks.
-- Unauthenticated data operations return the documented authentication error
-  before request dispatch. A missing AQL, geo, time-series, or graph backend is
-  a degraded state: the session returns error `503` instead of terminating the
-  I/O callback or reporting success.
+- The Protobuf `AuthResponse` credential envelope is accepted only at
+  authentication version `1`, on a transport explicitly marked as trusted
+  encrypted ingress, and through a configured `WireAuthenticationFn`.
+  Username/namespace-only assertions remain rejected. Provider output, not
+  request-supplied identity fields, becomes the trusted `WirePrincipal`.
+- Every protected operation passes that principal, a stable action, and a
+  decoded resource to `WireAuthorizationFn`. Missing or throwing providers
+  fail closed with `503`; an explicit denial returns `403`; no backend callback
+  runs before authorization succeeds.
+- A tenant requested in the wire message must match the provider-derived
+  tenant. Invalid, expired, revoked, and malformed credentials remain denied;
+  the server performs no retry or fallback.
+- A missing AQL, geo, time-series, or graph backend is a degraded state: the
+  session returns error `503` instead of terminating the I/O callback or
+  reporting success. Responses are serialized through an owned, bounded write
+  queue (4 MiB) so pipelined replies neither reuse mutable buffers nor grow
+  without bound; overflow closes the session.
 - The module supports no insecure unsigned-module fallback. `require_signature`
   must be `true` and `allow_unsigned` must be `false`; attempts to weaken these
   settings throw `std::invalid_argument`. Missing or malformed signer pins fail
   closed during verifier construction or module verification.
+- Native module opening occurs only after signature and configured-manifest
+  admission. A configured manifest must be complete and valid; a missing entry
+  or invalid replacement denies the load rather than degrading to hash-only
+  admission.
 - A valid credential-bearing authentication exchange and per-operation
   authorization remain required before the Protobuf listener can become a
   production authentication surface. This document does not claim that

@@ -2508,7 +2508,9 @@ int main(int argc, char* argv[]) {
                 module_loader->setRequireSignature(require_sig);
                 module_loader->setAllowUnsigned(allow_unsigned);
                 if (!manifest.empty() && !module_loader->setHashManifest(manifest)) {
-                    THEMIS_WARN("ModuleLoader: failed to load hash manifest from '{}'", manifest);
+                    throw std::runtime_error(
+                        "ModuleLoader: configured hash manifest is invalid: " +
+                        manifest);
                 }
 
                 // Watchdog configuration — read once and reuse for startWatchdog decision

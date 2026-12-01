@@ -20,16 +20,26 @@
 ///  7. Full gate stack: compile-time → runtime-license → admin-override
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include "themis/build_info.h"
 #include "themis/edition.h"
 #include "themis/edition_manager.h"
 #include "themis/license_info.h"
+#include "themis/base/module_loader.h"
 #include "themis/module_hash_verifier.h"
 #include "themis/runtime_license_gate.h"
 
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <memory>
+#include <cstdlib>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -37,6 +47,182 @@ using namespace themis::build_info;
 using namespace themis::edition;
 using namespace themis::license;
 using namespace themis::modules;
+
+namespace {
+class ScopedEnvironmentValue {
+public:
+    ScopedEnvironmentValue(const char* name, const std::string& value)
+        : name_(name) {
+        if (const char* previous = std::getenv(name_)) {
+            had_previous_ = true;
+            previous_ = previous;
+        }
+#ifdef _WIN32
+        _putenv_s(name_, value.c_str());
+#else
+        setenv(name_, value.c_str(), 1);
+#endif
+    }
+
+    ~ScopedEnvironmentValue() {
+#ifdef _WIN32
+        _putenv_s(name_, had_previous_ ? previous_.c_str() : "");
+#else
+        if (had_previous_) {
+            setenv(name_, previous_.c_str(), 1);
+        } else {
+            unsetenv(name_);
+        }
+#endif
+    }
+
+private:
+    const char* name_;
+    bool had_previous_ = false;
+    std::string previous_;
+};
+
+struct TestSigningIdentity {
+    std::string certificate_pem;
+    std::string private_key_pem;
+    std::string fingerprint;
+};
+
+TestSigningIdentity generateTestSigningIdentity() {
+    TestSigningIdentity identity;
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(
+        EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+    if (!context || EVP_PKEY_keygen_init(context.get()) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(context.get(), 2048) <= 0) {
+        return identity;
+    }
+
+    EVP_PKEY* raw_key = nullptr;
+    if (EVP_PKEY_keygen(context.get(), &raw_key) <= 0) {
+        return identity;
+    }
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+        raw_key, EVP_PKEY_free);
+    std::unique_ptr<X509, decltype(&X509_free)> certificate(
+        X509_new(), X509_free);
+    if (!certificate || X509_set_version(certificate.get(), 2) != 1 ||
+        ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1) != 1 ||
+        X509_gmtime_adj(X509_get_notBefore(certificate.get()), -60) == nullptr ||
+        X509_gmtime_adj(X509_get_notAfter(certificate.get()), 31'536'000L) == nullptr ||
+        X509_set_pubkey(certificate.get(), key.get()) != 1) {
+        return identity;
+    }
+
+    std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(
+        X509_NAME_new(), X509_NAME_free);
+    if (!name ||
+        X509_NAME_add_entry_by_txt(
+            name.get(), "CN", MBSTRING_ASC,
+            reinterpret_cast<const unsigned char*>("ThemisDB Test Module Signer"),
+            -1, -1, 0) != 1 ||
+        X509_set_subject_name(certificate.get(), name.get()) != 1 ||
+        X509_set_issuer_name(certificate.get(), name.get()) != 1 ||
+        X509_sign(certificate.get(), key.get(), EVP_sha256()) == 0) {
+        return identity;
+    }
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> cert_bio(
+        BIO_new(BIO_s_mem()), BIO_free);
+    std::unique_ptr<BIO, decltype(&BIO_free)> key_bio(
+        BIO_new(BIO_s_mem()), BIO_free);
+    if (!cert_bio || !key_bio ||
+        PEM_write_bio_X509(cert_bio.get(), certificate.get()) != 1 ||
+        PEM_write_bio_PrivateKey(
+            key_bio.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) != 1) {
+        return identity;
+    }
+    BUF_MEM* cert_memory = nullptr;
+    BUF_MEM* key_memory = nullptr;
+    BIO_get_mem_ptr(cert_bio.get(), &cert_memory);
+    BIO_get_mem_ptr(key_bio.get(), &key_memory);
+    identity.certificate_pem.assign(cert_memory->data, cert_memory->length);
+    identity.private_key_pem.assign(key_memory->data, key_memory->length);
+
+    unsigned char digest[EVP_MAX_MD_SIZE]{};
+    unsigned int digest_length = 0;
+    if (X509_digest(certificate.get(), EVP_sha256(), digest, &digest_length) != 1) {
+        return {};
+    }
+    std::ostringstream fingerprint;
+    fingerprint << std::hex << std::setfill('0');
+    for (unsigned int index = 0; index < digest_length; ++index) {
+        fingerprint << std::setw(2) << static_cast<unsigned int>(digest[index]);
+    }
+    identity.fingerprint = fingerprint.str();
+    return identity;
+}
+
+bool writeSignedModuleMetadata(
+    const std::string& module_path, const TestSigningIdentity& identity) {
+    const auto file_hash = ModuleHashVerifier::computeSHA256(module_path);
+    if (file_hash.size() != 64 ||
+        identity.certificate_pem.empty() ||
+        identity.private_key_pem.empty()) {
+        return false;
+    }
+
+    std::vector<unsigned char> hash_bytes;
+    hash_bytes.reserve(32);
+    for (std::size_t offset = 0; offset < file_hash.size(); offset += 2) {
+        hash_bytes.push_back(static_cast<unsigned char>(
+            std::stoul(file_hash.substr(offset, 2), nullptr, 16)));
+    }
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> key_bio(
+        BIO_new_mem_buf(
+            identity.private_key_pem.data(),
+            static_cast<int>(identity.private_key_pem.size())),
+        BIO_free);
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+        PEM_read_bio_PrivateKey(
+            key_bio.get(), nullptr, nullptr, nullptr),
+        EVP_PKEY_free);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> signing_context(
+        EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!key || !signing_context ||
+        EVP_DigestSignInit(
+            signing_context.get(), nullptr, EVP_sha256(), nullptr, key.get()) != 1) {
+        return false;
+    }
+    std::size_t signature_size = 0;
+    if (EVP_DigestSign(
+            signing_context.get(), nullptr, &signature_size,
+            hash_bytes.data(), hash_bytes.size()) != 1) {
+        return false;
+    }
+    std::vector<unsigned char> signature(signature_size);
+    if (EVP_DigestSign(
+            signing_context.get(), signature.data(), &signature_size,
+            hash_bytes.data(), hash_bytes.size()) != 1) {
+        return false;
+    }
+    signature.resize(signature_size);
+
+    std::ostringstream signature_hex;
+    signature_hex << std::hex << std::setfill('0');
+    for (const auto byte : signature) {
+        signature_hex << std::setw(2) << static_cast<unsigned int>(byte);
+    }
+    nlohmann::json metadata = {
+        {"plugin",
+         {{"signature",
+           {{"sha256", file_hash},
+            {"signature", signature_hex.str()},
+            {"certificate", identity.certificate_pem},
+            {"subject", "ThemisDB Test Module Signer"}}}}}};
+    std::ofstream output(module_path + ".json");
+    if (!output) {
+        return false;
+    }
+    output << metadata.dump();
+    return output.good();
+}
+} // namespace
 
 // ============================================================================
 // Fixture – restores singleton state after each test
@@ -457,6 +643,195 @@ TEST_F(ThemisIntegrationTest, HashVerifier_TamperedFile_DetectedByManifest) {
 
     std::error_code ec = {};
     std::filesystem::remove(path, ec);
+}
+
+TEST_F(ThemisIntegrationTest, HashVerifier_ManifestIsAtomicAndStrict) {
+    ModuleHashVerifier verifier;
+    verifier.addExpectedHash(
+        "themis_existing",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+    const auto invalid = writeTempFile(
+        R"({"themis_new":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bad":42})",
+        "themis_integ_invalid_manifest.json");
+    EXPECT_FALSE(verifier.loadManifest(invalid));
+    ASSERT_TRUE(verifier.getExpectedHash("themis_existing").has_value());
+    EXPECT_FALSE(verifier.getExpectedHash("themis_new").has_value())
+        << "A partially invalid manifest must not replace the active manifest";
+
+    const auto valid = writeTempFile(
+        R"({"themis_new":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})",
+        "themis_integ_valid_manifest.json");
+    EXPECT_TRUE(verifier.loadManifest(valid));
+    EXPECT_FALSE(verifier.getExpectedHash("themis_existing").has_value());
+    EXPECT_TRUE(verifier.getExpectedHash("themis_new").has_value());
+
+    std::error_code ec;
+    std::filesystem::remove(invalid, ec);
+    ec.clear();
+    std::filesystem::remove(valid, ec);
+}
+
+TEST_F(ThemisIntegrationTest, HashVerifier_RejectsEmptyAndMalformedEntries) {
+    ModuleHashVerifier verifier;
+    const auto empty = writeTempFile("{}", "themis_integ_empty_manifest.json");
+    const auto malformed = writeTempFile(
+        R"({"themis_bad":"not-a-sha256"})",
+        "themis_integ_malformed_hash_manifest.json");
+
+    EXPECT_FALSE(verifier.loadManifest(empty));
+    EXPECT_FALSE(verifier.loadManifest(malformed));
+    EXPECT_EQ(verifier.manifestSize(), 0u);
+
+    std::error_code ec;
+    std::filesystem::remove(empty, ec);
+    ec.clear();
+    std::filesystem::remove(malformed, ec);
+}
+
+TEST_F(ThemisIntegrationTest, ModuleLoader_RejectsTrustFailureBeforeNativeOpen) {
+#ifdef THEMIS_TEST_MODULE_FIXTURE_PATH
+    const auto marker = tmpPath("themis_module_loader_preopen.marker");
+    std::error_code ec;
+    std::filesystem::remove(marker, ec);
+#ifdef _WIN32
+    _putenv_s("THEMIS_TEST_MODULE_LOAD_MARKER", marker.c_str());
+#else
+    setenv("THEMIS_TEST_MODULE_LOAD_MARKER", marker.c_str(), 1);
+#endif
+
+    ModuleLoader loader;
+    const auto result = loader.loadModule(
+        THEMIS_TEST_MODULE_FIXTURE_PATH,
+        "themis_test_module_security_fixture");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.errorCode, ModuleErrorCode::VERIFICATION_FAILED);
+    EXPECT_FALSE(std::filesystem::exists(marker))
+        << "An untrusted module constructor executed before verification";
+
+#ifdef _WIN32
+    _putenv_s("THEMIS_TEST_MODULE_LOAD_MARKER", "");
+#else
+    unsetenv("THEMIS_TEST_MODULE_LOAD_MARKER");
+#endif
+    std::filesystem::remove(marker, ec);
+#else
+    GTEST_SKIP() << "module fixture path unavailable";
+#endif
+}
+
+TEST_F(ThemisIntegrationTest, ModuleLoader_LoadsSignedPinnedFixtureAfterManifestCheck) {
+#ifdef THEMIS_TEST_MODULE_FIXTURE_PATH
+    const auto identity = generateTestSigningIdentity();
+    ASSERT_EQ(identity.fingerprint.size(), 64u);
+
+    const auto module_path = tmpPath("libthemis_signed_fixture.so");
+    const auto marker = tmpPath("themis_module_loader_signed.marker");
+    const auto manifest = tmpPath("themis_module_loader_signed_manifest.json");
+    std::error_code ec;
+    std::filesystem::remove(module_path, ec);
+    ec.clear();
+    std::filesystem::remove(marker, ec);
+    ec.clear();
+    std::filesystem::remove(module_path + ".json", ec);
+    std::filesystem::copy_file(
+        THEMIS_TEST_MODULE_FIXTURE_PATH, module_path,
+        std::filesystem::copy_options::overwrite_existing, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(writeSignedModuleMetadata(module_path, identity));
+
+    const auto hash = ModuleHashVerifier::computeSHA256(module_path);
+    ASSERT_FALSE(hash.empty());
+    {
+        std::ofstream manifest_file(manifest);
+        manifest_file << nlohmann::json{
+            {"themis_signed_fixture", hash}}.dump();
+    }
+
+    ScopedEnvironmentValue signer_pins(
+        "THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS", identity.fingerprint);
+    ScopedEnvironmentValue load_marker(
+        "THEMIS_TEST_MODULE_LOAD_MARKER", marker);
+    ModuleLoader loader;
+    ASSERT_TRUE(loader.setHashManifest(manifest));
+    const auto result = loader.loadModule(module_path, "themis_signed_fixture");
+    EXPECT_TRUE(result.success) << result.errorMessage;
+    EXPECT_TRUE(std::filesystem::exists(marker));
+    EXPECT_TRUE(loader.isModuleLoaded("themis_signed_fixture"));
+    loader.unloadModule("themis_signed_fixture");
+
+    ec.clear();
+    std::filesystem::remove(marker, ec);
+    {
+        std::ofstream incomplete_manifest(manifest, std::ios::trunc);
+        incomplete_manifest
+            << nlohmann::json{{"themis_other", hash}}.dump();
+    }
+    ModuleLoader incomplete_loader;
+    ASSERT_TRUE(incomplete_loader.setHashManifest(manifest));
+    const auto missing_entry = incomplete_loader.loadModule(
+        module_path, "themis_signed_fixture");
+    EXPECT_FALSE(missing_entry.success);
+    EXPECT_EQ(missing_entry.errorCode, ModuleErrorCode::HASH_MISMATCH);
+    EXPECT_FALSE(std::filesystem::exists(marker))
+        << "A module absent from an active manifest reached native code";
+
+    ec.clear();
+    std::filesystem::remove(module_path, ec);
+    ec.clear();
+    std::filesystem::remove(marker, ec);
+    ec.clear();
+    std::filesystem::remove(module_path + ".json", ec);
+    ec.clear();
+    std::filesystem::remove(manifest, ec);
+#else
+    GTEST_SKIP() << "module fixture path unavailable";
+#endif
+}
+
+TEST_F(ThemisIntegrationTest, ModuleLoader_TamperedSignedFixtureNeverExecutesConstructor) {
+#ifdef THEMIS_TEST_MODULE_FIXTURE_PATH
+    const auto identity = generateTestSigningIdentity();
+    ASSERT_EQ(identity.fingerprint.size(), 64u);
+
+    const auto module_path = tmpPath("libthemis_tampered_fixture.so");
+    const auto marker = tmpPath("themis_module_loader_tampered.marker");
+    std::error_code ec;
+    std::filesystem::remove(module_path, ec);
+    ec.clear();
+    std::filesystem::remove(marker, ec);
+    ec.clear();
+    std::filesystem::remove(module_path + ".json", ec);
+    std::filesystem::copy_file(
+        THEMIS_TEST_MODULE_FIXTURE_PATH, module_path,
+        std::filesystem::copy_options::overwrite_existing, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_TRUE(writeSignedModuleMetadata(module_path, identity));
+    {
+        std::ofstream tamper(module_path, std::ios::binary | std::ios::app);
+        tamper.put('\n');
+    }
+
+    ScopedEnvironmentValue signer_pins(
+        "THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS", identity.fingerprint);
+    ScopedEnvironmentValue load_marker(
+        "THEMIS_TEST_MODULE_LOAD_MARKER", marker);
+    ModuleLoader loader;
+    const auto result = loader.loadModule(module_path, "themis_tampered_fixture");
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.errorCode, ModuleErrorCode::VERIFICATION_FAILED);
+    EXPECT_FALSE(std::filesystem::exists(marker))
+        << "A tampered signed module reached its native constructor";
+
+    ec.clear();
+    std::filesystem::remove(module_path, ec);
+    ec.clear();
+    std::filesystem::remove(marker, ec);
+    ec.clear();
+    std::filesystem::remove(module_path + ".json", ec);
+#else
+    GTEST_SKIP() << "module fixture path unavailable";
+#endif
 }
 
 TEST_F(ThemisIntegrationTest, BuildManifest_RoundTrip_WithHashVerifier) {

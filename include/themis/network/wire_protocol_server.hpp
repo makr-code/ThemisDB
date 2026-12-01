@@ -15,8 +15,11 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <functional>
@@ -112,6 +115,7 @@ constexpr uint8_t WIRE_VERSION_1 = 0x01;
 constexpr size_t HEADER_SIZE = 12;
 constexpr size_t CHECKSUM_SIZE = 4;
 constexpr size_t MAX_PAYLOAD_SIZE = 64 * 1024 * 1024;  // 64MB
+constexpr size_t MAX_QUEUED_WRITE_BYTES = 4 * 1024 * 1024;
 
 // OpCodes
 enum class OpCode : uint8_t {
@@ -214,6 +218,47 @@ struct WireEngineConfig {
     ///        BPMN_QUERY_INSTANCE)
     std::shared_ptr<ProcessGraphManager> process_graph;
 };
+
+/**
+ * @brief Provider-derived identity trusted by a wire protocol session.
+ * @note Construct this only from a verified authentication provider.
+ *       Username and namespace fields from a wire message are untrusted.
+ */
+struct WirePrincipal {
+    std::string subject;
+    std::string tenant_id;
+    std::vector<std::string> roles;
+    std::vector<std::string> scopes;
+};
+
+/**
+ * @brief Authenticate a versioned wire credential.
+ * @param scheme Provider-selected scheme, for example `bearer` or `api_key`.
+ * @param credential Opaque credential bytes; never log this value.
+ * @return Verified principal, or `std::nullopt` for invalid, revoked, or
+ *         expired credentials.
+ * @throws Provider exceptions are treated as a degraded provider and denied.
+ * @note Implementations must be bounded by the host. The wire server performs
+ *       one authentication attempt and never retries.
+ */
+using WireAuthenticationFn =
+    std::function<std::optional<WirePrincipal>(
+        std::string_view scheme, std::string_view credential)>;
+
+/**
+ * @brief Authorize a protected wire operation.
+ * @param principal Provider-derived session principal.
+ * @param action Stable operation name.
+ * @param resource Decoded resource identifier.
+ * @return True only for an explicit allow decision.
+ * @throws Policy exceptions are treated as degraded authorization and denied.
+ * @note A missing callback or `NOT_APPLICABLE`-equivalent result is deny-by-default.
+ */
+using WireAuthorizationFn =
+    std::function<bool(
+        const WirePrincipal& principal,
+        std::string_view action,
+        std::string_view resource)>;
 
 // =============================================================================
 // Wire Protocol Session
@@ -350,11 +395,11 @@ void setWireGraphTraversalFn(WireGraphTraversalFn fn);
 /**
  * @brief Protobuf wire-protocol session with explicit degraded authentication.
  *
- * The v1 `AuthResponse` message contains only a caller-supplied username and
- * namespace, not a verifiable credential. Until a credential-bearing,
- * versioned authentication exchange exists, every authentication attempt is
- * rejected and the session remains unauthenticated. Callers must not use a
- * username or namespace as proof of identity.
+ * Credential authentication is supported only through the versioned envelope
+ * in `AuthResponse` and only when the server explicitly declares a trusted
+ * encrypted transport and installs authentication plus authorization providers.
+ * Legacy username/namespace-only assertions remain rejected. Callers must never
+ * treat request-supplied identity fields as proof.
  */
 class WireProtocolSession : public std::enable_shared_from_this<WireProtocolSession> {
 public:
@@ -403,6 +448,26 @@ public:
     void set_disconnect_callback(std::function<void(const std::string&)> callback);
 
     /**
+     * @brief Install the provider that verifies credentials for this session.
+     * @param fn Bounded provider callback; empty denies all authentication.
+     */
+    void setAuthenticationFn(WireAuthenticationFn fn);
+
+    /**
+     * @brief Install the required per-operation authorization callback.
+     * @param fn Policy callback; empty denies all protected operations.
+     */
+    void setAuthorizationFn(WireAuthorizationFn fn);
+
+    /**
+     * @brief Mark the transport as terminated by a trusted encrypted ingress.
+     * @param trusted Must be true only when TLS/mTLS is established upstream and
+     *        the peer cannot bypass that boundary.
+     * @note The default false value rejects credential-bearing authentication.
+     */
+    void setCredentialTransportTrusted(bool trusted);
+
+    /**
      * @brief Inject engine references for stub #281.
      *
      * Called by WireProtocolServer immediately after session construction.
@@ -415,15 +480,18 @@ public:
     
     const std::string& session_id() const { return session_id_; }
     /// @brief True only when a protocol version has completed verified authentication.
-    bool is_authenticated() const { return authenticated_; }
+    [[nodiscard]] bool is_authenticated() const;
 
-    /// @brief Verified principal name; empty in the current v1 protocol.
+    /// @brief Provider-verified principal name; empty until authentication succeeds.
     const std::string& username() const { return username_; }
+
+    /// @brief Provider-derived principal; absent until authentication succeeds.
+    std::optional<WirePrincipal> principal() const;
 
     // ─── Engine injection (stub #281 bridge) ─────────────────────────────
     // Static callbacks installed at startup to wire Protobuf session handlers
-    // to real engine implementations.  Each handler falls back to a 501 error
-    // when no callback is installed.
+    // to real engine implementations. Missing callbacks return 503 after the
+    // mandatory authentication and authorization checks.
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
     /// AQL query executor.
     /// @param aql  The AQL query string.
@@ -520,6 +588,9 @@ private:
     void handle_close(const v1::CloseRequest& req);
     
     // Utility methods
+    bool authorizeRequest(std::string_view action, std::string_view resource);
+    void async_write_bytes(std::vector<uint8_t> bytes);
+    void async_write_next_locked();
     void send_error(uint32_t error_code, const std::string& message);
     void send_ok(const std::string& message = "");
     uint32_t compute_checksum(const WireFrameHeader& header, const std::vector<uint8_t>& payload);
@@ -533,12 +604,18 @@ private:
     bool authenticated_;
     std::string username_;
     std::string namespace_;
+    std::optional<WirePrincipal> principal_;
+    WireAuthenticationFn authentication_fn_;
+    WireAuthorizationFn authorization_fn_;
+    bool credential_transport_trusted_ = false;
     
     std::vector<uint8_t> read_buffer_;
-    std::vector<uint8_t> write_buffer_;
     std::function<void(const std::string&)> disconnect_callback_;
     bool disconnect_notified_;
     mutable std::mutex session_mutex_;
+    std::deque<std::shared_ptr<std::vector<uint8_t>>> write_queue_;
+    size_t queued_write_bytes_ = 0;
+    bool write_in_progress_ = false;
     const WireEngineConfig* engines_ = nullptr;
 
     // Engine injection bridges stored per-session (stub #281)
@@ -618,6 +695,12 @@ public:
     void setTimeseriesQueryFn(WireProtocolSession::TimeseriesQueryFn fn);
     /** @brief Inject graph traversal executor into all new sessions. */
     void setGraphTraverseFn(WireProtocolSession::GraphTraverseFn fn);
+    /** @brief Configure the fail-closed credential provider for new sessions. */
+    void setAuthenticationFn(WireAuthenticationFn fn);
+    /** @brief Configure the required authorization provider for new sessions. */
+    void setAuthorizationFn(WireAuthorizationFn fn);
+    /** @brief Declare trusted encrypted transport for newly accepted sessions. */
+    void setCredentialTransportTrusted(bool trusted);
     
 private:
     void async_accept();
@@ -642,6 +725,9 @@ private:
     WireProtocolSession::GeoQueryFn        geo_query_fn_;
     WireProtocolSession::TimeseriesQueryFn timeseries_query_fn_;
     WireProtocolSession::GraphTraverseFn   graph_traverse_fn_;
+    WireAuthenticationFn authentication_fn_;
+    WireAuthorizationFn authorization_fn_;
+    bool credential_transport_trusted_ = false;
 };
 
 // =============================================================================

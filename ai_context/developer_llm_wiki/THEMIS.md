@@ -26,9 +26,14 @@ readiness is authoritative in `ROADMAP.md`.
   `PluginSecurityPolicy` defaults and signer pins read from
   `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS`. Disabling signatures or allowing
   unsigned modules throws before module admission.
-- The v1 Protobuf `AuthResponse` has a username and namespace but no
-  credential. `WireProtocolSession` rejects every such assertion, clears
-  identity state, and keeps the session unauthenticated.
+- Signature and configured-manifest admission complete before native module
+  opening. Configured manifests reject partial, empty, malformed, or missing
+  entries.
+- Protobuf authentication version `1` accepts a scheme/credential only on a
+  trusted encrypted ingress. Provider output creates the session principal;
+  legacy username-only assertions remain rejected.
+- Every protected operation requires `WireAuthorizationFn`; a denial,
+  missing/degraded provider, or tenant mismatch prevents backend dispatch.
 - A missing AQL, geospatial, time-series, or graph backend is an explicit
   degraded state. The handler sends error `503`; it does not throw from the
   asynchronous dispatch path and does not silently succeed.
@@ -40,17 +45,20 @@ readiness is authoritative in `ROADMAP.md`.
 - Focused contract test: `tests/themis/test_themis_contract_hardening_focused.cpp`
   rejects runtime attempts to weaken module signature policy.
 - Focused wire test: `tests/themis/test_themis_wire_protocol_server.cpp`
-  sends a real v1 authentication frame and verifies an error response plus an
-  unauthenticated session.
+  sends real authentication frames, verifies legacy denial, and proves an
+  authorization denial executes zero AQL backend callbacks.
+- Native shared-library fixture tests verify trust failure before constructor
+  execution and admit a signed, pinned, manifest-matched fixture.
 - Current stress and dedicated-gate benchmark sources that use substitutes are
   diagnostic evidence only; they do not prove production-path capacity.
 
 ## Remaining release gates
 
-- Add a credential-bearing, versioned authentication exchange and carry a
-  verified principal into per-operation authorization callbacks.
 - Validate signer-pin provisioning, rotation, revocation, and signed fixtures
   on every supported platform.
+- Move encrypted transport ownership into the wire listener or retain an
+  operator-attested trusted ingress; pass principal context directly into all
+  backend adapters.
 - Replace or explicitly classify substitute-based stress/benchmark cases;
   retain repeatable p50/p95/p99, error, saturation, and environment evidence.
 

@@ -36,10 +36,13 @@ deployment.
 The [`themis::wire` server](wire_protocol_server.cpp) is a distinct
 Protobuf-aware implementation from the JSON server in
 [`src/network`](../network/wire_protocol_server.cpp), despite an old source
-comment describing the implementations as the same. Its v1 `AuthResponse`
-contains only a caller-supplied username and namespace, so the handler rejects
-the assertion, clears identity state, and leaves the session unauthenticated.
-Backend callbacks cannot be reached through the v1 authentication claim.
+comment describing the implementations as the same. Its legacy
+username/namespace authentication assertion is rejected. A separately
+versioned credential envelope is accepted only on explicitly trusted encrypted
+ingress through `WireAuthenticationFn`; a provider-derived `WirePrincipal` then
+passes every protected operation through `WireAuthorizationFn` before backend
+dispatch. Tenant mismatches, missing providers, provider exceptions and explicit
+policy denial fail closed.
 Missing query, geo, time-series, or graph backends return an explicit degraded
 `503` response rather than throwing from an asynchronous callback. Build
 inclusion does not establish an active listener or accessible backend.

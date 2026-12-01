@@ -48,10 +48,13 @@ These gates are release blockers even when performance is within budget:
 
 | Gate ID | Observable requirement | Reproducible check |
 |---|---|---|
-| THSF-1 | A v1 username-only authentication assertion never sets an authenticated principal or reaches a backend callback | focused loopback wire test for `OP_AUTH_RESPONSE`; expected `OP_ERROR` and `is_authenticated() == false` |
-| THSF-2 | A missing AQL, geo, time-series, or graph backend returns `503` and does not terminate the async dispatch path | focused handler test with no injected backend; assert bounded response and subsequent server liveness |
-| THSF-3 | Runtime configuration cannot disable module signature checks or permit unsigned modules | focused policy test; both weakening setters must throw |
-| THSF-4 | Missing, malformed, untrusted, revoked, or tampered module trust evidence activates zero modules | signed-fixture platform matrix; retain per-platform result and operator-visible denial |
+| THSF-1 | A legacy username-only or unsupported-version assertion never sets a principal or reaches a backend callback | focused loopback wire test for `OP_AUTH_RESPONSE`; expected authentication error and `is_authenticated() == false` |
+| THSF-2 | A valid credential yields only the provider-derived principal; tenant mismatch and authorization denial execute zero backend callbacks | real-frame loopback tests with configured authentication/authorization providers |
+| THSF-3 | A missing AQL, geo, time-series, or graph backend returns `503` and does not terminate the async dispatch path | focused handler test with no injected backend; assert bounded response and subsequent server liveness |
+| THSF-4 | Runtime configuration cannot disable module signature checks or permit unsigned modules | focused policy test; both weakening setters must throw |
+| THSF-5 | Missing, malformed, untrusted, revoked, or tampered module trust evidence activates zero modules and executes zero native constructors | signed fixture and pre-open constructor-marker matrix |
+| THSF-6 | A configured hash manifest is nonempty, schema-valid, and complete for every admitted module | strict atomic load tests plus positive and missing-entry loader tests |
+| THSF-7 | Pipelined or slow-reader wire responses remain bounded and preserve frame order | queue-limit/slow-reader focused test; max queued bytes fixed at 4 MiB |
 
 Substitute-based stress and dedicated-gate benchmarks are not accepted as
 evidence for THSF or THMP production readiness. A release run must identify the

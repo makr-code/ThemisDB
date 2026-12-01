@@ -78,6 +78,13 @@ findings are not yet a complete signed-fixture/runtime test result;
 supported-profile tests remain tracked in the
 [themis roadmap](../themis/ROADMAP.md).
 
+The canonical loader performs signature and configured hash-manifest checks
+before calling the native loader. A configured manifest is rejected atomically
+when empty or malformed, and each admitted module must have a matching entry.
+ABI metadata is extracted only from the verified native handle. Focused fixture
+tests provide denial-before-constructor and pinned signed-load evidence; they
+do not establish cross-platform CRL/OCSP coverage or rotate live keys.
+
 The normal path does not call `checkCRL()` or `checkOCSP()`. Those calls appear
 in the separate `EnhancedPluginSecurityVerifier` path only when a caller
 requests `LEVEL_4_FULL_CHAIN`, signing-certificate metadata is available, and
