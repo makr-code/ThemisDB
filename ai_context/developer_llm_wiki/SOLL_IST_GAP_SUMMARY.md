@@ -1,8 +1,8 @@
 # Soll-Ist Gap Summary
 
-- Generated At: 2026-09-28T16:29:22Z
+- Generated At: 2026-12-01T23:12:49Z
 - Modules: 72
-- Modules with docs gaps: 7
+- Modules with docs gaps: 6
 - Modules with implementation gaps: 4
 - Modules with release-gate gaps (tests/benchmarks): 0
 
@@ -77,6 +77,6 @@
 | updates | OK | 100% | - | 0 | 0 | 0 | 0 | 19 | 7 | 0 | 0 |
 | user_storage_encrypted | OK | 100% | - | 0 | 0 | 0 | 0 | 9 | 5 | 0 | 0 |
 | utils | OK | 100% | - | 0 | 0 | 0 | 0 | 45 | 6 | 0 | 0 |
-| vector_search | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 8 | 3 | 0 | 0 |
+| vector_search | OK | 100% | - | 0 | 0 | 0 | 0 | 9 | 3 | 0 | 0 |
 | voice | OK | 100% | - | 0 | 0 | 0 | 0 | 46 | 11 | 0 | 0 |
 | whisper | OK | 100% | - | 0 | 0 | 0 | 0 | 4 | 2 | 0 | 0 |

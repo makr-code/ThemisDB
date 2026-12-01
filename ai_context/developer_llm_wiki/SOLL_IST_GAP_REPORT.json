@@ -1,11 +1,11 @@
 {
   "tool": "sync_soll_ist_gaps.py",
-  "generated_at": "2026-09-28T16:29:22Z",
+  "generated_at": "2026-12-01T23:12:49Z",
   "totals": {
     "modules": 72,
-    "docs_gap_modules": 7,
-    "docs_gap_modules_by_status": 7,
-    "docs_gap_modules_by_alignment": 7,
+    "docs_gap_modules": 6,
+    "docs_gap_modules_by_status": 6,
+    "docs_gap_modules_by_alignment": 6,
     "impl_gap_modules": 4,
     "release_gate_gap_modules": 0
   },
@@ -10320,23 +10320,15 @@
     {
       "module": "vector_search",
       "docs": {
-        "status": "LOW",
-        "score_percent": 30,
-        "missing_doc_types": [
-          "AUDIT",
-          "CHANGELOG",
-          "FUTURE",
-          "GAPS",
-          "PERF",
-          "PROD",
-          "SEC"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -10354,20 +10346,24 @@
         "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/vector_search/API.md",
             "src/vector_search/ARCHITECTURE.md",
             "src/vector_search/AUDIT.md",
             "src/vector_search/CHANGELOG.md",
-            "src/vector_search/DOXYGEN.md",
+            "src/vector_search/EMBEDDING.md",
+            "src/vector_search/FEATURES.md",
             "src/vector_search/FUTURE_ENHANCEMENTS.md",
+            "src/vector_search/IMPLEMENTATION.md",
             "src/vector_search/MODULE_GAPS.md",
             "src/vector_search/PERFORMANCE_EXPECTATIONS.md",
             "src/vector_search/PRODUCTION_REQUIREMENTS.md",
             "src/vector_search/README.md",
             "src/vector_search/ROADMAP.md",
+            "src/vector_search/RUNBOOK.md",
             "src/vector_search/SECURITY.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,
@@ -10381,7 +10377,7 @@
         "gap_open": false
       },
       "release_gates": {
-        "related_tests": 8,
+        "related_tests": 9,
         "related_benchmarks": 3,
         "failing_tests": 0,
         "failing_benchmarks": 0,
@@ -10391,6 +10387,7 @@
       },
       "release_gate_details": {
         "test_files": [
+          "tests/api/test_api_vector_search_deadline.cpp",
           "tests/integration/test_vector_search_soak.cpp",
           "tests/legacy/filtered/test_filtered_vector_search.cpp",
           "tests/legacy/kge/test_kge_vector_search.cpp",
