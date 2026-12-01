@@ -1,244 +1,401 @@
 /**
  * @file dual_read_validator.cpp
- * @brief Implementation of DualReadValidator for embedding version canary
- *
- * Compares retrieval quality metrics between index versions using precision,
- * recall, and ranking-based metrics (nDCG, MRR).
- *
- * @date 2026-09-24
+ * @brief Bounded, fail-closed dual-read quality validation.
  */
 
 #include "retrieval/dual_read_validator.h"
 
 #include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <cmath>
-#include <chrono>
+#include <mutex>
+#include <stdexcept>
+#include <unordered_set>
+#include <utility>
 
 namespace themis::retrieval {
+namespace {
 
-// ============================================================================
-// RetrievalMetrics Implementation
-// ============================================================================
+void ValidateMetricInputs(const RetrievalMetrics& metrics) {
+  const auto valid = [](double value) {
+    return std::isfinite(value) && value >= 0.0 && value <= 1.0;
+  };
+  if (!valid(metrics.recall_at_10) || !valid(metrics.ndcg_at_10) ||
+      !valid(metrics.mrr_at_10)) {
+    throw std::invalid_argument("Retrieval metrics must be finite and within [0, 1]");
+  }
+}
+
+bool ValidateResults(const std::vector<RetrievalResult>& results, size_t top_k,
+                     std::string& diagnostic) {
+  if (results.size() > top_k) {
+    diagnostic = "query adapter returned more results than top_k";
+    return false;
+  }
+
+  std::unordered_set<std::string> ids;
+  for (size_t index = 0; index < results.size(); ++index) {
+    const auto& result = results[index];
+    if (result.document_id.empty()) {
+      diagnostic = "query adapter returned an empty document id";
+      return false;
+    }
+    if (!ids.insert(result.document_id).second) {
+      diagnostic = "query adapter returned a duplicate document id";
+      return false;
+    }
+    if (!std::isfinite(result.relevance_score) || result.relevance_score < 0.0 ||
+        result.relevance_score > 1.0) {
+      diagnostic = "query adapter returned a non-finite or out-of-range score";
+      return false;
+    }
+    if (result.rank != static_cast<int>(index + 1)) {
+      diagnostic = "query adapter result ranks must match vector position";
+      return false;
+    }
+  }
+  return true;
+}
+
+std::vector<std::string> DistinctJudgments(
+    const std::vector<std::string>& judgments, bool& valid) {
+  std::vector<std::string> distinct;
+  std::unordered_set<std::string> ids;
+  distinct.reserve(judgments.size());
+  for (const auto& id : judgments) {
+    if (id.empty()) {
+      valid = false;
+      continue;
+    }
+    if (ids.insert(id).second) {
+      distinct.push_back(id);
+    }
+  }
+  return distinct;
+}
+
+}  // namespace
 
 bool RetrievalMetrics::HasRegression(const RetrievalMetrics& other,
                                      double tolerance_pp) const {
-  // Convert tolerance from percentage points to fraction (e.g., 2pp → 0.02)
-  double tolerance = tolerance_pp / 100.0;
+  ValidateMetricInputs(*this);
+  ValidateMetricInputs(other);
+  if (!std::isfinite(tolerance_pp) || tolerance_pp < 0.0) {
+    throw std::invalid_argument("Regression tolerance must be finite and non-negative");
+  }
 
-  // Check each metric: if previous is better than current by more than tolerance,
-  // it's a regression
-  double recall_delta = other.recall_at_10 - recall_at_10;
-  double ndcg_delta = other.ndcg_at_10 - ndcg_at_10;
-  double mrr_delta = other.mrr_at_10 - mrr_at_10;
-
-  return recall_delta > tolerance || ndcg_delta > tolerance || mrr_delta > tolerance;
+  const double tolerance = tolerance_pp / 100.0;
+  return other.recall_at_10 - recall_at_10 > tolerance ||
+         other.ndcg_at_10 - ndcg_at_10 > tolerance ||
+         other.mrr_at_10 - mrr_at_10 > tolerance;
 }
 
-std::vector<double> RetrievalMetrics::ComputeDeltas(const RetrievalMetrics& other) const {
-  return {other.recall_at_10 - recall_at_10, other.ndcg_at_10 - ndcg_at_10,
+std::vector<double> RetrievalMetrics::ComputeDeltas(
+    const RetrievalMetrics& other) const {
+  ValidateMetricInputs(*this);
+  ValidateMetricInputs(other);
+  return {other.recall_at_10 - recall_at_10,
+          other.ndcg_at_10 - ndcg_at_10,
           other.mrr_at_10 - mrr_at_10};
 }
 
-// ============================================================================
-// DualReadValidator Implementation
-// ============================================================================
-
 DualReadValidator::DualReadValidator(const std::string& current_index_path,
-                                     const std::string& previous_index_path)
+                                     const std::string& previous_index_path,
+                                     QueryExecutor query_executor)
     : current_index_path_(current_index_path),
-      previous_index_path_(previous_index_path) {
-  spdlog::info(
-      "[DualReadValidator] Initialized with current={}, previous={}", current_index_path,
-      previous_index_path);
-}
+      previous_index_path_(previous_index_path),
+      query_executor_(std::move(query_executor)) {}
 
 DualReadValidator::~DualReadValidator() = default;
 
-double DualReadValidator::ComputeRecallAtK(const std::vector<RetrievalResult>& results,
-                                            const std::vector<std::string>& ground_truth,
-                                            int k) {
+double DualReadValidator::ComputeRecallAtK(
+    const std::vector<RetrievalResult>& results,
+    const std::vector<std::string>& ground_truth, size_t k) {
   if (ground_truth.empty()) {
     return 0.0;
   }
 
-  int found = 0;
-  for (int i = 0; i < std::min(k, static_cast<int>(results.size())); ++i) {
-    const auto& result = results[i];
-    if (std::find(ground_truth.begin(), ground_truth.end(), result.document_id) !=
-        ground_truth.end()) {
-      found++;
+  const std::unordered_set<std::string> relevant(ground_truth.begin(),
+                                                  ground_truth.end());
+  size_t found = 0;
+  for (size_t index = 0; index < std::min(k, results.size()); ++index) {
+    if (relevant.contains(results[index].document_id)) {
+      ++found;
     }
   }
-
-  return static_cast<double>(found) / static_cast<double>(ground_truth.size());
+  return static_cast<double>(found) /
+         static_cast<double>(relevant.size());
 }
 
-double DualReadValidator::ComputeNdcgAtK(const std::vector<RetrievalResult>& results,
-                                         const std::vector<std::string>& ground_truth,
-                                         int k) {
+double DualReadValidator::ComputeNdcgAtK(
+    const std::vector<RetrievalResult>& results,
+    const std::vector<std::string>& ground_truth, size_t k) {
   if (ground_truth.empty()) {
     return 0.0;
   }
 
-  // Compute DCG@k
+  const std::unordered_set<std::string> relevant(ground_truth.begin(),
+                                                  ground_truth.end());
   double dcg = 0.0;
-  for (int i = 0; i < std::min(k, static_cast<int>(results.size())); ++i) {
-    const auto& result = results[i];
-    bool is_relevant = std::find(ground_truth.begin(), ground_truth.end(),
-                                 result.document_id) != ground_truth.end();
-
-    if (is_relevant) {
-      // DCG formula: relevance / log2(rank + 1)
-      double discount = std::log2(i + 2);  // rank is 1-based, so i+2 for log
-      dcg += 1.0 / discount;
+  for (size_t index = 0; index < std::min(k, results.size()); ++index) {
+    if (relevant.contains(results[index].document_id)) {
+      dcg += 1.0 / std::log2(static_cast<double>(index + 2));
     }
   }
 
-  // Compute IDCG@k (ideal DCG with all relevant docs at top)
   double idcg = 0.0;
-  int ideal_count = std::min(k, static_cast<int>(ground_truth.size()));
-  for (int i = 0; i < ideal_count; ++i) {
-    double discount = std::log2(i + 2);
-    idcg += 1.0 / discount;
+  const auto ideal_count = std::min(k, relevant.size());
+  for (size_t index = 0; index < ideal_count; ++index) {
+    idcg += 1.0 / std::log2(static_cast<double>(index + 2));
   }
-
-  if (idcg == 0.0) {
-    return 0.0;
-  }
-
-  return dcg / idcg;
+  return idcg == 0.0 ? 0.0 : dcg / idcg;
 }
 
-double DualReadValidator::ComputeMrrAtK(const std::vector<RetrievalResult>& results,
-                                        const std::vector<std::string>& ground_truth,
-                                        int k) {
-  for (int i = 0; i < std::min(k, static_cast<int>(results.size())); ++i) {
-    const auto& result = results[i];
-    if (std::find(ground_truth.begin(), ground_truth.end(), result.document_id) !=
-        ground_truth.end()) {
-      // Found first relevant result at rank i+1
-      return 1.0 / static_cast<double>(i + 1);
+double DualReadValidator::ComputeMrrAtK(
+    const std::vector<RetrievalResult>& results,
+    const std::vector<std::string>& ground_truth, size_t k) {
+  const std::unordered_set<std::string> relevant(ground_truth.begin(),
+                                                  ground_truth.end());
+  for (size_t index = 0; index < std::min(k, results.size()); ++index) {
+    if (relevant.contains(results[index].document_id)) {
+      return 1.0 / static_cast<double>(index + 1);
     }
   }
-
-  // No relevant results found
   return 0.0;
 }
 
-std::vector<RetrievalResult> DualReadValidator::ExecuteQuery(const std::string& index_path,
-                                                              const std::string& query,
-                                                              size_t top_k) {
-  // Placeholder implementation for testing
-  // In production, this would interface with the actual index retrieval system
-  spdlog::debug("[DualReadValidator] Executing query on index: {} (top_k={})", index_path,
-                top_k);
+QueryOutcome DualReadValidator::ExecuteQuery(const std::string& index_path,
+                                             const std::string& query,
+                                             size_t top_k) {
+  if (!query_executor_) {
+    return {QueryState::kNotConfigured, {},
+            "dual-read query adapter is not configured"};
+  }
 
-  // For now, return empty results (to be implemented with actual index interface)
-  return std::vector<RetrievalResult>();
+  try {
+    auto outcome = query_executor_(index_path, query, top_k);
+    if (outcome.results.size() > top_k) {
+      return {QueryState::kMalformed, {},
+              "query adapter returned more results than top_k"};
+    }
+    return outcome;
+  } catch (const std::exception& error) {
+    return {QueryState::kUnavailable, {},
+            std::string("query adapter threw: ") + error.what()};
+  } catch (...) {
+    return {QueryState::kUnavailable, {},
+            "query adapter threw an unknown exception"};
+  }
 }
 
-RetrievalMetrics DualReadValidator::ComputeMetrics(const std::vector<RetrievalResult>& results,
-                                                   const std::vector<std::string>& ground_truth) {
+RetrievalMetrics DualReadValidator::ComputeMetrics(
+    const std::vector<RetrievalResult>& results,
+    const std::vector<std::string>& ground_truth) const {
   RetrievalMetrics metrics;
   metrics.total_relevant = ground_truth.size();
 
-  // Count relevant docs in results
+  const std::unordered_set<std::string> relevant(ground_truth.begin(),
+                                                  ground_truth.end());
   for (const auto& result : results) {
-    if (std::find(ground_truth.begin(), ground_truth.end(), result.document_id) !=
-        ground_truth.end()) {
-      metrics.relevant_count++;
+    if (relevant.contains(result.document_id)) {
+      ++metrics.relevant_count;
     }
   }
-
-  // Compute quality metrics
   metrics.recall_at_10 = ComputeRecallAtK(results, ground_truth, 10);
   metrics.ndcg_at_10 = ComputeNdcgAtK(results, ground_truth, 10);
   metrics.mrr_at_10 = ComputeMrrAtK(results, ground_truth, 10);
-
   return metrics;
 }
 
-DualReadValidator::ValidationResult DualReadValidator::ValidateQuery(const std::string& query,
-                                                                      size_t top_k) {
+DualReadValidator::ValidationResult
+DualReadValidator::ValidateQueryWithGroundTruth(
+    const std::map<std::string, std::vector<std::string>>& ground_truth,
+    const std::string& query, size_t top_k) {
   ValidationResult result;
+  if (query.empty()) {
+    result.diagnostic = "query must not be empty";
+    return result;
+  }
+  if (top_k == 0 || top_k > kMaxTopK) {
+    result.diagnostic = "top_k is outside the supported range";
+    return result;
+  }
 
-  // Get ground truth for this query
-  auto ground_truth = GetGroundTruth(query);
+  const auto judgment = ground_truth.find(query);
+  if (judgment == ground_truth.end()) {
+    result.state = ValidationState::kDegraded;
+    result.diagnostic = "no ground-truth judgment exists for query";
+    spdlog::warn("[DualReadValidator] No ground truth cached for query '{}'", query);
+    return result;
+  }
+  result.ground_truth_found = true;
 
-  // Execute on both indices
-  result.current_results = ExecuteQuery(current_index_path_, query, top_k);
-  result.previous_results = ExecuteQuery(previous_index_path_, query, top_k);
+  bool judgment_valid = true;
+  const auto distinct_judgments = DistinctJudgments(judgment->second, judgment_valid);
+  if (!judgment_valid) {
+    result.diagnostic = "ground-truth judgments contain an empty document id";
+    return result;
+  }
+  if (distinct_judgments.empty()) {
+    result.state = ValidationState::kDegraded;
+    result.diagnostic = "judged-empty ground truth is insufficient for comparison";
+    return result;
+  }
 
-  // Compute metrics (use previous results as baseline)
-  result.metrics = ComputeMetrics(result.current_results, ground_truth);
+  result.current = ExecuteQuery(current_index_path_, query, top_k);
+  result.previous = ExecuteQuery(previous_index_path_, query, top_k);
+  if (result.current.state != QueryState::kComplete ||
+      result.previous.state != QueryState::kComplete) {
+    result.state = ValidationState::kDegraded;
+    result.diagnostic =
+        result.current.state != QueryState::kComplete
+            ? "current query did not complete: " + result.current.diagnostic
+            : "previous query did not complete: " + result.previous.diagnostic;
+    return result;
+  }
 
-  spdlog::debug(
-      "[DualReadValidator] Query '{}': current_recall@10={:.3f}, "
-      "previous_recall@10={:.3f}",
-      query, result.metrics.recall_at_10,
-      ComputeMetrics(result.previous_results, ground_truth).recall_at_10);
+  std::string current_diagnostic;
+  std::string previous_diagnostic;
+  if (!ValidateResults(result.current.results, top_k, current_diagnostic) ||
+      !ValidateResults(result.previous.results, top_k, previous_diagnostic)) {
+    result.state = ValidationState::kInvalid;
+    result.diagnostic =
+        !current_diagnostic.empty() ? current_diagnostic : previous_diagnostic;
+    result.current.state = !current_diagnostic.empty()
+                               ? QueryState::kMalformed
+                               : result.current.state;
+    result.previous.state = !previous_diagnostic.empty()
+                                ? QueryState::kMalformed
+                                : result.previous.state;
+    return result;
+  }
 
+  result.metrics =
+      ComputeMetrics(result.current.results, distinct_judgments);
+  result.previous_metrics =
+      ComputeMetrics(result.previous.results, distinct_judgments);
+  const auto cutoff = std::min(top_k, static_cast<size_t>(10));
+  result.metrics.recall_at_10 =
+      ComputeRecallAtK(result.current.results, distinct_judgments, cutoff);
+  result.metrics.ndcg_at_10 =
+      ComputeNdcgAtK(result.current.results, distinct_judgments, cutoff);
+  result.metrics.mrr_at_10 =
+      ComputeMrrAtK(result.current.results, distinct_judgments, cutoff);
+  result.previous_metrics.recall_at_10 =
+      ComputeRecallAtK(result.previous.results, distinct_judgments, cutoff);
+  result.previous_metrics.ndcg_at_10 =
+      ComputeNdcgAtK(result.previous.results, distinct_judgments, cutoff);
+  result.previous_metrics.mrr_at_10 =
+      ComputeMrrAtK(result.previous.results, distinct_judgments, cutoff);
+  result.metric_deltas = result.metrics.ComputeDeltas(result.previous_metrics);
+  result.state = ValidationState::kComplete;
   return result;
+}
+
+DualReadValidator::ValidationResult DualReadValidator::ValidateQuery(
+    const std::string& query, size_t top_k) {
+  std::map<std::string, std::vector<std::string>> snapshot;
+  {
+    std::shared_lock lock(ground_truth_mutex_);
+    snapshot = ground_truth_cache_;
+  }
+  return ValidateQueryWithGroundTruth(snapshot, query, top_k);
 }
 
 DualReadValidator::BatchValidationResult DualReadValidator::ValidateQueryBatch(
     const std::vector<std::string>& queries, size_t top_k) {
-  auto start = std::chrono::high_resolution_clock::now();
+  const auto start = std::chrono::steady_clock::now();
   BatchValidationResult result;
-
-  for (const auto& query : queries) {
-    try {
-      result.query_results.push_back(ValidateQuery(query, top_k));
-    } catch (const std::exception& e) {
-      spdlog::error("[DualReadValidator] Failed to validate query '{}': {}", query, e.what());
-      throw;
-    }
+  if (queries.size() > kMaxBatchQueries) {
+    result.diagnostic = "query batch exceeds the supported limit";
+    return result;
   }
 
-  // Aggregate metrics
-  if (!result.query_results.empty()) {
-    double total_recall = 0.0;
-    double total_ndcg = 0.0;
-    double total_mrr = 0.0;
-    int count = result.query_results.size();
-
-    for (const auto& vr : result.query_results) {
-      total_recall += vr.metrics.recall_at_10;
-      total_ndcg += vr.metrics.ndcg_at_10;
-      total_mrr += vr.metrics.mrr_at_10;
-    }
-
-    result.aggregate_metrics.recall_at_10 = total_recall / count;
-    result.aggregate_metrics.ndcg_at_10 = total_ndcg / count;
-    result.aggregate_metrics.mrr_at_10 = total_mrr / count;
+  std::map<std::string, std::vector<std::string>> snapshot;
+  {
+    std::shared_lock lock(ground_truth_mutex_);
+    snapshot = ground_truth_cache_;
   }
 
-  auto end = std::chrono::high_resolution_clock::now();
-  result.total_time = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+  double recall = 0.0;
+  double ndcg = 0.0;
+  double mrr = 0.0;
+  size_t retained_results = 0;
+  for (size_t index = 0; index < queries.size(); ++index) {
+    auto validation = ValidateQueryWithGroundTruth(snapshot, queries[index], top_k);
+    const auto additional_results =
+        validation.current.results.size() + validation.previous.results.size();
+    if (additional_results > kMaxRetainedResults - retained_results) {
+      result.state = ValidationState::kDegraded;
+      result.failed_query_index = index;
+      result.diagnostic = "retained result limit exceeded";
+      break;
+    }
+    retained_results += additional_results;
+    result.query_results.push_back(validation);
 
-  spdlog::info("[DualReadValidator] Validated {} queries in {}ms, recall@10={:.3f}",
-               queries.size(), result.total_time.count(),
-               result.aggregate_metrics.recall_at_10);
+    if (validation.state != ValidationState::kComplete) {
+      result.state = validation.state;
+      result.failed_query_index = index;
+      result.diagnostic = validation.diagnostic;
+      break;
+    }
+    recall += validation.metrics.recall_at_10;
+    ndcg += validation.metrics.ndcg_at_10;
+    mrr += validation.metrics.mrr_at_10;
+    result.aggregate_metrics.relevant_count +=
+        validation.metrics.relevant_count;
+    result.aggregate_metrics.total_relevant +=
+        validation.metrics.total_relevant;
+    ++result.completed_query_count;
+  }
 
+  if (result.completed_query_count == queries.size() && !queries.empty()) {
+    const auto count = static_cast<double>(result.completed_query_count);
+    result.aggregate_metrics.recall_at_10 = recall / count;
+    result.aggregate_metrics.ndcg_at_10 = ndcg / count;
+    result.aggregate_metrics.mrr_at_10 = mrr / count;
+    result.state = ValidationState::kComplete;
+  } else if (queries.empty()) {
+    result.state = ValidationState::kInvalid;
+    result.diagnostic = "query batch must not be empty";
+  } else if (result.failed_query_index == kMaxBatchQueries) {
+    result.state = ValidationState::kDegraded;
+    result.diagnostic = "query batch did not complete";
+  } else {
+    result.aggregate_metrics = {};
+  }
+
+  result.total_time = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - start);
   return result;
 }
 
-std::vector<std::string> DualReadValidator::GetGroundTruth(const std::string& query) const {
-  auto it = ground_truth_cache_.find(query);
-  if (it != ground_truth_cache_.end()) {
-    return it->second;
+bool DualReadValidator::LookupGroundTruth(
+    const std::string& query, std::vector<std::string>& judgments) const {
+  std::shared_lock lock(ground_truth_mutex_);
+  const auto found = ground_truth_cache_.find(query);
+  if (found == ground_truth_cache_.end()) {
+    return false;
   }
+  judgments = found->second;
+  return true;
+}
 
-  // If not in cache, return empty (to be loaded from external source in production)
-  spdlog::warn("[DualReadValidator] No ground truth cached for query '{}'", query);
-  return std::vector<std::string>();
+std::vector<std::string> DualReadValidator::GetGroundTruth(
+    const std::string& query) const {
+  std::vector<std::string> judgments;
+  if (!LookupGroundTruth(query, judgments)) {
+    spdlog::warn("[DualReadValidator] No ground truth cached for query '{}'", query);
+  }
+  return judgments;
 }
 
 void DualReadValidator::SetGroundTruth(
     const std::map<std::string, std::vector<std::string>>& query_judgments) {
+  std::unique_lock lock(ground_truth_mutex_);
   ground_truth_cache_ = query_judgments;
-  spdlog::info("[DualReadValidator] Loaded {} ground truth judgments", query_judgments.size());
 }
 
 }  // namespace themis::retrieval
