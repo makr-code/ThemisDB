@@ -694,7 +694,10 @@ jobs:
               "module_measured": module,
               "release_critical_measured": critical,
               "status": "meets_target" if meets_target else "documented_exception",
-              "named_tests": ["WhisperPluginFocusedTests"],
+              "named_tests": [
+                  "test_whisper_plugin_whisper_FocusedTests",
+                  "test_whisper_plugin_registrar_whisper_FocusedTests"
+              ],
               "path_specific_exceptions": exceptions,
           }
           Path("whisper-coverage-evidence.json").write_text(
