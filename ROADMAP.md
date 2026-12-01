@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-11-30 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
+**Last Updated:** 2026-12-01 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-11-30; prior inventory counts are historical and require refresh against the merged build.
@@ -90,15 +90,34 @@ The rollout gates are M0 evidence/status reset by **2026-11-20**, v2.5.0 M1 Sing
 
 - STO-01 and STO-10 are **partially implemented** in current committed source; their test and performance evidence gates remain open. STO-07 remains open: a focused POSIX WAL subprocess test now kills the worker after acknowledged appends, a rotation boundary, and a checkpoint boundary, then checks exact replay. The test has not been executed; kills inside syscalls, backup/restore and index consistency, required PR/nightly iteration artifacts, and the replay baseline remain open. No tests or benchmarks were executed for this follow-up; see [audit/ROADMAP.md](audit/ROADMAP.md) for the diagnostic configure and Actions observations.
 
-## Source-Verified Reality Check (2026-09-09)
+## Current Roadmap Progress Metric (2026-12-01)
 
-This roadmap is now aligned to a source-backed reality check instead of optimistic documentation-only signals.
+- **Module-roadmap checklist completion:** 47.19% (2,698 of 5,717 checklist items marked `[x]`) across 74 top-level module roadmaps in `src/*/ROADMAP.md`, measured against repository revision `79653aa166ff`.
+- **Method:** Count Markdown checklist lines matching `- [ ]`, `- [x]`, `- [~]`, `- [I]`, `- [P]`, `- [?]`, or `- [!]`; only `[x]` counts as complete. This is checklist progress, not a source-verified implementation, release-readiness, or GA-readiness percentage.
+- **Reproduction:** From the repository root, run:
 
-- **Overall source-verified implementation level:** ~72%
-- **Optimistic roadmap/documentation level:** ~82–84%
-- **Reason for the delta:** many modules are implemented and partially tested, but release-critical gating remains incomplete for Transaction, GPU, representative-hardware validation, and final GA sign-off.
-- **Evidence sources:** root `ROADMAP.md`, module `src/<module>/ROADMAP.md`, `include/` and `src/` implementations, and focused build/test evidence from the current repo state.
-- **Cross-module architecture evidence:** `docs/architecture/MODULE_ARCHITECTURE.md`, `docs/architecture/MODULE_INTEGRATION_CONTRACTS.md`, `docs/architecture/DATA_FLOW_PATHS.md`, `docs/architecture/RELEASE_ARCHITECTURE_STATUS.md`, and `src/CROSS_MODULE_INTEGRATION.md`.
+  ```sh
+  python3 - <<'PY'
+  from pathlib import Path
+  import re
+
+  statuses = []
+  roadmaps = sorted(Path("src").glob("*/ROADMAP.md"))
+  for path in roadmaps:
+      for line in path.read_text(errors="replace").splitlines():
+          match = re.match(r"^\s*-\s+\[([ x~IP?!])\]", line, re.I)
+          if match:
+              statuses.append(match.group(1).lower())
+
+  completed = statuses.count("x")
+  print(f"{len(roadmaps)} module roadmaps")
+  print(f"{completed}/{len(statuses)} = {completed / len(statuses) * 100:.2f}%")
+  PY
+  ```
+
+### Historical readiness estimates (2026-09-09; superseded)
+
+Earlier roadmap text reported approximately 72% as source-verified implementation and 82–84% as an optimistic roadmap/documentation level. Neither estimate specified a reproducible numerator, denominator, or calculation; they are retained here as historical claims and are not comparable to the checklist metric above.
 
 ### Recursive module roadmap sync (2026-09-09)
 
@@ -180,7 +199,7 @@ The repository is clearly not a blank or mock project. It contains a substantial
 
 ## Current Status
 
-> **Q3/Q4 2026 Milestone Targets:** ~83% completion by end of Q3 2026; ~86% completion by end of Q4 2026 (from ~80% current source-backed baseline). **Current source validation (2026-09-09) confirms ~82–84% readiness with 2 remaining technical blocker families plus final human sign-off.** See `## Q3 2026 Milestone (~83%)` and `## Q4 2026 Milestone (~86%)` sections below for the full implementation plan.
+> **Historical Q3/Q4 2026 milestone targets:** ~83% completion by Q3 end and ~86% by Q4 end were planning targets, not verified outcomes or current progress measurements. The prior ~80% baseline and ~82–84% readiness claim were superseded because they had no reproducible calculation. See the `## Q3 2026 Milestone (~83%)` and `## Q4 2026 Milestone (~86%)` sections below for the historical implementation plan.
 >
 > **Critical Release Blockers (must resolve before GA sign-off):**
 >
@@ -2686,7 +2705,7 @@ Dettmers et al. 2023 (NF4); Zhang et al. 2023 (AdaLoRA); Bigoni et al. 2016 (com
 
 **Detailed Documentation:**
 - [PHASE_5_IMPLEMENTATION_COMPLETE.md](docs/ARCHIVED/ai-working-history/PHASE_5_IMPLEMENTATION_COMPLETE.md)
-- [FUTURE_ENHANCEMENTS.md § Code Quality Scanner](FUTURE_ENHANCEMENTS.md#code-quality-scanner-enhancements-phase-1-6--roadmap-update-2026-05-19)
+- [ROADMAP.md § Phase 1-5 / Rescan Summary](#phase-1-5-rescan-summary)
 
 ### Phase 1-4 Enhancements (Q3 2026) — 🟡 PLANNED
 
