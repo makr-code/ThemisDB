@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -448,8 +448,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   gebaut sein; CI-Check im Release-Workflow.
 - [ ] **P1 · DIS-13 – Persistenter Manifest-Store** (Target: M2) – `src/distributed_tensor/src/manifest_store.cpp` auf
   RocksDB-Column-Family; Neustart-Test.
-- [ ] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `sleep_for` in `src/sharding/stream_protocol.cpp:135`
-  durch Timer/Scheduler ersetzen; Worker-Pool begrenzen; Test mit 1.000 parallelen fehlschlagenden Transfers ohne Thread-Erschöpfung.
+- [~] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `StreamTransferTask` now schedules
+  retries through a four-worker timer scheduler; the focused suite is registered, including 1,000 failing tasks.
+  Build/test evidence is still open: local CMake configuration stopped because `fmt` is unavailable.
+  The current tests exercise local staging only, not remote shard transport.
 - [ ] **P0 · STO-03 – Redis-Cache-Koordinator fail-closed** (Target: M2) – konfiguriert, aber ohne hiredis gebaut →
   Startfehler bzw. `readiness=false` (`src/cache/redis_cache_coordinator.cpp:105-111`).
 - [ ] **P1 · STO-02 – Kafka-CDC-Readiness** (Target: M2) – konfigurierter Kafka-Producer ohne librdkafka →

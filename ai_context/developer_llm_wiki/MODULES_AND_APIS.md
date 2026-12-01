@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,12 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 
 ## Curated module contexts
 
+- The [sharding operations contract](../../src/sharding/OPERATIONS.md#stream-transfer-retry-behavior-dis-14) records DIS-14's timer-scheduled `StreamTransferTask` retries on a four-worker process-wide pool, bounded retry/deadline settings, and cancellation behavior. Current implementation and regression tests exercise local staging only, not remote shard transport; the registered focused suite could not be configured in this environment because `fmt` is unavailable.
 - The [auth architecture](../../src/auth/ARCHITECTURE.md) and [AUTH-FUNC-01–04 backlog](../../src/auth/ROADMAP.md) trace token-claim mapping, independent session identity/expiry, conditional federation cache freshness and deferred MCP requester context. These data contracts do not establish one shared principal or change existing network MCP restrictions; unsupported compiled API summary claims remain a documentation gap.
 - The [observability architecture](../../src/observability/ARCHITECTURE.md) and [OBS-CONTRACT-01–03 backlog](../../src/observability/ROADMAP.md) distinguish WAL attempts from applied effects, exported metric units/reset/snapshot semantics, actual trace/exporter wiring and producer-backed query profiles. The [functional inventory](../../src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#authenticated-context-and-observability-contracts) connects these identity/observation boundaries without claiming complete traces, immutable profiles or runtime evidence.
 - The audit evidence path uses `AuditLogger::generateComplianceReportWithEntries`
