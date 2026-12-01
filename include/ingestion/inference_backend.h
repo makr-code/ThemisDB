@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <memory>
 #include <mutex>
 
 namespace themis {

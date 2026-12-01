@@ -378,25 +378,13 @@ ToolboxBuilder::BuiltToolbox ToolboxBuilder::buildWithBridges() {
     // Phase 2.3: Wire bridges from optional sinks
     // graph_writer and vector_writer are optional; soft-fail if missing
     if (impl_->graph_writer) {
-        try {
-            out.aql_bridge = std::make_shared<aql::AQLIngestionBridge>(
-                toolbox, impl_->graph_writer);
-        } catch (const std::exception& e) {
-            THEMIS_WARN("ToolboxBuilder::buildWithBridges(): AQLIngestionBridge construction failed: {}",
-                        e.what());
-            // Soft fail: continue without AQL bridge
-        }
+        out.aql_bridge = std::make_shared<aql::AQLIngestionBridge>(
+            toolbox, impl_->graph_writer);
     }
 
     if (impl_->vector_writer || impl_->graph_writer) {
-        try {
-            out.rag_bridge = std::make_shared<rag::RAGIngestionBridge>(
-                toolbox, impl_->vector_writer, impl_->graph_writer);
-        } catch (const std::exception& e) {
-            THEMIS_WARN("ToolboxBuilder::buildWithBridges(): RAGIngestionBridge construction failed: {}",
-                        e.what());
-            // Soft fail: continue without RAG bridge
-        }
+        out.rag_bridge = std::make_shared<rag::RAGIngestionBridge>(
+            toolbox, impl_->vector_writer, impl_->graph_writer);
     }
 
     return out;

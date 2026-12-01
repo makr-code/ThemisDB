@@ -121,8 +121,18 @@ void IngestionToolbox::setWorkflowEngine(
     if (!engine) {
         throw std::invalid_argument("IngestionToolbox::setWorkflowEngine: engine must not be null");
     }
-    std::lock_guard<std::mutex> lk(impl_->mutex_);
-    impl_->workflow_engine_ = std::move(engine);
+    std::shared_ptr<ingestion::ITextGenerationBackend> backend;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mutex_);
+        impl_->workflow_engine_ = engine;
+        backend = impl_->text_backend_;
+    }
+    for (const auto& step_name :
+         std::vector<std::string>{"builtin.ner_de", "builtin.llm_extract"}) {
+        if (auto step = engine->stepRegistry().getStep(step_name)) {
+            (void)ingestion::builtin::setStepBackend(step.get(), backend);
+        }
+    }
 }
 
 /**

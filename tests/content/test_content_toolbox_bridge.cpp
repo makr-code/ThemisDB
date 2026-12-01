@@ -378,6 +378,35 @@ TEST(ContentToolboxBridgeTest, CTB05_VectorWriterNullWhenNotSet) {
     EXPECT_EQ(bridge.vectorWriter(), nullptr);
 }
 
+TEST(ContentToolboxBridgeTest, CTB06_EmptyInputHasExplicitDegradedState) {
+#ifdef _WIN32
+    GTEST_SKIP() << "Skipping ContentToolboxBridgeTest on Windows due to fixture instability.";
+#endif
+    TestDatabase db;
+    ContentToolboxBridge bridge(
+        IngestionToolbox::createDefault(), db.content_manager);
+    auto result = bridge.ingest({}, "empty.bin");
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(result.degraded);
+    EXPECT_FALSE(result.complete());
+    EXPECT_NE(result.error.find("zero-byte"), std::string::npos);
+}
+
+TEST(ContentToolboxBridgeTest, CTB07_EmptyCollectionFailsBeforeIngest) {
+#ifdef _WIN32
+    GTEST_SKIP() << "Skipping ContentToolboxBridgeTest on Windows due to fixture instability.";
+#endif
+    TestDatabase db;
+    ContentToolboxBridge bridge(
+        IngestionToolbox::createDefault(), db.content_manager);
+    const std::byte input{0x41};
+    auto result = bridge.ingest(std::span<const std::byte>(&input, 1), "x.txt",
+                                "text/plain", "");
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(result.degraded);
+    EXPECT_NE(result.error.find("collection"), std::string::npos);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // FM — format_parse_step factory function tests
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-21"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,10 +18,10 @@ Human_Author: "ThemisDB Team"
 
 | Interface | Contract and edge behavior |
 |---|---|
-| [`IngestionToolbox`](../../include/toolbox/ingestion_toolbox.h) | `createDefault()` supplies built-in steps with a null text backend and default tensor fallbacks; its tensor overload injects decomposition and core-storage dependencies during step registration. `extractEntities()` returns entity nodes; `extractEntitySet()` also returns edges and chunks. Empty text and workflow failure both return empty output; use metrics to distinguish failures. |
-| [`ToolboxBuilder`](../../include/toolbox/toolbox_builder.h) | Fluent, single-use configuration for engine, profiles, text backend, format extractors, tensor backends, and optional sinks. Tensor dependencies are installed when the toolbox is constructed. Null required dependencies and empty profile paths throw `std::invalid_argument`; repeated build throws `std::logic_error`. Profile load failures are non-fatal warnings. |
+| [`IngestionToolbox`](../../include/toolbox/ingestion_toolbox.h) | `createDefault()` supplies built-in steps with a null text backend and default tensor fallbacks; its tensor overload injects decomposition and core-storage dependencies during step registration. `extractEntities()` returns entity nodes; `extractEntitySet()` also returns edges and chunks. Empty text is a successful no-op. Legacy wrappers collapse workflow failure to empty output, while `extractEntitySetResult()` preserves the exact error. Backend replacement is propagated to registered NER/LLM steps. |
+| [`ToolboxBuilder`](../../include/toolbox/toolbox_builder.h) | Fluent, single-use configuration for engine, profiles, text backend, format extractors, tensor backends, and optional sinks. Tensor dependencies are installed when the toolbox is constructed. Null required dependencies and empty profile paths throw `std::invalid_argument`; repeated build throws `std::logic_error`. Explicit profile load, duplicate registration, and format-classification failures abort construction and remain visible to the host. |
 | [`ToolboxRegistry`](../../include/toolbox/toolbox_registry.h) | Optional process-global access. Initialize before use; `instance()` throws `std::logic_error` when not initialized. A second initialize replaces the instance. `reset()` is intended for test isolation or controlled teardown. |
-| [`ContentToolboxBridge`](../../include/toolbox/content_toolbox_bridge.h) | Combines content-manager ingest and toolbox enrichment. Empty raw input and missing required constructor dependencies fail; absent extracted text skips enrichment. Sink write failures are counted and logged but may leave `BridgeResult::ok` true. |
+| [`ContentToolboxBridge`](../../include/toolbox/content_toolbox_bridge.h) | Combines content-manager ingest and toolbox enrichment. Empty raw input and missing required constructor dependencies fail; absent extracted text is labeled degraded. Graph nodes and relations plus vectors have independent stage states. The result may have legacy `ok=true` and `degraded=true` after a partial optional-sink outcome; `complete()` reports only non-degraded completion. |
 | [`ToolboxComposite`](../../include/toolbox/toolbox_composite.h) | Resolves the first matching MIME-prefix route, then the optional fallback. With no match and no fallback, extraction returns an empty vector. The builder rejects null route toolboxes and cannot build without a route or fallback. |
 | [`TextChunker`](../../include/toolbox/text_chunker.h) | Wraps `rag::DocumentSplitter`; empty/whitespace text yields no chunks. Invalid chunk configuration is rejected by the underlying splitter. Instances are not thread-safe. |
 | Text helpers | [`TextNormalizer`](../../include/toolbox/text_normalizer.h), [`TextQualityScorer`](../../include/toolbox/text_quality_scorer.h), [`DefaultLanguageDetector`](../../include/toolbox/language_detector.h), and [`ContentFingerprinter`](../../include/toolbox/content_fingerprinter.h) expose deterministic helper contracts described in [`MODELING.md`](./MODELING.md). |
@@ -29,9 +29,10 @@ Human_Author: "ThemisDB Team"
 
 ## Result and error semantics
 
-- `IngestionToolbox` uses empty output values for empty input and workflow failures; extraction metrics record calls, errors, empty results, counts, and coarse latency buckets.
-- `ContentToolboxBridge::BridgeResult::ok` reports the bridge-level operation outcome, not guaranteed persistence to every optional sink. `sinks_written` is true when at least one write succeeds.
-- Bridge failure, graph-write failure, and vector-write failure have separate counters. A caller that requires durable graph/vector writes must inspect the relevant counter or add a stronger application-level result contract.
+- `IngestionToolbox` uses an empty output value for empty input. `extractEntitySetResult()` preserves workflow errors; legacy wrappers intentionally return empty output on the same error for source compatibility.
+- `ContentToolboxBridge::BridgeResult::ok` preserves the legacy core-operation outcome, not guaranteed persistence to every optional sink. Inspect `degraded`, `extraction`, `graph_write`, `vector_write`, and `error`; `sinks_written` remains an OR-of-success compatibility flag.
+- Bridge failure, graph-write failure, and vector-write failure have separate counters. There is no retry loop or cross-sink rollback. A retry can duplicate effects in stores that already accepted an earlier call.
+- `ContentFingerprinter::compute(data, len)` rejects a null pointer with positive length; null plus zero length produces an invalid empty fingerprint.
 - `ToolboxRegistry::initialize(nullptr)` and invalid required builder inputs throw `std::invalid_argument`; use before initialization throws `std::logic_error`.
 
 ## Thread-safety and ownership

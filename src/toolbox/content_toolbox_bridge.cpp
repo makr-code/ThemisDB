@@ -14,12 +14,37 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 
 namespace themis {
 namespace toolbox {
+
+namespace {
+
+class OperationLatencyGuard {
+public:
+    explicit OperationLatencyGuard(std::function<void(uint64_t)> finish)
+        : started_at_(std::chrono::steady_clock::now())
+        , finish_(std::move(finish)) {}
+
+    ~OperationLatencyGuard() {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started_at_);
+        finish_(static_cast<uint64_t>(elapsed.count()));
+    }
+
+    OperationLatencyGuard(const OperationLatencyGuard&) = delete;
+    OperationLatencyGuard& operator=(const OperationLatencyGuard&) = delete;
+
+private:
+    std::chrono::steady_clock::time_point started_at_;
+    std::function<void(uint64_t)> finish_;
+};
+
+} // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ContentToolboxBridge::Impl
@@ -164,8 +189,16 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     const std::string& collection,
     const std::string& user_context)
 {
-    auto t0 = std::chrono::steady_clock::now();
+    OperationLatencyGuard latency_guard(
+        [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
+
+    if (collection.empty()) {
+        out.degraded = true;
+        out.error = "ingest: collection must not be empty";
+        impl_->bridge_failures_total_.fetch_add(1);
+        return out;
+    }
 
     // Phase 2.3: Early validation for empty input
     if (data.empty()) {
@@ -235,6 +268,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     // Phase 2.5: Validate toolbox is available before enrichment
     if (!toolbox_ptr) {
         out.ok = false;
+        out.degraded = true;
+        out.extraction = StageState::kFailed;
         out.error = "toolbox not initialized; cannot enrich extracted content";
         impl_->bridge_failures_total_.fetch_add(1);
         THEMIS_ERROR("ContentToolboxBridge::ingest: toolbox null check failed for content_id '{}'",
@@ -314,12 +349,6 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     out.sinks_written = sinks_written;
     out.ok = true;
     
-    // Phase 3: Record operation latency
-    auto t1 = std::chrono::steady_clock::now();
-    const uint64_t latency_ms = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    recordLatency(latency_ms);
-    
     return out;
 }
 
@@ -337,8 +366,17 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     const std::string& content_id,
     const std::string& collection)
 {
+    OperationLatencyGuard latency_guard(
+        [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
     out.content_id = content_id;
+
+    if (collection.empty()) {
+        out.degraded = true;
+        out.error = "enrichExisting: collection must not be empty";
+        impl_->bridge_failures_total_.fetch_add(1);
+        return out;
+    }
 
     // Phase 2.6: Validate input before processing
     if (content_id.empty()) {

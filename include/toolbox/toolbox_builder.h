@@ -266,6 +266,9 @@ public:
      * @return `BuiltToolbox` with all applicable fields populated.
      * @throws std::logic_error if `build()` or `buildWithBridges()` has
      *         already been called on this builder instance.
+     * @throws Exceptions from a bridge constructor are propagated. A
+     *         configured bridge is never silently omitted after a failed
+     *         construction.
      */
     [[nodiscard]] BuiltToolbox buildWithBridges();
 

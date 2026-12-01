@@ -4,50 +4,42 @@
 
 /**
  * @file toolbox_api_contract.h
- * @brief Frozen API contract for the ThemisDB toolbox module.
- * @version 1.0.0
+ * @brief Stable compatibility identifiers for the toolbox module.
  *
- * @section purpose Purpose
- * The toolbox module provides utility services for content operations:
- * fingerprinting, bridging to content processing pipelines, and general
- * data transformation helpers.
+ * This header does not define the module's behavioral API. Canonical public
+ * declarations and failure semantics live in the concrete toolbox headers.
  *
- * @section contracts API Contracts
+ * @section compatibility v2/v3 compatibility boundary
+ * - Existing helper return types remain source-compatible.
+ * - `IngestionToolbox::extractEntitySetResult()` preserves workflow errors;
+ *   legacy extraction wrappers continue returning empty output on failure.
+ * - `ContentToolboxBridge::BridgeResult::degraded` and per-stage state identify
+ *   partial outcomes without changing the legacy `ok` flag's core-operation
+ *   meaning.
+ * - Toolbox construction fails on explicitly requested but invalid profiles or
+ *   duplicate format registrations; no implicit compatibility fallback is
+ *   used.
  *
- * ### ContentFingerprinter
- * - `fingerprint()` is deterministic for identical byte sequences.
- * - Empty input → TOOLBOX_EMPTY_INPUT (never returns zero-hash silently).
- * - Fingerprint length is fixed at 32 bytes (SHA-256).
+ * @section failure-semantics Failure semantics
+ * - Null required dependencies are rejected.
+ * - A non-zero raw fingerprint cannot be computed from a null buffer.
+ * - A bridge sink failure is observable and may follow a successful content
+ *   or independent sink write. Callers must not blindly retry the whole call.
+ * - No toolbox API provides a cross-store transaction, unbounded retry loop,
+ *   or exactly-once persistence guarantee.
  *
- * ### ContentToolboxBridge
- * - `process()` forwards content to registered processors in priority order.
- * - No processor registered → TOOLBOX_NO_PROCESSOR.
- * - Processing failure in any processor → abort chain + TOOLBOX_PROCESSOR_FAILED.
- *
- * @section error_taxonomy Error Taxonomy
- * | Code                       | Meaning                                      |
- * |----------------------------|----------------------------------------------|
- * | TOOLBOX_EMPTY_INPUT        | Input data is empty or null                  |
- * | TOOLBOX_NO_PROCESSOR       | No processor registered for content type     |
- * | TOOLBOX_PROCESSOR_FAILED   | A registered processor returned failure      |
- * | TOOLBOX_ENCODING_UNSUPPORTED | Content encoding not supported              |
- *
- * @section threading Threading Guarantees
- * - `ContentFingerprinter` is stateless and fully thread-safe.
- * - `ContentToolboxBridge` processor list is protected by a shared_mutex.
- *
- * @section contract_freeze Contract Freeze
- * Frozen for ThemisDB v2.x.
+ * @section evidence Evidence boundaries
+ * Registration and unit completion are not release-performance evidence.
+ * Reproducible validation criteria are documented in
+ * `src/toolbox/ROADMAP.md` and `src/toolbox/PERFORMANCE_EXPECTATIONS.md`.
  */
 
-#include <cstdint>
 #include <array>
-#include <string>
-#include <vector>
+#include <cstdint>
 
 namespace themis::toolbox {
 
-/// @brief Error codes for the toolbox module.
+/// Error identifiers reserved for toolbox compatibility and migration.
 enum class ToolboxError : int32_t {
     kEmptyInput           = 7500,
     kNoProcessor          = 7501,
@@ -55,7 +47,7 @@ enum class ToolboxError : int32_t {
     kEncodingUnsupported  = 7503,
 };
 
-/// @brief Fixed-size fingerprint (32 bytes = SHA-256).
+/// Fixed-width 32-byte SHA-256 compatibility type.
 using Fingerprint = std::array<uint8_t, 32>;
 
 } // namespace themis::toolbox

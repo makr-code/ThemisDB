@@ -326,7 +326,7 @@ std::shared_ptr<IIngestionStep> createNerDeStep(
  * @param[in,out] step Input/output parameter.
  * @param[in] backend Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: setBackend(), std::move().
+ * @details Calls: ITextGenerationBackendAware::setTextGenerationBackend().
  */
 bool setStepBackend(IIngestionStep* step,
                     std::shared_ptr<ITextGenerationBackend> backend) {

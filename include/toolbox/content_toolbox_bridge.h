@@ -81,6 +81,7 @@ namespace toolbox {
  *
  * auto result = bridge->ingest(raw_bytes, meta, "legal-docs");
  * if (!result.ok) { LOG_ERROR("ingest failed: {}", result.error); }
+ * if (result.degraded) { LOG_WARN("ingest incomplete: {}", result.error); }
  * @endcode
  */
 class ContentToolboxBridge {
@@ -166,8 +167,9 @@ public:
      *  1. `ContentManager::ingestRawBlob()` — security scan, dedup, store blob,
      *     generate chunks + embeddings.
      *  2. Retrieve extracted text from ContentManager result.
-     *  3. `IngestionToolbox::extractEntities()` — NER/deontic/graph assembly.
-     *  4. Write entities to `graph_writer` if set.
+     *  3. `IngestionToolbox::extractEntitySetResult()` — preserve workflow
+     *     failure details during NER/deontic/graph assembly.
+     *  4. Write entities and relations to `graph_writer` if set.
      *  5. Write vector records to `vector_writer` if set.
      *  6. Return combined `BridgeResult`.
      *
@@ -176,8 +178,9 @@ public:
      *                     archive member naming), e.g. "report.pdf".
      * @param mime_type    Optional MIME type override.  When empty, ContentManager
      *                     auto-detects via magic bytes + extension.
-     * @param collection   Target collection name for the document store sink.
-     *                     Default: "default".
+     * @param collection   Required non-empty compatibility argument. The
+     *                     current bridge does not forward it to a document
+     *                     writer because none is owned by this class.
      * @param user_context User context string forwarded to ContentManager for
      *                     per-user encryption and access control.
      * @return Result containing explicit extraction and per-sink states. A
@@ -205,7 +208,8 @@ public:
      *
      * @param content_id    ID previously returned by `ingest()` or an earlier
      *                      `ContentManager::ingestRawBlob()` call.
-     * @param collection    Target collection for the document store sink.
+     * @param collection    Required non-empty compatibility argument. It is
+     *                      not forwarded by the current bridge.
      * @return BridgeResult with explicit partial/degraded state and per-sink
      *         outcomes. Repeated calls may repeat upserts.
      *         `content_id` in the result is set to the input @p content_id.
