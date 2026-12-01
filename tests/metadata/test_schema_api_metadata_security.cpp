@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
+#include <chrono>
+#include <filesystem>
 
 #include "metadata/imetadata_security_provider.h"
+#include "metadata/schema_manager.h"
 #include "server/auth_middleware.h"
 #include "server/schema_api_handler.h"
+#include "storage/rocksdb_wrapper.h"
 
 namespace {
 
@@ -104,6 +108,90 @@ TEST(SchemaApiMetadataSecurityTest, MissingProviderPreservesExistingHandlerBehav
         makeRequest(http::verb::get, "/api/v1/schema", false));
 
     EXPECT_EQ(response.result(), http::status::service_unavailable);
+}
+
+class SchemaMutationResponseTest : public testing::Test {
+protected:
+    void SetUp() override {
+        const auto timestamp = std::chrono::high_resolution_clock::now()
+            .time_since_epoch().count();
+        db_path_ = (std::filesystem::temp_directory_path() /
+                    ("schema_mutation_http_" + std::to_string(timestamp))).string();
+
+        RocksDBWrapper::Config config;
+        config.db_path = db_path_;
+        config.enable_blobdb = false;
+        storage_ = std::make_shared<RocksDBWrapper>(config);
+        ASSERT_TRUE(storage_->open());
+        schema_manager_ = std::make_unique<SchemaManager>(*storage_);
+        handler_ = std::make_unique<SchemaApiHandler>(
+            storage_, nullptr, schema_manager_.get());
+    }
+
+    void TearDown() override {
+        handler_.reset();
+        schema_manager_.reset();
+        if (storage_) {
+            storage_->close();
+            storage_.reset();
+        }
+        std::filesystem::remove_all(db_path_);
+    }
+
+    http::response<http::string_body> putSchema(std::string body) {
+        auto request = makeRequest(http::verb::put, "/api/v1/schema/tables/orders");
+        request.body() = std::move(body);
+        return handler_->handlePutSchema(request);
+    }
+
+    http::response<http::string_body> patchSchema(std::string body) {
+        auto request = makeRequest(http::verb::patch, "/api/v1/schema/tables/orders");
+        request.body() = std::move(body);
+        return handler_->handlePatchSchema(request);
+    }
+
+    std::string db_path_;
+    std::shared_ptr<RocksDBWrapper> storage_;
+    std::unique_ptr<SchemaManager> schema_manager_;
+    std::unique_ptr<SchemaApiHandler> handler_;
+};
+
+TEST_F(SchemaMutationResponseTest, PutRejectsInvalidSchemaAsBadRequest) {
+    const auto response = putSchema(R"({"name":"orders","type":"unknown"})");
+
+    EXPECT_EQ(response.result(), http::status::bad_request);
+}
+
+TEST_F(SchemaMutationResponseTest, PutRejectsNonObjectBodyAsBadRequest) {
+    const auto response = putSchema(R"(["not","a","schema"])");
+
+    EXPECT_EQ(response.result(), http::status::bad_request);
+}
+
+TEST_F(SchemaMutationResponseTest, PutReportsStorageFailureAsServerError) {
+    storage_->close();
+
+    const auto response = putSchema(R"({"name":"orders","type":"relational"})");
+
+    EXPECT_EQ(response.result(), http::status::internal_server_error);
+}
+
+TEST_F(SchemaMutationResponseTest, PatchRejectsMissingTableAsBadRequest) {
+    const auto response = patchSchema(R"({"type":"document"})");
+
+    EXPECT_EQ(response.result(), http::status::bad_request);
+}
+
+TEST_F(SchemaMutationResponseTest, PatchReportsStorageFailureAsServerError) {
+    SchemaManager::TableSchema schema;
+    schema.name = "orders";
+    schema.type = "relational";
+    ASSERT_TRUE(schema_manager_->setTableSchema("orders", schema));
+    storage_->close();
+
+    const auto response = patchSchema(R"({"type":"document"})");
+
+    EXPECT_EQ(response.result(), http::status::internal_server_error);
 }
 
 } // namespace

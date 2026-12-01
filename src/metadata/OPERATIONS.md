@@ -77,7 +77,9 @@
 - Treat a successful schema PUT/PATCH/DELETE result as storage-acknowledged,
   but verify the same table identity after restart when commissioning a new
   deployment. Storage failures return false without cache publication or a
-  schema-change event.
+  schema-change event. HTTP PUT/PATCH report invalid requests with 400 and
+  checked persistence failures with 500; a client disconnect is not
+  cancellation or proof that the write did not commit.
 - Configure external catalog timeouts and credentials at the deployment
   boundary. Never commit secrets or place them in examples/log attachments.
 - Treat exporter success/failure outcomes and consistency findings as

@@ -183,16 +183,20 @@ tenant-key decoding in this chain.
 [`PUT /schema/tables/:name`](../server/schema_api_handler.cpp#L507) checks or
 supplies JSON `name` against the URL, parses it and calls `setTableSchema`;
 [`PATCH`](../server/schema_api_handler.cpp#L646) calls `patchTableSchema`.
-`setTableSchema(table_name, schema)` itself validates `schema.name` but does
-not require equality to the separate map/key argument `table_name`; the HTTP
-PUT check must not be attributed to every C++ caller.
+Both mutation paths reject invalid input with HTTP 400 and report persistence
+failures as HTTP 500. `setTableSchema()` also validates that `schema.name`
+matches its separate table-key argument, including for direct C++ callers.
 
 [`setTableSchema`](schema_manager.cpp#L1066) stores a complete override in
-`custom_schemas_[table_name]`, writes JSON to
-**`config:schema:<table_name>`**, and updates `table_cache_`. PATCH merges
+first writing JSON to **`config:schema:<table_name>`**, then publishing the
+override to `custom_schemas_[table_name]` and `table_cache_`. Its boolean API
+remains available to existing C++ callers; `setTableSchemaWithResult()` and
+`patchTableSchemaWithResult()` provide invalid-input, table-not-found, and
+storage-failure categories to callers that need error mapping. PATCH merges
 properties/indexes by name; it can promote a currently cached inferred table
 to a permanent override. It does not first discover an uncached table, and
-omitting a property/index from PATCH does not delete it.
+omitting a property/index from PATCH does not delete it. Invalid or failed
+patches leave the previous cached and custom schema visible.
 [`buildCache`](schema_manager.cpp#L1033) replaces the entire discovered table
 with that override, including its declared indexes and estimated row count;
 it does not reconcile them with existing entities or live index definitions.
@@ -201,18 +205,18 @@ On construction, [`loadCustomSchemas`](schema_manager.cpp#L1441) reloads JSON
 under that key prefix; it parses but does not call `validateSchema` or reconcile
 the persisted suffix with `schema.name`.
 
-**Publication is not a durable transaction:** `saveCustomSchema` returns
-`void` and logs failed `db.put`; PUT/PATCH can still return success and notify
-the changefeed. PATCH edits the live custom record before final validation,
-so a rejected patch can become visible on a later refresh despite leaving the
-current table cache unchanged. Delete erases memory before `db.del` and returns
-true even if deletion fails, allowing the override to reappear on restart.
-The per-instance cache mutex serializes these methods, but does not undo
-validation/persistence failures. Table mutations do not update `rel_cache_`
-until rebuild; rebuild creates `node -> node` relationships for graph-edge
-types, and a non-edge custom override does not remove a relationship already
-inferred earlier in that rebuild. This is a single-operation publication
-problem, distinct from the previously recorded multi-call snapshot gap.
+**Publication is not a durable transaction:** checked wrapper persistence
+precedes local publication, but does not promise process-crash or
+power-loss durability beyond the wrapper's configured guarantees. A caller
+disconnect does not cancel an in-progress mutation and leaves the client
+outcome unknown if the write was committed. The per-instance cache mutex
+serializes these methods, but does not coordinate separate managers or undo
+an accepted storage write if the process stops before local publication.
+Table mutations do not update `rel_cache_` until rebuild; rebuild creates
+`node -> node` relationships for graph-edge types, and a non-edge custom
+override does not remove a relationship already inferred earlier in that
+rebuild. This remains a single-manager publication boundary, not cross-manager
+coherence.
 
 The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
 trigger the optional continuous-learning loop after a successful response.

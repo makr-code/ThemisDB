@@ -137,6 +137,32 @@ public:
     };
 
     /**
+     * @brief Failure category for a schema mutation.
+     */
+    enum class SchemaMutationError {
+        none,            ///< Mutation succeeded and was persisted.
+        invalid_input,   ///< The descriptor or patch failed validation.
+        table_not_found, ///< PATCH target was not in the current schema cache.
+        storage_failure  ///< The backing store rejected persistence.
+    };
+
+    /**
+     * @brief Detailed outcome for a schema mutation.
+     */
+    struct SchemaMutationResult {
+        SchemaMutationError error{SchemaMutationError::none};
+        std::string message;
+
+        /**
+         * @brief Check whether the schema mutation was acknowledged.
+         * @return true on success; false for validation, lookup, or storage failure.
+         */
+        [[nodiscard]] bool succeeded() const noexcept {
+            return error == SchemaMutationError::none;
+        }
+    };
+
+    /**
      * @brief Schema snapshot for one relationship or edge type.
      */
     struct RelationshipSchema {
@@ -302,7 +328,18 @@ public:
      * @return true only after the schema is persisted; false on validation or
      *         storage failure, without publishing the candidate.
      */
-    bool setTableSchema(std::string_view table_name, const TableSchema& schema);
+    [[nodiscard]] bool setTableSchema(std::string_view table_name, const TableSchema& schema);
+
+    /**
+     * @brief Store a custom schema and report whether rejection was input or storage related.
+     * @param table_name Table or collection name; must match schema.name.
+     * @param schema Custom schema definition to validate and persist.
+     * @return A success result after persistence, or an invalid_input or
+     *         storage_failure result. Failed mutations do not publish the candidate.
+     */
+    [[nodiscard]] SchemaMutationResult setTableSchemaWithResult(
+        std::string_view table_name,
+        const TableSchema& schema);
 
     /**
      * @brief Apply a partial JSON patch to an existing schema.
@@ -312,7 +349,19 @@ public:
      *         table is missing, input is malformed, validation fails, or storage
      *         rejects the update. Failed patches leave the prior schema visible.
      */
-    bool patchTableSchema(std::string_view table_name, const json& updates);
+    [[nodiscard]] bool patchTableSchema(std::string_view table_name, const json& updates);
+
+    /**
+     * @brief Apply a schema patch and distinguish input, lookup, and storage failures.
+     * @param table_name Table or collection name.
+     * @param updates JSON object with fields to update.
+     * @return A success result after persistence, or invalid_input,
+     *         table_not_found, or storage_failure. Failed patches leave the prior
+     *         schema visible; this operation does not discover uncached tables.
+     */
+    [[nodiscard]] SchemaMutationResult patchTableSchemaWithResult(
+        std::string_view table_name,
+        const json& updates);
 
     /**
      * @brief Delete a persisted custom schema override.

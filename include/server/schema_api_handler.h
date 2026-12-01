@@ -147,7 +147,8 @@ public:
     /**
      * @brief Handle Put Schema.
      * @param[in] req Input parameter.
-     * @return Return value.
+     * @return HTTP 201 after persisted publication, HTTP 400 for malformed or
+     *         invalid input, or HTTP 500 when persistence fails.
      */
     http::response<http::string_body> handlePutSchema(
         const http::request<http::string_body>& req);
@@ -155,7 +156,8 @@ public:
     /**
      * @brief Handle Patch Schema.
      * @param[in] req Input parameter.
-     * @return Return value.
+     * @return HTTP 200 after persisted publication, HTTP 400 for malformed,
+     *         invalid, or missing-table input, or HTTP 500 when persistence fails.
      */
     http::response<http::string_body> handlePatchSchema(
         const http::request<http::string_body>& req);
@@ -360,4 +362,3 @@ private:
 
 } // namespace server
 } // namespace themis
-

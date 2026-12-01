@@ -41,6 +41,10 @@ definition of signatures.
   caller's table key and acknowledges success only after the RocksDB write
   succeeds. A failed write leaves the prior in-memory custom schema and cache
   entry unchanged.
+- Existing boolean C++ mutation methods remain available. Callers that need to
+  distinguish rejection causes can use `setTableSchemaWithResult()` and
+  `patchTableSchemaWithResult()`, whose outcomes distinguish invalid input,
+  missing PATCH targets, and storage failure.
 - `patchTableSchema()` prepares a local candidate, rejects malformed JSON kinds,
   validates the complete candidate, and acknowledges only after persistence.
   A failed patch does not promote a discovered schema or publish the candidate.
@@ -54,6 +58,10 @@ definition of signatures.
 - Optional collaborators remain optional. Omitting statistics or constraints
   means those checks were not performed; an empty result is not evidence of
   those omitted checks.
+- HTTP schema PUT/PATCH return 400 for malformed or invalid input (and for a
+  missing PATCH target), while checked persistence failures return 500. A
+  disconnected client does not cancel an in-progress mutation; after commit,
+  its outcome is unknown to that client.
 
 ## Stale contract artifact and integration boundaries
 

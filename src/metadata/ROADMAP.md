@@ -133,10 +133,13 @@ pending; no runtime reproduction or performance result is claimed.
     Do not conflate this local publication fix with cross-manager coherence.
   - **Delivered 2026-12-01:** `setTableSchema` requires key/name identity and
     persists before publication; PATCH validates a local candidate and rejects
-    malformed JSON kinds; DELETE deletes storage before local removal. Focused
-    tests cover invalid patches and unavailable-storage PUT/DELETE behavior.
-    Server response mapping, process-stop crash windows, loaded-override
-    validation, and concurrent real-writer coverage remain open.
+    malformed JSON kinds; DELETE deletes storage before local removal. Detailed
+    mutation outcomes distinguish invalid input, missing PATCH targets, and
+    storage failures while preserving the existing boolean C++ entry points.
+    HTTP PUT/PATCH return 400 for invalid input and 500 for persistence failure.
+    Focused tests cover these response categories and prior invalid-patch and
+    unavailable-storage PUT/DELETE behavior. Process-stop crash windows,
+    loaded-override validation, and concurrent real-writer coverage remain open.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 
