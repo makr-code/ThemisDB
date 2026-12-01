@@ -391,7 +391,9 @@ public:
         /// Enable 0-RTT early data on resumed connections.
         bool enable_0rtt = true;
 
-        /// Verify the server TLS certificate against system CA store.
+        /// Verify the server certificate chain and host identity against the
+        /// system CA store. Disabling verification fails closed unless an
+        /// explicit development-only opt-in is also configured.
         bool verify_tls = true;
 
         /// Explicit development-only opt-in required to run with

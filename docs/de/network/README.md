@@ -207,17 +207,6 @@ quic.start();
 #endif
 ```
 
-### QUIC-Client: TLS-Zertifikatsprüfung (`QUICClient::Config`)
-
-- `verify_tls` ist standardmäßig `true` (Serverzertifikat wird geprüft).
-- `verify_tls=false` ist nur in Entwicklung erlaubt und erfordert zusätzlich das explizite Opt-in
-  `allow_insecure_tls_dev=true`; sonst wirft `connect()` `std::runtime_error`. Bei aktivem Opt-in
-  wird beim Verbindungsaufbau eine `[SECURITY][TLS]`-Warnung (CWE-295) geloggt.
-- Im Produktionsmodus (`THEMIS_PRODUCTION_MODE` = `1|true|yes|on|production` oder
-  `THEMIS_ENVIRONMENT` = `production|prod`, case-insensitive) wird `verify_tls=false` immer
-  abgelehnt (`std::runtime_error`), auch mit `allow_insecure_tls_dev=true`. Unbekannte
-  Moduswerte führen ebenfalls zum Fehler (fail closed).
-
 ---
 
 ## Usage

@@ -345,10 +345,26 @@ struct ScopedEnv {
         const char* o = std::getenv(n);
         had = o != nullptr;
         if (o) old = o;
-        if (v) setenv(n, v, 1); else unsetenv(n);
+        if (v) {
+#ifdef _WIN32
+            _putenv_s(n, v);
+#else
+            setenv(n, v, 1);
+#endif
+        } else {
+#ifdef _WIN32
+            _putenv_s(n, "");
+#else
+            unsetenv(n);
+#endif
+        }
     }
     ~ScopedEnv() {
+#ifdef _WIN32
+        _putenv_s(name.c_str(), had ? old.c_str() : "");
+#else
         if (had) setenv(name.c_str(), old.c_str(), 1); else unsetenv(name.c_str());
+#endif
     }
 };
 }  // namespace
@@ -357,6 +373,16 @@ TEST(QUICClientTest, DefaultConfigInsecureOptInDisabled) {
     QUICClient::Config cfg;
     EXPECT_TRUE(cfg.verify_tls);
     EXPECT_FALSE(cfg.allow_insecure_tls_dev);
+}
+
+TEST(QUICClientTest, ProductionProfileAcceptsDefaultTlsVerification) {
+    ScopedEnv production_mode("THEMIS_PRODUCTION_MODE", "production");
+    ScopedEnv environment("THEMIS_ENVIRONMENT", nullptr);
+    QUICClient client("quic://127.0.0.1:8769");
+
+    EXPECT_NO_THROW(client.connect());
+    EXPECT_TRUE(client.isConnected());
+    client.disconnect();
 }
 
 TEST(QUICClientTest, VerifyTlsDisabledWithoutOptInRejected) {

@@ -796,12 +796,11 @@ void QUICClient::connect() {
         throw std::runtime_error("[QUICClient] invalid congestion control: " + config_.congestion_control);
     }
 
+    // Also validates production-mode spelling and fails closed on unknown values.
+    themis::core::ProductionMode::enforce(
+        config_.verify_tls,
+        "[QUICClient] verify_tls=false is forbidden in production mode (CWE-295)");
     if (!config_.verify_tls) {
-        // Throws std::runtime_error on unrecognized production-mode values (fail closed).
-        if (themis::core::ProductionMode::isEnabled()) {
-            throw std::runtime_error(
-                "[QUICClient] verify_tls=false is forbidden in production mode (CWE-295)");
-        }
         if (!config_.allow_insecure_tls_dev) {
             throw std::runtime_error(
                 "[QUICClient] verify_tls=false requires explicit allow_insecure_tls_dev=true "
@@ -820,7 +819,13 @@ void QUICClient::connect() {
     }
     SSL_CTX_set_min_proto_version(ssl_ctx_guard.get(), TLS1_3_VERSION);
     SSL_CTX_set_max_proto_version(ssl_ctx_guard.get(), TLS1_3_VERSION);
-    if (!config_.verify_tls) {
+    if (config_.verify_tls) {
+        if (SSL_CTX_set_default_verify_paths(ssl_ctx_guard.get()) != 1) {
+            throw std::runtime_error(
+                "[QUICClient] failed to load the default TLS trust store");
+        }
+        SSL_CTX_set_verify(ssl_ctx_guard.get(), SSL_VERIFY_PEER, nullptr);
+    } else {
         THEMIS_WARN("[SECURITY][TLS] QUIC client verify_none fallback active: "
                     "verify_tls=false disables server certificate validation (CWE-295).");
         spdlog::warn("[SECURITY][TLS] QUIC client verify_none fallback active: "
@@ -874,6 +879,19 @@ void QUICClient::connect() {
     }
     SSL_set_connect_state(ssl_guard.get());
     SSL_set_tlsext_host_name(ssl_guard.get(), host_.c_str());
+    if (config_.verify_tls) {
+        boost::system::error_code address_error;
+        (void)net::ip::make_address(host_, address_error);
+        const int identity_configured =
+            address_error
+                ? SSL_set1_host(ssl_guard.get(), host_.c_str())
+                : X509_VERIFY_PARAM_set1_ip_asc(
+                      SSL_get0_param(ssl_guard.get()), host_.c_str());
+        if (identity_configured != 1) {
+            throw std::runtime_error(
+                "[QUICClient] failed to configure TLS server identity verification");
+        }
+    }
 
     // Generate local and remote CIDs.
     ngtcp2_cid dcid, scid;
