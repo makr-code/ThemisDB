@@ -725,8 +725,21 @@ TensorTrainDecomposer::decompose(const std::vector<float>&       data,
         // invalid_argument — false positive.
         throw std::invalid_argument("TensorTrainDecomposer: need at least 2 modes");
 
+    if (!std::isfinite(cfg.eps) || cfg.eps < 0.0 || cfg.eps > 1.0) {
+        throw std::invalid_argument(
+            "TensorTrainDecomposer: eps must be finite and in [0, 1]");
+    }
+
     std::size_t total = 1;
     for (auto n : mode_sizes) {
+      if (n == 0) {
+        throw std::invalid_argument(
+            "TensorTrainDecomposer: mode sizes must be non-zero");
+      }
+      if (total > std::numeric_limits<std::size_t>::max() / n) {
+        throw std::invalid_argument(
+            "TensorTrainDecomposer: product(mode_sizes) overflows size_t");
+      }
       total *= n;
     }
     if (data.size() != total)
@@ -734,6 +747,11 @@ TensorTrainDecomposer::decompose(const std::vector<float>&       data,
         // validation for decompose(), not an unhandled internal exception — false
         // positive.
         throw std::invalid_argument("TensorTrainDecomposer: data.size() != product(mode_sizes)");
+    if (!std::all_of(data.begin(), data.end(),
+                     [](float value) { return std::isfinite(value); })) {
+        throw std::invalid_argument(
+            "TensorTrainDecomposer: input contains non-finite values");
+    }
 
     auto t0 = std::chrono::steady_clock::now();
 

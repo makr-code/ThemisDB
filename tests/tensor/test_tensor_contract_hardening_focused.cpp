@@ -42,10 +42,12 @@
 #include <gtest/gtest.h>
 
 #include "tensor/tensor_api_contract.h"
+#include "storage/tensor_train_decomposer.h"
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -317,6 +319,24 @@ TEST(TensorContractHardening, TNCH16_DtypeByteSizeCorrect) {
     EXPECT_EQ(dtypeByteSize(TensorDtype::Int32),   4u);
     EXPECT_EQ(dtypeByteSize(TensorDtype::Float64), 8u);
     EXPECT_EQ(dtypeByteSize(TensorDtype::Int64),   8u);
+}
+
+TEST(TensorContractHardening, TNCH17_ProductionShapeValidationRejectsMismatch) {
+    storage::TensorTrainDecomposer decomposer;
+    EXPECT_THROW(
+        decomposer.decompose({1.0f, 2.0f, 3.0f}, {2, 2},
+                             storage::TensorTrainConfig{}),
+        std::invalid_argument);
+}
+
+TEST(TensorContractHardening, TNCH18_ProductionShapeValidationRejectsOverflow) {
+    storage::TensorTrainDecomposer decomposer;
+    EXPECT_THROW(
+        decomposer.decompose(
+            {1.0f},
+            {std::numeric_limits<std::size_t>::max(), 2},
+            storage::TensorTrainConfig{}),
+        std::invalid_argument);
 }
 
 } // namespace test

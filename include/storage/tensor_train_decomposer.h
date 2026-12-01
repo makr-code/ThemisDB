@@ -114,7 +114,7 @@ struct TTTrain {
  */
 struct TensorTrainConfig {
     /**
-     * @brief Relative reconstruction error tolerance ε ∈ (0, 1].
+     * @brief Relative reconstruction error tolerance ε ∈ [0, 1].
      *
      * The algorithm selects SVD truncation thresholds such that
      * ‖T - T_approx‖_F ≤ eps * ‖T‖_F.
@@ -214,7 +214,10 @@ public:
      * @param mode_sizes Sizes of each mode (d ≥ 2).
      * @param cfg        Decomposition configuration.
      * @return Pair {TTTrain, DecompositionStats}.
-     * @throws std::invalid_argument if data.size() != ∏ mode_sizes or d < 2.
+     * @throws std::invalid_argument if the mode count is below two, any mode is
+     *         zero, the product overflows or differs from data size, input
+     *         contains non-finite values, or cfg.eps is outside finite [0, 1].
+     * @note eps == 0 requests the exact existing no-tolerance path.
      */
     std::pair<TTTrain, DecompositionStats>
     decompose(const std::vector<float>&       data,
