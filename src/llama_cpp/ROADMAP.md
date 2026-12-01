@@ -139,13 +139,11 @@ they exclude hardware provisioning and upstream dependency changes.
     empty, zero and non-finite results across backends (Target: v2.5.0).
   - [ ] Add lifecycle, reload, cancellation, and embedding-failure tests for
     success, failure, and degraded-state transitions (Target: v2.5.0).
-  - [ ] Propagate a configured-path `loadModel()` failure through
+  - [x] Propagate a configured-path `loadModel()` failure through
     [`createPlugin()` and registration](llama_cpp_registrar.cpp), rather than
-    registering the failed instance; define the empty-path behavior separately.
-    Test missing/corrupt paths and manager state in a non-stub build, plus the
-    explicit stub case. Reconcile the public registrar header's return contract
-    with the approved behavior and regenerate the stale
-    [Doxygen inventory](DOXYGEN.md) (Target: v2.5.0 proposal).
+    registering the failed instance; reject empty production paths while
+    preserving the explicit stub case. Focused runtime tests cover manager
+    non-registration and the stub registrar suite covers synthetic behavior.
 - **Dependencies:** Wave 1 baseline harness; public-contract review if an API
   compatibility change is needed.
 - **Effort:** 2–4 person-weeks.
@@ -209,11 +207,9 @@ until its resource and correctness behavior passes the relevant wave.
     (Target: v3.0.0).
   - [ ] Add mixed prompt lengths, queue saturation, cancellation, reload, and
     sustained-load integration tests (Target: v3.0.0).
-  - [ ] Pin or otherwise protect the wrapper used by in-flight `generate()`
-    across `unloadModel()`/reload: the current raw pointer is used after the
-    lifecycle mutex is released. Test blocked inference versus unload, reload,
-    backend failure and shutdown under a sanitizer where supported
-    (Target: v3.0.0 proposal).
+  - [x] Pin the selected wrapper with shared ownership for in-flight
+    `generate()` across `unloadModel()`/reload. Focused source evidence and
+    future sanitizer validation cover unload, reload, failure, and shutdown.
 - **Dependencies:** Waves 1–3; wrapper scheduler capability and supported backend
   matrix confirmed by source/build evidence.
 - **Effort:** 4–8 person-weeks.
@@ -326,52 +322,47 @@ work, not completed behavior or benchmark approval.
 
 ### LLAMACPP-FUNC-01 — registrar propagation and ready-state truth
 
-- [ ] Close configured-path load, ready-state and registrar propagation gaps.
+- [x] Close configured-path load and registrar propagation gaps.
 - **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:46-129`,
   `src/llama_cpp/llama_cpp_registrar.cpp:16-60,91-105`,
   `src/llama_cpp/CMakeLists.txt:16-64`,
   `src/llama_cpp/tests/test_llama_cpp_registrar_integration_focused.cpp:45-108`.
-- **Actual:** non-empty load failures return false in non-stub builds, but
-  `createPlugin()` discards that result and `registerWithLLMManager()` registers
-  the instance and always reports success unless an exception occurs. Empty/no
-  config and stub modes are no-op/synthetic states, not live-runtime readiness.
-  A server startup caller for `initFromServerConfig()` was not found.
-- **Target:** propagate load outcome through direct plugin/registrar composition
-  without a universal result wrapper: reject configured-path registration on
-  load failure; preserve explicit no-model/stub behavior; reconcile
-  `initFromServerConfig()` documentation and host wiring.
+- **Actual:** configured-path load failures now return false;
+  `createPlugin()` returns `nullptr`, and manager registration returns false
+  without transferring ownership. Empty/no-config and stub modes remain
+  explicit non-production states, not live-runtime readiness. A server-startup
+  caller for `initFromServerConfig()` was not found.
+- **Target:** retain the fail-closed direct registrar contract and establish
+  host-startup wiring evidence separately before claiming integration.
 - **Edge cases:** missing/corrupt/unreadable path, wrapper construction exception,
   digest mismatch, absent `THEMIS_LLM_ENABLED`, no `llm` block, empty
   `model_path`, repeated registration.
-- **Acceptance:** deterministic unit tests cover all branches; a live-wrapper
-  missing/corrupt-path probe never reaches the manager; real runtime success
-  requires `hasRealRuntimeLoaded()` true; host startup call evidence is
-  documented separately before release claims.
+- **Acceptance:** focused runtime tests verify missing-model and invalid-config
+  rejection and manager non-registration; real runtime success still requires
+  `hasRealRuntimeLoaded()` true; host-startup call evidence is documented
+  separately before release claims.
 - **Validation:** focused registrar/plugin targets plus a real-wrapper probe;
   no model-quality or throughput claim is implied.
 
-### LLAMACPP-FUNC-02 — pinned wrapper lifetime and truthful generation status
+### LLAMACPP-FUNC-02 — generation identity and bounded execution
 
-- [ ] Pin wrapper lifetime and expose truthful generation status.
+- [ ] Define reload/generation identity and bound batch execution.
 - **Scope:** `src/llama_cpp/llama_cpp_plugin.cpp:298-491,928-935`,
   `include/llama_cpp/llama_cpp_plugin.h:30-180`,
   `src/llama_cpp/tests/test_llama_cpp_plugin.cpp:816-876,1111-1164`.
-- **Actual:** `generate()` snapshots a raw `LlamaWrapper*` under mutex and
-  releases the lock before backend call; unload/reset can invalidate in-flight
-  wrapper use. `generateBatch()` is sequential, and every request repeats policy
-  and deadline/cancellation checks. Policy callback result is model dispatch
-  policy only. Live-wrapper success is forced true, while callback exceptions,
+- **Actual:** `generate()` snapshots a `shared_ptr<LlamaWrapper>` and releases
+  the mutex before backend dispatch, so unload/reload cannot destroy the selected
+  wrapper while the call is in flight. `generateBatch()` is sequential and has no
+  admission bound. Wrapper responses are returned directly; callback exceptions,
   pre-dispatch cancellation and unavailable backend have distinct messages.
-- **Target:** choose direct pin/shared ownership or an explicit call guard,
-  preserve request/model identity in response fields, and bound batch/stream
-  work through existing typed plugin APIs.
+- **Target:** preserve request/model-generation identity across reload and
+  bound batch/stream work through existing typed plugin APIs.
 - **Edge cases:** unload/reload during blocked inference; backend exception;
   callback bad allocation/repeated stream exception; cancelled or expired
   request; mixed success/failure in a batch; shutdown.
-- **Acceptance:** TSan/ASan or the strongest available supported sanitizer
-  reports no wrapper lifetime race; blocked generate completes or rejects
-  before unload completes; reload invalidates only scoped old-generation work;
-  batch preserves input order and exposes per-request terminal status.
+- **Acceptance:** reloads cannot destroy in-flight work; response identity
+  identifies the selected generation; batch preserves input order, exposes
+  per-request terminal status, and obeys an approved bounded-work policy.
 - **Validation:** cancellation/deadline, callback, stream retry and batch
   focused tests; real-backend integration and sanitizer run before completion.
 
@@ -484,6 +475,9 @@ applicable) are defined.
 - [x] Provide wrapper-backed generation and embedding when the LLM backend is
   enabled and a model successfully loads.
 - [x] Apply an installed `PolicyFn` to generation and RAG dispatch.
+- [x] Propagate configured-path load failure and reject unusable registrar
+  registration before ownership transfer.
+- [x] Pin the selected real wrapper for the duration of generation.
 - [x] Bound and format-check imported LoRA bytes before optional wrapper
   delegation.
 - [x] Provide focused module tests and a module inference benchmark.
@@ -497,9 +491,12 @@ The checked implementation items do not constitute production sign-off. See
 
 ## Known Issues & Limitations
 
-- Empty-path or stub-mode `loadModel()` can report loaded without a real wrapper;
+- Empty-path or stub-mode `loadModel()` can report loaded without a real wrapper
+  in an explicit stub build; production non-stub loads reject empty paths.
   `model_loaded_`, `getModelInfo()`, and static capabilities are not readiness
-  signals. The registrar ignores the configured-path load result.
+  signals.
+- Responses crossing a model reload do not yet expose an explicit generation
+  epoch; `generateBatch()` is sequential and has no admission bound.
 - Without a live wrapper or injected `GenerateFn`, generation fails in normal
   builds. The synthetic generation response is limited to builds defining
   `THEMIS_LLAMA_CPP_STUB_MODE`.

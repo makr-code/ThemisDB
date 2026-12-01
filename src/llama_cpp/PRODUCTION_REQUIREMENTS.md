@@ -39,6 +39,11 @@ Canonical implementation and contracts:
   runtime resource configuration is invalid. The registrar propagates that
   failure and does not register the plugin. Stub builds retain explicit
   synthetic behavior and are never production-readiness evidence.
+- `generate()` snapshots the wrapper as shared ownership before releasing the
+  lifecycle mutex. Concurrent unload/reload therefore cannot destroy the
+  selected wrapper underneath an in-flight call, but callers must still obtain
+  model-generation identity from their serving layer when mixing old and new
+  model generations.
 - Without a wrapper or injected `GenerateFn`, normal generation returns an error.
   Synthetic echo/tool responses require the test-only
   `THEMIS_LLAMA_CPP_STUB_MODE` compile definition.
