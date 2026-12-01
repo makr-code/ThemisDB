@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-11-27
+**Last Updated:** 2026-12-01
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
@@ -17,10 +17,11 @@ Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 -->
 
-> **BASELINE SYNC (2026-09-30):** This undated canonical document is refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the latest source-verified audit baseline.
+> **CURRENT AUDIT (2026-12-01):** The current evidence-bounded status, examined commit, findings, issue/PR reconciliation, release artifacts, checks and limitations are in [`IMPLEMENTATION_AUDIT_2026-12-01.md`](IMPLEMENTATION_AUDIT_2026-12-01.md). This dated report supersedes current-status claims below. The historical percentages, maturity table and gate PASS rows in this file are retained as snapshots only; they are not current measurements, certifications or release approvals.
+> **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.
 > **ROADMAP Evidence Rule (2026-08-31):** ROADMAP checkbox states are planning/documentation signals only; audit or release evidence requires source-verified traces (code paths, tests, benchmarks, or runbooks).
 
-> **NOTE:** This document aggregates the current audit stack. When audit files disagree, prefer `IMPLEMENTATION_AUDIT_2026-09-30.md`, then `IMPLEMENTATION_AUDIT_2026-09-14.md`, then `IMPLEMENTATION_AUDIT_2026-09-13.md`, then `THEMISDB_AUDIT_MATURITY_SECURITY_MONETARY_REPORT_2026-08-31.md`, then `IMPLEMENTATION_AUDIT_2026-08-26.md`, then `IMPLEMENTATION_AUDIT_2026-08-18.md`, then `MATURITY_REPORT_2026-08.md`, then the root `ROADMAP.md`, and finally module-local `src/<module>/AUDIT.md` / `src/<module>/ROADMAP.md`.
+> **NOTE:** Resolve conflicts by `DOCUMENTATION_GOVERNANCE.md` source-of-truth precedence. Current release posture is canonical in root governance/release documents; this dated audit records its evidence and limitations. Older reports below are historical snapshots, ordered by date, and cannot override current source, test, CI or release evidence.
 > **DELTA REFRESH (2026-09-30):** `IMPLEMENTATION_AUDIT_2026-09-30.md` revalidated canonical audit claims against current source and refreshed baseline pointers. It explicitly marks stale/contradicted/unverifiable claims, keeps historical module snapshots visible as historical context, and reaffirms marker-snapshot artifacts as historical unless regenerated.
 > **NEW (Aug 2026):** EU AI Act compliance documentation added (canonical in `/audit`, downstream mirrors may lag):
 > - `docs/compliance/EU_AI_ACT_COMPLIANCE.md` — Risk classification & deployment checklist
@@ -32,6 +33,8 @@ Exact model backend not verifiable from final document text alone.
 
 ## Overview
 
+> **Historical snapshot notice:** Unless explicitly linked from the 2026-12-01 dated report above, the status descriptions, figures, tables and PASS labels in the following sections reproduce older audit snapshots. Do not use them to infer current module maturity, compliance coverage, test execution or release readiness.
+
 This document is the **root-level security and compliance audit record** for ThemisDB. It aggregates:
 
 1. **Security hardening milestones** per release (Waves 1-9 complete)
@@ -41,7 +44,7 @@ This document is the **root-level security and compliance audit record** for The
 5. **Per-module audit status** across all 70 modules (Core, Optional, Private Plugins)
 6. **EU AI Act compliance framework** (NEW Aug 2026) — risk classification, evidence bundles, governance
 
-### Source-Verified Implementation Status (2026-09-30)
+### Historical source-verified implementation snapshot (2026-09-30)
 
 The production audit stack is materially present in source code and is not merely a documentation placeholder:
 
@@ -50,7 +53,7 @@ The production audit stack is materially present in source code and is not merel
 - The Wave-C focused harness in `tests/audit/test_audit_wavec_integrity_export_focused.cpp` now runs against the production `themis::utils::AuditLogger` path, including the JSONL sink and persisted chain-state file. It is therefore stronger source-backed evidence than the earlier mock-only harness, while broader release certification still depends on governance sign-off.
 - Current source-backed assessment: the audit subsystem is implemented and structurally strong, but the strongest Wave-C “all gates pass” wording remains provisional unless backed by an integration run against the real production sink and persistence path.
 
-### Delta refresh notice (2026-11-09)
+### Historical delta refresh notice (2026-11-09)
 
 - Current implementation-sync baseline: `IMPLEMENTATION_AUDIT_2026-09-30.md`
 - Current marker evidence baseline: `MARKER_LOCATIONS_2026-11-09.md` and `MARKER_GAP_CLASSIFICATION_2026-11-09.md`
@@ -61,7 +64,7 @@ The production audit stack is materially present in source code and is not merel
 - Historical marker evidence warning: treat 2026-08-31, 2026-09-30, and 2026-10-01 marker reports as dated snapshots, not as current raw marker counts for `src/`.
 - Module snapshot warning: the `v2.4.0-rc1` table below remains useful as a historical maturity view, but multiple rows lag the current source-backed implementation delta documented in `IMPLEMENTATION_AUDIT_2026-09-30.md`
 
-### Current Release Gate Status
+### Historical release-gate status snapshot (not current)
 
 | Gate | Status | Evidence | Owner |
 |------|--------|----------|-------|
