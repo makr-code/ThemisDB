@@ -55,3 +55,9 @@ networkPolicy:
   storageUdpEgressPorts:
     - 8769
   allowHttpsEgress: false
+
+metrics:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true

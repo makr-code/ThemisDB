@@ -1,4 +1,4 @@
-{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- if and .Values.metrics.enabled .Values.metrics.serviceMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -14,6 +14,9 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
   selector:
     matchLabels:
       {{- include "themisdb.selectorLabels" . | nindent 6 }}
@@ -22,6 +25,13 @@ spec:
     interval: {{ .Values.metrics.serviceMonitor.interval | default "30s" }}
     scrapeTimeout: {{ .Values.metrics.serviceMonitor.scrapeTimeout | default "10s" }}
     path: /metrics
+    {{- with .Values.metrics.serviceMonitor.bearerTokenSecret }}
+    {{- if .name }}
+    bearerTokenSecret:
+      name: {{ .name }}
+      key: {{ .key | default "token" }}
+    {{- end }}
+    {{- end }}
     {{- with .Values.metrics.serviceMonitor.relabelings }}
     relabelings:
     {{- toYaml . | nindent 4 }}

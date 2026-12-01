@@ -12,7 +12,7 @@ spec:
       protocol: TCP
       name: http
     - port: {{ .Values.service.metricsPort | default 9091 }}
-      targetPort: metrics
+      targetPort: http
       protocol: TCP
       name: metrics
   selector:

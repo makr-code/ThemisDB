@@ -98,6 +98,11 @@ See `values.yaml` for the full list of configurable parameters.
 | `metrics.serviceMonitor.namespace` | Namespace for ServiceMonitor | release namespace |
 | `metrics.serviceMonitor.interval` | Scrape interval | `30s` |
 | `metrics.serviceMonitor.scrapeTimeout` | Scrape timeout | `10s` |
+| `metrics.serviceMonitor.bearerTokenSecret` | Secret containing the `THEMIS_METRICS_TOKEN` bearer token | `{name: "", key: "token"}` |
+| `metrics.prometheusRule.enabled` | Create PrometheusRule alerts (requires Prometheus Operator) | `false` |
+| `metrics.prometheusRule.runbookUrl` | Link attached to alert annotations | chart README monitoring section |
+| `metrics.prometheusRule.alerts.*.threshold` | Availability/error/saturation threshold as applicable | alert-specific |
+| `metrics.prometheusRule.alerts.replicationLag.thresholdMs` | Replication lag threshold in milliseconds | `5000` |
 
 ### NetworkPolicy
 
@@ -162,7 +167,9 @@ helm install themisdb ./helm/themisdb \
 ```
 
 The profile sets three replicas, `minAvailable: 2`, preferred pod anti-affinity,
-and hostname topology spread. Both profiles' NetworkPolicy permits API traffic
+and hostname topology spread. It also enables the ServiceMonitor and
+PrometheusRule monitoring resources. Development defaults keep both optional
+Operator resources disabled. Both profiles' NetworkPolicy permits API traffic
 to `service.targetPort` from all pods in the release namespace, metrics traffic from the configured
 monitoring namespace, and traffic from any source on the health port. Add
 `networkPolicy.additionalIngressPeers` for ingress controllers or clients in
@@ -195,12 +202,63 @@ packet enforcement with the CNI used by the target cluster. The Kind smoke test
 checks API-server admission and installed resources; the default Kind CNI does
 not verify NetworkPolicy packet enforcement.
 
-The profile intentionally does not enable ServiceMonitor or PrometheusRule;
-monitoring resources are tracked separately in
-[makr-code/ThemisDB#7532](https://github.com/makr-code/ThemisDB/issues/7532).
 The chart's single `Deployment` storage volume is not converted into per-pod
 storage by this profile. Production operators must provision and validate a
 storage/replication design suitable for multiple replicas before rollout.
+
+## Prometheus Operator integration
+
+The production profile requires the Prometheus Operator CRDs
+(`ServiceMonitor` and `PrometheusRule`) and a Prometheus instance whose
+`serviceMonitorSelector` and `ruleSelector` match the chart or configured
+`metrics.*.labels`. Keep the ServiceMonitor in the monitoring namespace only
+when Prometheus selects that namespace; the chart's `namespaceSelector`
+continues to discover Services in the release namespace. The named Service
+port `metrics` maps to the application HTTP container port, where `/metrics`
+is served, so scrape traffic must reach `service.targetPort` (`8080` by
+default).
+
+The ThemisDB metrics endpoint rejects non-loopback clients unless they provide
+the bearer token configured as `THEMIS_METRICS_TOKEN`. Create that Secret and
+inject it into ThemisDB, then point the ServiceMonitor at the same Secret:
+
+```bash
+kubectl -n production create secret generic themisdb-monitoring \
+  --from-literal=token='<strong-random-token>'
+
+helm upgrade --install themisdb ./helm/themisdb \
+  --namespace production \
+  --values ./helm/themisdb/values-production.yaml \
+  --set metrics.serviceMonitor.bearerTokenSecret.name=themisdb-monitoring \
+  --set-string 'themisdb.env[0].name=THEMIS_METRICS_TOKEN' \
+  --set-string 'themisdb.env[0].valueFrom.secretKeyRef.name=themisdb-monitoring' \
+  --set-string 'themisdb.env[0].valueFrom.secretKeyRef.key=token'
+```
+
+Place the monitoring Secret in the ServiceMonitor namespace because Prometheus
+Operator reads bearer-token references from that namespace. If it differs from
+the release namespace, create an identically named Secret there and use a
+separately managed secret for `THEMIS_METRICS_TOKEN` in the release namespace.
+
+### Monitoring alert response
+
+The production PrometheusRule includes:
+
+| Alert | Meaning | Immediate response |
+|-------|---------|--------------------|
+| `ThemisDBUnavailable` | Fewer than `minAvailable` targets are scrapeable | Check pods, readiness, the ServiceMonitor selection, token, and NetworkPolicy |
+| `ThemisDBHighErrorRate` | `vccdb_errors_total / vccdb_requests_total` exceeds the configured ratio | Inspect 4xx/5xx response causes, deployments, dependencies, and recent configuration |
+| `ThemisDBCPUSaturated` / `ThemisDBMemorySaturated` | Container use exceeds the configured fraction of its Kubernetes limit | Confirm load and throttling/OOM events, then scale or rebalance before changing limits |
+| `ThemisDBReplicationLagHigh` | Replication exceeds the configured millisecond threshold | Check peer health, WAL transport, storage latency, and catch-up; follow the [failover runbook](../../docs/production/RUNBOOKS/FAILOVER_RUNBOOK.md) if lag threatens consistency |
+
+CPU and memory alerts require `cAdvisor`/kubelet container metrics and
+`kube-state-metrics` resource-limit series in the selected Prometheus. Disable
+or customize the replication alert when the deployed topology does not expose
+`themisdb_replication_lag_max_ms`. Alert expressions, durations, severities,
+and thresholds are configurable under
+`metrics.prometheusRule.alerts`. Validate every alert in staging with a real
+scrape and a controlled threshold breach; an enabled endpoint alone is not
+evidence of alert coverage.
 
 ## Upgrading
 

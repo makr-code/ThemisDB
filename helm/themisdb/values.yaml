@@ -221,7 +221,48 @@ metrics:
     labels: {}
     interval: 30s
     scrapeTimeout: 10s
+    # Optional secret containing the token accepted by THEMIS_METRICS_TOKEN.
+    bearerTokenSecret:
+      name: ""
+      key: token
     relabelings: []
+  # PrometheusRule for Prometheus Operator. The production profile enables
+  # these rules; individual alerts and their thresholds remain configurable.
+  prometheusRule:
+    enabled: false
+    namespace: ""
+    labels: {}
+    runbookUrl: "https://github.com/makr-code/ThemisDB/blob/develop/helm/themisdb/README.md#monitoring-alert-response"
+    alerts:
+      availability:
+        enabled: true
+        for: 5m
+        minAvailable: 1
+        severity: critical
+      errorRate:
+        enabled: true
+        for: 5m
+        window: 5m
+        threshold: 0.05
+        severity: warning
+      cpuSaturation:
+        enabled: true
+        for: 10m
+        window: 5m
+        threshold: 0.9
+        severity: warning
+      memorySaturation:
+        enabled: true
+        for: 10m
+        window: 5m
+        threshold: 0.9
+        severity: warning
+      replicationLag:
+        enabled: true
+        for: 5m
+        window: 5m
+        thresholdMs: 5000
+        severity: warning
 
 # Vertical Pod Autoscaler (VPA) configuration.
 # Requires the VPA controller to be installed in the cluster.
