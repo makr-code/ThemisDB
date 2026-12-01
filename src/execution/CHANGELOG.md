@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `src/execution/AUDIT.md`, `src/execution/CHANGELOG.md`, `src/execution/FUTURE_ENHANCEMENTS.md`, `src/execution/MODULE_GAPS.md`, `src/execution/PERFORMANCE_EXPECTATIONS.md`, `src/execution/PRODUCTION_REQUIREMENTS.md`, and `src/execution/SECURITY.md`: restored the required execution governance document set.
 
 ### Changed
+- Reconciled the execution README, architecture, roadmap, audit, gaps, performance,
+  production, security and future work with the tracked source and test
+  evidence; documented the 2026-12-01 local validation boundary without
+  claiming a configured-build pass.
 - `QueryScheduler` rejects empty callables, undefined priorities, and negative SLAs; unknown and duplicate completion reports no longer inflate SLA metrics.
 - `WorkStealingThreadPool` rejects empty tasks and non-positive idle wait configuration, and workers finish accepted queued work before exiting during shutdown.
 - `src/execution/API.md`, `src/execution/README.md`, `src/execution/ARCHITECTURE.md`, `src/execution/IMPLEMENTATION.md`, and operational docs: synchronized invalid-input, completion-accounting, and shutdown timeout semantics; recorded the remaining unbounded join risk.

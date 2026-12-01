@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,8 @@ Report vulnerabilities via the repository root `SECURITY.md` process.
 - The default scheduler `shed_threshold` (5000) is above its default
   `max_queue_depth` (1000), so low-priority shedding is not reached with the
   default configuration; operators must choose an appropriate threshold.
+- Caller-provided task names are diagnostic data and may be exposed by host
+  logging. Do not place credentials, tokens, or other secrets in task names.
 
 ## Known Limitations
 
