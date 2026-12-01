@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,8 +26,8 @@ maintainer review. No implementation drift was reported by the issue.
 | Gap ID | Type | Severity | Status | Description | Closure Condition |
 |---|---|---|---|---|---|
 | EX-ARCH-001 | contract ambiguity | Medium | open | `WorkStealingThreadPool` retains a work-stealing name and configuration fields for behavior not active in the current runtime | implement the behavior or narrow the public contract through a separately reviewed change |
-| EX-DOXY-001 | stale Doxygen evidence | Medium | open | The checked-in XML is not aligned with current public-header line numbers; the direct checker reports 2 missing symbols and 56 missing briefs, including stale entries. `doxygen` is unavailable locally to regenerate the artifact. | regenerate module XML from current source, assess remaining findings, and attach clean gate evidence |
-| EX-VALID-001 | validation evidence | Medium | open | The local checkout has no configured test build; the requested CTest command discovered no tests | attach a successful focused execution CTest run and maintainer sign-off |
+| EX-DOXY-001 | missing Doxygen artifact | Medium | open | No execution Doxygen XML is tracked, and the local direct checker cannot run without `build/module-doxygen`; `doxygen` is unavailable in this environment. Historical local counts without a reproducible artifact are not current findings. | generate module XML from current headers, assess the resulting findings, and attach clean gate evidence |
+| EX-VALID-001 | validation evidence | Medium | open | The 2026-12-01 local checkout had no configured `windows-release` test build; the requested CTest command discovered no tests. | attach a successful focused execution CTest run from a configured Windows/CI build and maintainer sign-off |
 | EX-PERF-001 | performance evidence | Low | open | The dedicated benchmark uses standalone queue models rather than the production scheduler or pool | publish representative-hardware production-runtime baselines before making release performance claims |
 
 ## Closed Documentation Findings
@@ -43,7 +43,8 @@ maintainer review. No implementation drift was reported by the issue.
 - The current execution implementation remains bounded and fail-closed for post-shutdown or over-capacity submissions.
 - The high-cardinality stress test and dedicated benchmark exist, but both use
   local models rather than exercising the production scheduler or pool.
-- The checked-in Doxygen XML does not match the current headers; its direct-check counts are not treated as verified current API findings.
+- No execution Doxygen XML is tracked in this checkout; no direct-check counts
+  are treated as current API findings without a reproducible artifact.
 
 ## Evidence
 
