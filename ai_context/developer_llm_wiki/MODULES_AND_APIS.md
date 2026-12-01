@@ -40,10 +40,11 @@ Status: Active
 - **Ingestion sink bundle (2026-12-01):**
   `IngestionSinkBundle::writeAll()` attempts each configured graph, vector, and
   document sink once without internal retries. Its error retains the first
-  failing code and reports all three per-sink outcomes; earlier successful
-  writes are not rolled back. A bundle with no applicable sink fails instead
-  of reporting a successful no-op. This is explicit partial-state evidence,
-  not a cross-sink atomicity or compensation guarantee. See
+  failing code and reports all three per-sink outcomes with backend error text
+  capped at 256 bytes per sink; earlier successful writes are not rolled back.
+  A bundle with no applicable sink fails instead of reporting a successful
+  no-op. This is explicit partial-state evidence, not a cross-sink atomicity
+  or compensation guarantee. See
   `include/ingestion/ingestion_sinks.h`, `src/ingestion/API.md`, and the focused
   fault-injection tests in `tests/ingestion/test_ingestion_assembler_sinks.cpp`.
 

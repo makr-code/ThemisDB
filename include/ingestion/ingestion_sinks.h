@@ -305,8 +305,9 @@ struct IngestionSinkBundle {
      * @param collection Target collection for the document sink.
      * @return Success only when every applicable sink succeeds. On partial
      *         failure, the result contains the first sink's error code and a
-     *         bounded, per-sink outcome summary; successful writes remain
-     *         effective unless the concrete backend provides its own rollback.
+     *         bounded, per-sink outcome summary (at most 256 bytes per backend
+     *         error message); successful writes remain effective unless the
+     *         concrete backend provides its own rollback.
      *         A bundle with no applicable sink returns an error instead of
      *         reporting a successful no-op.
      * @note `IngestionSinkBundle` is not a cross-sink transaction. Callers must

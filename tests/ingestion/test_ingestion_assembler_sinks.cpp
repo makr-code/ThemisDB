@@ -7,7 +7,7 @@
  *   InMemoryGraphWriter                                      GW-01..GW-05
  *   InMemoryVectorWriter                                     VW-01..VW-05
  *   InMemoryDocWriter                                        DW-01..DW-03
- *   IngestionSinkBundle                                      SB-01..SB-08
+ *   IngestionSinkBundle                                      SB-01..SB-09
  *
  * Acceptance criteria:
  *
@@ -51,6 +51,7 @@
  * SB-06  IngestionSinkBundle: document failure reports prior successful writes
  * SB-07  IngestionSinkBundle: every failing sink is attempted exactly once
  * SB-08  IngestionSinkBundle: no applicable sink fails rather than silently succeeding
+ * SB-09  IngestionSinkBundle: aggregate backend error text is size-bounded
  */
 
 #include <gtest/gtest.h>
@@ -63,6 +64,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace themis::ingestion;
@@ -97,13 +99,16 @@ static BaseEntitySet makeEntitySet(const std::string& file_id = "sha256:test") {
 
 class RecordingGraphWriter : public InMemoryGraphWriter {
 public:
-    explicit RecordingGraphWriter(bool fail = false) : fail_(fail) {}
+    explicit RecordingGraphWriter(
+        bool fail = false,
+        std::string failure_message = "injected graph failure")
+        : fail_(fail), failure_message_(std::move(failure_message)) {}
 
     Result<void> write(const BaseEntitySet& entity_set) override {
         ++write_calls;
         if (fail_) {
             return ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
-                           "injected graph failure");
+                           failure_message_);
         }
         return InMemoryGraphWriter::write(entity_set);
     }
@@ -112,6 +117,7 @@ public:
 
 private:
     bool fail_;
+    std::string failure_message_;
 };
 
 class RecordingVectorWriter : public InMemoryVectorWriter {
@@ -689,5 +695,20 @@ TEST(IngestionSinkBundle, SB08_NoApplicableSink_FailsSafely) {
     EXPECT_EQ(result.error().code(),
               themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED);
     EXPECT_NE(result.error().message().find("no applicable sink"),
+              std::string::npos);
+}
+
+TEST(IngestionSinkBundle, SB09_AggregateFailureMessage_IsBounded) {
+    auto gw = std::make_shared<RecordingGraphWriter>(
+        true, std::string(1024, 'x'));
+    IngestionSinkBundle bundle{gw, nullptr, nullptr};
+
+    const auto result = bundle.writeAll(makeEntitySet("long-error"));
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_LT(result.error().context().size(), 400u);
+    EXPECT_NE(result.error().context().find("graph=failed"),
+              std::string::npos);
+    EXPECT_NE(result.error().context().find("..."),
               std::string::npos);
 }

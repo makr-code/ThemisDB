@@ -376,7 +376,14 @@ Result<void> IngestionSinkBundle::writeAll(const BaseEntitySet& entity_set,
                 first_error = error;
                 failed = true;
             }
-            append_outcome(sink + "=failed(" + error.message() + ")");
+            constexpr std::size_t kMaxSinkErrorLength = 256;
+            std::string message = error.message();
+            if (message.size() > kMaxSinkErrorLength) {
+                constexpr std::size_t kEllipsisLength = 3;
+                message.resize(kMaxSinkErrorLength - kEllipsisLength);
+                message += "...";
+            }
+            append_outcome(sink + "=failed(" + message + ")");
         };
 
     if (graph) {

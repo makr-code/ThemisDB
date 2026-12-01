@@ -33,9 +33,11 @@ the [traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-bou
   `include/ingestion/ingestion_sinks.h`; Delivered: 2026-12-01). `writeAll()`
   attempts each configured graph/vector/document sink at most once, reports
   every sink outcome in a single bounded error, and retains the first failure
-  code. Successful writes are not rolled back; callers receive partial-state
-  evidence rather than a claim of atomicity. Focused fault-injection coverage
-  verifies failures after each sink. Backend-specific compensation,
+  code; backend error text is capped at 256 bytes per sink. Successful writes
+  are not rolled back; callers receive partial-state evidence rather than a
+  claim of atomicity. A call with no applicable sink fails safely. Focused
+  fault-injection coverage verifies failures after each sink and bounded
+  diagnostics. Backend-specific compensation,
   idempotency, and durable restart guarantees remain follow-up scope.
 
 - [ ] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**

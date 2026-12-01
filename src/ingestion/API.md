@@ -41,6 +41,8 @@ The operation is not a cross-sink transaction. A sink failure is returned, but
 later configured sinks are still attempted and earlier successful writes are
 not rolled back. The error retains the first failing sink's error code and
 reports the graph/vector/document outcome for every configured or skipped sink.
+Backend error text is truncated to 256 bytes per sink so the aggregate remains
+bounded before being returned.
 If no sink is applicable—for example, every sink is null—the call fails
 instead of reporting a successful no-op.
 Callers must treat a failure as potentially partial and reconcile using the
