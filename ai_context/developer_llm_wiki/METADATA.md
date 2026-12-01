@@ -34,17 +34,21 @@ Human_Author: "ThemisDB Team"
   delete rejected records.
 - `setTableSchema()` retains the boolean contract; the detailed
   `setTableSchemaWithResult()` reports invalid input versus persistence
-  failure. Both require table-key/name identity and persist before publishing
-  to the in-memory maps.
+  failure. Both require table-key/name identity and commit through a
+  synchronous-WAL RocksDB transaction before publishing to the in-memory maps.
 - `patchTableSchemaWithResult()` additionally distinguishes a missing table.
   PATCH uses the current cache/custom override and does not discover an
   uncached table. Failed validation or storage leaves the previously published
-  schema unchanged.
+  schema unchanged. Successful set/patch publication updates the table and
+  relationship caches together: `graph_edge` adds or replaces a `node -> node`
+  relationship and a non-edge type removes the prior relationship.
 - HTTP PUT/PATCH map invalid or missing-target requests to 400 and persistence
   failures to 500. Client disconnect is not cancellation; a client cannot
   infer that an in-progress write failed.
-- Storage acknowledgment is not a claim of process-crash or power-loss
-  durability beyond the configured RocksDB wrapper behavior. It also does not
+- Schema write/delete acknowledgment follows synchronous WAL commit. A process
+  stop between that commit and local cache publication is still possible, but
+  construction reloads the persisted override; the stop window is not yet
+  injected in a deterministic crash test. Storage acknowledgment does not
   establish coherence across separate `SchemaManager` instances or prove that
   declared indexes were installed/backfilled.
 
@@ -60,7 +64,9 @@ Human_Author: "ThemisDB Team"
 
 - Schema mutation and reload regressions are registered in
   [`tests/metadata/CMakeLists.txt`](../../tests/metadata/CMakeLists.txt) under
-  `SchemaManagerFocusedTests`.
+  `SchemaManagerFocusedTests`. Coverage includes close/reopen recovery,
+  invalid persisted-override fallback, relationship-cache retyping, and
+  concurrent set/patch/refresh reads.
 - HTTP metadata handler tests are registered there under
   `SchemaApiMetadataSecurityFocusedTests`.
 - Consult the [API contract](../../src/metadata/API.md),

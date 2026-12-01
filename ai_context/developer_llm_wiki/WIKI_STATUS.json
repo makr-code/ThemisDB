@@ -1,18 +1,20 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-01T18:07:18+00:00",
+  "generated_at": "2026-12-01T19:05:13+00:00",
   "mode": "incremental",
   "source_count": 8144,
-  "source_hash": "59ef0fcf200d8b0047dbda96bc12114ff83d1d77e0c077411a66428fea772fa8",
+  "source_hash": "a72e76d368d73b06b5e1ecf4bf2cb0de7b3f23e01888ad308698dafbc9c49443",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 0,
+    "changed_count": 1,
     "added_preview": [],
     "removed_preview": [],
-    "changed_preview": []
+    "changed_preview": [
+      "ai_context/developer_llm_wiki/METADATA.md"
+    ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "249a4267ab84027f1d09edf25abc0956e41a4f60d0a9a24c6ff67f697519aa57"
+  "manifest_sha256": "1dedb49751cadcf972afb7ce193edaecb76189f561b4078e4696505718397f60"
 }
