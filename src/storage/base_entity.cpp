@@ -41,6 +41,11 @@ nlohmann::json parseFullJsonObject(const BaseEntity::Blob& blob) {
     }
     return document;
 }
+
+bool fitsFloat(double number) {
+    constexpr double limit = std::numeric_limits<float>::max();
+    return std::isfinite(number) && number >= -limit && number <= limit;
+}
 } // namespace
 
 // Global simdjson parser (thread-local for thread safety)
@@ -519,7 +524,12 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                                 std::string("JSON array number is malformed: ") +
                                 simdjson::error_message(dres.error()));
                         }
-                        vec.push_back(static_cast<float>(dres.value_unsafe()));
+                        const double number = dres.value_unsafe();
+                        if (!fitsFloat(number)) {
+                            is_float_vec = false;
+                            break;
+                        }
+                        vec.push_back(static_cast<float>(number));
                     }
 
                     if (is_float_vec) {
@@ -563,7 +573,12 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
                 bool is_float_vec = true;
                 for (const auto& elem : value) {
                     if (elem.is_number()) {
-                        vec.push_back(static_cast<float>(elem.get<double>()));
+                        const double number = elem.get<double>();
+                        if (!fitsFloat(number)) {
+                            is_float_vec = false;
+                            break;
+                        }
+                        vec.push_back(static_cast<float>(number));
                     } else {
                         is_float_vec = false;
                         break;
@@ -759,47 +774,43 @@ std::string BaseEntity::toJson() const {
     if (format_ == Format::JSON) {
         return parseFullJsonObject(blob_).dump();
     }
-    
-    std::ostringstream oss = {};
-    oss << "{";
-    
-    bool first = true;
+
+    nlohmann::json document = nlohmann::json::object();
     for (const auto& [name, value] : *field_cache_) {
-        if (!first) {
-          oss << ",";
-        }
-        first = false;
-        
-        oss << "\"" << name << "\":";
-        
-        std::visit([&oss](auto&& arg) {
+        auto& field = document[name];
+        std::visit([&field](auto&& arg) {
             using T = std::decay_t<decltype(arg)>;
             if constexpr (std::is_same_v<T, std::monostate>) {
-                oss << "null";
+                field = nullptr;
             } else if constexpr (std::is_same_v<T, bool>) {
-                oss << (arg ? "true" : "false");
+                field = arg;
             } else if constexpr (std::is_same_v<T, int64_t>) {
-                oss << arg;
+                field = arg;
             } else if constexpr (std::is_same_v<T, double>) {
-                oss << arg;
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                // Use nlohmann::json for proper string escaping (prevents injection)
-                oss << nlohmann::json(arg).dump();
-            } else if constexpr (std::is_same_v<T, std::vector<float>>) {
-                oss << "[";
-                for (size_t i = 0; i < arg.size(); ++i) {
-                    if (i > 0) {
-                      oss << ",";
-                    }
-                    oss << arg[i];
+                if (!std::isfinite(arg)) {
+                    throw std::invalid_argument(
+                        "Non-finite binary fields cannot be represented as JSON");
                 }
-                oss << "]";
+                field = arg;
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                field = arg;
+            } else if constexpr (std::is_same_v<T, std::vector<float>>) {
+                if (!std::all_of(arg.begin(), arg.end(),
+                                 [](float number) { return std::isfinite(number); })) {
+                    throw std::invalid_argument(
+                        "Non-finite binary fields cannot be represented as JSON");
+                }
+                field = arg;
+            } else if constexpr (std::is_same_v<T, std::vector<uint8_t>>) {
+                field = nlohmann::json::array();
+                for (const uint8_t byte : arg) {
+                    field.push_back(byte);
+                }
             }
         }, value);
     }
-    
-    oss << "}";
-    return oss.str();
+
+    return document.dump();
 }
 
 /**

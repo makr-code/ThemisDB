@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -22,9 +22,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Scope
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
-- Laufmodus: INCREMENTAL
-- Quellen gesamt: 8126
-- Quellen-Hash: `f43b03e1aeb42553caf10edc1fb363110df0016cdf72496feae22f5764f5955f`
+- Laufmodus: FULL_SYNC
+- Quellen gesamt: 9597
+- Quellen-Hash: `e8f5ebe1216854e926aac521000915a441fa1da9077246b392f42914c5cb8890`
 
 ## Status And Source-of-Truth Governance
 
@@ -35,7 +35,6 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Artefakte
 
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
-- [Analytics module context](../../src/analytics/ARCHITECTURE.md), [API contract](../../src/analytics/API.md), and [roadmap](../../src/analytics/ROADMAP.md) — source-backed ML/data-mining paths, a partial RocksDB store plus authenticated HTTP CRUD slice, and remaining lifecycle proposal
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
 - [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries
@@ -61,9 +60,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Source Distribution
 
-- modules_and_api: 2408
-- build_test_ci: 211
-- governance_and_docs: 5507
+- modules_and_api: 3867
+- build_test_ci: 212
+- governance_and_docs: 5518
 - misc: 0
 
 ## Source-Priority / Konfliktregel

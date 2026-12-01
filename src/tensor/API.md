@@ -31,6 +31,19 @@ This module exposes a small set of public tensor-facing contracts that are used 
 - `TTDecompositionStrategy::compressTTTrain()` currently returns an explicit
   unsuccessful result: TT rounding is not implemented by this strategy, so it
   does not claim synthetic compressed sizes, ranks, or error metrics.
+- `QuantizationStrategy`, `SamplingStrategy`, and `HashingStrategy` can still be
+  created by the factory, but their dense and TTTrain `compress()` methods are
+  unsupported and return `success=false`, an explanatory error, no payload,
+  and zero size/ratio/error/rank metrics. Their `estimateRatio()` values are
+  estimates only and do not indicate that an encoder exists. Hash fingerprints
+  are not reversible compression payloads.
+- `FallbackCompressionStrategy` accepts a candidate only when it reports
+  success and supplies a non-empty serialized payload. Pushed strategies run in
+  insertion order and replace the built-in chain; without pushed strategies,
+  only the built-in TT-SVD strategy is tried because the other built-in
+  compressors do not currently produce payloads. Exhaustion returns
+  `success=false` with per-strategy diagnostics. Exceptions from strategies
+  propagate.
 - `CompressionFactory` synchronizes registered strategy lookup and replacement.
   Each `create()` result is uniquely owned but forwards to the shared registered
   implementation; replacing a registration does not invalidate existing

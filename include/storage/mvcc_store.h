@@ -22,7 +22,6 @@
 #include <shared_mutex>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 #include <functional>
 #include <memory>
@@ -155,13 +154,27 @@ public:
          * @param prefix Logical-key prefix, which may be empty.
          * @param timestamp Maximum eligible HLC timestamp.
          * @param limit Maximum live records to return; must be nonzero.
+         * @param max_key_scan_bytes Maximum accounted bytes for discovered
+         *        keys, including one string object per collected key.
+         * @param max_record_bytes Maximum accounted bytes for selected keys,
+         *        values and record objects.
+         * @param max_scanned_entries Maximum physical entries visited by key
+         *        discovery and version scans, counting repeated visits.
          * @return First live records in bytewise key order, or an error on
-         *         invalid input, iterator creation, or incomplete storage reads.
+         *         invalid input, exceeded bounds, iterator creation, or incomplete
+         *         storage reads. No partial records are returned.
          * @note Tombstones and keys with no eligible version do not count
-         *       toward the limit. The snapshot does not fence later commits.
+         *       toward the limit. Key-scan accounting covers the entire prefix,
+         *       including keys after the selected limit. These bounds exclude
+         *       allocator overhead and RocksDB's internal memory. The snapshot
+         *       does not fence later commits. The entry limit does not impose
+         *       a time limit on blocking storage I/O.
          */
         [[nodiscard]] Result<std::vector<SnapshotRecord>> selectVisiblePrefix(
-            std::string_view prefix, HLCTimestamp timestamp, size_t limit
+            std::string_view prefix, HLCTimestamp timestamp, size_t limit,
+            size_t max_key_scan_bytes = 64 * 1024 * 1024,
+            size_t max_record_bytes = 64 * 1024 * 1024,
+            size_t max_scanned_entries = 10 * 1000 * 1000
         ) const;
 
     private:
@@ -201,7 +214,11 @@ public:
     /**
      * @brief Write a new version of @p key with an auto-generated HLC timestamp.
      *
+     * @param key Logical key to version.
+     * @param value Value bytes; empty represents a tombstone.
      * @return The HLC timestamp assigned to this version.
+     * @throws std::runtime_error if the underlying write fails. The HLC may
+     *         still advance; no success timestamp is returned.
      */
     HLCTimestamp put(std::string_view key, const std::vector<uint8_t>& value);
 
@@ -215,6 +232,8 @@ public:
      * @param key   The base (live) key whose value is being recorded.
      * @param value The value bytes to store in the history entry.
      * @return The HLC timestamp assigned to this history entry.
+     * @throws std::runtime_error if staging fails, including an inactive
+     *         transaction. The caller must roll back any earlier staged writes.
      */
     HLCTimestamp putInTxn(
         RocksDBWrapper::TransactionWrapper& txn,
@@ -230,6 +249,8 @@ public:
      * @param txn  Active RocksDB transaction.
      * @param key  The base (live) key that was deleted.
      * @return The HLC timestamp assigned to this tombstone entry.
+     * @throws std::runtime_error if staging fails, including an inactive
+     *         transaction. The caller must roll back any earlier staged writes.
      */
     HLCTimestamp delInTxn(
         RocksDBWrapper::TransactionWrapper& txn,
@@ -242,8 +263,12 @@ public:
      * Useful when the caller already holds a commit timestamp, e.g. from
      * a DistributedTimeCoordinator.  The clock is updated to stay ≥ ts.
      *
+     * @param key Logical key to version.
+     * @param value Value bytes; empty represents a tombstone.
      * @param ts  Commit timestamp.  Must be strictly greater than any
      *            previously written version of the same key.
+     * @throws std::runtime_error if the underlying write fails. The HLC may
+     *         still advance.
      */
     void putWithTimestamp(
         std::string_view key,
@@ -256,7 +281,11 @@ public:
     /**
      * @brief Read the latest committed version of @p key.
      *
-     * @return The value bytes, or std::nullopt if the key does not exist.
+     * @param key Logical record key.
+     * @return The value bytes, or std::nullopt for a missing key, tombstone,
+     *         or an unsuccessful storage read; errors are not distinguished.
+     * @note Reads from all stores sharing the database, including committed
+     *       transaction writes. This is a live read, not a fenced snapshot.
      */
     std::optional<std::vector<uint8_t>> getLatest(std::string_view key);
 
@@ -300,6 +329,8 @@ public:
      * @param key      The logical record key.
      * @param callback Called once per version in ascending timestamp order.
      *                 Return @c false to stop iteration early.
+     * @throws std::runtime_error if the storage scan fails. Callback effects
+     *         from versions already delivered are not rolled back.
      */
     void scanVersions(
         std::string_view key,
@@ -320,6 +351,9 @@ public:
      * @param min_ts  All versions with timestamp < min_ts may be deleted.
      * @param opts    GC tuning options (e.g., always keep N recent versions).
      * @return Number of version entries deleted.
+     * @throws std::runtime_error on a scan or delete error. No deletion occurs
+     *         after an incomplete scan; earlier successful deletes can remain
+     *         if a later delete fails.
      */
     uint64_t gcVersionsBefore(
         std::string_view key,
@@ -339,6 +373,8 @@ public:
      * versioned key.  This is an O(N) scan – prefer per-key GC in hot paths.
      *
      * @return Total number of version entries deleted.
+     * @throws std::runtime_error on a scan or delete error. Deletions already
+     *         completed for earlier keys are not rolled back.
      */
     uint64_t gcAllBefore(HLCTimestamp min_ts, GCOptions opts);
 
@@ -357,6 +393,8 @@ public:
      *
      * Intended for use by MVCCChainPruner::pruneAll() so that the pruner can
      * migrate-then-delete per-key without duplicating the key-discovery logic.
+     * @param callback Called once per discovered key after a complete scan.
+     * @throws std::runtime_error on storage error; no keys are delivered.
      */
     void scanBaseKeys(std::function<bool(std::string_view base_key)> callback);
 
@@ -446,6 +484,8 @@ public:
      * @param key Logical base key.
      * @param timestamps Candidate version timestamps; empty is a no-op.
      * @return Number of versions actually deleted.
+     * @throws std::runtime_error on a scan or delete error. A failed scan
+     *         deletes nothing; earlier successful deletes may remain on error.
      * @note Callers performing a multi-step selection or archive need their
      *       own coordinated operation; this method protects deletion only.
      */
@@ -497,17 +537,6 @@ private:
 
     std::shared_ptr<RocksDBWrapper>     db_;
     std::shared_ptr<HybridLogicalClock> clock_;
-
-    // F-010: Latest-version cache — maps base key → HLC timestamp of the most
-    // recent non-transactional write.  Allows getLatest() to perform a direct
-    // db_->get() point-read instead of creating a RocksDB iterator every time.
-    //
-    // Invariant: latest_ts_map_[key] == ts of the last put()/putWithTimestamp()
-    // call for that key, provided ts >= any previous value in the map.
-    // Keys written exclusively via putInTxn()/delInTxn() will NOT be in the
-    // map; getLatest() falls back to the iterator path for those (safe).
-    mutable std::shared_mutex                    latest_mu_;
-    std::unordered_map<std::string, HLCTimestamp> latest_ts_map_;
 
     mutable std::shared_ptr<MVCCSnapshotPinRegistry> pins_;
 };

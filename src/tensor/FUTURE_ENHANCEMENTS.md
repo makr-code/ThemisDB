@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-11-13"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,11 @@ are planned work, not implemented runtime behavior.
 
 ## Implementation Notes
 
+- Compression success requires a non-empty serialized payload; unsupported
+  quantization, sampling, and hashing encoders must fail explicitly. Define
+  versioned payload formats and measured quality/error semantics before adding
+  production implementations. Ratio estimates alone are not implementation or
+  benchmark evidence.
 - tighten parity between index routing and bridge diagnostics.
 - standardize incident taxonomy for fingerprint and replay-adjacent classes.
 - expand resilience tests for prolonged concurrent tensor graph workloads.

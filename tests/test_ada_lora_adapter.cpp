@@ -172,6 +172,144 @@ TEST(AdaLoRAAdapterTest, UnknownLayerImportanceUpdateThrows) {
 }
 
 // ============================================================================
+// Orthogonality penalty
+// ============================================================================
+
+TEST(AdaLoRAAdapterTest, OrthogonalityHandComputedAndInactiveComponents) {
+    AdaLoRAAdapter ada;
+    ada.addLayer("projection", 2, 1, 2);
+    ada.setWeights("projection", {2, 0, 0, 1}, {0, 0});
+    EXPECT_DOUBLE_EQ(ada.orthogonalityPenalty("projection"), 11.0);
+    const auto [b, a] = ada.orthogonalityPenaltyGradients("projection");
+    EXPECT_EQ(b, (std::vector<float>{24, 0, 0, 0}));
+    EXPECT_EQ(a, (std::vector<float>{0, 0}));
+
+    ada.reallocateRanks(1);
+    EXPECT_DOUBLE_EQ(ada.orthogonalityPenalty("projection"), 11.0);
+    EXPECT_EQ(ada.orthogonalityPenaltyGradients("projection").first, b);
+}
+
+TEST(AdaLoRAAdapterTest, OrthogonalityIsZeroForOrthonormalFactors) {
+    AdaLoRAAdapter ada;
+    ada.addLayer("projection", 3, 3, 2);
+    ada.setWeights("projection", {1, 0, 0, 1, 0, 0}, {1, 0, 0, 0, 1, 0});
+    EXPECT_DOUBLE_EQ(ada.orthogonalityPenalty("projection"), 0.0);
+    const auto [b, a] = ada.orthogonalityPenaltyGradients("projection");
+    for (float value : b) EXPECT_FLOAT_EQ(value, 0.0f);
+    for (float value : a) EXPECT_FLOAT_EQ(value, 0.0f);
+}
+
+TEST(AdaLoRAAdapterTest, OrthogonalityGradientsMatchFiniteDifferences) {
+    AdaLoRAAdapter ada;
+    ada.addLayer("projection", 3, 2, 2);
+    std::vector<float> b{0.3f, -0.5f, 0.7f, 0.2f, -0.4f, 0.9f};
+    std::vector<float> a{0.6f, -0.8f, 0.1f, 0.5f};
+    ada.setWeights("projection", b, a);
+    const auto [grad_b, grad_a] = ada.orthogonalityPenaltyGradients("projection");
+    ada.reallocateRanks(1);
+    EXPECT_EQ(ada.orthogonalityPenaltyGradients("projection").first, grad_b);
+    EXPECT_EQ(ada.orthogonalityPenaltyGradients("projection").second, grad_a);
+    constexpr float epsilon = 1e-3f;
+    const auto check = [&](std::vector<float>& factor, const std::vector<float>& gradient) {
+        for (size_t i = 0; i < factor.size(); ++i) {
+            const float original = factor[i];
+            factor[i] = original + epsilon;
+            ada.setWeights("projection", b, a);
+            const double plus = ada.orthogonalityPenalty("projection");
+            factor[i] = original - epsilon;
+            ada.setWeights("projection", b, a);
+            const double minus = ada.orthogonalityPenalty("projection");
+            factor[i] = original;
+            EXPECT_NEAR(gradient[i], (plus - minus) / (2 * epsilon), 0.001);
+        }
+    };
+    check(b, grad_b);
+    check(a, grad_a);
+}
+
+TEST(AdaLoRAAdapterTest, OrthogonalityRejectsUnknownOrInvalidWeights) {
+    AdaLoRAAdapter ada;
+    EXPECT_THROW(ada.orthogonalityPenalty("missing"), std::out_of_range);
+    EXPECT_THROW(ada.orthogonalityPenaltyGradients("missing"), std::out_of_range);
+    ada.addLayer("projection", 1, 1, 1);
+    ada.setWeights("projection", {std::numeric_limits<float>::quiet_NaN()}, {1});
+    EXPECT_THROW(ada.orthogonalityPenalty("projection"), std::runtime_error);
+    EXPECT_THROW(ada.orthogonalityPenaltyGradients("projection"), std::runtime_error);
+    ada.setWeights("projection", {std::numeric_limits<float>::max()}, {1});
+    EXPECT_TRUE(std::isfinite(ada.orthogonalityPenalty("projection")));
+    EXPECT_THROW(ada.orthogonalityPenaltyGradients("projection"), std::runtime_error);
+}
+
+// ============================================================================
+// Cubic budget schedule
+// ============================================================================
+
+TEST(AdaLoRAAdapterTest, BudgetScheduleBoundariesAndValidation) {
+    AdaLoRAAdapter ada;
+    EXPECT_THROW(ada.budgetAt(0, 100), std::logic_error);
+    EXPECT_THROW(ada.setBudgetSchedule(10, 0, 0, 0), std::invalid_argument);
+    EXPECT_THROW(ada.setBudgetSchedule(3, 4, 0, 0), std::invalid_argument);
+    ada.setBudgetSchedule(24, 12, 10, 20);
+    EXPECT_EQ(ada.budgetAt(0, 110), 24u);
+    EXPECT_EQ(ada.budgetAt(9, 110), 24u);
+    EXPECT_EQ(ada.budgetAt(10, 110), 24u);
+    EXPECT_EQ(ada.budgetAt(50, 110), 13u);
+    EXPECT_EQ(ada.budgetAt(89, 110), 12u);
+    EXPECT_EQ(ada.budgetAt(90, 110), 12u);
+    EXPECT_EQ(ada.budgetAt(111, 110), 12u);
+    EXPECT_THROW(ada.budgetAt(0, 30), std::invalid_argument);
+    EXPECT_THROW(ada.budgetAt(0, 0), std::invalid_argument);
+    EXPECT_THROW(ada.setBudgetSchedule(1, 2, 0, 0), std::invalid_argument);
+    EXPECT_EQ(ada.budgetAt(50, 110), 13u); // failed reconfiguration is atomic
+    ada.setBudgetSchedule(7, 7, 0, 0);
+    EXPECT_EQ(ada.budgetAt(0, 1), 7u);
+    EXPECT_EQ(ada.budgetAt(1, 1), 7u);
+}
+
+TEST(AdaLoRAAdapterTest, BudgetScheduleMatchesExactSmallIntegerReference) {
+    AdaLoRAAdapter ada;
+    for (size_t warmup = 0; warmup < 4; ++warmup) {
+        for (size_t final = 0; final < 4; ++final) {
+            for (size_t total = warmup + final + 1; total < 15; ++total) {
+                ada.setBudgetSchedule(19, 3, warmup, final);
+                size_t previous = 19;
+                for (size_t step = 0; step <= total + 1; ++step) {
+                    size_t expected = 3;
+                    if (step < warmup) {
+                        expected = 19;
+                    } else if (step < total - final) {
+                        const size_t remaining = total - final - step;
+                        const size_t duration = total - final - warmup;
+                        expected += 16 * remaining * remaining * remaining /
+                                    (duration * duration * duration);
+                    }
+                    const size_t actual = ada.budgetAt(step, total);
+                    EXPECT_EQ(actual, expected);
+                    EXPECT_LE(actual, previous);
+                    previous = actual;
+                }
+            }
+        }
+    }
+}
+
+TEST(AdaLoRAAdapterTest, BudgetScheduleHandlesSizeMaxExactly) {
+    const size_t max = std::numeric_limits<size_t>::max();
+    AdaLoRAAdapter ada;
+    ada.setBudgetSchedule(max, 1, 0, 0);
+    EXPECT_EQ(ada.budgetAt(0, 2), max);
+    EXPECT_EQ(ada.budgetAt(1, 2), 1u + (max - 1) / 8);
+    EXPECT_EQ(ada.budgetAt(1, max), max - 3);
+    EXPECT_EQ(ada.budgetAt(max - 1, max), 1u);
+    ada.setBudgetSchedule(2, 1, max, max);
+    EXPECT_THROW(ada.budgetAt(0, max), std::invalid_argument);
+    ada.setBudgetSchedule(2, 1, 1, max);
+    EXPECT_THROW(ada.budgetAt(0, max), std::invalid_argument);
+    ada.setBudgetSchedule(2, 1, max - 2, 2);
+    EXPECT_THROW(ada.budgetAt(0, max), std::invalid_argument);
+}
+
+// ============================================================================
 // Rank reallocation
 // ============================================================================
 
@@ -396,6 +534,8 @@ TEST(AdaLoRAAdapterTest, LayerStatsReturnsCorrectInfo) {
     EXPECT_EQ(stats[0].max_rank,   4u);
     EXPECT_EQ(stats[0].active_rank, 4u);
     EXPECT_FLOAT_EQ(stats[0].alpha, 8.0f);
+    EXPECT_EQ(stats[0].in_dim, 8u);
+    EXPECT_EQ(stats[0].out_dim, 8u);
 }
 
 TEST(AdaLoRAAdapterTest, LayerStatsReportsCustomAlpha) {
@@ -490,6 +630,74 @@ void replaceCheckpointValue(std::vector<char>& bytes, size_t offset, T value) {
     std::memcpy(bytes.data() + offset, &value, sizeof(value));
 }
 } // namespace
+
+TEST(AdaLoRAAdapterTest, CheckpointLayoutComparisonChecksEachOrderedShard) {
+    CheckpointFile file;
+    AdaLoRAAdapter expected(2, 8.0f, 4);
+    expected.addLayer("output_shard_0", 3, 4, 2, 8.0f);
+    expected.addLayer("output_shard_1", 3, 3, 2, 8.0f);
+    const auto layout = expected.getLayerStats();
+    ASSERT_EQ(layout.size(), 2u);
+    EXPECT_TRUE(expected.matchesLayerLayout(layout));
+
+    const auto check_checkpoint = [&](AdaLoRAAdapter& source, bool should_match) {
+        source.saveToFile(file.path, "model");
+        AdaLoRAAdapter loaded;
+        EXPECT_EQ(loaded.loadFromFile(file.path), "model");
+        EXPECT_EQ(loaded.matchesLayerLayout(layout), should_match);
+    };
+
+    // A changed active rank is a training state, not a different layout.
+    expected.reallocateRanks(2);
+    check_checkpoint(expected, true);
+
+    AdaLoRAAdapter swapped_sizes(2, 8.0f, 4);
+    swapped_sizes.addLayer("output_shard_0", 3, 3, 2, 8.0f);
+    swapped_sizes.addLayer("output_shard_1", 3, 4, 2, 8.0f);
+    check_checkpoint(swapped_sizes, false); // same layer count and vocabulary size
+
+    AdaLoRAAdapter swapped_names(2, 8.0f, 4);
+    swapped_names.addLayer("output_shard_1", 3, 4, 2, 8.0f);
+    swapped_names.addLayer("output_shard_0", 3, 3, 2, 8.0f);
+    check_checkpoint(swapped_names, false);
+
+    AdaLoRAAdapter wrong_input(2, 8.0f, 4);
+    wrong_input.addLayer("output_shard_0", 4, 4, 2, 8.0f);
+    wrong_input.addLayer("output_shard_1", 3, 3, 2, 8.0f);
+    check_checkpoint(wrong_input, false);
+
+    AdaLoRAAdapter wrong_rank(2, 8.0f, 4);
+    wrong_rank.addLayer("output_shard_0", 3, 4, 1, 8.0f);
+    wrong_rank.addLayer("output_shard_1", 3, 3, 2, 8.0f);
+    check_checkpoint(wrong_rank, false);
+
+    AdaLoRAAdapter wrong_alpha(2, 8.0f, 4);
+    wrong_alpha.addLayer("output_shard_0", 3, 4, 2, 8.0f);
+    wrong_alpha.addLayer("output_shard_1", 3, 3, 2, std::nextafter(8.0f, 9.0f));
+    check_checkpoint(wrong_alpha, false);
+
+    AdaLoRAAdapter missing;
+    missing.addLayer("output_shard_0", 3, 4, 2, 8.0f);
+    check_checkpoint(missing, false);
+    EXPECT_TRUE(AdaLoRAAdapter{}.matchesLayerLayout({}));
+}
+
+TEST(AdaLoRAAdapterTest, BudgetScheduleCheckpointDoesNotSilentlyLoseState) {
+    CheckpointFile file;
+    AdaLoRAAdapter source;
+    source.saveToFile(file.path, "model");
+    const auto original = checkpointBytes(file.path);
+
+    AdaLoRAAdapter target;
+    target.setBudgetSchedule(24, 12, 10, 20);
+    EXPECT_THROW(target.saveToFile(file.path, "model"), std::runtime_error);
+    EXPECT_EQ(checkpointBytes(file.path), original);
+    EXPECT_EQ(target.budgetAt(50, 110), 13u);
+    EXPECT_THROW(target.loadFromFile(file.path + ".missing"), std::runtime_error);
+    EXPECT_EQ(target.budgetAt(50, 110), 13u);
+    EXPECT_EQ(target.loadFromFile(file.path), "model");
+    EXPECT_THROW(target.budgetAt(50, 110), std::logic_error);
+}
 
 TEST(AdaLoRAAdapterTest, CheckpointRestoresStateAndTrainingContinuation) {
     CheckpointFile file;

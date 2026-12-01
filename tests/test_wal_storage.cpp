@@ -135,6 +135,21 @@ protected:
     std::string dir_;
 };
 
+TEST_F(WALStorageTest, FlushWithoutActiveSegmentReportsTransactionFailure) {
+    auto opened = WALStorage::open(config(1));
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE((*opened)->appendPut("key", "value"));
+
+    ASSERT_TRUE(fs::create_directory(
+        fs::path(dir_) / WALStorage::segmentName(2)));
+    EXPECT_FALSE((*opened)->checkpoint(false));
+
+    const auto flushed = (*opened)->flush();
+    ASSERT_FALSE(flushed);
+    EXPECT_EQ(flushed.error().code(),
+              errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Basic open / create
 // ─────────────────────────────────────────────────────────────────────────────

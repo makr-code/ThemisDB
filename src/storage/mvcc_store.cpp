@@ -115,7 +115,7 @@ HLCTimestamp MVCCStore::put(std::string_view key, const std::vector<uint8_t>& va
  * @param[in] key Input parameter.
  * @param[in] value Input parameter.
  * @param[in] ts Input parameter.
- * @details Calls: update(), encodeVersionedKey(), put(), lk(), find(), std::string(), end().
+ * @details Calls: update(), encodeVersionedKey(), put().
  */
 void MVCCStore::putWithTimestamp(
     std::string_view key,
@@ -125,22 +125,10 @@ void MVCCStore::putWithTimestamp(
     // Advance the local clock to be strictly greater than the received timestamp.
     clock_->update(ts);
     std::string vkey = encodeVersionedKey(key, ts);
-    db_->put(vkey, value);
-
-    // F-010: Update the latest-version cache so getLatest() can use a direct
-    // point-read.  Only update if ts is >= the currently cached timestamp so
-    // that concurrent writes don't regress the cache to an older version.
-    {
-        std::unique_lock<std::shared_mutex> lk(latest_mu_);
-        auto it = latest_ts_map_.find(std::string(key));
-        // data_race scanner alert (×2): both the map lookup and the map write
-        // are performed inside this unique_lock scope on latest_mu_; all other
-        // accessors of latest_ts_map_ likewise acquire latest_mu_ before access.
-        // The scanner false-positively flags the code inside the lock body.
-        if (it == latest_ts_map_.end() || ts.value >= it->second.value) {
-            latest_ts_map_[std::string(key)] = ts;
-        }
+    if (!db_->put(vkey, value)) {
+        throw std::runtime_error("MVCCStore: failed to write version");
     }
+
 }
 
 /**
@@ -158,7 +146,9 @@ HLCTimestamp MVCCStore::putInTxn(
 ) {
     HLCTimestamp ts = clock_->now();
     std::string vkey = encodeVersionedKey(key, ts);
-    txn.put(vkey, value);
+    if (!txn.put(vkey, value)) {
+        throw std::runtime_error("MVCCStore: failed to stage version in transaction");
+    }
     return ts;
 }
 
@@ -176,7 +166,9 @@ HLCTimestamp MVCCStore::delInTxn(
     HLCTimestamp ts = clock_->now();
     // Write a tombstone: a versioned key with empty value signals deletion.
     std::string vkey = encodeVersionedKey(key, ts);
-    txn.put(vkey, std::vector<uint8_t>{});
+    if (!txn.put(vkey, std::vector<uint8_t>{})) {
+        throw std::runtime_error("MVCCStore: failed to stage tombstone in transaction");
+    }
     return ts;
 }
 
@@ -188,33 +180,15 @@ HLCTimestamp MVCCStore::delInTxn(
  * @brief Get Latest.
  * @param[in] key Input parameter.
  * @return Return value.
- * @details Calls: lk(), find(), std::string(), end(), encodeVersionedKey(), unlock(), get(), empty().
+ * @details The shared committed version chain is authoritative across stores.
  */
 std::optional<std::vector<uint8_t>> MVCCStore::getLatest(std::string_view key) {
-    // F-010: fast path — if we have a cached latest timestamp for this key,
-    // perform a direct db_->get() point-read instead of creating an iterator.
-    // This is valid for keys written via put()/putWithTimestamp(); keys written
-    // exclusively through transactions fall through to the iterator path.
-    {
-        std::shared_lock<std::shared_mutex> lk(latest_mu_);
-        auto it = latest_ts_map_.find(std::string(key));
-        if (it != latest_ts_map_.end()) {
-            std::string vkey = encodeVersionedKey(key, it->second);
-            lk.unlock();  // Release before RocksDB I/O; concurrent writers may proceed.
-            auto val = db_->get(vkey);
-            if (val) {
-                // Empty value signals a tombstone (deleted key).
-                if (val->empty()) {
-                  return std::nullopt;
-                }
-                return val;
-            }
-            // Key not found in RocksDB (e.g. compacted away) — fall through
-            // to the slow iterator path which will also return nullopt cleanly.
-        }
+    // A per-store write cache cannot observe commits by other transactions or stores.
+    auto latest = getAtTimestamp(key, HLCTimestamp(UINT64_MAX));
+    if (latest && latest->empty()) {
+        return std::nullopt;
     }
-    // Slow path: iterator-based seek for time-travel reads or cache misses.
-    return getAtTimestamp(key, HLCTimestamp(UINT64_MAX));
+    return latest;
 }
 
 /**
@@ -293,7 +267,7 @@ void MVCCStore::scanVersions(
 ) {
     std::string prefix = encodeVersionPrefix(key);
 
-    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         VersionEntry entry;
         entry.timestamp = decodeTimestamp(vkey);
@@ -303,6 +277,9 @@ void MVCCStore::scanVersions(
         );
         return callback(entry);
     });
+    if (!scan) {
+        throw std::runtime_error("MVCCStore: version scan failed: " + scan.error().context());
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -338,12 +315,15 @@ uint64_t MVCCStore::gcVersionsBefore(
     // order thanks to the big-endian encoding).
     std::vector<std::string> all_keys;
     std::vector<HLCTimestamp> all_ts;
-    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         all_keys.emplace_back(vkey);
         all_ts.push_back(decodeTimestamp(vkey));
         return true;
     });
+    if (!scan) {
+        throw std::runtime_error("MVCCStore: GC version scan failed: " + scan.error().context());
+    }
 
     if (all_keys.empty()) {
         return 0;
@@ -352,7 +332,9 @@ uint64_t MVCCStore::gcVersionsBefore(
     const auto victims = selectGcVictims(all_ts, min_ts, opts.min_versions_to_keep, pinned);
     uint64_t deleted = 0;
     for (size_t idx : victims) {
-        db_->del(all_keys[idx]);
+        if (!db_->del(all_keys[idx])) {
+            throw std::runtime_error("MVCCStore: GC version deletion failed");
+        }
         ++deleted;
     }
     return deleted;
@@ -416,11 +398,14 @@ uint64_t MVCCStore::deleteVersionsGuarded(std::string_view key,
     }
     std::vector<HLCTimestamp> chain;
     const auto prefix = encodeVersionPrefix(key);
-    db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         chain.push_back(decodeTimestamp(vkey));
         return true;
     });
+    if (!scan) {
+        throw std::runtime_error("MVCCStore: guarded version scan failed: " + scan.error().context());
+    }
     std::vector<bool> is_protected(chain.size(), false);
     for (const auto& p : pinned) {
         auto it = std::upper_bound(chain.begin(), chain.end(), p);
@@ -439,9 +424,10 @@ uint64_t MVCCStore::deleteVersionsGuarded(std::string_view key,
         if (is_protected[idx] || idx + 1 == chain.size()) {
             continue;  // pinned, or the latest version (never deleted)
         }
-        if (db_->del(encodeVersionedKey(key, ts))) {
-            ++deleted;
+        if (!db_->del(encodeVersionedKey(key, ts))) {
+            throw std::runtime_error("MVCCStore: guarded version deletion failed");
         }
+        ++deleted;
     }
     return deleted;
 }
@@ -477,13 +463,24 @@ void MVCCStore::scanBaseKeys(std::function<bool(std::string_view base_key)> call
     // itself contain '\x00' bytes.
     std::vector<std::string> base_keys;
 
-    db_->scanAll([&](std::string_view vkey, std::string_view) -> bool {
-        if (vkey.size() >= 9 &&
-            static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
-            base_keys.emplace_back(vkey.data(), vkey.size() - 9);
+    {
+        auto iter_result = db_->newSafeIterator();
+        if (!iter_result) {
+            throw std::runtime_error("MVCCStore: base-key iterator failed: " + iter_result.error().context());
         }
-        return true;
-    });
+        auto& it = iter_result.value();
+        for (it.SeekToFirst(); it.Valid(); it.Next()) {
+            const auto vkey = it.key();
+            if (vkey.size() >= 9 &&
+                static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
+                base_keys.emplace_back(vkey.data(), vkey.size() - 9);
+            }
+        }
+        const auto status = it.statusMessage();
+        if (!status.empty()) {
+            throw std::runtime_error("MVCCStore: base-key scan failed: " + status);
+        }
+    }
 
     // Deduplicate (the scan is ordered, but interleaved non-versioned keys may
     // cause duplicate base keys in the list).
@@ -565,12 +562,14 @@ Result<MVCCStore::SnapshotExport> MVCCStore::exportSnapshot(
 
 Result<std::vector<MVCCStore::SnapshotRecord>>
 MVCCStore::SnapshotReader::selectVisiblePrefix(
-    std::string_view prefix, HLCTimestamp timestamp, size_t limit
+    std::string_view prefix, HLCTimestamp timestamp, size_t limit,
+    size_t max_key_scan_bytes, size_t max_record_bytes, size_t max_scanned_entries
 ) const {
-    if (limit == 0) {
+    if (limit == 0 || max_key_scan_bytes == 0 || max_record_bytes == 0 ||
+        max_scanned_entries == 0) {
         return Err<std::vector<SnapshotRecord>>(
             errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "MVCC snapshot selection requires a nonzero limit"
+            "MVCC snapshot selection requires nonzero limits"
         );
     }
     auto iterator_result = db_->newSafeIterator(snapshot_);
@@ -578,12 +577,30 @@ MVCCStore::SnapshotReader::selectVisiblePrefix(
     auto& iterator = iterator_result.value();
     const std::string prefix_string(prefix);
     std::vector<std::string> keys;
+    size_t key_bytes = 0;
+    size_t scanned_entries = 0;
     for (iterator.Seek(prefix_string); iterator.Valid(); iterator.Next()) {
         const auto key = iterator.key();
         if (key.substr(0, prefix.size()) != prefix) break;
+        if (scanned_entries == max_scanned_entries) {
+            return Err<std::vector<SnapshotRecord>>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "MVCC snapshot selection exceeds scanned entry limit"
+            );
+        }
+        ++scanned_entries;
         if (key.size() >= prefix.size() + 9 && key[key.size() - 9] == '\0') {
             const std::string_view base_key(key.data(), key.size() - 9);
             if (keys.empty() || keys.back() != base_key) {
+                if (max_key_scan_bytes < sizeof(std::string) ||
+                    base_key.size() > max_key_scan_bytes - sizeof(std::string) ||
+                    sizeof(std::string) + base_key.size() > max_key_scan_bytes - key_bytes) {
+                    return Err<std::vector<SnapshotRecord>>(
+                        errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        "MVCC snapshot key scan exceeds byte limit"
+                    );
+                }
+                key_bytes += sizeof(std::string) + base_key.size();
                 keys.emplace_back(base_key);
             }
         }
@@ -599,20 +616,24 @@ MVCCStore::SnapshotReader::selectVisiblePrefix(
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
 
     std::vector<SnapshotRecord> records;
+    size_t record_bytes = 0;
     for (const auto& key : keys) {
         const auto version_prefix = MVCCStore::encodeVersionPrefix(key);
-        std::optional<SnapshotRecord> visible;
+        std::optional<HLCTimestamp> visible_ts;
         for (iterator.Seek(version_prefix); iterator.Valid(); iterator.Next()) {
             const auto version_key = iterator.key();
             if (version_key.substr(0, version_prefix.size()) != version_prefix) break;
+            if (scanned_entries == max_scanned_entries) {
+                return Err<std::vector<SnapshotRecord>>(
+                    errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    "MVCC snapshot selection exceeds scanned entry limit"
+                );
+            }
+            ++scanned_entries;
             if (version_key.size() != version_prefix.size() + 8) continue;
             const auto ts = MVCCStore::decodeTimestamp(version_key);
             if (ts > timestamp) break;
-            const auto value = iterator.value();
-            visible = SnapshotRecord{
-                value.empty() ? SnapshotRecordKind::Delete : SnapshotRecordKind::Put,
-                key, ts, std::vector<uint8_t>(value.begin(), value.end())
-            };
+            visible_ts = ts;
         }
         error = iterator.statusMessage();
         if (!error.empty()) {
@@ -621,8 +642,32 @@ MVCCStore::SnapshotReader::selectVisiblePrefix(
                 "MVCC snapshot version scan failed: " + error
             );
         }
-        if (visible && visible->kind == SnapshotRecordKind::Put) {
-            records.push_back(std::move(*visible));
+        if (visible_ts) {
+            iterator.Seek(MVCCStore::encodeVersionedKey(key, *visible_ts));
+            error = iterator.statusMessage();
+            if (!error.empty() || !iterator.Valid() ||
+                iterator.key() != MVCCStore::encodeVersionedKey(key, *visible_ts)) {
+                return Err<std::vector<SnapshotRecord>>(
+                    errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                    "MVCC snapshot selected version unavailable: " + error
+                );
+            }
+            const auto value = iterator.value();
+            if (value.empty()) continue;
+            if (max_record_bytes < sizeof(SnapshotRecord) ||
+                key.size() > max_record_bytes - sizeof(SnapshotRecord) ||
+                value.size() > max_record_bytes - sizeof(SnapshotRecord) - key.size() ||
+                sizeof(SnapshotRecord) + key.size() + value.size() > max_record_bytes - record_bytes) {
+                return Err<std::vector<SnapshotRecord>>(
+                    errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    "MVCC snapshot selected records exceed byte limit"
+                );
+            }
+            record_bytes += sizeof(SnapshotRecord) + key.size() + value.size();
+            records.push_back(SnapshotRecord{
+                SnapshotRecordKind::Put, key, *visible_ts,
+                std::vector<uint8_t>(value.begin(), value.end())
+            });
             if (records.size() == limit) break;
         }
     }

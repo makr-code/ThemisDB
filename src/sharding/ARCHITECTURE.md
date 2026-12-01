@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,9 @@ Canonical_References:
   - "../../src/sharding/raft_consensus.cpp"
   - "../../src/sharding/raft_state.cpp"
   - "../../src/sharding/raft_db_state_machine.cpp"
+  - "../../include/sharding/shard_repair_engine.h"
+  - "../../src/sharding/shard_repair_engine.cpp"
+  - "../../include/utils/thread_join_utils.h"
   - "../../src/sharding/raft_two_phase_commit_decision_store.cpp"
   - "../../src/sharding/shard_artifact_fragment_store.cpp"
   - "../../src/main_server.cpp"
@@ -163,6 +166,34 @@ source-based resource risks, not measured performance claims. Required
 identity/ownership, complete-result and bounded-execution work is tracked in
 [routing/read hardening](ROADMAP.md#routing-and-read-result-hardening);
 cutover and 2PC remain separate.
+
+### Shard repair worker and inventory boundary
+
+When RAID is enabled, `main_server.cpp` constructs a `ShardRepairEngine`,
+injects a document-list provider that scans the local `RocksDBWrapper`, and
+starts its scan/repair threads. The provider scans all keys and filters each
+key through the consistent-hash ring for the requested shard, so one shard
+inventory is O(total database keys) and materializes matching IDs in a
+`vector<string>`. Repeating this for each shard can multiply scan work and
+retained key memory; no production benchmark evidence was found.
+
+The callback returns an empty list when its weak database/ring references
+cannot be locked, and catches scan exceptions while returning whatever keys
+were collected. The `vector<string>` contract does not distinguish an
+authoritative empty inventory from unavailable or partial enumeration. This
+can make absence/error look like a complete shard inventory; the architecture
+does not claim that repair will detect or resolve such a failure correctly.
+
+`ShardRepairEngine` worker lambdas capture `this`. Its `stop()` clears the run
+flag and delegates each join to `joinThreadWithin`; after the five-second
+deadline, a detached watcher retains the thread join but `stop()` returns
+before the worker necessarily finishes. The host currently resets database
+owners before stopping this engine. Therefore a bounded return is not proof of
+worker quiescence or safe engine destruction. The [repair backlog](ROADMAP.md#repair-worker-lifetime-and-inventory)
+tracks both ownership/error semantics and representative scan-cost evidence;
+the [server roadmap](../server/ROADMAP.md#process-worker-and-storage-shutdown)
+owns process-level teardown ordering. No runtime race or production-scale
+latency is claimed from source inspection.
 
 ## Komponenten
 

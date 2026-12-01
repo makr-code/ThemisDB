@@ -171,7 +171,8 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_raft_db_state_machine.cpp")
         NAME RaftDbStateMachineTests
         TARGET test_raft_db_state_machine
         TIER unit
-        TIMEOUT 60
+        # Whole-suite budget includes durable owner transitions and restart.
+        TIMEOUT 300
         LABELS raft state-machine persistence fail-closed)
 endif()
 

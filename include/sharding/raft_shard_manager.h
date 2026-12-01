@@ -114,6 +114,8 @@ public:
          *       The manager rejects a state machine whose configured shard/group
          *       ID differs from `initializeShard()`'s ID before watermark
          *       validation or replay. This check does not establish DB ownership.
+         *       Prefix replay requires a healthy durable Raft journal even for
+         *       a single-voter group; volatile journals reject initialization.
          *       The caller must initialize genesis only for an empty database or
          *       restore a coordinated application snapshot before returning it.
          */

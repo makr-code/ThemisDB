@@ -1,5 +1,10 @@
 # Automatic Cross-Shard LoRA/Adapter Synchronization
 
+> Historical description: the HTTP push receiver has been removed. The
+> remaining `AdapterSyncManager` sender cannot deliver to upgraded receivers.
+> Raft-bound adapter distribution is not implemented; this is not a current
+> deployment guide.
+
 ## Overview
 
 ThemisDB now supports **automatic replication, consistency checking, and recovery** of LoRA/adapter models across distributed shards and RAID clusters. This enables true elastic scaling for multi-LLM, multi-domain deployments with high availability.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,12 +45,14 @@ The existing `ILLMPlugin` vtable and `RAGContext` layout are unchanged.
 ### Optional Agent Skill package API
 
 `themis::llm::SkillRegistry` is an opt-in, read-only filesystem catalog. Call
-`refresh()` to scan configured roots, then `list()` to obtain name/description
-metadata. `load(name)` reads one `SKILL.md` instruction body; `readResource()`
+`refresh()` to scan configured roots, then `list()` to obtain metadata including
+the manifest digest. `load(name)` reads one `SKILL.md` instruction body; `readResource()`
 reads a package-relative UTF-8 text file. Metadata, instructions and resources
 are bounded by explicit `SkillRegistryOptions` limits. Refresh returns metadata
-only, but buffered discovery may read ahead into the instruction body; it does
-not guarantee zero body-byte I/O. Refresh publishes a
+only but reads the whole manifest under the combined frontmatter and instruction
+limit and records its SHA-256. Load and resource reads reject a changed manifest.
+`readResourceWithRevision()` returns manifest and resource digests for the bytes
+read; resource contents are not pinned across calls. Refresh publishes a
 complete snapshot atomically; failed refresh preserves the last successful
 snapshot. Path validation and opening are not atomic against concurrent
 filesystem replacement: roots, package contents, and their parent directories
@@ -59,7 +61,10 @@ Initial opt-in guidance packages and host integration steps are documented in
 [`config/agent_skills/README.md`](../../config/agent_skills/README.md).
 
 `registerSkillTools()` optionally registers `list_skills`, `load_skill`, and
-`read_skill_resource` in the existing `ToolRegistry`. Calls continue to pass
+`read_skill_resource` in the existing `ToolRegistry`. List entries and load
+output include `revision_sha256`, and resource output includes `manifest_sha256` and
+`resource_sha256`; these do not establish an atomic package revision.
+Calls continue to pass
 through its active `ModeSpec` tool allow/deny checks. Skills cannot grant
 permissions, execute scripts, access database state, or commit effects. Errors
 use these distinct codes: `ERR_LLM_SKILL_NOT_FOUND`,

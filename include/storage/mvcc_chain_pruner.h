@@ -116,6 +116,9 @@ public:
      * @param gc_horizon  All versions with ts < gc_horizon are candidates.
      * @param config      Optional tuning parameters.
      * @return Statistics for this key.
+     * @throws std::runtime_error if MVCC enumeration or deletion fails.
+     *         An incomplete initial scan migrates and deletes nothing.
+     *         Later failures can leave migrated or deleted versions in place.
      */
     PruneStats pruneKey(
         std::string_view key,
@@ -136,6 +139,8 @@ public:
      * @param gc_horizon  Versions older than this timestamp are migrated.
      * @param config      Optional tuning parameters.
      * @return Aggregate statistics across all pruned keys.
+     * @throws std::runtime_error if MVCC enumeration or deletion fails.
+     *         Earlier keys may already have been migrated or deleted.
      */
     PruneStats pruneAll(HLCTimestamp gc_horizon, Config config = Config{});
 

@@ -1,5 +1,10 @@
 # Security Summary - LoRA Cross-Shard Transfer
 
+> Historical description: the HTTP push receiver has been removed. The
+> remaining `AdapterSyncManager` sender cannot deliver to upgraded receivers.
+> Raft-bound adapter distribution is not implemented. The claims below are not
+> a security assurance for current distribution.
+
 ## Overview
 This document summarizes the security considerations and implementations for the cross-shard LoRA transfer feature.
 

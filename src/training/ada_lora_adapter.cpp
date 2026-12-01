@@ -10,6 +10,8 @@
 
 #include "training/ada_lora_adapter.h"
 
+#include <boost/multiprecision/cpp_int.hpp>
+
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -336,9 +338,25 @@ public:
             s.active_rank  = lay.active_rank;
             s.importance   = lay.importance;
             s.alpha        = lay.alpha;
+            s.in_dim       = lay.in_dim;
+            s.out_dim      = lay.out_dim;
             stats.push_back(s);
         }
         return stats;
+    }
+
+    bool matchesLayerLayout(const std::vector<AdaLoRALayerStats>& expected) const {
+        if (expected.size() != insertion_order_.size())
+            return false;
+        for (size_t i = 0; i < expected.size(); ++i) {
+            const auto& entry = expected[i];
+            const auto& layer = layers_.at(insertion_order_[i]);
+            if (entry.layer_name != layer.layer_name ||
+                entry.in_dim != layer.in_dim || entry.out_dim != layer.out_dim ||
+                entry.max_rank != layer.max_rank || entry.alpha != layer.alpha)
+                return false;
+        }
+        return true;
     }
 
     size_t totalActiveParameterCount() const {
@@ -372,6 +390,64 @@ public:
     getWeights(const std::string& name) const {
         const Layer& lay = getLayerConst(name);
         return {lay.B, lay.A};
+    }
+
+    // Both factors use all physical rank components, irrespective of active_rank.
+    double orthogonality(const std::string& name,
+                         std::vector<float>* grad_B,
+                         std::vector<float>* grad_A) const {
+        const Layer& lay = getLayerConst(name);
+        for (const auto& factor : {&lay.B, &lay.A}) {
+            for (float weight : *factor) {
+                if (!std::isfinite(weight))
+                    throw std::runtime_error("AdaLoRAAdapter: non-finite orthogonality weight");
+            }
+        }
+
+        const size_t r = lay.max_rank;
+        std::vector<double> b_grad, a_grad;
+        if (grad_B) {
+            b_grad.assign(lay.B.size(), 0.0);
+            a_grad.assign(lay.A.size(), 0.0);
+        }
+        double penalty = 0.0;
+        for (size_t i = 0; i < r; ++i) {
+            for (size_t j = 0; j < r; ++j) {
+                double b_gram = (i == j) ? -1.0 : 0.0;
+                double a_gram = b_gram;
+                for (size_t d = 0; d < lay.in_dim; ++d)
+                    b_gram += static_cast<double>(lay.B[d * r + i]) * lay.B[d * r + j];
+                for (size_t d = 0; d < lay.out_dim; ++d)
+                    a_gram += static_cast<double>(lay.A[i * lay.out_dim + d]) *
+                              lay.A[j * lay.out_dim + d];
+                penalty += b_gram * b_gram + a_gram * a_gram;
+                if (grad_B) {
+                    for (size_t d = 0; d < lay.in_dim; ++d)
+                        b_grad[d * r + i] += 4.0 * b_gram * lay.B[d * r + j];
+                    for (size_t d = 0; d < lay.out_dim; ++d)
+                        a_grad[i * lay.out_dim + d] +=
+                            4.0 * a_gram * lay.A[j * lay.out_dim + d];
+                }
+            }
+        }
+        if (!std::isfinite(penalty))
+            throw std::runtime_error("AdaLoRAAdapter: non-finite orthogonality penalty");
+        if (grad_B) {
+            const auto convert = [](const std::vector<double>& source) {
+                std::vector<float> result;
+                result.reserve(source.size());
+                for (double value : source) {
+                    if (!std::isfinite(value) ||
+                        std::abs(value) > std::numeric_limits<float>::max())
+                        throw std::runtime_error("AdaLoRAAdapter: invalid orthogonality gradient");
+                    result.push_back(static_cast<float>(value));
+                }
+                return result;
+            };
+            *grad_B = convert(b_grad);
+            *grad_A = convert(a_grad);
+        }
+        return penalty;
     }
 
     // -------------------------------------------------------------------------
@@ -675,6 +751,37 @@ public:
     }
 
     size_t rankBudget() const { return rank_budget_; }
+    void setBudgetSchedule(size_t initial, size_t target, size_t warmup, size_t final) {
+        if (target == 0 || initial < target)
+            throw std::invalid_argument("AdaLoRAAdapter: invalid budget schedule");
+        schedule_ = {initial, target, warmup, final, true};
+    }
+
+    size_t budgetAt(size_t step, size_t total_steps) const {
+        if (!schedule_.configured)
+            throw std::logic_error("AdaLoRAAdapter: budget schedule not configured");
+        if (schedule_.warmup >= total_steps ||
+            schedule_.final >= total_steps - schedule_.warmup)
+            throw std::invalid_argument("AdaLoRAAdapter: invalid schedule duration");
+        if (step < schedule_.warmup)
+            return schedule_.initial;
+        const size_t decay_end = total_steps - schedule_.final;
+        if (step >= decay_end)
+            return schedule_.target;
+
+        // Compute floor((b0-bT)*(remaining/duration)^3) exactly. Four
+        // size_t factors fit in 256 bits on the supported <=64-bit platforms.
+        static_assert(std::numeric_limits<size_t>::digits <= 64,
+                      "budget schedule requires size_t of at most 64 bits");
+        using boost::multiprecision::uint256_t;
+        const uint256_t remaining = decay_end - step;
+        const uint256_t duration = decay_end - schedule_.warmup;
+        const uint256_t numerator = uint256_t(schedule_.initial - schedule_.target) *
+                                    remaining * remaining * remaining;
+        const uint256_t denominator = duration * duration * duration;
+        return schedule_.target + (numerator / denominator).convert_to<size_t>();
+    }
+
     /**
      * @brief Set Rank Budget.
      * @param[in] b Input parameter.
@@ -687,6 +794,13 @@ private:
     size_t default_rank_ = {};
     float  default_alpha_ = {};
     size_t rank_budget_ = {};
+    struct BudgetSchedule {
+        size_t initial = 0;
+        size_t target = 0;
+        size_t warmup = 0;
+        size_t final = 0;
+        bool configured = false;
+    } schedule_;
 
     std::unordered_map<std::string, Layer> layers_;
     std::vector<std::string> insertion_order_;
@@ -779,6 +893,26 @@ void AdaLoRAAdapter::updateAllImportances() {
     impl_->updateAllImportances();
 }
 
+void AdaLoRAAdapter::setBudgetSchedule(size_t initial_budget, size_t target_budget,
+                                       size_t warmup_steps, size_t final_steps) {
+    impl_->setBudgetSchedule(initial_budget, target_budget, warmup_steps, final_steps);
+}
+
+size_t AdaLoRAAdapter::budgetAt(size_t step, size_t total_steps) const {
+    return impl_->budgetAt(step, total_steps);
+}
+
+double AdaLoRAAdapter::orthogonalityPenalty(const std::string& layer_name) const {
+    return impl_->orthogonality(layer_name, nullptr, nullptr);
+}
+
+std::pair<std::vector<float>, std::vector<float>>
+AdaLoRAAdapter::orthogonalityPenaltyGradients(const std::string& layer_name) const {
+    std::pair<std::vector<float>, std::vector<float>> gradients;
+    impl_->orthogonality(layer_name, &gradients.first, &gradients.second);
+    return gradients;
+}
+
 /**
  * @brief Reallocate Ranks.
  * @param[in] total_budget Input parameter.
@@ -812,6 +946,11 @@ float AdaLoRAAdapter::getImportance(const std::string& layer_name) const {
 
 std::vector<AdaLoRALayerStats> AdaLoRAAdapter::getLayerStats() const {
     return impl_->getLayerStats();
+}
+
+bool AdaLoRAAdapter::matchesLayerLayout(
+    const std::vector<AdaLoRALayerStats>& expected) const {
+    return impl_->matchesLayerLayout(expected);
 }
 
 size_t AdaLoRAAdapter::totalActiveParameterCount() const {
@@ -1019,6 +1158,8 @@ T readNative(std::istream& is) {
 
 void AdaLoRAAdapter::saveToFile(const std::string& path,
                                 const std::string& model_fingerprint) const {
+    if (impl_->schedule_.configured)
+        throw std::runtime_error("AdaLoRA checkpoint: v2 cannot store a budget schedule");
     if (model_fingerprint.size() > kFingerprintBytes ||
         model_fingerprint.find('\0') != std::string::npos)
         throw std::runtime_error("AdaLoRA checkpoint: invalid fingerprint");

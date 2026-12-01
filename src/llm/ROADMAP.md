@@ -378,6 +378,9 @@ envelope or silently emulate unsupported provider capabilities.
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
+  - The superseded HTTP push receiver has been removed. The retained standalone
+    `AdapterSyncManager` still targets it and cannot deliver to upgraded nodes;
+    Raft-bound adapter distribution remains unimplemented.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;

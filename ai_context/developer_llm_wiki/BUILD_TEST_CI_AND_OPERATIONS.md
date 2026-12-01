@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,8 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
-
-Inventory hashes below are historical snapshot values, not verified hashes of
-the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## C++ test source registration evidence (TST-03)
 
@@ -158,6 +155,12 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   Aggregate benchmark process time was 655.73 s and CTest wall time was
   659.15 s. The successful rerun followed removal of a stale benchmark
   `current.lease` after its owner PID was confirmed gone.
+- A confirmation rerun passed 10/10 again with setup 0.56 s, W8A 223.97 s,
+  W8B 348.66 s, W8C 103.22 s, W8D 298.72 s, W9A 2.97 s, W9B 2.40 s,
+  W9C 3.08 s, W9D 1.52 s, and postprocessing 2.31 s. Aggregate benchmark
+  process time was 984.52 s and CTest wall time was 988.44 s. The two passing
+  W8/W9 samples document host/load variance and must not be merged into a
+  single deterministic baseline.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive
@@ -400,7 +403,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 - [`release-build-matrix.yml`](../../.github/workflows/release-build-matrix.yml) validates packages per selected OS/architecture lane. If a lane fails before producing its package artifact, the runtime gate skips that lane rather than treating the missing package as a validation failure.
 - The final Windows runtime gate checks each extracted package tree against `cmake/packaging/WindowsRuntimePolicy.cmake` via CMake before executing `--version` or starting the server. Missing CMake/policy or a forbidden OS DLL fails the check; VC and third-party runtimes remain admissible. This source change is not evidence that an updated official release exists or starts successfully.
-- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. Local native fixture execution passed without symlink privileges, so that CI-specific behavior is not reproduced locally.
+- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. An isolated Windows Sandbox reproduced the failure: `file(SIZE)` reported zero for a nonempty DLL symlink. The local runtime-sync fix checks the resolved target's size, retains valid symlinks and still rejects empty or dangling targets. Fresh Windows Sandbox and WSL packaging fixtures passed with symlinks, and the local MSVC dependency fixture passed without symlink privileges. A post-fix CI run and official package startup remain unverified.
 - `release-build-matrix.yml` defaults to `run_ctest: true` for existing release callers. `build-mainline.yml` sets `run_ctest: false` and runs CTest/benchmarks only through its separate reusable validation gates.
 - Mainline packaging and nightly GitHub Release publication may proceed when at least one package exists and every produced package passes the runtime gate. A runtime validation failure still blocks publication, and a release with no distributable package fails closed.
 - A partial platform release does not hide the failed build lane: the aggregate matrix and final release status remain failed. Nightly Docker manifest promotion still requires both validated `amd64` and `arm64` image digests.
@@ -472,7 +475,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `0b1d4d7e950a5ef9`
+- Hash: `0891b0f4c8b456bf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -482,7 +485,7 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `b0673b55f807cc34`
+- Hash: `748e18d8b5838685`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -705,6 +708,11 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - Hash: `2dae37d283b05287`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-ctest-evidence-monitor.yml
+- Kategorie: build_test_ci
+- Hash: `74e1bb2c4aa30f4f`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-docs-db-build.yml
 - Kategorie: build_test_ci
 - Hash: `c902cb537996f423`
@@ -823,9 +831,4 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 ## .github/workflows/release-windows-distribution.yml
 - Kategorie: build_test_ci
 - Hash: `4c944ec7392aab37`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-windows-distro-approval.yml
-- Kategorie: build_test_ci
-- Hash: `fb7f48f20ee286bb`
 - Titel: (binary or unreadable)

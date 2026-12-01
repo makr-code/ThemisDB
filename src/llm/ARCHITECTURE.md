@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -278,14 +278,15 @@ query optimizer or authorization checks.
 ### Optional Agent Skill packages
 
 The `agent_skills` module provides `SkillRegistry` read-only discovery from
-explicitly configured filesystem roots. Refresh reads bounded `SKILL.md` YAML
-frontmatter; `list()` returns only name/description metadata, while `load()`
-and `readResource()` return instruction/resource content only after explicit
-requests. The stream
-used for discovery may read ahead into the instruction body, so zero body-byte
-I/O has not been established. `registerSkillTools()` optionally
+explicitly configured filesystem roots. Refresh parses bounded `SKILL.md` YAML
+frontmatter and reads the whole manifest under the combined size limit for its
+SHA-256. `list()` returns metadata including that digest, while `load()` and
+`readResource()` return instruction/resource content only after explicit
+requests and reject a changed manifest. Resource digests identify the bytes
+read, not an atomic package revision. `registerSkillTools()` optionally
 adds `list_skills`, `load_skill`, and `read_skill_resource` to an existing
-`ToolRegistry`; the active `ModeSpec` allow/deny lists remain authoritative.
+`ToolRegistry`; list entries include the manifest digest, and the active
+`ModeSpec` allow/deny lists remain authoritative.
 
 Skill text and resources are untrusted instructions, never permissions. The
 registry rejects malformed or duplicate package metadata, symlinks, path
@@ -548,6 +549,11 @@ yet a reproducible snapshot guarantee under concurrent writers.
     to T, so they are not used for snapshot-bound jobs.
   - Each capture or verification uses one RocksDB sequence for both key
     enumeration and version reads, but verification takes a new sequence.
+    Key enumeration and selected records each have a 64 MiB accounted-byte
+    limit; the key and version scans visit at most 10 million physical entries
+    in total. Exceeding a limit
+    fails the read without partial rows. These bounds exclude allocator overhead,
+    RocksDB internals, later JSON materialization and blocking I/O duration.
     Transactions can allocate a timestamp ≤ T and commit after capture or
     even after the pre-signing re-verification. That check detects only changes
     visible at its execution; it cannot fence later commits. Pins prevent
@@ -602,6 +608,9 @@ yet a reproducible snapshot guarantee under concurrent writers.
     `holdout_fraction` and `pinned`.
   - These keys are written to the safetensors `__metadata__`, then signed in
     C++.
+  - Metadata rewriting closes the source before replacing it, including on
+    Windows, and rejects copy or close errors. Callers must serialize changes
+    to the file and its temporary sibling.
   - The `themis.provenance.*` keys are `canonical_json`, `canonical_sha256`,
     `signature` (hex), `key_id` and `alg`. The canonical JSON covers every
     `themis.*` key except `themis.provenance.*`, including

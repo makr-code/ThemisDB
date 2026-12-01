@@ -123,6 +123,243 @@ The current path distinctions and concrete implementation gates belong to
 [module-loader roadmap](../themis/ROADMAP.md). No private implementation or
 credential belongs in Community/Minimal packaging or documentation.
 
+### Current HTTP module-admin binding
+
+`main_server.cpp` creates a `HotReloadManager` and registers modules loaded
+from the startup directory, but only injects `ModuleLoader` into `HttpServer`.
+The HTTP admin routes call `ModuleLoader::loadModule` and
+`ModuleLoader::unloadModule` directly; they expose no reload operation, and
+modules loaded by those routes are not registered with the startup manager.
+The host comment describes this as zero-downtime swapping, but the current
+`HotReloadManager::reloadModule` unloads the old and temporary modules before
+the final canonical load and only attempts best-effort restoration if that
+load fails. This is a source-derived host-wiring and availability-contract
+gap, not evidence that the route is exposed in a deployed service. Track the
+decision, lifecycle contract and configured-ingress tests in
+[SVR-EXT-01](ROADMAP.md#in-progress); see the [base architecture](../base/ARCHITECTURE.md)
+for the manager's implementation boundary.
+
+### Current HTTP JSONL exporter binding
+
+The HTTP route is wired to `ExportApiHandler`, which calls
+`plugins::PluginManager::instance().loadPlugin("jsonl_llm_exporter")`. The
+plugin manager looks up an existing manifest entry; its separate discovery
+operation is `scanPluginDirectory`. No scan or auto-load of this manager was
+found in the `main_server.cpp` composition, while
+`plugins/exporters/jsonl_llm/plugin.json` declares `auto_load: false`.
+Consequently, the route's presence does not establish that the manager can
+resolve the exporter at request time. This native plugin path is distinct from
+the `themis::modules::ModuleLoader` admin endpoints and the export-format
+factory registry. The source-derived host contract and configured-ingress
+tests are tracked in [SVR-EXT-02](ROADMAP.md#in-progress); exporter completion
+and publication errors remain tracked separately by
+[EX-PUBLISH-2](../exporters/ROADMAP.md).
+
+### Current MCP plugin/model management publication
+
+When enabled, `HttpServer` creates `McpServer`, attaches the database and
+starts it; `McpServer::start` registers the default tool set. The inspected
+default registrations do not include plugin list/load/unload or LLM model
+list/status tools. `McpServer::attachOrchestrator` is optional and registers
+only `llm_orchestrate` and `llm_list_modes`; no in-tree host call site was
+found. The roadmap's stated `LLMPluginManager` backend is not part of this MCP
+composition, and its cited test file is absent. Before publishing these
+operations, define whether they manage native plugins, server modules or LLM
+models, then bind each to its actual provider and authorization contract.
+Track the required implementation and configured-ingress tests in
+[SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
+
+### Current MCP operations and monitoring publication
+
+The inspected `McpServer::registerDefaultTools()` does not register
+`health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
+`connection_pool_status`. `MonitoringApiHandler`, `HealthErrorService` and
+`ShardRepairApiHandler` are separate server surfaces; when HTTP auth is
+enabled, the shard-repair handler is dispatched through HTTP admin routes and
+applies `admin:sharding:read` to health and `admin:sharding:write` to
+mutations.
+These components do not establish an MCP provider, generic scope mapping,
+or a compaction/connection-pool capability. The cited operations test file
+is absent. Record the owner, trusted identity, authorization, error and
+timeout contracts before adding registrations, and test them through the
+configured MCP ingress. Track this work in
+[SVR-MCP-OPS-01](ROADMAP.md#mid-term-6-12-months) and the
+[MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
+
+### Current MCP update and backup publication
+
+The default MCP tool set contains none of the proposed update or backup
+operations. `UpdateApiHandler` serves HTTP status/check/configuration routes
+through `utils::UpdateChecker`; it does not implement pending-migration
+listing, migration apply or rollback. The `themis::updates` module has
+lifecycle APIs, but its roadmap identifies missing universal operator and
+deployment-wide authorization contracts. Keep those operations separate
+from backup lifecycle and bind each to an explicit module-owned capability.
+
+Storage `BackupManager` and sharding `CloudBackupCoordinator` are real source
+surfaces, not proof of safe MCP restore: storage still tracks non-atomic
+restore cutover and incomplete chain/integrity guarantees, and cloud restore
+can report success without applying restored state. Require the storage and
+sharding recovery gates before publication. A confirmation token must be
+bound to trusted principal, backup and operation, and does not replace
+authorization. The cited MCP update test file is absent. Track these separate
+gaps in [SVR-MCP-UPD-01 and SVR-MCP-BKP-01](ROADMAP.md#mid-term-6-12-months) and the
+[MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
+
+### Current MCP security and audit publication
+
+The default MCP set contains none of the proposed audit/security tools.
+[`AuditApiHandler`](audit_api_handler.cpp) reads and filters audit logs, but
+receives no caller identity. The
+[`handleAuditQuery` HTTP route](http_server.cpp) requires `audit:read` when
+auth is enabled and passes
+through a request-supplied `user` filter; the handler returns old/new values,
+IP, session and error fields. It reads and sorts the full log before paging,
+returns empty data when the log file is absent and skips malformed records.
+It therefore does not establish current-caller RBAC filtering, a minimized
+response, bounded paging or an explicit completeness outcome. [`AuthMiddleware`](../../include/server/auth_middleware.h) validation and
+scope APIs are not automatically available inside MCP tool handlers, whose
+arguments are JSON only. Define trusted principal
+propagation, per-operation authorization, audit-field allowlisting and safe
+token-validation semantics before publication. `security_scan_status` has no
+identified provider, and the cited MCP audit test file is absent. Track this work in
+[SVR-MCP-SEC-01](ROADMAP.md#mid-term-6-12-months) and the
+[MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
+
+### Current MCP graph-tool behavior
+
+The default set registers `kg_neighbours`, `kg_shortest_path` and
+`kg_node_properties`; the planned `kg_subgraph` has no registration or
+handler. The graph handlers compose AQL strings and call `toolQuery`, which
+returns the query result in its MCP JSON envelope. `kg_neighbours` truncates
+while mapping that returned result, not before query execution. The
+`kg_shortest_path` query is unbounded; `max_hops` is checked only for negative
+input and later affects `found`, without suppressing an over-limit path.
+Neither setting establishes a backend work or memory bound. These are
+tool-to-tool dependencies rather than a typed graph operation provider, so
+graph result mapping also depends on the query tool's response contract.
+
+`test_mcp_kg_tools.cpp` has three missing-argument/no-database cases.
+`AttachedQueryEngineRetainsGraphBackend` in
+[`test_mcp_graph_query.cpp`](../../tests/server/test_mcp_graph_query.cpp)
+covers a direct AQL traversal, plus invalid graph-tool inputs and negative
+`max_hops`; it does not assert a successful graph-tool result mapping or
+positive execution limits. The raw initial read in `kg_node_properties` is
+tracked separately in the [entity-read inventory](#entity-read-inventory).
+Track graph-provider, actual work-bound and ingress acceptance in
+[SVR-MCP-GRAPH-01](ROADMAP.md#short-term-3-6-months).
+
+### Current MCP vector and RAG behavior
+
+The four Group 2 tools are registered, but the default handlers do not provide
+a successful retrieval path. `toolSemanticSearch` embeds the query and passes
+the vector, threshold and `top_k` as nonempty `bind_vars`; `toolQuery` rejects
+nonempty bindings. Without `THEMIS_ENABLE_LLM`, semantic search fails earlier
+because no embedding backend is available. `toolHybridSearch` and
+`toolRagRetrieve` call semantic search first and propagate that failure.
+`attachDatabase` creates a `QueryEngine` with storage, secondary indexes and
+graph indexes, but no `VectorIndexManager`; the semantic AQL path therefore
+does not call an ANN provider. It also ignores `filter`, interpolates the
+caller-supplied collection into AQL, reports returned rows after `LIMIT` as
+`total_candidates_scanned`, and labels the embedding model `"default"`.
+
+The hybrid lexical leg is substring `CONTAINS` with a fixed `bm25_score` of
+`0.5`; it is not BM25, and the handler has no upper `top_k` clamp. RAG's
+`rerank` option sorts by the same existing score, source output includes only
+ID and collection, and the purported token limit uses a characters/4
+estimate without validating `max_chunk_tokens`. `vector_index_list` delegates
+to generic index metadata and emits `"ready"` without checking the actual
+vector backend state.
+
+The 19 Group 2 cases in `test_mcp_search_tools.cpp` exercise local argument
+calculations and constructed JSON shapes, not MCP handlers. The direct search
+test in `test_mcp_graph_query.cpp` checks errors when the database is
+unavailable; it does not prove a successful search. See
+[SVR-MCP-VECTOR-01](ROADMAP.md#short-term-3-6-months) for provider,
+authorization, bounds and real-ingress acceptance.
+
+### Current MCP schema-tool behavior
+
+The three Group 7 tools are registered, but their current data contracts are
+partial. `schema_diff` always returns `diff_available=false`, empty deltas and
+does not consume `version_a`/`version_b`; `SchemaVersionManager::diffVersions`
+and `SchemaDiffEngine` are separate providers. The MCP registration accepts
+version strings while the version manager takes numeric versions.
+`schema_validate` checks required/non-null properties only and ignores the
+declared property type. `explain_query` returns empty nodes and zero cost
+without using a planner, although a separate AQL explain API exists. The
+schema/explain tests in `test_mcp_search_tools.cpp` build expected JSON
+fixtures; actual `invokeTool` coverage in `test_mcp_graph_query.cpp` checks
+missing schema and required/null fields only. Track provider wiring, output
+truthfulness and real handler tests in
+[SVR-MCP-SCHEMA-01](ROADMAP.md#short-term-3-6-months) and the
+[MCP extension plan](../../docs/de/apis/MCP_TOOL_EXTENSION_PLAN.md).
+
+### Current MCP tool-input validation
+
+`registerTool` stores `input_schema`, and `handleToolsList` advertises it as
+`inputSchema`; `handleToolsCall` retrieves only the handler and checks that
+`arguments` is an object before invoking it. Omitted arguments become `{}`.
+The advertised required fields, types, enums and bounds are not checked at
+this shared boundary, so each handler's local checks determine behavior.
+`McpRequestDispatchTest.ValidatesToolArgumentsBeforeInvokingHandler` only
+proves that an array is rejected with an empty schema; the network test only
+asserts that listed schemas have `"type": "object"`. The server roadmap tracks
+schema/handler snapshotting, supported-dialect validation, consistent
+invalid-params errors and handler-not-invoked tests in
+[SVR-MCP-TOOL-01](ROADMAP.md#short-term-3-6-months).
+
+### Current MCP prompt argument behavior
+
+Prompt argument schemas are registered as JSON-Schema objects.
+`handlePromptsList` returns that object unchanged, but
+`handleProtocolRequest` converts its properties to MCP prompt argument
+descriptors. `McpServer::start` uses `handleRequest` for its stdio, SSE and
+standalone WebSocket callbacks, whereas HTTP and HTTP-hosted WebSocket ingress
+use `handleProtocolRequest`; prompt-list shape therefore varies by transport.
+`handlePromptsGet` only checks object shape and does not validate required
+arguments or declared types.
+
+The default `simple_query` declares `limit` as an integer, but the protocol
+argument descriptor exposes no type and prompt arguments are supplied as
+strings. `promptSimpleQuery` reads `limit` as an integer, so a string value
+fails instead of being parsed or rejected as a clear invalid argument.
+`complex_query` and `entity_operation` handlers ignore all declared arguments.
+The HTTP conversion test registers a custom prompt and does not check parity
+with stdio or execution of the default prompt arguments. See
+[SVR-MCP-PROMPT-01](ROADMAP.md#short-term-3-6-months) for the canonical
+argument contract and ingress tests.
+
+### Current MCP resource behavior
+
+The default resource registry contains schema, stats, metadata and example
+resources. `resourceMetadata` publishes a hardcoded operation list including
+raw entity/index operations that network MCP removes; the resource does not
+reflect the effective public tool set. The API specification's example schema
+and stats URIs (`themisdb://...`) also differ from the actual registered
+`schema://database` and `stats://database` URIs.
+
+`resourceSchema` returns an error-shaped object with empty schema arrays when
+`SchemaManager` is unavailable. `handleResourcesRead` wraps handler output as
+successful resource content regardless of its internal status; the current
+`MCPIntegrationTest.ResourceRead` checks only that a result exists. The schema
+resource also needs the same metadata-provider authorization contract as HTTP
+schema reads. See [SVR-MCP-RES-01](ROADMAP.md#short-term-3-6-months) and the
+existing schema-authorization P0 in the server roadmap.
+
+The HTTP `subscriptions/listen` path validates
+`notifications.resourceSubscriptions` as a string array but drops it from the
+accepted filter. Its stream emits `notifications/resources/list_changed` when
+the registry revision changes; it does not publish per-resource content
+updates, and `resources/subscribe` is not dispatched. Until that capability is
+implemented, nonempty resource-subscription requests should fail explicitly
+rather than appear accepted. A resource-only request currently receives an
+empty-filter acknowledgment, reserves a stream slot and continues the 250 ms
+revision poll without producing events. Reject unsupported and empty effective
+filters before reserving capacity. Existing network coverage confirms the field
+is omitted from the acknowledgment but does not verify a documented
+unsupported-request response or that no slot is consumed.
+
 ## Source-backed starting point
 
 - [`HttpServer`](http_server.cpp) constructs collaborators and uses a central
@@ -958,6 +1195,25 @@ provider-unavailable, partial, cancellation and commit semantics. Do not add a
 universal query/transport facade or infer execution/persistence from parsing
 or HTTP status. Host-policy, runtime, commit, collector and performance
 evidence remain open.
+
+#### Process composition, worker lifetime and storage shutdown
+
+The `themis_server` target compiles `src/main_server.cpp`; its `main()` directly
+constructs the database-facing modules, `HttpServer`, and optional
+process-owned workers. HTTP request draining and process-worker shutdown are
+separate lifetime boundaries.
+
+| Functional path | Provider/consumer data contract | Current mismatch and owning work |
+|---|---|---|
+| Main host -> HTTP request/RAG drain -> vector index and RocksDB close | `HttpServer::stop()` drains its active HTTP/RAG counters, then asks its RAG resource-lifetime state to shut down the vector index and close storage once RAG leases are idle. This protects those tracked request consumers. | Retention and shard-repair workers are not included in those lease counts. `main_server.cpp` stops `HttpServer` before signaling/joining retention, and resets database owners before stopping repair. [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown) owns one host shutdown barrier; the existing HTTP-only P5-S02 evidence does not prove process-wide quiescence. |
+| Retention timer -> entity enumeration/purge -> RocksDB | The optional worker captures a shared database pointer and may scan or delete entities. Its stop flag is checked between one-minute sleeps; the current count is `max(1, retention_interval_hours)`, so the default configuration can delay shutdown observation by up to 24 minutes. | Make the wait interruptible and order worker completion before storage close; test active callback and idle-wait shutdown. This is part of [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown), not a claim that retention is enabled in every deployment. |
+| RAID shard-repair worker -> document-list provider -> RocksDB and hash ring | The host starts background scan/repair lambdas. The list provider scans all RocksDB keys and filters by ring ownership for one shard. | The provider is O(total keys) per shard and materializes IDs. Missing dependencies return an empty vector; caught failures may return partial results. The engine's bounded stop can return while `this`-capturing worker code remains active. [SH-REPAIR-01/02](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory) own quiescent worker lifetime, explicit complete/error outcomes and measured scan cost. |
+
+These are source-derived lifecycle and complexity risks, not reproduced
+failures or benchmark results. The direct-composition target keeps workers
+owned by their actual host/domain, propagates stop and failure outcomes, and
+closes RocksDB only after every consumer has quiesced. Do not treat a bounded
+join, HTTP drain or empty key vector as proof of that invariant.
 
 ### Phase 2 — composition and operation contracts
 

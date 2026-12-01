@@ -28,6 +28,8 @@ struct AdaLoRALayerStats {
     size_t      active_rank = 0;    ///< Currently active (unpruned) rank
     float       importance  = 0.0f; ///< Magnitude score at the last importance update
     float       alpha       = 0.0f; ///< LoRA alpha (scaling = alpha / max_rank)
+    size_t      in_dim      = 0;    ///< Input dimension of the projection
+    size_t      out_dim     = 0;    ///< Output dimension of the projection
 };
 
 /**
@@ -58,9 +60,9 @@ struct AdaLoRATrainStepResult {
  * (max_rank × out_dim). The implemented allocator uses a per-layer magnitude
  * importance and changes the active prefix; it does not reorder components.
  *
- * @warning The declared gradient-sensitivity, triplet-score, budget-schedule
- * and orthogonality methods have no implementation in this build. No EMA,
- * triplet-score or schedule state exists for checkpointing or resumption.
+ * @warning Gradient-sensitivity and triplet-score methods have no
+ * implementation in this build. The budget schedule is not integrated into
+ * training or persisted by the current checkpoint format.
  *
  * Not thread-safe: an instance must not be shared between threads without
  * external synchronisation.
@@ -220,6 +222,8 @@ public:
      * @param final_steps     t_f: final steps that keep b(T)
      * @throws std::invalid_argument if target_budget == 0 or
      *         initial_budget < target_budget
+     * @note Invalid input leaves a previously configured schedule unchanged.
+     *       The schedule is not applied automatically and cannot be saved in v2.
      */
     void setBudgetSchedule(size_t initial_budget,
                            size_t target_budget,
@@ -235,6 +239,8 @@ public:
      *
      * @param step         Current step t
      * @param total_steps  Total number of training steps T (> t_i + t_f)
+     * @return Scheduled budget, with exact integer flooring; steps at or beyond
+     *         T - t_f return the target budget.
      * @throws std::logic_error      if no schedule was configured
      * @throws std::invalid_argument if total_steps <= t_i + t_f
      */
@@ -243,7 +249,11 @@ public:
     /**
      * @brief Orthogonality regulariser R(P,Q) = ||PᵀP − I||²_F + ||QQᵀ − I||²_F
      *        for a layer, with P = B and Q = A over all max_rank components.
+     * @param layer_name Registered layer.
+     * @return Unweighted penalty, including inactive rank components.
      * @throws std::out_of_range if the layer does not exist
+     * @throws std::runtime_error if weights or the computed penalty are non-finite.
+     * @note This is a calculation only; the training methods do not add it to their loss.
      */
     double orthogonalityPenalty(const std::string& layer_name) const;
 
@@ -251,8 +261,13 @@ public:
      * @brief Gradients of R(P,Q) w.r.t. B and A.
      *
      * ∂R/∂B = 4 · B (BᵀB − I),  ∂R/∂A = 4 · (AAᵀ − I) A, returned in the
-     * same layouts as getWeights().
+     * same layouts as getWeights(), including inactive components.
+     * @param layer_name Registered layer.
+     * @return Unweighted gradients in B, A order.
      * @throws std::out_of_range if the layer does not exist
+     * @throws std::runtime_error if weights or gradients are non-finite or a
+     *         gradient cannot be represented as float.
+     * @note The caller must apply any regularisation weight and optimiser update.
      */
     std::pair<std::vector<float>, std::vector<float>>
     orthogonalityPenaltyGradients(const std::string& layer_name) const;
@@ -284,6 +299,17 @@ public:
      * @return Vector of AdaLoRALayerStats (one per registered layer)
      */
     std::vector<AdaLoRALayerStats> getLayerStats() const;
+
+    /**
+     * @brief Compare ordered layer identities and projection layouts.
+     * @param expected Snapshot to compare with this adapter, in insertion order.
+     * @return True iff count, names, input/output dimensions, maximum ranks and
+     *         alpha values match exactly. Active ranks and importance are not
+     *         layout fields and are not compared. Empty layouts match each other.
+     * @note Compares metadata only; does not copy weight tensors.
+     */
+    [[nodiscard]] bool matchesLayerLayout(
+        const std::vector<AdaLoRALayerStats>& expected) const;
 
     /**
      * @brief Total active parameter count (sum over layers of 2 * active_rank *
@@ -437,8 +463,9 @@ public:
      * accidental corruption, not malicious tampering. Saving truncates the
      * destination and is not atomic; use a temporary file and atomic rename
      * when required. The checkpoint covers implemented adapter state only.
-     * Sensitivity EMA, triplet scores, and schedules are not implemented and
-     * cannot be restored. The caller must separately
+     * Sensitivity EMA and triplet scores are not implemented. A configured
+     * schedule cannot be saved in this format: save fails before opening the
+     * destination. The caller must separately
      * persist training progress, optimizer state, random state, data position,
      * and any base-model or tokenizer state needed to resume training.
      *
@@ -446,8 +473,8 @@ public:
      * @param model_fingerprint Optional SHA-256 fingerprint of the base model
      *                          (up to 64 bytes, without NUL); stored for cache
      *                          invalidation. Empty stores all-zero bytes.
-     * @throws std::runtime_error on invalid or non-finite state, size limit,
-     *         invalid fingerprint or I/O failure.
+     * @throws std::runtime_error on a configured schedule, invalid or non-finite
+     *         state, size limit, invalid fingerprint or I/O failure.
      */
     void saveToFile(const std::string& path,
                     const std::string& model_fingerprint = "") const;
@@ -457,9 +484,10 @@ public:
      *
      * Replaces implemented adapter state: defaults, rank budget, ordered
      * layers, dimensions, active ranks, alpha, importance and weights.
-     * Sensitivity EMA, triplet scores and schedule state do not exist in this
-     * implementation and cannot be restored. On any error the current state
-     * is left unchanged. Version 1 and all other versions are rejected.
+     * Sensitivity EMA and triplet scores do not exist in this implementation.
+     * The current format has no schedule; a successful load clears any
+     * configured schedule. On any error the current state is left unchanged.
+     * Version 1 and all other versions are rejected.
      *
      * @param path  Source file path.
      * @return The model fingerprint string stored in the checkpoint header

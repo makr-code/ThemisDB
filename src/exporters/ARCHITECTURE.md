@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -78,8 +78,14 @@ The [HTTP route](../server/http_server.cpp) dispatches to the handler when
 the admin token and must successfully load the named plugin and obtain an
 `IExporter` instance. This trace is conditional on that instance actually
 being the [JSONL implementation](jsonl_llm_exporter.cpp), not proof that the
-plugin is installed or loaded. The handler builds an AQL predicate string for
-logging, but does not execute it as a query. It scans all raw default storage
+plugin is installed or loaded. Specifically, the handler calls
+`PluginManager::loadPlugin("jsonl_llm_exporter")`; that call requires a
+manifest entry already discovered by `scanPluginDirectory`. The inspected
+server bootstrap does not perform this scan, and the checked-in manifest has
+`auto_load: false`, so successful route-time activation remains unproven.
+This is tracked as [SVR-EXT-02](../server/ROADMAP.md#in-progress), separate
+from exporter serialization/publication work. The handler builds an AQL
+predicate string for logging, but does not execute it as a query. It scans all raw default storage
 keys via [`scanAll`](../storage/rocksdb_wrapper.cpp), constructs
 `BaseEntity::fromJson(key, value)`, parses `toJson()` and applies its own
 filters; its 100,000 cap is on accepted records. Missing/non-string equality
