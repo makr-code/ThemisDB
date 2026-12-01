@@ -28,6 +28,24 @@ namespace themis {
 namespace imggen {
 
 /**
+ * @brief Optional capability contract for injected image-generation strategies.
+ *
+ * Kept separate from ISDGenerator so existing strategy ABI/vtable layouts remain
+ * unchanged. Built-in and external generators may implement this mixin to publish
+ * explicit capabilities. Generators predating the mixin continue to receive
+ * delegated calls; default img2img and LoRA implementations still fail closed.
+ */
+class ISDGeneratorCapabilities {
+public:
+    virtual ~ISDGeneratorCapabilities() = default;
+    [[nodiscard]] virtual std::string getBackendMode() const = 0;
+    [[nodiscard]] virtual bool supportsModelLoading() const = 0;
+    [[nodiscard]] virtual bool supportsImg2Img() const = 0;
+    [[nodiscard]] virtual bool supportsControlNet() const = 0;
+    [[nodiscard]] virtual bool supportsLoRA() const = 0;
+};
+
+/**
  * @brief Interface for the core image generation engine.
  *
  * Separates model-loading / inference from the plugin lifecycle so that
@@ -40,18 +58,11 @@ public:
     virtual bool initialize(const SDConfig& cfg) = 0;
     virtual bool isInitialized() const = 0;
 
-    /// @brief Stable identity for the active execution strategy.
-    [[nodiscard]] virtual std::string getBackendMode() const { return "unknown"; }
-    [[nodiscard]] virtual bool supportsModelLoading() const { return false; }
-    [[nodiscard]] virtual bool supportsImg2Img() const { return false; }
-    [[nodiscard]] virtual bool supportsControlNet() const { return false; }
-    [[nodiscard]] virtual bool supportsLoRA() const { return false; }
-
     /**
      * @brief Optionally apply a LoRA adapter for subsequent generation calls.
      *
-     * Default implementation is a no-op that succeeds for generators that do
-     * not support LoRA updates.
+     * The default implementation accepts only an already-empty LoRA state and
+     * rejects requested adapters unless the generator explicitly supports LoRA.
      *
      * @param lora_path Path to LoRA adapter (empty means clear LoRA state).
      * @param scale     Adapter scale factor.
@@ -61,8 +72,11 @@ public:
     virtual bool applyLoRA(const std::string& lora_path,
                            float scale,
                            std::string& error_out) {
-        (void)lora_path;
         (void)scale;
+        if (!lora_path.empty()) {
+            error_out = "backend does not support LoRA";
+            return false;
+        }
         error_out.clear();
         return true;
     }
@@ -85,7 +99,7 @@ public:
      * @brief Img2Img: generate raw RGB pixel data conditioned on an input image.
      *
      * The default implementation fails closed. Generators must opt into img2img
-     * by overriding this method and supportsImg2Img().
+     * by overriding this method.
      *
      * @param prompt         Sanitized text prompt.
      * @param cfg            Img2Img config (includes input_image_rgb, strength, mask).
@@ -112,10 +126,13 @@ public:
  *
  * Used in CI builds that do not have a model file.
  */
-class SDStubGenerator : public ISDGenerator {
+class SDStubGenerator : public ISDGenerator, public ISDGeneratorCapabilities {
 public:
     [[nodiscard]] std::string getBackendMode() const override { return "stub"; }
+    [[nodiscard]] bool supportsModelLoading() const override { return false; }
     [[nodiscard]] bool supportsImg2Img() const override { return true; }
+    [[nodiscard]] bool supportsControlNet() const override { return false; }
+    [[nodiscard]] bool supportsLoRA() const override { return false; }
 
     bool initialize(const SDConfig& cfg) override {
         model_id_    = cfg.model_path.empty() ? "stub" : cfg.model_path;
@@ -170,7 +187,7 @@ private:
  * Supports both text-to-image and img2img paths; img2img records whether it
  * was invoked so tests can verify the correct path was taken.
  */
-class InMemorySDGenerator : public ISDGenerator {
+class InMemorySDGenerator : public ISDGenerator, public ISDGeneratorCapabilities {
 public:
     [[nodiscard]] std::string getBackendMode() const override { return "test"; }
     [[nodiscard]] bool supportsModelLoading() const override { return true; }
@@ -295,7 +312,7 @@ private:
  * generate() calls txt2img(); generateImg2Img() calls img2img().
  * The ctx_ pointer is owned and freed by the destructor.
  */
-class SDCppGenerator : public ISDGenerator {
+class SDCppGenerator : public ISDGenerator, public ISDGeneratorCapabilities {
 public:
     [[nodiscard]] std::string getBackendMode() const override { return "native"; }
     [[nodiscard]] bool supportsModelLoading() const override { return true; }

@@ -73,12 +73,14 @@ bool SDPlugin::initialize(const std::string& model_path, const nlohmann::json& c
         }
     }
 
-    if (!model_path.empty()
-            && (!generator_ || !generator_->supportsModelLoading())) {
+    if (!model_path.empty() && !supportsModelLoading()) {
         return false;
     }
 
-    if (!cfg.model_sha256.empty() && !cfg.model_path.empty()) {
+    if (!cfg.model_sha256.empty() && cfg.model_path.empty()) {
+        return false;
+    }
+    if (!cfg.model_sha256.empty()) {
 #if defined(THEMIS_SD_ENABLE_SHA256)
         const std::string expected = normalizeLowerHex(cfg.model_sha256);
         if (expected.size() != 64
@@ -186,14 +188,37 @@ bool SDPlugin::validateRgbBufferShape(const std::vector<uint8_t>& rgb,
         return false;
     }
 
-    void SDPlugin::populateBackendMetadata(GeneratedImage& img) const {
-        img.model_id = getModelId();
-        img.backend_mode = getBackendMode();
-        img.degraded = isDegraded();
-        img.plugin_version = getPluginVersion();
-    }
     error_out.clear();
     return true;
+}
+
+void SDPlugin::populateBackendMetadata(GeneratedImage& img) const {
+    img.model_id = getModelId();
+    img.plugin_version = getPluginVersion();
+}
+
+bool SDPlugin::supportsModelLoading() const {
+    const auto* capabilities =
+        dynamic_cast<const ISDGeneratorCapabilities*>(generator_.get());
+    return capabilities ? capabilities->supportsModelLoading() : true;
+}
+
+bool SDPlugin::supportsImg2Img() const {
+    const auto* capabilities =
+        dynamic_cast<const ISDGeneratorCapabilities*>(generator_.get());
+    return capabilities ? capabilities->supportsImg2Img() : true;
+}
+
+bool SDPlugin::supportsControlNet() const {
+    const auto* capabilities =
+        dynamic_cast<const ISDGeneratorCapabilities*>(generator_.get());
+    return capabilities ? capabilities->supportsControlNet() : true;
+}
+
+bool SDPlugin::supportsLoRA() const {
+    const auto* capabilities =
+        dynamic_cast<const ISDGeneratorCapabilities*>(generator_.get());
+    return capabilities ? capabilities->supportsLoRA() : true;
 }
 
 /**
@@ -491,7 +516,7 @@ GeneratedImage SDPlugin::generateLocked(const std::string& prompt,
         return img;
     }
     if (!cfg.control_image_rgb.empty() || !cfg.control_model_path.empty()) {
-        if (!generator_->supportsControlNet()) {
+        if (!supportsControlNet()) {
             ++error_count_;
             img.success = false;
             img.error_message = "backend does not support ControlNet";
@@ -515,7 +540,7 @@ GeneratedImage SDPlugin::generateLocked(const std::string& prompt,
         return img;
     }
     if (!cfg.lora_adapter_path.empty()) {
-        if (!generator_->supportsLoRA()) {
+        if (!supportsLoRA()) {
             ++error_count_;
             img.success = false;
             img.error_message = "backend does not support LoRA";
@@ -649,7 +674,7 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
         return img;
     }
 
-    if (!generator_->supportsImg2Img()) {
+    if (!supportsImg2Img()) {
         ++error_count_;
         img.success = false;
         img.error_message = "backend does not support image-to-image generation";
@@ -703,7 +728,7 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
         return img;
     }
     if (!cfg.control_image_rgb.empty() || !cfg.control_model_path.empty()) {
-        if (!generator_->supportsControlNet()) {
+        if (!supportsControlNet()) {
             ++error_count_;
             img.success = false;
             img.error_message = "backend does not support ControlNet";
@@ -739,7 +764,7 @@ GeneratedImage SDPlugin::generateImg2ImgLocked(const std::string& prompt,
         return img;
     }
     if (!cfg.lora_adapter_path.empty()) {
-        if (!generator_->supportsLoRA()) {
+        if (!supportsLoRA()) {
             ++error_count_;
             img.success = false;
             img.error_message = "backend does not support LoRA";
@@ -805,7 +830,15 @@ std::string SDPlugin::getModelId() const {
 }
 
 std::string SDPlugin::getBackendMode() const {
-    return generator_ ? generator_->getBackendMode() : "unavailable";
+    if (!generator_) {
+        return "unavailable";
+    }
+    const auto* capabilities =
+        dynamic_cast<const ISDGeneratorCapabilities*>(generator_.get());
+    if (capabilities) {
+        return capabilities->getBackendMode();
+    }
+    return "unknown";
 }
 
 bool SDPlugin::isDegraded() const {

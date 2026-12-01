@@ -57,12 +57,22 @@ if(THEMIS_ENABLE_STABLE_DIFFUSION)
             /usr/local/lib
             /usr/lib
     )
-    if(SD_LIB)
+    find_path(SD_INCLUDE_DIR
+        NAMES stable-diffusion.h
+        PATHS
+            ${STABLE_DIFFUSION_ROOT}
+            ${STABLE_DIFFUSION_ROOT}/include
+            ${THEMIS_ROOT_DIR}/external/stable-diffusion.cpp
+            /usr/local/include
+            /usr/include
+    )
+    if(SD_LIB AND SD_INCLUDE_DIR)
         target_link_libraries(stable_diffusion_plugin PUBLIC ${SD_LIB})
+        target_include_directories(stable_diffusion_plugin PUBLIC "${SD_INCLUDE_DIR}")
         target_compile_definitions(stable_diffusion_plugin PUBLIC THEMIS_ENABLE_STABLE_DIFFUSION=1)
         message(STATUS "  stable_diffusion_plugin: stable-diffusion.cpp found – real generation enabled")
     else()
-        message(FATAL_ERROR "THEMIS_ENABLE_STABLE_DIFFUSION=ON requires the stable-diffusion.cpp library")
+        message(FATAL_ERROR "THEMIS_ENABLE_STABLE_DIFFUSION=ON requires compatible stable-diffusion.cpp library and headers")
     endif()
 else()
     message(STATUS "  stable_diffusion_plugin: stable-diffusion.cpp disabled – stub/test mode")

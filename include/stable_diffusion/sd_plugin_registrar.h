@@ -76,9 +76,7 @@ public:
      */
     bool initialize(const char* config_json) override;
 
-    /**
-     * @brief Shutdown: reset the inner plugin to its default stub state.
-     */
+    /// @brief Reset to a fresh, uninitialized build-selected strategy.
     void shutdown() override;
 
     /**
@@ -138,7 +136,8 @@ public:
      * @param config  Optional JSON configuration.
      *                Key: "model_path" (string) — if present, calls
      *                SDPlugin::initialize(model_path, config).
-     * @return Heap-allocated SDPlugin; caller owns.
+     * @return Heap-allocated SDPlugin, or nullptr when a supplied configuration
+     *         cannot initialize.
      */
     static std::unique_ptr<SDPlugin> createPlugin(const json& config = {});
 
@@ -149,7 +148,7 @@ public:
      * plugins::PluginManager.
      *
      * @param config  Optional JSON configuration.
-     * @return Heap-allocated SDPluginAdapter; caller owns.
+     * @return Heap-allocated SDPluginAdapter, or nullptr when model initialization fails.
      */
     static std::unique_ptr<SDPluginAdapter> createAdapter(
         const json& config = {});
@@ -169,10 +168,8 @@ public:
     /**
      * @brief Default hot-plug reload callback.
      *
-     * Calls SDPlugin::initialize(config["model_path"], config) when
-     * "model_path" is present and non-empty. Missing or empty paths are
-     * treated as a successful stub-mode no-op so hot-plug reload can keep the
-     * plugin unloaded without failing the caller.
+     * Calls SDPlugin::initialize(config["model_path"], config) only for a
+     * non-empty model path. Missing, malformed, or empty paths reject reload.
      */
     static ReloadCallback defaultReloadCallback();
 

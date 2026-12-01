@@ -22,8 +22,8 @@ TEST(StableDiffusionImageGeneration, GeneratesNonEmptyPngForSimplePrompt) {
     EXPECT_EQ(image.height, 1);
     EXPECT_EQ(image.seed_used, 7ULL);
     EXPECT_FALSE(image.prompt_hash.empty());
-    EXPECT_EQ(image.backend_mode, "test");
-    EXPECT_TRUE(image.degraded);
+    EXPECT_EQ(plugin.getBackendMode(), "test");
+    EXPECT_TRUE(plugin.isDegraded());
 }
 
 TEST(StableDiffusionImageGeneration, GenerateBatchReturnsSameNumberOfResultsAsInputs) {
@@ -113,8 +113,8 @@ TEST(StableDiffusionImageGeneration, StubRejectsUnsupportedControlNetRequest) {
 
     EXPECT_FALSE(image.success);
     EXPECT_EQ(image.error_message, "backend does not support ControlNet");
-    EXPECT_EQ(image.backend_mode, "stub");
-    EXPECT_TRUE(image.degraded);
+    EXPECT_EQ(plugin.getBackendMode(), "stub");
+    EXPECT_TRUE(plugin.isDegraded());
 }
 
 TEST(StableDiffusionImageGeneration, Img2ImgInputUsesExistingImageWhenProvided) {
