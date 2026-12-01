@@ -314,6 +314,14 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/rag/rag_context_assembler.cpp
         )
     endif()
+    if(_stem STREQUAL "test_llama_cpp_real_inference")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/utils/checksum_utils.cpp
+        )
+        if(TARGET OpenSSL::Crypto)
+            target_link_libraries(${_target} PRIVATE OpenSSL::Crypto)
+        endif()
+    endif()
     if(_stem STREQUAL "test_llm_federated_failure_envelopes")
         # Keep focused fan-out envelope tests link-stable in modular builds by
         # wiring direct providers for symbols referenced by InferenceEngineEnhanced.
@@ -744,6 +752,12 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             FIXTURES_SETUP lora_gradient_validation)
     endif()
 endforeach()
+
+if(TARGET module_llm_test_llama_cpp_real_inference_focused)
+    set_tests_properties(test_llama_cpp_real_inference_LlmFocusedTests PROPERTIES
+        LABELS "llm;autogen;llama_cpp;real_model;release_critical"
+    )
+endif()
 
 # AUTOGEN PREFIX BLOCK: llm
 file(GLOB LLM_AUTOGEN_PREFIX_TEST_SOURCES
