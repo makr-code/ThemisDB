@@ -176,7 +176,11 @@ TEST_F(SchemaManagerTest, GetTableByName) {
 }
 
 TEST_F(SchemaManagerTest, IndexDiscovery) {
+#if defined(_WIN32)
     _putenv_s("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "1");
+#else
+    setenv("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "1", 1);
+#endif
 
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {
@@ -215,7 +219,11 @@ TEST_F(SchemaManagerTest, IndexDiscovery) {
     EXPECT_TRUE(name_indexed) << "name property should be marked as indexed";
     EXPECT_TRUE(email_indexed) << "email property should be marked as indexed";
 
+#if defined(_WIN32)
     _putenv_s("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "");
+#else
+    unsetenv("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE");
+#endif
 }
 
 // ============================================================================
@@ -572,6 +580,64 @@ TEST_F(SchemaManagerTest, PatchSchemaUpdateType) {
     auto table_opt = schema_mgr.getTable("records");
     ASSERT_TRUE(table_opt.has_value());
     EXPECT_EQ(table_opt->type, "document");
+}
+
+TEST_F(SchemaManagerTest, InvalidPatchLeavesPublishedSchemaUnchanged) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "accounts";
+    schema.type = "relational";
+    SchemaManager::PropertyInfo prop;
+    prop.name = "id";
+    prop.type = "integer";
+    schema.properties.push_back(prop);
+    ASSERT_TRUE(schema_mgr.setTableSchema("accounts", schema));
+
+    nlohmann::json updates;
+    updates["type"] = "unsupported";
+    EXPECT_FALSE(schema_mgr.patchTableSchema("accounts", updates));
+
+    auto table = schema_mgr.getTable("accounts");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->type, "relational");
+    EXPECT_EQ(table->properties.size(), 1);
+}
+
+TEST_F(SchemaManagerTest, SchemaNameMustMatchMutationKey) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "other";
+    schema.type = "relational";
+    EXPECT_FALSE(schema_mgr.setTableSchema("accounts", schema));
+    EXPECT_FALSE(schema_mgr.getTable("accounts").has_value());
+}
+
+TEST_F(SchemaManagerTest, FailedStorageWriteDoesNotPublishSchema) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+    db_->close();
+
+    SchemaManager::TableSchema schema;
+    schema.name = "unpersisted";
+    schema.type = "relational";
+    EXPECT_FALSE(schema_mgr.setTableSchema("unpersisted", schema));
+    EXPECT_FALSE(schema_mgr.getTable("unpersisted").has_value());
+}
+
+TEST_F(SchemaManagerTest, FailedStorageDeleteRetainsPublishedSchema) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "retained";
+    schema.type = "relational";
+    ASSERT_TRUE(schema_mgr.setTableSchema("retained", schema));
+    db_->close();
+
+    EXPECT_FALSE(schema_mgr.deleteTableSchema("retained"));
+    auto table = schema_mgr.getTable("retained");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->name, "retained");
 }
 
 TEST_F(SchemaManagerTest, PatchNonExistentTable) {
@@ -1013,4 +1079,3 @@ TEST_F(SchemaManagerTest, RecordMutationMultipleTablesIndependent) {
     EXPECT_GE(effective.count(), config.min_ttl.count())
         << "Effective TTL must respect the configured minimum";
 }
-

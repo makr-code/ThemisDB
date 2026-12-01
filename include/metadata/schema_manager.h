@@ -299,7 +299,8 @@ public:
      * @brief Store or replace a custom schema override for a table.
      * @param table_name Table or collection name.
      * @param schema Custom schema definition to persist.
-     * @return true on success, false on validation failure.
+     * @return true only after the schema is persisted; false on validation or
+     *         storage failure, without publishing the candidate.
      */
     bool setTableSchema(std::string_view table_name, const TableSchema& schema);
 
@@ -307,14 +308,18 @@ public:
      * @brief Apply a partial JSON patch to an existing schema.
      * @param table_name Table or collection name.
      * @param updates JSON object with fields to update.
-     * @return true on success, false if the table is missing or validation fails.
+     * @return true only after the validated patch is persisted; false if the
+     *         table is missing, input is malformed, validation fails, or storage
+     *         rejects the update. Failed patches leave the prior schema visible.
      */
     bool patchTableSchema(std::string_view table_name, const json& updates);
 
     /**
      * @brief Delete a persisted custom schema override.
      * @param table_name Table or collection name.
-     * @return true if a custom schema existed and was deleted.
+     * @return true if the persisted custom schema was deleted; false if it does
+     *         not exist or storage rejects deletion. The live schema is retained
+     *         when deletion fails.
      */
     bool deleteTableSchema(std::string_view table_name);
 
@@ -382,7 +387,10 @@ private:
     /// Save custom schema to RocksDB
     /// @param table_name Table name
     /// @param schema Schema to save
-    void saveCustomSchema(std::string_view table_name, const TableSchema& schema);
+    [[nodiscard]] bool saveCustomSchema(
+        std::string_view table_name,
+        const TableSchema& schema
+    );
 
     /// Compute the adaptive TTL from current per-table mutation rates.
     /// Caller must hold mutation_mutex_.

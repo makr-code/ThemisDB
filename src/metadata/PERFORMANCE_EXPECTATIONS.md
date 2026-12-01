@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 **Source level:** level1 — module-local
 **SOT domain:** module-behavior
 **Canonical source references:** [metadata roadmap](./ROADMAP.md), [metadata cache benchmark source](../../benchmarks/metadata/bench_metadata_cache.cpp)
-**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133) · DOC-WEEKLY-2026-W44
+**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · v2.5.0/v3.0.0 hardening
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -45,6 +45,17 @@
 | METG-1 | Regression <= 10 percent vs release baseline | (current - baseline) / baseline |
 | METG-2 | metadata hot-path p99 <= release threshold | p99 from mapped metadata benchmark cases |
 | METG-3 | No mapped benchmark case missing in release run | benchmark run manifest completeness |
+
+### Safety bounds for consistency and mutation evidence
+
+| Gate | Required evidence |
+|---|---|
+| MET-S1 | `SchemaConsistencyCheckerFocusedTests` proves that scans above 5,000 keys return `scan_truncated` and storage unavailability returns `scan_failed`. |
+| MET-S2 | `SchemaManagerFocusedTests` proves rejected validation and persistence operations preserve the prior live schema and emit no acknowledged success. |
+| MET-S3 | The release record includes the exact benchmark command, hardware/build metadata, at least five process-level repetitions, and p50/p95/p99 results; source presence alone does not pass a gate. |
+
+The checker limit is a safety bound, not a performance SLO. A truncated result
+cannot satisfy a release requirement for full reconciliation.
 
 ## Validation
 

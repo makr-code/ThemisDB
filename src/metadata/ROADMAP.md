@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -99,7 +99,7 @@ pending; no runtime reproduction or performance result is claimed.
 
 #### META-CONTRACT-02: checked schema publication
 
-- [ ] **P0: Make failed schema mutation leave no published override**
+- [~] **P0: Make failed schema mutation leave no published override**
   (Target: v2.5.0 beta).
   - **Owner / files:** metadata; server owns response mapping;
     `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
@@ -131,6 +131,12 @@ pending; no runtime reproduction or performance result is claimed.
     Mutations expose no cancellation input: define client disconnect as an
     unknown client outcome after commit, not rollback or proof of failure.
     Do not conflate this local publication fix with cross-manager coherence.
+  - **Delivered 2026-12-01:** `setTableSchema` requires key/name identity and
+    persists before publication; PATCH validates a local candidate and rejects
+    malformed JSON kinds; DELETE deletes storage before local removal. Focused
+    tests cover invalid patches and unavailable-storage PUT/DELETE behavior.
+    Server response mapping, process-stop crash windows, loaded-override
+    validation, and concurrent real-writer coverage remain open.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 
@@ -221,7 +227,7 @@ representative evidence and closing integration/reliability gaps.
   - [ ] Add/extend tests using the real `SchemaManager` and RocksDB for concurrent read/mutation, cache invalidation, malformed schema, and restart/recovery behavior; implement the scoped identity/publication/authority acceptance cases in [META-CONTRACT-01–03](#schema-data-contract-action-packets), and keep test doubles explicitly separated (Target: v2.5.0 beta).
   - [ ] Trace metadata security-provider and export-policy use from public entry points to server/export callers; test denied and allowed export behavior at the integration boundary, or document the unimplemented enforcement boundary (Target: v2.5.0 beta).
   - [ ] Exercise exporter timeout, transport failure, partial response, and retry/idempotency behavior; assert typed outcomes and absence of sensitive payloads in diagnostics (Target: v2.5.0 beta).
-  - [ ] Validate that consistency findings remain explicitly bounded and that callers do not interpret a partial 5,000-key scan as full reconciliation (Target: v2.5.0 RC).
+  - [x] Validate that consistency findings remain explicitly bounded and that callers do not interpret a partial 5,000-key scan as full reconciliation (Target: v2.5.0 RC) — `scan_truncated` and `scan_failed` are explicit issues and focused regressions cover both states (2026-12-01).
 - **Dependencies:** Wave 2.5-A workload and benchmark fixtures; server/export caller owners for integration tests.
 - **Risk / trade-off:** integration tests can be slower and more environment-sensitive than focused tests; tightening an unenforced policy boundary may expose compatibility or ownership questions.
 - **Success metric / validation:** zero lost updates or inconsistent cache observations in deterministic concurrency/restart tests; all tested denied exports fail closed; every injected exporter failure yields an explicit outcome; sanitizer/repeated stress runs report no data races or memory errors. Register tests in [`tests/metadata/CMakeLists.txt`](../../tests/metadata/CMakeLists.txt) or the owning integration suite, and retain test output as release evidence.

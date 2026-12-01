@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 **Source level:** level1 — module-local
 **SOT domain:** api-contract
 **Canonical source references:** [metadata public headers](../../include/metadata/), [catalog exporter API](../../include/metadata/catalog_exporter.h), [AQL schema adapter](../../include/metadata/aql_schema_bridge.h)
-**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133) · DOC-WEEKLY-2026-W44
+**Related issue / milestone:** [#7133](https://github.com/makr-code/ThemisDB/issues/7133), [#7530](https://github.com/makr-code/ThemisDB/issues/7530) · v2.5.0/v3.0.0 hardening
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -34,6 +34,26 @@ definition of signatures.
 | `ColumnLineageTracker` | Record derivations, traverse lineage, export JSON. | In-memory, append-only entries; all public methods are thread-safe. |
 | `CatalogExporter` | Publish one table or a table set to Atlas or DataHub. | `PublishResult` exposes success/error; HTTP transport is replaceable in tests. Its constructor/API does not accept `IMetadataExportPolicy`. |
 | `DistributedMetadataCatalog` | Publish, sync, fetch, list, and remove distributed schema records. | Router is a non-owning reference; failures are explicit boolean/optional results. |
+
+## Schema mutation and degraded-state contract
+
+- `setTableSchema()` validates that the schema descriptor name matches the
+  caller's table key and acknowledges success only after the RocksDB write
+  succeeds. A failed write leaves the prior in-memory custom schema and cache
+  entry unchanged.
+- `patchTableSchema()` prepares a local candidate, rejects malformed JSON kinds,
+  validates the complete candidate, and acknowledges only after persistence.
+  A failed patch does not promote a discovered schema or publish the candidate.
+- `deleteTableSchema()` deletes the persisted override before changing local
+  state. A failed storage deletion returns `false` and retains the live schema.
+- A consistency check containing `scan_failed` is failed/degraded and must not
+  be interpreted as healthy. A check containing `scan_truncated` is partial:
+  the orphan scan stopped at its 5,000-key bound and is not a full
+  reconciliation. Both conditions remain observable in the returned issues,
+  the last-result snapshot, and JSON output.
+- Optional collaborators remain optional. Omitting statistics or constraints
+  means those checks were not performed; an empty result is not evidence of
+  those omitted checks.
 
 ## Stale contract artifact and integration boundaries
 
