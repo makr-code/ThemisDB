@@ -636,20 +636,6 @@ TEST(WireProtocolV1ThemisAuth, NewSessionIsNotAuthenticated) {
     EXPECT_FALSE(session->is_authenticated());
 }
 
-// Logic mirror for handle_auth_response authentication success path.
-TEST(WireProtocolV1ThemisAuth, AuthSuccessRequiresNonEmptyUsername) {
-    // handle_auth_response sets authenticated_=true only when username is non-empty.
-    std::string username = "alice";
-    bool accepted = !username.empty();
-    EXPECT_TRUE(accepted);
-}
-
-TEST(WireProtocolV1ThemisAuth, AuthFailsWithEmptyUsername) {
-    std::string username = "";
-    bool accepted = !username.empty();
-    EXPECT_FALSE(accepted);
-}
-
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
 TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     using tcp = boost::asio::ip::tcp;
@@ -687,8 +673,15 @@ TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     std::array<uint8_t, HEADER_SIZE> response_header{};
     boost::asio::read(client, boost::asio::buffer(response_header));
     const auto response = deserializeHeader(response_header.data());
-    ASSERT_EQ(response.get_opcode(), OpCode::OP_ERROR);
-    ASSERT_GE(response.payload_length, 4u);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_ERROR);
+    if (response.payload_length < 4u) {
+        ADD_FAILURE() << "wire error payload omitted the numeric error code";
+        session->close();
+        client.close();
+        ioc.stop();
+        io_thread.join();
+        return;
+    }
 
     std::vector<uint8_t> response_payload(response.payload_length);
     boost::asio::read(client, boost::asio::buffer(response_payload));

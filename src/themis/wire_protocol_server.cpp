@@ -1059,8 +1059,9 @@ void WireProtocolSession::handle_hello(const v1::HelloRequest& /*req*/) {
 
 /**
  * @brief Handle auth response.
- * @param[in] req Input parameter.
- * @details Calls: username(), empty(), namespace_(), send_ok(), send_error().
+ * @param[in] req Unverifiable v1 identity assertion.
+ * @note The v1 message has no credential; any assertion is denied and prior
+ *       identity state is cleared.
  */
 void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
     (void)req;
@@ -1163,7 +1164,7 @@ void WireProtocolSession::handle_delete(const v1::DeleteRequest& req) {
 /**
  * @brief Handle query aql.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), aql(), empty(), lock(), fn(), batch_size(), size(), add_results().
  */
 void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
@@ -1363,7 +1364,7 @@ void WireProtocolSession::handle_vector_search(
 /**
  * @brief Handle geo query.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), collection(), empty(), lock(), fn(), async_write_response(), std::string(), what().
  */
 void WireProtocolSession::handle_geo_query(
@@ -1405,7 +1406,7 @@ void WireProtocolSession::handle_geo_query(
 /**
  * @brief Handle timeseries query.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), collection(), empty(), start_time_ns(), end_time_ns(), lock(), fn(), async_write_response().
  */
 void WireProtocolSession::handle_timeseries_query(
@@ -1608,7 +1609,7 @@ void WireProtocolSession::handle_transaction_abort(
 /**
  * @brief Handle graph traverse.
  * @param[in] raw_payload Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), lock(), fn(), size(), serializeHeader(), crc32Compute(), data(), htonl().
  */
 void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
@@ -2050,4 +2051,3 @@ void WireProtocolServer::handle_accept(
 
 } // namespace wire
 } // namespace themis
-
