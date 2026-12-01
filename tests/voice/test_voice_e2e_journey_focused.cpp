@@ -256,9 +256,8 @@ TEST_F(E2EJourneyFixture, MultiCommand) {
     // For second command, reset state (in real system would handle this)
     // Just verify system can handle multiple commands
     
-    simulator_.endJourney(session_id);
-    
-    EXPECT_TRUE(true) << "Multiple commands should be supported";
+    EXPECT_TRUE(simulator_.endJourney(session_id));
+    EXPECT_EQ(simulator_.getActiveJourneys(), 0u);
 }
 
 TEST_F(E2EJourneyFixture, SessionStateSync) {
@@ -424,9 +423,8 @@ TEST_F(E2EJourneyFixture, HighVolumeAudioProcessing) {
         if (!added) break;  // Stop if session becomes invalid
     }
     
-    simulator_.endJourney(session_id);
-    
-    EXPECT_TRUE(true) << "High volume should be handled";
+    EXPECT_TRUE(simulator_.endJourney(session_id));
+    EXPECT_EQ(simulator_.getActiveJourneys(), 0u);
 }
 
 TEST_F(E2EJourneyFixture, ProblematicInputMix) {
@@ -442,9 +440,8 @@ TEST_F(E2EJourneyFixture, ProblematicInputMix) {
     // This might fail but should not crash
     simulator_.executeCommand(session_id);
     
-    simulator_.endJourney(session_id);
-    
-    EXPECT_TRUE(true) << "Problematic input mix should be handled";
+    EXPECT_TRUE(simulator_.endJourney(session_id));
+    EXPECT_EQ(simulator_.getActiveJourneys(), 0u);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -517,9 +514,8 @@ TEST_F(E2EJourneyFixture, MultipleErrorsMidFlow) {
     simulator_.setBackendAvailable(true);
     
     // Should be able to proceed (or at least not crash)
-    simulator_.endJourney(session_id);
-    
-    EXPECT_TRUE(true) << "System should remain stable after multiple errors";
+    EXPECT_TRUE(simulator_.endJourney(session_id));
+    EXPECT_EQ(simulator_.getActiveJourneys(), 0u);
 }
 
 } // namespace voice
