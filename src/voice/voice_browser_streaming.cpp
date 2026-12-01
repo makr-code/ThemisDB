@@ -58,6 +58,7 @@ struct VoiceStreamingSession::Impl {
     bool     connection_alive = true;
     bool     buffer_pressure_paused = false;
     bool     sequence_gap_detected = false;
+    bool     degradation_reported = false;
 
     // TASK 2.5: Accumulated audio buffer for the current utterance
     // with size tracking for overflow detection
@@ -69,8 +70,9 @@ struct VoiceStreamingSession::Impl {
     std::string partial_text;
     uint32_t    partial_seq = 0;
 
-    // Injected STT backend (null = built-in placeholder)
+    // Injected STT backend (null = explicitly degraded compatibility output)
     TranscribeFn transcribe_fn;
+    SynthesizeFn synthesize_fn;
 
     // Callbacks
     PartialTranscriptCb on_partial;
@@ -163,6 +165,8 @@ PartialTranscript runPartialStt(const std::string& session_id,
     pt.is_final   = is_final;
     pt.confidence = is_final ? 0.92f : 0.75f;
     pt.timestamp_ms = streamingNowMs();
+    pt.degraded = true;
+    pt.degradation_reason = "transcription backend unavailable; compatibility placeholder";
     // Placeholder text — real STT backend fills this
     std::ostringstream oss = {};
     oss << "[partial#" << seq << ":" <<audio.size() << "B]";
@@ -187,6 +191,8 @@ FinalTranscript makeFinalTranscript(const std::string& session_id,
     ft.stream_id   = stream_id;
     ft.confidence  = 0.92f;
     ft.duration_ms = streamingNowMs() - started_at_ms;
+    ft.degraded = true;
+    ft.degradation_reason = "transcription backend unavailable; compatibility placeholder";
 
     std::ostringstream oss = {};
     oss << "[transcript:" <<audio.size() << "B]";
@@ -203,6 +209,9 @@ FinalTranscript makeFinalTranscript(const std::string& session_id,
 VoiceStreamingSession::VoiceStreamingSession(Config config)
     : impl_(std::make_unique<Impl>(std::move(config)))
 {
+    if (impl_->config.session_id.empty()) {
+        throw std::invalid_argument("VoiceStreamingSession: session_id must not be empty");
+    }
     if (impl_->config.max_frame_bytes == 0 ||
         impl_->config.max_frame_bytes > 65536) {
         throw std::invalid_argument(
@@ -211,6 +220,16 @@ VoiceStreamingSession::VoiceStreamingSession(Config config)
     if (impl_->config.max_duration_s == 0 || impl_->config.max_duration_s > 3600) {
         throw std::invalid_argument(
             "VoiceStreamingSession: max_duration_s must be in (0, 3600]");
+    }
+    if (impl_->config.audio_format.sample_rate == 0 ||
+        impl_->config.audio_format.channels == 0) {
+        throw std::invalid_argument(
+            "VoiceStreamingSession: audio sample rate and channels must be non-zero");
+    }
+    if (impl_->config.audio_format.encoding == StreamAudioFormat::Encoding::PCM16 &&
+        impl_->config.audio_format.bits_per_sample != 16) {
+        throw std::invalid_argument(
+            "VoiceStreamingSession: PCM16 requires bits_per_sample=16");
     }
 }
 
@@ -257,6 +276,7 @@ StreamID VoiceStreamingSession::start() {
     impl_->connection_alive = true;
     impl_->buffer_pressure_paused = false;
     impl_->sequence_gap_detected = false;
+    impl_->degradation_reported = false;
     impl_->pending_chunk_sequences.clear();
     
     THEMIS_INFO("VoiceStreamingSession: started stream_id={} user={} (CONNECTED state)",
@@ -413,12 +433,34 @@ VoiceStreamingSession::sendAudioChunk(const std::vector<uint8_t>& audio_chunk) {
     ++impl_->partial_seq;
     PartialTranscript pt = {};
     if (impl_->transcribe_fn) {
-        pt = impl_->transcribe_fn(impl_->audio_buffer,
-                                   /*is_final=*/false,
-                                   impl_->partial_seq);
-        pt.stream_id = impl_->stream_id;
-        if (pt.timestamp_ms == 0) {
-          pt.timestamp_ms = streamingNowMs();
+        try {
+            pt = impl_->transcribe_fn(impl_->audio_buffer,
+                                       /*is_final=*/false,
+                                       impl_->partial_seq);
+            pt.stream_id = impl_->stream_id;
+            pt.is_final = false;
+            if (pt.text.empty()) {
+                pt.degraded = true;
+                pt.degradation_reason = "transcription backend returned no partial text";
+            }
+            if (pt.timestamp_ms == 0) {
+              pt.timestamp_ms = streamingNowMs();
+            }
+        } catch (const std::exception& e) {
+            pt.stream_id = impl_->stream_id;
+            pt.degraded = true;
+            pt.degradation_reason = "transcription backend failed";
+            if (impl_->on_error) {
+                impl_->on_error("VoiceStreamingSession: partial STT failed (error 6906)");
+            }
+            THEMIS_WARN("VoiceStreamingSession: partial STT failed: {}", e.what());
+        } catch (...) {
+            pt.stream_id = impl_->stream_id;
+            pt.degraded = true;
+            pt.degradation_reason = "transcription backend failed";
+            if (impl_->on_error) {
+                impl_->on_error("VoiceStreamingSession: partial STT failed (error 6906)");
+            }
         }
     } else {
         pt = runPartialStt(impl_->config.session_id,
@@ -426,6 +468,11 @@ VoiceStreamingSession::sendAudioChunk(const std::vector<uint8_t>& audio_chunk) {
                            impl_->audio_buffer,
                            /*is_final=*/false,
                            impl_->partial_seq);
+        if (!impl_->degradation_reported && impl_->on_error) {
+            impl_->degradation_reported = true;
+            impl_->on_error(
+                "VoiceStreamingSession: transcription backend unavailable; returning degraded placeholder");
+        }
     }
     if (impl_->on_partial) {
       impl_->on_partial(pt);
@@ -442,21 +489,81 @@ void VoiceStreamingSession::endOfUtterance() {
       return;
     }
 
-    // Final STT
-    auto ft = makeFinalTranscript(impl_->config.session_id,
-                                   impl_->stream_id,
-                                   impl_->audio_buffer,
-                                   impl_->started_at_ms);
+    // Final STT must use the same provider and accepted bytes as partial STT.
+    FinalTranscript ft;
+    if (impl_->transcribe_fn) {
+        try {
+            auto final_result = impl_->transcribe_fn(
+                impl_->audio_buffer, /*is_final=*/true, ++impl_->partial_seq);
+            ft.stream_id = impl_->stream_id;
+            ft.text = final_result.text;
+            ft.confidence = final_result.confidence;
+            ft.words = final_result.words;
+            ft.duration_ms = streamingNowMs() - impl_->started_at_ms;
+            ft.degraded = final_result.degraded || ft.text.empty();
+            if (ft.text.empty()) {
+                ft.degradation_reason = "transcription backend returned no final text";
+            } else if (final_result.degraded) {
+                ft.degradation_reason = final_result.degradation_reason;
+            }
+        } catch (const std::exception& e) {
+            ft.stream_id = impl_->stream_id;
+            ft.duration_ms = streamingNowMs() - impl_->started_at_ms;
+            ft.degraded = true;
+            ft.degradation_reason = "transcription backend failed during finalization";
+            if (impl_->on_error) {
+                impl_->on_error("VoiceStreamingSession: final STT failed (error 6906)");
+            }
+            THEMIS_WARN("VoiceStreamingSession: final STT failed: {}", e.what());
+        } catch (...) {
+            ft.stream_id = impl_->stream_id;
+            ft.duration_ms = streamingNowMs() - impl_->started_at_ms;
+            ft.degraded = true;
+            ft.degradation_reason = "transcription backend failed during finalization";
+            if (impl_->on_error) {
+                impl_->on_error("VoiceStreamingSession: final STT failed (error 6906)");
+            }
+        }
+    } else {
+        ft = makeFinalTranscript(impl_->config.session_id,
+                                 impl_->stream_id,
+                                 impl_->audio_buffer,
+                                 impl_->started_at_ms);
+    }
     impl_->audio_buffer.clear();
     impl_->buffer_size_bytes = 0;
     if (impl_->on_final) {
-      impl_->on_final(ft);
+      try {
+        impl_->on_final(ft);
+      } catch (...) {
+        if (impl_->on_error) {
+          impl_->on_error("VoiceStreamingSession: final transcript callback failed");
+        }
+      }
     }
 
-    // Optional TTS synthesis (placeholder: echo transcript back as bytes)
     if (impl_->config.enable_tts && impl_->on_tts) {
-        std::vector<uint8_t> tts_audio(ft.text.begin(), ft.text.end());
-        impl_->on_tts(tts_audio);
+        if (ft.degraded || !impl_->synthesize_fn) {
+            if (impl_->on_error) {
+                impl_->on_error(
+                    "VoiceStreamingSession: TTS suppressed because no authoritative transcript/backend is available (degraded)");
+            }
+            return;
+        }
+        try {
+            auto tts_audio = impl_->synthesize_fn(ft);
+            if (tts_audio.empty()) {
+                if (impl_->on_error) {
+                    impl_->on_error("VoiceStreamingSession: synthesis backend returned empty audio (error 6907)");
+                }
+                return;
+            }
+            impl_->on_tts(tts_audio);
+        } catch (...) {
+            if (impl_->on_error) {
+                impl_->on_error("VoiceStreamingSession: synthesis backend failed (error 6907)");
+            }
+        }
     }
 }
 
@@ -500,6 +607,10 @@ void VoiceStreamingSession::onError(ErrorCb cb) {
  */
 void VoiceStreamingSession::setTranscribeBackend(TranscribeFn fn) {
     impl_->transcribe_fn = std::move(fn);
+}
+
+void VoiceStreamingSession::setSynthesisBackend(SynthesizeFn fn) {
+    impl_->synthesize_fn = std::move(fn);
 }
 
 bool VoiceStreamingSession::sendHeartbeat() noexcept {
@@ -591,7 +702,12 @@ bool VoiceStreamingSession::checkOrigin(const std::string& origin) const {
 // ─────────────────────────────────────────────────────────────────────────────
 
 VoiceStreamingManager::VoiceStreamingManager(size_t max_concurrent_sessions)
-    : max_sessions_(max_concurrent_sessions) {}
+    : max_sessions_(max_concurrent_sessions) {
+    if (max_sessions_ == 0) {
+        throw std::invalid_argument(
+            "VoiceStreamingManager: max_concurrent_sessions must be greater than zero");
+    }
+}
 
 StreamID
 VoiceStreamingManager::createSession(VoiceStreamingSession::Config config) {
@@ -608,7 +724,7 @@ VoiceStreamingManager::createSession(VoiceStreamingSession::Config config) {
     }
     auto session = VoiceStreamingSession::create(std::move(config));
     auto id = session->start();
-    sessions_.emplace(id, std::move(session));
+    sessions_.emplace(id, std::shared_ptr<VoiceStreamingSession>(std::move(session)));
     THEMIS_INFO("VoiceStreamingManager: created session {} (active={})",
                 id,sessions_.size());
     return id;
@@ -622,13 +738,17 @@ VoiceStreamingManager::routeAudio(const StreamID&             stream_id,
      * @param[in] sessions_mutex_ Input parameter.
      * @return Return value.
      */
-    std::lock_guard<std::mutex> lock(sessions_mutex_);
-    auto it = sessions_.find(stream_id);
-    if (it == sessions_.end()) {
-        THEMIS_WARN("VoiceStreamingManager::routeAudio: unknown stream_id={}", stream_id);
-        return {};
+    std::shared_ptr<VoiceStreamingSession> session;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        auto it = sessions_.find(stream_id);
+        if (it == sessions_.end()) {
+            THEMIS_WARN("VoiceStreamingManager::routeAudio: unknown stream_id={}", stream_id);
+            return {};
+        }
+        session = it->second;
     }
-    return it->second->sendAudioChunk(audio_chunk);
+    return session->sendAudioChunk(audio_chunk);
 }
 
 /**
@@ -637,15 +757,19 @@ VoiceStreamingManager::routeAudio(const StreamID&             stream_id,
  * @details Calls: lock(), find(), end(), erase(), THEMIS_INFO(), size().
  */
 void VoiceStreamingManager::closeSession(const StreamID& stream_id) {
-    std::lock_guard<std::mutex> lock(sessions_mutex_);
-    auto it = sessions_.find(stream_id);
-    if (it == sessions_.end()) {
-      return;
+    std::shared_ptr<VoiceStreamingSession> session;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        auto it = sessions_.find(stream_id);
+        if (it == sessions_.end()) {
+          return;
+        }
+        session = std::move(it->second);
+        sessions_.erase(it);
     }
-    it->second->end();
-    sessions_.erase(it);
+    session->end();
     THEMIS_INFO("VoiceStreamingManager: closed session {} (active={})",
-                stream_id,sessions_.size());
+                stream_id, activeSessionCount());
 }
 
 size_t VoiceStreamingManager::activeSessionCount() const noexcept {

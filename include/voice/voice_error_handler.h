@@ -111,6 +111,7 @@ private:
     CircuitState state_ = CircuitState::CLOSED;
     size_t failure_count_ = 0;
     size_t success_count_ = 0;
+    bool half_open_probe_in_flight_ = false;
     int64_t last_failure_time_ms_ = 0;
     int64_t last_state_change_ms_ = 0;
 
