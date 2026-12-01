@@ -1,12 +1,12 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-21"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "unknown"
-Human_Review: true
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
 
@@ -17,6 +17,27 @@ Exact model backend not verifiable from final document text alone.
 ## Purpose
 
 This runbook provides the operational playbook for the most likely tensor-side production issues: route mismatch, malformed TT-core state, invalid similarity computations, index persistence issues, and adapter graph inconsistencies.
+
+## Symptom: Dream-Mode manifest finalization rejected
+
+1. Inspect the orchestrator's `auditLog()` for the rejected run and reason.
+   No manifest returned means no successful finalization; do not publish the
+   input packet as finalized evidence.
+2. Check the complete packet against `DREAM_MODE_MANIFEST_SCHEMA.json`, including
+   closed-object properties, hash patterns, timestamp, seeds, and all decision
+   fields. Rationale and `approved_by` must be nonblank for every decision class.
+3. Compare run identity, gate statuses, safety outcomes, and metrics with the
+   stored descriptor and latest validation report. Do not edit failed evidence
+   to pass; obtain fresh evidence or use an appropriately conservative decision.
+4. A promotion candidate needs passing validation and an approval reference.
+   An approval reference alone does not grant production authorization.
+
+Retain exported evidence and audit events externally if durable archival is
+required; the orchestrator's stores live only for its instance lifetime.
+Identical retries return the saved manifest. To change a finalized packet,
+abort/fail the run, obtain fresh validation evidence, and finalize again;
+the reset removes the instance's saved manifest, so archive it beforehand.
+Finalization does not activate or transfer candidates into production.
 
 ## Symptom: invalid similarity or empty results
 

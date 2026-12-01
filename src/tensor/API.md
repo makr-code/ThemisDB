@@ -254,6 +254,32 @@ Contract notes:
   validation evidence must call `validateRun()` first and handle a rejected
   transition. Abort and failure retain the last report for audit, mark it
   ineligible for transitions, and require fresh validation before re-entry.
+- `finalizeManifest(run_id, manifest)` validates the complete caller-supplied JSON
+  against the build-embedded `DREAM_MODE_MANIFEST_SCHEMA.json` before publishing a
+  result. Missing fields, wrong types, unknown closed-object properties, invalid
+  hashes/timestamps, and invalid decision payloads are rejected rather than repaired.
+- Decisions use exactly `no_go`, `research_only`, or `promotion_candidate`.
+  Rationale and `approved_by` must contain non-whitespace text; the schema
+  requires the approval reference for all three classes. A promotion candidate
+  additionally requires fresh passing gate/security evidence. An approval
+  reference records accountability; it does not authenticate an approver or
+  authorize a production write.
+- Finalization binds run identity, dataset name/reference, seeds, and reported
+  evidence to the stored run/report. `dataset.name` must match the run's
+  `dataset_ref`. Rejections return no manifest and append an audit reason.
+  Returned manifests and audit records are instance-local, not a durable
+  evidence archive. No live production activation or promotion transfer is
+  performed.
+- `getFinalizedManifestByRunId()` returns an owned copy. Identical finalization
+  retries return the saved packet; changed packets, validation, and transitions
+  are rejected after success. Abort/failure clears that packet and invalidates
+  evidence before re-finalization. Nonnegative seeds are required at run creation
+  so the descriptor can be represented by the manifest schema.
+- Dataset hashes, build metadata, missing metrics, and latency measurements remain
+  caller-supplied; schema validation does not establish their authenticity.
+- Without fresh validation, manifests must report held gates and unsuccessful
+  safety checks. Failed or reset evidence permits only a `no_go` decision;
+  obtain fresh evidence before attempting a less restrictive classification.
 
 ## Error and edge-case contract
 

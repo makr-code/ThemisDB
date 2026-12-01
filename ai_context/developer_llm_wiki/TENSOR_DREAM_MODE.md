@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-23"
-Last Updated: "2026-11-23"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,13 +11,17 @@ Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
 Canonical_References:
+  - "include/tensor/dream_orchestrator.h"
+  - "src/tensor/dream_orchestrator.cpp"
+  - "src/tensor/DREAM_MODE_MANIFEST_SCHEMA.json"
+  - "tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp"
   - "include/tensor/dream_candidate_store.h"
   - "src/tensor/dream_candidate_store.cpp"
   - "tests/tensor/test_tensor_dream_candidate_store.cpp"
   - "tests/tensor/CMakeLists.txt"
   - "src/tensor/ROADMAP.md"
   - "src/tensor/THEMIS_BRAIN_MEMORY_COMPARATIVE_PAPER.md"
-source: "include/tensor/dream_candidate_store.h; src/tensor/dream_candidate_store.cpp; tests/tensor/test_tensor_dream_candidate_store.cpp; tests/tensor/CMakeLists.txt"
+source: "include/tensor/dream_orchestrator.h; src/tensor/dream_orchestrator.cpp; src/tensor/DREAM_MODE_MANIFEST_SCHEMA.json; tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp; include/tensor/dream_candidate_store.h; src/tensor/dream_candidate_store.cpp; tests/tensor/test_tensor_dream_candidate_store.cpp; tests/tensor/CMakeLists.txt"
 source_class: "secondary"
 source_weight: 60
 ---
@@ -26,11 +30,39 @@ source_weight: 60
 
 # Tensor Dream-Mode — Developer LLM Wiki
 
-This page summarizes the implemented Dream-Mode candidate-store boundary. It is
-secondary context: the public header and implementation define behavior, tests
-define the covered cases, and the tensor roadmap and comparative paper define
-the broader intended gates. This store does not implement the complete
+This page summarizes the implemented Dream-Mode orchestrator and candidate-store
+boundaries. It is secondary context: public headers and implementations define
+behavior, tests define covered cases, and the tensor roadmap and comparative paper
+define the broader intended gates. These components do not implement the complete
 Dream-Mode workflow or close those gates.
+
+## Manifest finalization contract
+
+[`DreamOrchestrator`](../../include/tensor/dream_orchestrator.h) aggregates
+caller-produced gate/security evidence and validates complete manifests against
+the build-embedded
+[`DREAM_MODE_MANIFEST_SCHEMA.json`](../../src/tensor/DREAM_MODE_MANIFEST_SCHEMA.json).
+Finalization rejects invalid packets without publishing a manifest and records
+the rejection in the instance-local audit trail. Run identity, dataset reference, and evidence
+must agree with the stored descriptor and validation report; a submitted
+passing gate cannot override a stored failure.
+
+The decision must be `no_go`, `research_only`, or `promotion_candidate`, with
+nonblank rationale and `approved_by`. The schema requires the approval reference
+for every class, not only promotion candidates. Promotion candidates additionally
+require fresh passing gates and security checks. Approval references are audit
+data, not authenticated authorization. Finalization introduces no production
+activation, promotion transfer, or durable archive; callers retain responsibility
+for evidence production, approver authentication, and external retention.
+Finalized packets are immutable; abort/failure clears the saved packet and
+invalidates evidence before re-finalization. Dataset hashes, build metadata, and
+unmeasured metrics remain caller-supplied, not independently verified.
+
+See the [API contract](../../src/tensor/API.md#dreamorchestrator) and
+[rejection runbook](../../src/tensor/RUNBOOK.md#symptom-dream-mode-manifest-finalization-rejected).
+The [lifecycle tests](../../tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp)
+cover the orchestrator boundary; this does not establish end-to-end production
+evaluation or promotion wiring.
 
 ## Candidate-store contract
 
