@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -23,8 +23,8 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
 - Laufmodus: INCREMENTAL
-- Quellen gesamt: 8126
-- Quellen-Hash: `f43b03e1aeb42553caf10edc1fb363110df0016cdf72496feae22f5764f5955f`
+- Quellen gesamt: 8142
+- Quellen-Hash: `5b9e143a9bd25206aa0021969ab59ead34f011da0c77938a0bda1d5d8c4de65a`
 
 ## Status And Source-of-Truth Governance
 
@@ -35,7 +35,6 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Artefakte
 
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
-- [Analytics module context](../../src/analytics/ARCHITECTURE.md), [API contract](../../src/analytics/API.md), and [roadmap](../../src/analytics/ROADMAP.md) — source-backed ML/data-mining paths, a partial RocksDB store plus authenticated HTTP CRUD slice, and remaining lifecycle proposal
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
 - [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries
@@ -44,6 +43,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
+- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
 - [IMPORTERS.md](IMPORTERS.md) — curated importer module context
 - [UPDATES.md](UPDATES.md) — curated updates module context
 - [DISTRIBUTED_TENSOR.md](DISTRIBUTED_TENSOR.md) — curated distributed tensor module context
@@ -61,9 +61,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Source Distribution
 
-- modules_and_api: 2408
-- build_test_ci: 211
-- governance_and_docs: 5507
+- modules_and_api: 2418
+- build_test_ci: 214
+- governance_and_docs: 5510
 - misc: 0
 
 ## Source-Priority / Konfliktregel
