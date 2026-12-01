@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -57,6 +57,22 @@ Exact model backend not verifiable from final document text alone.
 - When targets exist, [`benchmarks/CMakeLists.txt`](../../benchmarks/CMakeLists.txt) registers `bench_image_analysis` and `bench_image_analysis_latency` under benchmark module `image_analysis`; `benchmark_image_analysis` is registered under `benchmark_image`. All three sources use mock/synthetic plugins.
 - Target creation is gated by `THEMIS_BUILD_BENCHMARKS=ON`, an available Google Benchmark package, and source-file presence; CTest registration is conditional on target existence. The root project defaults the option to `OFF`.
 - No baseline, regression percentage, cache performance, OCR/detection latency, or release-profile result is established by these files or by this documentation review.
+
+## v3.0 Release Gates
+
+These are measurable acceptance criteria, not completed claims.
+
+| ID | Gate | Evidence required |
+|---|---|---|
+| IMG-CORRECT-01 | 100% of missing-runtime, wrong-type, out-of-range, empty/oversized-input, and decoder-unavailable fixtures return `success=false` with a non-empty error | Focused CTest output and fixture revision |
+| IMG-READY-01 | Failed runtime/model/configuration activation reports false from `initialize`, `isReady`, and `healthCheck` | Focused CTest output for each build profile |
+| IMG-MODEL-01 | 100% of incompatible ONNX rank/dtype/channel/anchor fixtures are rejected before post-processing | Native ONNX fixture test and shape log |
+| IMG-LAT-01 | Record cold-start and warm p50/p95/p99; after approval, regress no more than 10% from the checked-in runner baseline | Runner hardware, dependency/model hashes, benchmark output, baseline artifact |
+| IMG-RESOURCE-01 | Peak RSS and tensor allocation remain bounded by the documented encoded-input budget and configured model dimensions | Resource trace and build configuration |
+
+No numeric OCR/detection latency or throughput target is promoted until
+`IMG-LAT-01` has a reproducible native-backend run. Synthetic/stub benchmark
+programs cannot satisfy these gates.
 
 ## Requirements Before Setting Numeric Gates
 

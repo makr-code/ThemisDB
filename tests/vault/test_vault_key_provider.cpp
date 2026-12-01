@@ -66,7 +66,7 @@ protected:
 
 TEST_F(VaultKeyProviderTest, GetKey_ValidKey_ReturnsKeyBytes) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     // This assumes "test_key" was created in Vault setup
@@ -77,7 +77,7 @@ TEST_F(VaultKeyProviderTest, GetKey_ValidKey_ReturnsKeyBytes) {
 
 TEST_F(VaultKeyProviderTest, GetKey_NonexistentKey_ThrowsException) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     EXPECT_THROW(
@@ -88,7 +88,7 @@ TEST_F(VaultKeyProviderTest, GetKey_NonexistentKey_ThrowsException) {
 
 TEST_F(VaultKeyProviderTest, GetKey_Cached_ReturnsSameKey) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto key1 = provider_->getKey("test_key");
@@ -104,7 +104,7 @@ TEST_F(VaultKeyProviderTest, GetKey_Cached_ReturnsSameKey) {
 
 TEST_F(VaultKeyProviderTest, ClearCache_ForcesRefetch) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto key1 = provider_->getKey("test_key");
@@ -119,7 +119,7 @@ TEST_F(VaultKeyProviderTest, ClearCache_ForcesRefetch) {
 
 TEST_F(VaultKeyProviderTest, GetKeyMetadata_ValidKey_ReturnsMetadata) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto meta = provider_->getKeyMetadata("test_key");
@@ -132,7 +132,7 @@ TEST_F(VaultKeyProviderTest, GetKeyMetadata_ValidKey_ReturnsMetadata) {
 
 TEST_F(VaultKeyProviderTest, RotateKey_CreatesNewVersion) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     // Get current version
@@ -155,7 +155,7 @@ TEST_F(VaultKeyProviderTest, RotateKey_CreatesNewVersion) {
 
 TEST_F(VaultKeyProviderTest, ListKeys_ReturnsAllKeys) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto keys = provider_->listKeys();
@@ -179,7 +179,7 @@ TEST_F(VaultKeyProviderTest, ListKeys_ReturnsAllKeys) {
 
 TEST_F(VaultKeyProviderTest, CacheHitRate_ImprovesOverTime) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     provider_->clearCache();
@@ -205,7 +205,7 @@ TEST_F(VaultKeyProviderTest, CacheHitRate_ImprovesOverTime) {
 
 TEST_F(VaultKeyProviderTest, Integration_EncryptDecryptWithVault) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto encryption = std::make_shared<FieldEncryption>(provider_);
@@ -220,7 +220,7 @@ TEST_F(VaultKeyProviderTest, Integration_EncryptDecryptWithVault) {
 
 TEST_F(VaultKeyProviderTest, Integration_UserEntity) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto encryption = std::make_shared<FieldEncryption>(provider_);
@@ -257,7 +257,7 @@ TEST_F(VaultKeyProviderTest, Integration_UserEntity) {
 
 TEST_F(VaultKeyProviderTest, Integration_CustomerEntity) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto encryption = std::make_shared<FieldEncryption>(provider_);
@@ -286,7 +286,7 @@ TEST_F(VaultKeyProviderTest, Integration_CustomerEntity) {
 
 TEST_F(VaultKeyProviderTest, Integration_KeyRotation) {
     if (!vault_available_) {
-      GTEST_SKIP();
+      GTEST_SKIP() << "Vault unavailable: integration service not reachable";
     }
     
     auto encryption = std::make_shared<FieldEncryption>(provider_);

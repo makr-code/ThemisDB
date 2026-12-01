@@ -216,6 +216,16 @@ TEST_F(PolicySimulationTest, SimulateDecision_HeaderOverride_RedactionLevel) {
     EXPECT_EQ(result.decision.redaction, "strict");
 }
 
+TEST_F(PolicySimulationTest, SimulateDecision_StandardRedactionStrengthensNone) {
+    SimulationRequest req;
+    req.headers["X-Classification"] = "offen";
+    req.headers["X-Redaction-Level"] = "standard";
+    req.route = "/public";
+
+    const auto result = engine_.simulateDecision(req);
+    EXPECT_EQ(result.decision.redaction, "standard");
+}
+
 TEST_F(PolicySimulationTest, SimulateDecision_HeaderOverride_EncryptLogs_True) {
     SimulationRequest req;
     req.headers["X-Classification"] = "offen";  // offen profile: log_encryption=false
@@ -287,15 +297,17 @@ TEST(PolicySimulationNoYamlTest, SimulateDecision_NoYamlLoaded_ReturnsDefault) {
 }
 
 // ---------------------------------------------------------------------------
-// Default classification (no header, no resource mapping) = "vs-nfd"
+// Default classification (no header, no resource mapping) = strict deny
 // ---------------------------------------------------------------------------
 
-TEST_F(PolicySimulationTest, SimulateDecision_DefaultClassification_VsNfd) {
+TEST_F(PolicySimulationTest, SimulateDecision_DefaultClassification_StrictDeny) {
     SimulationRequest req;
     // No X-Classification header, no matching resource mapping
     req.route = "/unknown/route";
 
     auto result = engine_.simulateDecision(req);
-    EXPECT_EQ(result.decision.classification, "vs-nfd");
+    EXPECT_EQ(result.decision.classification, "streng-geheim");
+    EXPECT_FALSE(result.decision.export_allowed);
+    EXPECT_FALSE(result.decision.ann_allowed);
     EXPECT_TRUE(result.matched_resource.empty());
 }

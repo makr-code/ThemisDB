@@ -1,4 +1,5 @@
 # tensor module tests
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/DreamManifestSchema.cmake")
 
 file(GLOB TENSOR_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
@@ -76,6 +77,7 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    themis_target_dream_manifest_schema(${_target})
     # Avoid linking collisions in the shared `bin/` by placing module test
     # executables into a module-scoped output directory. This prevents
     # LNK1104 when multiple targets attempt to write the same path.
@@ -170,6 +172,11 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
     if("${_stem}" STREQUAL "test_tensor_dream_candidate_store")
         _themis_tensor_add_test_sources(${_target}
             ${THEMIS_ROOT_DIR}/src/tensor/dream_candidate_store.cpp
+        )
+    endif()
+    if("${_stem}" STREQUAL "test_tensor_dream_promotion_controller")
+        _themis_tensor_add_test_sources(${_target}
+            ${THEMIS_ROOT_DIR}/src/tensor/dream_promotion_controller.cpp
         )
     endif()
     if("${_stem}" STREQUAL "test_tensor_recompress")

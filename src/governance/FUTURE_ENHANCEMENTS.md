@@ -1,6 +1,6 @@
 # Governance Module - Future Enhancements
 
-<!-- Status: current | Last Updated: 2026-11-06 | validated: 2026-11-06 -->
+<!-- Status: current | Last Updated: 2026-12-01 | validated: source reconciliation for Issue #7520 -->
 <!-- Validation Cycle: Issue #7422 roadmap alignment; OPA WASM runtime remains unimplemented and requires maintainer approval -->
 <!-- Links: README.md · ROADMAP.md · PERFORMANCE_EXPECTATIONS.md -->
 <!--
@@ -39,9 +39,9 @@ Exact model backend not verifiable from final document text alone.
 
 ## Implementation Notes
 
-- v2.5.0 Wave 1: specify native/REST/WASM, conflict, and fallback outcomes;
-  resolve or explicitly maintain the blockers for the two excluded focused test
-  suites.
+- v2.5.0 Wave 1: selected-evaluator failure and invalid/no-match policy state
+  use explicit strict-deny semantics; build and run the now-registered focused
+  suites before claiming release closure.
 - v2.5.0 Wave 2: require successful YAML loading in YAML-labelled benchmark
   cases and publish reproducible policy/audit baseline metadata and percentiles.
 - v2.5.0 Wave 3: verify caller enforcement and failure behavior for masking,
@@ -56,8 +56,8 @@ Exact model backend not verifiable from final document text alone.
 ## Test Strategy
 
 - Wave 1: table-driven contract coverage for evaluator selection, deny/allow,
-  malformed responses, timeout, and unavailable evaluators; build and run both
-  currently excluded suites or retain explicit owner-approved blockers.
+  malformed responses, timeout, and unavailable evaluators; build and run the
+  registered audit-evidence and versioning/approval suites.
 - Wave 2: run mapped policy and audit cases with verified policy/configuration;
   retain build, hardware, workload, and p50/p95/p99 results for comparison.
 - Wave 3: integration and stress regressions for caller-side enforcement,

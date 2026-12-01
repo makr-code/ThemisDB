@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -46,12 +46,14 @@ Exact model backend not verifiable from final document text alone.
 | Plugin manager | `include/plugins/image_analysis_manager.h` | API declaration only; no manager implementation was found in the inspected repository source |
 | OCR backend | `src/image_analysis/tesseract_ocr_plugin.cpp` | Implemented; Tesseract and OpenCV are optional |
 | Detection backend | `src/image_analysis/yolov8_onnx_plugin.cpp` | Implemented; ONNX Runtime and OpenCV are optional |
-| Build wiring | `src/image_analysis/CMakeLists.txt` | Defines optional plugin targets and a test library, but is not added by the root CMake files |
+| Build wiring | `cmake/CMakeLists.txt`, `src/image_analysis/CMakeLists.txt` | Root options add this module explicitly when enabled (default `OFF`) |
 
 ### Notable Design Decisions
 
-- Without Tesseract or ONNX Runtime, the respective plugin can initialize but inference returns a structured error result.
-- OpenCV is separately optional. Without it, OCR treats the input vector as raw grayscale bytes; YOLO preprocessing creates a zero-filled tensor and does not decode the supplied image. Do not treat either path as normal encoded-image inference.
+- Without Tesseract or ONNX Runtime, initialization fails and health/readiness
+  remain false; inference calls return a structured error result.
+- Without OpenCV, encoded-image inference fails explicitly; no raw-square or
+  zero-filled pixel fabrication is performed.
 - Both plugin `getInfo()` implementations report batch processing and thread safety as unsupported.
 - The manager header declares loading/routing APIs; this module's build file compiles the plugin implementations, not a manager implementation.
 

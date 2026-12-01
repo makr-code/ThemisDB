@@ -198,7 +198,7 @@ TEST(Wave3DNetworkSafety, W3D03_RaftLoadBalancer_health_check_dead_backend) {
 TEST(Wave3DNetworkSafety, W3D04_RaftLoadBalancer_health_check_live_backend) {
     auto [srv_fd, port] = startListeningSocket();
     if (srv_fd < 0) {
-        GTEST_SKIP();
+        GTEST_SKIP() << "Unable to create local listening socket";
         return;
     }
 

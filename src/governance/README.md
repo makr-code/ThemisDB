@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -50,9 +50,16 @@ every binary or automatically used by a downstream module.
 
 - `PolicyEngine` reads supported YAML sections and returns structured decisions;
   callers apply restrictions.
-- OPA REST failure can fall back to native evaluation. Explicit WASM mode uses
-  only an injected evaluator; without one it returns an enforced strict deny
-  and does not fall back. A bundle file alone does not produce an allow.
+- Selected OPA failure returns an enforced strict deny and does not authorize
+  through a different native policy. Explicit WASM mode uses only an injected
+  evaluator; without one it also denies. A bundle file alone does not produce
+  an allow.
+- Policy loads and manager imports publish complete candidate state atomically;
+  malformed, duplicate-ID, or invalid semantic configuration leaves the
+  previous policy active.
+- Request headers may strengthen enforcement, encryption, or redaction, but
+  cannot weaken them. Unknown/invalid model-export classification and no
+  matching managed rule fail closed.
 - Masking, lineage, model export, subject-rights, transfer, tenant-inheritance,
   compliance, and audit APIs are distinct interfaces, not an automatic pipeline.
 - Lineage and operational-audit records include bounded/in-memory behavior;

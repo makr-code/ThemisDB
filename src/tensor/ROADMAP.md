@@ -30,6 +30,13 @@ passing. It consumes caller-produced evaluation/ethics/security evidence and
 stores reports only for the lifetime of the orchestrator; the individual
 BRAIN-DREAM evidence gates and benchmark closure remain open.
 
+**Dream-Mode manifest finalization (#6850):** finalization validates the complete
+manifest against `DREAM_MODE_MANIFEST_SCHEMA.json`, requires an explicit decision,
+nonblank rationale and approval reference, and audits rejected packets. Run and
+gate evidence must match the orchestrator's stored state; promotion candidates
+require fresh passing validation. This does not implement approver authentication,
+durable evidence archival, production activation, or promotion transfer.
+
 ### TT index shape validation (2026-11-22)
 
 `FlatTensorIndex` rejects malformed TT ranks and shapes on add/search, and

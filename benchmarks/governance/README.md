@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -50,8 +50,7 @@ build directory. There is no governance-specific `ENABLE_GOVERNANCE` option or
 portable preset command established by this module.
 
 The policy-latency source uses `GOVERNANCE_YAML_PATH` when set and otherwise
-uses `config/governance.yaml`. A failed YAML load is ignored in several benchmark
-cases, so a run may measure fallback behavior rather than loaded YAML profiles;
-verify the selected file and benchmark setup when comparing results. This
-benchmark source does not currently have a dedicated C++ test target for its
-path helper.
+uses `config/governance.yaml`. YAML-backed cases skip with an error when the
+selected file cannot be loaded; they do not report timings for heuristic
+fallback. Record the path, successful-load status, binary, build profile,
+hardware, filters, and baseline when comparing results.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2024-01-15"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,16 +56,14 @@ declarations in `operational_audit.h`.
 5. Confirm the selected build's test registration and result before relying on
    focused test coverage. The operational-audit implementation now matches its
    public header, and the focused suite passed 26/26 in a standalone local
-   build. It remains quarantined from the canonical CMake test loop until the
-   project configures and builds successfully; the current configure is blocked
-   by missing RocksDB.
+   build. It is now registered by the canonical CMake test loop; a passing
+   configured release-profile run remains required.
 
 ## Validation and performance
 
 The operational-audit focused test source is
-`tests/governance/test_operational_audit_evidence.cpp`. It remains excluded
-from the module-focused CMake loop pending canonical project configure/build/run
-validation. Its standalone local run passed 26/26; no additional overhead
+`tests/governance/test_operational_audit_evidence.cpp`. It is registered by the
+module-focused CMake loop. Its standalone local run passed 26/26; no additional overhead
 percentage or query-latency target is asserted here. For audit integrity and
 batch writing, see
 [`AUDIT_INTEGRITY_DESIGN.md`](AUDIT_INTEGRITY_DESIGN.md) and

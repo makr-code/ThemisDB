@@ -15,6 +15,7 @@ protected:
         std::filesystem::create_directories(persistence_directory_);
     }
 
+
     void TearDown() override {
         std::error_code error;
         std::filesystem::remove_all(persistence_directory_, error);
@@ -467,8 +468,7 @@ TEST_F(RaftStateTest, ThreadSafetyBasic) {
     t1.join();
     t2.join();
     
-    // Should not crash
-    EXPECT_TRUE(true);
+    EXPECT_EQ(raft.getState(), RaftNodeState::FOLLOWER);
+    EXPECT_EQ(raft.getCurrentTerm(), 0);
+    EXPECT_FALSE(raft.isLeader());
 }
-
-

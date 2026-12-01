@@ -33,6 +33,7 @@ set(THEMIS_TENSOR_SOURCES
     tensor_core_bridge.cpp
     dream_candidate_store.cpp
     dream_orchestrator.cpp
+    dream_promotion_controller.cpp
     tensor_error_handling.cpp
     tensor_fingerprint_graph.cpp
     tensor_index.cpp
@@ -127,6 +128,8 @@ endif()
 
 # Create the themis_tensor library
 add_library(themis_tensor STATIC ${THEMIS_TENSOR_SOURCES})
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/DreamManifestSchema.cmake")
+themis_target_dream_manifest_schema(themis_tensor)
 
 # Owners of de-duplicated sources must be linked so consumers of themis_tensor
 # still resolve those symbols. Static owners do not link back to themis_tensor,

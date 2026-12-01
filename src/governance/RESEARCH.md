@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,7 +25,7 @@ The unit under study is the governance runtime in `src/governance/`: given a loa
 | Question | Observable evidence | Assumption to verify |
 |---|---|---|
 | Does policy evaluation remain deterministic for a fixed input and policy snapshot? | `PolicyDecision` fields and policy-engine regression tests | Callers provide stable request headers and use the returned decision. |
-| Does degraded OPA evaluation reach the documented native path? | `std::nullopt`, `governance_opa_fallback_total`, and OPA adapter tests | The configured evaluator is the one actually attached to `PolicyEngine`. |
+| Does degraded selected-OPA evaluation fail safely? | strict-deny fields, `governance_opa_fallback_total`, and OPA adapter tests | The configured evaluator is the one actually attached to `PolicyEngine`. |
 | Are sensitive-data controls applied to every relevant output? | Masking results, caller integration tests, and `ann_allowed`/export decisions | A module decision only protects paths that consume it. |
 | Can operators reconstruct data use and policy changes? | Audit events, policy versions, and lineage event chains | Audit sinks are configured and their retained evidence is available. |
 | Does the hot path meet its release budget? | Mapped benchmark cases and release-baseline comparisons | Measurements use the documented build profile and comparable hardware. |
@@ -38,19 +38,30 @@ The unit under study is the governance runtime in `src/governance/`: given a loa
 4. Run focused regression suites before interpreting benchmark movement. Use the existing benchmark map in `PERFORMANCE_EXPECTATIONS.md` for evaluation and query-permission hot paths.
 5. Record whether the result came from native evaluation, REST OPA, or an
    injected WASM evaluator. Explicit WASM mode has no built-in stub and does not
-   switch evaluator when its injected evaluator is unavailable.
+   switch evaluator when its injected evaluator is unavailable; REST failure
+   also converts `nullopt` to strict deny.
 
 ## Existing evidence and measurements
 
-The implementation has focused coverage for OPA/native fallback, policy simulation, lineage backpressure and size limits, compliance reporting time windows, policy lifecycle, and masking/model-governance behavior. See the [module guide](MODULE_GUIDE.md) for the test source map.
+The implementation has focused coverage for selected-OPA failure, policy
+simulation, lineage backpressure and size limits, compliance reporting time
+windows, policy lifecycle, and masking/model-governance behavior. See the
+[module guide](MODULE_GUIDE.md) for the test source map.
 
-Performance is evaluated by the mapped cases in `benchmarks/bench_governance_policy_latency.cpp`. The current module expectation is no more than a 10% regression against the release baseline, a p99 governance hot-path latency within the configured release threshold, and complete mapped-case coverage. Those are release-gate criteria; this page does not claim a new measurement or a universal latency guarantee.
+Performance is evaluated by the mapped cases in
+`benchmarks/governance/bench_governance_policy_latency.cpp`. YAML-labelled
+cases skip when configuration loading fails. The current module expectation is
+no more than a 10% regression against the release baseline, a p99 governance
+hot-path latency within the configured release threshold, and complete
+mapped-case coverage. Those are release-gate criteria; this page does not claim
+a new measurement or a universal latency guarantee.
 
 ## Interpretation limits
 
 - Compliance and bias reports summarize the configured rules, supplied data, and available evidence; they are not independent legal determinations.
 - A green unit test does not establish that all production callers apply masking, export restrictions, or `ann_allowed`.
-- Native fallback can be deterministic without being equivalent to the unavailable OPA policy.
+- A strict-deny evaluator failure is safe but is availability degradation, not
+  a deterministic evaluation of the unavailable OPA policy.
 - In-memory lineage limits and audit-forwarding behavior affect the evidence window; retained events can be FIFO-evicted.
 - Benchmarks are meaningful only with their exact build, hardware, workload, and baseline recorded.
 

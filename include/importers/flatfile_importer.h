@@ -35,9 +35,31 @@ public:
     // IImporter interface
     const char* getName() const override { return "FlatFile Importer"; }
     std::vector<std::string> getSupportedTypes() const override;
+
+    /// @brief Validates and applies flat-file importer configuration atomically.
+    /// @param config JSON object containing optional format, delimiter, quote,
+    ///        header, and table-name settings. Unsupported formats and invalid
+    ///        one-byte delimiters/quotes are rejected.
+    /// @return `true` when the complete configuration was accepted; failed
+    ///         initialization leaves the previous usable configuration intact.
     bool initialize(const std::string& config) override;
+
+    /// @brief Checks that the source is readable and supported by this build.
+    /// @param source_path Local file path to validate.
+    /// @param errors Receives human-readable validation failures.
+    /// @return `true` only for recognized, build-supported, parseable sources.
+    /// @note Parquet fails validation unless the importer was built with Arrow.
     bool validateSource(const std::string& source_path,
                         std::vector<std::string>& errors) override;
+
+    /// @brief Imports or validates rows from a supported flat file.
+    /// @param source_path Local file path selected by `effectiveFormat()`.
+    /// @param options Runtime limits and row handling policy. `batch_size`
+    ///        must be non-zero; non-dry-run imports require a row callback.
+    /// @param progress_callback Optional synchronous progress observer.
+    /// @return Counts and structured errors. Malformed rows either fail the
+    ///         job or are skipped according to `continue_on_error`; no sink
+    ///         callback is treated as a configuration failure, not success.
     ImportStats importData(
         const std::string& source_path,
         const ImportOptions& options,

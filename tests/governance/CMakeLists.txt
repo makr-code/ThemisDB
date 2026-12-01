@@ -10,16 +10,6 @@ foreach(_src IN LISTS GOVERNANCE_MODULE_TEST_SOURCES)
     set(_ctest "${_stem}_governance_FocusedTests")
     set(_labels governance)
 
-    # Keep both suites quarantined until the canonical project build can
-    # configure, build, and run their focused targets. The operational-audit
-    # test passes a standalone local build, but the project configure is blocked
-    # here by missing RocksDB; versioning/approval additionally depends on the
-    # full core dependency graph.
-    if(_stem STREQUAL "test_operational_audit_evidence"
-       OR _stem STREQUAL "test_policy_versioning_and_approval")
-        continue()
-    endif()
-
     if(TARGET ${_target})
         continue()
     endif()

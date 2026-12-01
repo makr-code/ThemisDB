@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -51,12 +51,13 @@ This document defines acceptance requirements, not a claim that the module curre
 ## Minimal Production Checklist (Audit-Capable)
 
 - [x] Optional native runtime paths are guarded by compile-time checks in the plugin sources
-- [x] Missing-runtime inference paths return structured error results
-- [ ] OpenCV decoding is enabled or the no-OpenCV encoded-image behavior is rejected explicitly
-- [ ] Input size, dimensions, and processing budget are enforced
+- [x] Missing-runtime initialization and inference paths return structured errors
+- [x] The no-OpenCV path rejects encoded-image inference explicitly
+- [x] Encoded input byte budgets and model input dimensions are bounded and validated
+- [ ] A wall-clock timeout/cancellation boundary is enforced for untrusted requests
 - [ ] Model/label path policy and model integrity are enforced
 - [ ] Manager routing implementation and capability selection are built and tested where used
-- [ ] Real-plugin performance gates are established and run in the target release profile
+- [ ] Real-plugin performance gates in `PERFORMANCE_EXPECTATIONS.md` are established and run in the target release profile
 
 ## Evidence Boundary
 

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -31,16 +31,13 @@ linked below.
    provides image embedding, captioning, segmentation, or generation.
 2. Inspect [`src/image_analysis/CMakeLists.txt`](CMakeLists.txt) and its target compile
    definitions. This module-local CMake file defines targets behind
-   `THEMIS_PLUGIN_IMAGE_YOLOV8` / `THEMIS_PLUGIN_IMAGE_TESSERACT`, but the root
-   [`CMakeLists.txt`](../../CMakeLists.txt) and
-   [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt) do not currently add
-   `src/image_analysis/` or declare these options. Do not infer standard
-   root-build availability from the local file.
+   `THEMIS_PLUGIN_IMAGE_YOLOV8` / `THEMIS_PLUGIN_IMAGE_TESSERACT`; root CMake
+   declares the options (default `OFF`) and adds this module when either is on.
    Even if a plugin target is built separately, it does not guarantee real
    inference unless its native runtime is found.
 3. Configure `PluginConfig` for the deployed model/data, then check
-   `initialize()`, `healthCheck()`, and an actual inference result. In stub
-   builds, readiness can be true while inference returns `success=false`.
+   `initialize()` and `healthCheck()`. Missing runtime/model/configuration
+   state is reported by false lifecycle state and structured inference errors.
 4. The tests tree auto-discovers `tests/image_analysis/CMakeLists.txt` when
    tests are configured. Its focused unit test target is
    `module_image_analysis_test_image_analysis_phase1_focused_focused` (CTest
@@ -58,11 +55,10 @@ linked below.
 * **YOLOv8:** supply an ONNX Runtime-enabled build, a compatible `model_path`,
   input dimensions matching the export assumptions, and labels matching the
   model class order. OpenCV is required for decoding image bytes; no-OpenCV
-  preprocessing supplies a zero tensor, not a decoded image.
+  preprocessing returns a decoder-unavailable failure.
 * **OCR:** supply Tesseract and the requested language data. Set
   `tessdata_path`/`language` explicitly when system defaults are not controlled.
-  Encoded JPEG/PNG decoding requires OpenCV; without it the code treats input
-  as raw grayscale bytes.
+  Encoded JPEG/PNG decoding requires OpenCV; without it inference fails.
 * Consume `DetectionResult` only when `success` is true. OCR labels are text
   data; they are not sanitized for SQL/AQL, HTML, shell, or prompt contexts.
 * The plugins do not generate embeddings. Use a distinct embedding-capable

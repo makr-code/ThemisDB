@@ -1744,7 +1744,7 @@ Plan: `src/MODULE_GAP_ANALYSIS_WAVE2.md` (Wave 2 + Wave 3 konsolidiert).
 | **governance** | HARDENING | LOC=16142, Stub/KLOC=7,19, Tests=75, TestRefs=71 |
 | **gpu** | HARDENING | LOC=7747, Stub/KLOC=8,13, Tests=975, TestRefs=0 |
 | **graph** | PRODUCTION_CANDIDATE | LOC=14828, Stub/KLOC=3,51, Tests=682, TestRefs=29 |
-| **image_analysis** | PRODUCTION_CANDIDATE | Phase 1-6 complete (2026-08-10), OCR + YOLOv8 ONNX integration delivered (`src/image_analysis/ROADMAP.md`) |
+| **image_analysis** | HARDENING | OCR + YOLOv8 source delivery exists; fail-safe validation is source-backed, while real-runtime and release-profile performance evidence remain open (`src/image_analysis/ROADMAP.md`) |
 | **importers** | HARDENING | LOC=22576, Stub/KLOC=6,07, Tests=0, TestRefs=40 |
 | **index** | PRODUCTION_CANDIDATE | LOC=42914, Stub/KLOC=4,94, Tests=343, TestRefs=419 |
 | **ingestion** | HARDENING | LOC=22666, Stub/KLOC=6,13, Tests=752, TestRefs=75 |
@@ -2273,7 +2273,7 @@ cross-backend consistency, error handling, and resource management.
 - [x] Versioned API routing (`/v2/`) with legacy compatibility (`/v1/` + redirects) (Target: v1.8.0)
 - [x] LLM API streaming (SSE/chunked) + OpenAI-compatible `/v1/chat/completions` with regression tests (Target: v1.7.0)
 - [x] Kafka consumer importer + S3-compatible source connectors production-ready (Target: v1.7.0–v1.8.0)
-- [x] Geo functionality production-ready: R-tree index, spatial JOIN, temporal-spatial queries, benchmarks (Target: v1.5.0–v1.8.0)
+- [~] Geo v3.0.0 hardening: in-memory R-tree validation, bounded failure semantics, and Linux Boost selection are source-backed; cross-module atomic geometry publication, exact predicate fidelity, and fresh production p95/p99 evidence remain required before release sign-off (Target: v3.0.0, Issue: #7519)
 - [x] OpenTelemetry full integration + custom metric types integrated (Target: v1.6.0)
 
 ---

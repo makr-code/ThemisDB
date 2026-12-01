@@ -1,14 +1,14 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
-Related: "Issue #7349"
+Related: "Issues #7349, #7520"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -25,8 +25,10 @@ assert product-wide certification or guarantee that every caller applies them.
   relevant allow/export/cache/ANN/redaction restrictions at its operation
   boundary. Native handling of missing or unknown classification is strict, but
   this does not establish fail-closed behavior across every evaluator and caller.
-- OPA REST failure can fall back to native evaluation. This is not equivalent to
-  approval by the unavailable OPA policy.
+- OPA REST failure returns strict deny through `PolicyEngine`; no different
+  native policy is substituted as approval.
+- Invalid policy mode/redaction/masking configuration and incomplete policy
+  imports fail before publication. Request headers cannot weaken enforcement.
 - Without an injected WASM evaluator, explicit WASM mode returns an enforced
   strict deny; bundle-file presence alone cannot authorize. WASM mode does not
   silently switch to REST or native evaluation.
