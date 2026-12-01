@@ -274,7 +274,12 @@ std::shared_ptr<PolicySet> makePolicySet(
 
 void PolicyManager::republishPolicySetLocked() {
     std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
-    active_policy_set_ = makePolicySet(rules_);
+    try {
+        active_policy_set_ = makePolicySet(rules_);
+    } catch (...) {
+        active_policy_set_.reset();
+        throw;
+    }
 }
 
 /**
@@ -376,11 +381,13 @@ bool PolicyManager::loadRules(const std::string &path) {
                 }
             }
 
+            auto new_set = makePolicySet(new_rules);
             size_t loaded_count = 0;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+                std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
                 rules_.swap(new_rules);
-                republishPolicySetLocked();
+                active_policy_set_ = new_set;
                 loaded_count = rules_.size();
             }
             THEMIS_INFO("Loaded {} policy rules from YAML: {}", loaded_count, path);
@@ -718,11 +725,13 @@ bool PolicyManager::importRules(const nlohmann::json &j) {
             }
         }
 
+        auto new_set = makePolicySet(new_rules);
         size_t imported_count = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
             rules_.swap(new_rules);
-            republishPolicySetLocked();
+            active_policy_set_ = new_set;
             imported_count = rules_.size();
         }
 
@@ -1024,8 +1033,9 @@ bool PolicyManager::reloadPolicies(const std::string &path, std::string *err) {
     //    holders release it.
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        rules_ = new_set->rules;
-        republishPolicySetLocked();
+        std::unique_lock<std::shared_mutex> policy_lock(policy_set_mutex_);
+        rules_.swap(staged_rules);
+        active_policy_set_ = new_set;
     }
 
     THEMIS_INFO("PolicyManager::reloadPolicies: {} rules loaded "
