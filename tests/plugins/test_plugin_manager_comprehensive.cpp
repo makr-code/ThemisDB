@@ -247,9 +247,10 @@ TEST_F(PluginManagerComprehensiveTest, MultipleReloadListenersCanBeRegistered) {
 }
 
 TEST_F(PluginManagerComprehensiveTest, ClearListenersIsIdempotent) {
-    manager_->clearReloadListeners();
-    manager_->clearReloadListeners();  // Should not crash
-    EXPECT_TRUE(true);
+    EXPECT_NO_THROW({
+        manager_->clearReloadListeners();
+        manager_->clearReloadListeners();
+    });
 }
 
 // ============================================================================
@@ -274,15 +275,15 @@ TEST_F(PluginManagerComprehensiveTest, GetMutableMetricsReturnsSameAsConst) {
 // ============================================================================
 
 TEST_F(PluginManagerComprehensiveTest, AttachNullHealthMonitorDoesNotCrash) {
-    manager_->attachHealthMonitor(nullptr);
-    EXPECT_TRUE(true);  // No exception
+    EXPECT_NO_THROW(manager_->attachHealthMonitor(nullptr));
 }
 
 TEST_F(PluginManagerComprehensiveTest, AttachAndDetachHealthMonitor) {
     PluginHealthMonitor monitor;
-    manager_->attachHealthMonitor(&monitor);
-    manager_->attachHealthMonitor(nullptr);  // Detach
-    EXPECT_TRUE(true);
+    EXPECT_NO_THROW({
+        manager_->attachHealthMonitor(&monitor);
+        manager_->attachHealthMonitor(nullptr);
+    });
 }
 
 // ============================================================================
@@ -318,4 +319,3 @@ TEST_F(PluginManagerComprehensiveTest, NegotiateCapabilitiesRequirementsForUnloa
     // Plugin is not loaded — negotiation must fail
     EXPECT_FALSE(result.success);
 }
-
