@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,7 +33,7 @@ Exact model backend not verifiable from final document text alone.
 
 - `include/lora_package.h` — artifact declarations exposed by the library target
 - `src/lora_package.cc` — serialization, manifest-hash helpers, persistent RocksDB store, and deployment checks
-- `../../include/retrieval/dual_read_validator.h` and `dual_read_validator.cpp` — separate validator API and implementation; query execution is a placeholder
+- `../../include/retrieval/dual_read_validator.h` and `dual_read_validator.cpp` — public validator API and typed caller-adapter boundary
 
 ## How to reason about the module
 
@@ -68,7 +68,8 @@ When modifying the module, keep these rules in mind:
 
 - inspect `dual_read_validator.cpp` and the associated metric definitions,
 - confirm how empty or degraded ground truth is handled,
-- verify metric helper behavior; `ExecuteQuery()` currently returns empty results and `ValidateQuery()` does not return deltas,
+- verify complete/degraded/invalid metric behavior and that only complete
+  two-sided evidence publishes deltas,
 - do not present local thresholds as production configuration.
 
 ## Known boundaries

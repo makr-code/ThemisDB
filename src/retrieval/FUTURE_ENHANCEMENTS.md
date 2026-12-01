@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-24"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,9 +23,9 @@ Exact model backend not verifiable from final document text alone.
 
 This is a non-normative list of open questions, not a delivery commitment or
 approved feature plan. The LoRA artifact registry now has configured RocksDB
-persistence, fail-closed signature callback checks, and quality-gated
-deployment entry behavior. The separate dual-read metrics helper still has a
-placeholder query executor.
+persistence, fail-closed signature callback checks, and quality-gated deployment entry behavior. The dual-read helper now has an
+explicit typed adapter and fail-closed semantics, but no production live-index
+adapter is connected.
 
 ## Unresolved design and ownership questions
 
@@ -35,8 +35,9 @@ placeholder query executor.
 - What are the owning service's public-key provisioning, rotation, revocation,
   and callback audit requirements? The retrieval module checks signer-ID pins
   and requires the callback but does not manage keys or audit decisions.
-- Is a real index integration for `DualReadValidator` intended? Identify the
-  authoritative query API and test owner before specifying behavior.
+- Which owning module will supply the production `QueryExecutor` and immutable
+  index generation/corpus identity? The callback contract exists, but live
+  integration and cancellation deadlines remain an explicit owner decision.
 - Are ANN, hybrid retrieval, embedding, reranking, shard coordination, or GPU
   paths in scope for this module? No such implementation is established by
   the current source.
