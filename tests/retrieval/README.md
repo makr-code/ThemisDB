@@ -26,7 +26,7 @@ The tests are not all integration tests of production retrieval behavior:
 
 | File | What it exercises | Boundary |
 |---|---|---|
-| `test_dual_read_validator.cpp` | Complete two-sided metrics/deltas, invalid metrics/results, explicit degraded evidence/query states, bounded no-retry batches, and judgment replacement | Injects deterministic caller adapters; links the validator from `themis_retrieval` and does not prove a live index integration. |
+| `test_dual_read_validator.cpp` | Complete two-sided metrics/deltas, invalid metrics/results, explicit degraded evidence/query states, bounded no-retry batches, request cancellation/deadlines, identity mismatch, and judgment replacement | Injects deterministic caller adapters; links the validator from `themis_retrieval` and does not prove a live index integration. |
 | `test_retrieval_llm_reranking_focused.cpp` | RocksDB reopen persistence, config validation, signature pins/callback, deployment auth, quality allow/deny, and concurrency | Exercises the production `themis_retrieval` target; the authorization callback is a test boundary, not owner/RBAC implementation. |
 | `test_retrieval_hybrid_parity_focused.cpp` | Test-local `MockExactRetriever`, `MockANNRetriever`, and `HybridRetrieverEngine` behavior | Self-contained mocks; it does not call a production hybrid retriever. |
 | `test_retrieval_lora_trust_boundary_focused.cpp` | `AdapterConsistencyChecker` and a test-local signer allowlist | Exercises LLM LoRA checker code plus a local mock trust registry, not `LoRAManifestStore` signature policy. |

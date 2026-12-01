@@ -33,10 +33,13 @@ Focused tests reproduce complete, invalid, and degraded states. These limits are
 resource-safety bounds; their timing and memory cost on a production adapter
 remain unmeasured.
 
-The only benchmark source under `benchmarks/retrieval/` measures synthetic
-key-to-shard hashing and in-process vector-summing functions. The function
-named as a GPU path is explicitly a stub and performs no GPU work. These
-results are not retrieval-engine performance measurements or release gates.
+The legacy retrieval benchmark measures synthetic key-to-shard hashing and
+in-process vector-summing functions. The function named as a GPU path performs
+no GPU work. A new `bench_dual_read_validator` target measures validator
+overhead and deterministic quality arithmetic with five repeats, latency
+percentiles, dispersion, and a reproducible manifest wrapper. Its
+evidence class is explicitly synthetic-adapter overhead and is not retrieval-
+engine performance or a release gate.
 
 The tests under `tests/retrieval/` also include local mocks and routing/shard
 stubs; their timings and stress-loop completion do not establish production

@@ -158,16 +158,24 @@ It exposes:
 
 ### `DualReadValidator`
 
-`DualReadValidator` accepts current and previous index identities plus a caller-owned `QueryExecutor`. It calls the adapter once per side, with no retry or automatic serving fallback, and uses a query-to-judgments map supplied through `SetGroundTruth()`. Its public API includes:
+`DualReadValidator` accepts current and previous index identities plus a caller-owned `QueryExecutor` or `ContextQueryExecutor`. It calls the adapter once per side, with no retry or automatic serving fallback, and uses a query-to-judgments map supplied through `SetGroundTruth()`. The context-aware form receives the canonical `themis::query::RequestContext`. Cancellation and deadline expiry are checked before and after each adapter call; late results are discarded. A callback must poll the context to interrupt in-flight cooperative work because this synchronous wrapper cannot forcibly stop it. Its public API includes:
 
 - constructor with current index path and previous index path
 - optional typed `QueryExecutor` returning an explicit `QueryState` and results
+- optional `ContextQueryExecutor`, `SetExpectedIndexIdentities()`, and
+  judgment identity through `SetGroundTruth(..., RetrievalEvidenceIdentity)`
 - `ValidateQuery(...)`
 - `ValidateQueryBatch(...)`
 - `GetGroundTruth(...)`
 - `SetGroundTruth(...)`
 
 `ValidationResult` reports `kComplete`, `kDegraded`, or `kInvalid`, both side outcomes, both metric sets, and baseline-minus-current `metric_deltas`. Missing/judged-empty evidence and unavailable, timeout, cancellation, denial, or an unconfigured adapter are degraded; malformed results and invalid request inputs are invalid. A degraded or invalid result does not publish a regression decision. Empty successful result vectors are valid measured-zero outputs when non-empty judgments exist.
+
+When expected identity fields are configured, every non-empty expected
+index-generation/corpus/model field must match the adapter observation or the
+result is degraded. The result also carries the pinned judgment version/digest.
+Expected identities and executor configuration must be finalized before
+concurrent validation begins.
 
 `QueryOutcome::state == kComplete` requires finite scores in `[0,1]`, non-empty distinct IDs, one-based contiguous ranks, and no more than `top_k` results. Judgment duplicates are canonicalized, while empty judgment IDs are invalid. `RetrievalMetrics::HasRegression()` and `ComputeDeltas()` reject non-finite/out-of-range metrics and invalid tolerances. Deltas are signed baseline-minus-current.
 

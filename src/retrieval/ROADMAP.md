@@ -117,9 +117,9 @@ search, RAG, embedding or shard execution.
 
 - **Goal:** make the existing validator query real current and previous indexes through the approved owner interface, and return meaningful comparisons.
 - **Tasks:**
-  - [~] **RET-FUNC-01:** The typed adapter and explicit per-side states now fail closed; an owner-approved production index adapter and immutable generation/corpus identity remain open (Target: TBD).
+  - [~] **RET-FUNC-01:** The typed adapter, request-context propagation, explicit per-side states, and expected index/judgment identity checks now fail closed; owner-approved production adapter composition remains open (Target: TBD).
   - [x] **RET-FUNC-02:** Current/previous metrics and signed deltas now use valid distinct judgments, strict result shape, bounded `top_k`, and explicit missing-evidence degradation (Completed: 2026-12-01).
-  - [~] **RET-FUNC-03:** Batch judgment snapshots, stop-on-first-failure, count limits, and retained-result bounds are implemented and tested; live-provider concurrency/resource evidence remains open (Target: TBD).
+  - [~] **RET-FUNC-03:** Batch judgment snapshots, stop-on-first-failure, cancellation checkpoints, count limits, and retained-result bounds are implemented and tested; live-provider concurrency and byte-level resource evidence remain open (Target: TBD).
 - **Dependencies:** Wave 1 API, owner, and metric contract; real test index/provider.
 - **Effort:** 3–6 person-weeks, depending on adapter availability.
 - **Risks and trade-offs:** query fan-out can add load and tail latency; production dual reads must have bounded timeouts, cancellation, sampling and an explicit policy for a failed side.
@@ -131,8 +131,9 @@ search, RAG, embedding or shard execution.
 **Scope / source evidence:** [validator header](../../include/retrieval/dual_read_validator.h),
 [implementation](dual_read_validator.cpp), lines 129-183, and
 [library registration](CMakeLists.txt). The typed adapter now reports both
-side states and metrics. Remaining risk: index path strings are not pinned
-generations and do not carry provider/corpus/model identity.
+side states and observed index identity, and validation can require expected
+generation/corpus/model identity. Remaining risk: no production owner supplies
+or verifies those identities.
 
 **Work / acceptance:** refine the Wave 1 owner-approved interface rather than
 adding another retrieval layer. Carry an immutable request and current,
@@ -190,8 +191,13 @@ production cancellation/resource results remain unverified.
 
 - **Goal:** produce the first valid baseline for any approved live retrieval path; retire synthetic routing measurements as retrieval-performance evidence.
 - **Tasks:**
-  - [ ] Add a production-path benchmark using the approved corpus/query set and exact-search oracle; report Recall@K, nDCG@10, MRR@10, p50/p95/p99 latency, throughput, memory and index-build/storage size (Target: TBD).
-  - [ ] Record code revision, corpus and query-set hashes, judgment version, hardware, configuration, warm/cold state and repeated-run dispersion with every result (Target: TBD).
+  - [~] Add a deterministic validator-overhead evidence target and manifest
+    wrapper; a production-path benchmark using the approved corpus/query set
+    and exact-search oracle remains open (Target: TBD).
+  - [~] Validator evidence records revision, fixture/source hashes, judgment
+    identity, hardware/benchmark context and five-run dispersion. Production
+    corpus hashes, warm/cold state and index resource measurements remain open
+    (Target: TBD).
   - [ ] Ratify a quality non-regression threshold and service latency/resource SLO with the owning service before using results as a release gate (Target: TBD).
 - **Dependencies:** Wave 1 workload and SLO owners; Wave 2 executable query integration.
 - **Effort:** 2–4 person-weeks, excluding representative hardware and dataset access.
@@ -271,8 +277,9 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 - [x] Define and test missing/judged-empty judgments, duplicate/malformed
   results, invalid top-k, failed sides, and no-partial-aggregate behavior
   (Completed: 2026-12-01).
-- [ ] Define owner adapter deadlines, cancellation and authorization failure
-  propagation against a production provider (Target: TBD).
+- [~] Request-context deadlines and cancellation are propagated and tested;
+  production-provider authorization failure and cooperative in-flight
+  cancellation evidence remain open (Target: TBD).
 
 ### Phase 4 — Tests
 - [ ] Replace mock-only acceptance claims with focused integration tests against the owning API and deterministic exact ground truth (Target: TBD).
@@ -303,8 +310,9 @@ The six phases below apply to the v2.5.0 foundation and, after its gate, to the 
 - No workload owner, relevance judgments, supported index contract, representative hardware, service SLO or approved release thresholds are identified in the module sources.
 - Root `ROADMAP.md` currently contains a source-inventory row reporting retrieval as zero LOC/tests, while `MODULE_INDEX.md` claims p95/p99 and memory gates are locked. These claims conflict with the inspected module source and `PERFORMANCE_EXPECTATIONS.md`; this module roadmap does not silently promote or reconcile root release status. Reconcile those aggregates before using them as release evidence.
 - Duplicate-result and judgment semantics, invalid metric values, and synchronized
-  batch snapshots are covered at helper level. Production adapter cancellation,
-  immutable generation identity, and byte-level resource bounds remain open.
+  batch snapshots, request cancellation checkpoints, and configured identity
+  checks are covered at helper level. Production provider polling, ownership
+  of identity provenance, and byte-level resource bounds remain open.
 - The Developer LLM Wiki snapshot does not attest the current worktree; module sources are authoritative for this plan.
 
 ## Breaking Changes

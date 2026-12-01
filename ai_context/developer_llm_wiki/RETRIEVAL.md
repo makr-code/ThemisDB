@@ -29,8 +29,10 @@ Canonical sources are
 
 ## Failure and degraded-state contract
 
-The adapter is called once for the current and baseline paths. There are no
-automatic retries and no serving fallback. `ValidationState::kDegraded` covers
+The adapter is called once for the current and baseline paths. Context-aware
+adapters receive `RequestContext`; cancellation/deadline is checked before and
+after calls, and late output is discarded. There are no automatic retries and
+no serving fallback. `ValidationState::kDegraded` covers identity mismatch,
 missing/judged-empty evidence and unavailable, timeout, cancellation, denied,
 malformed-provider-state, or unconfigured outcomes. `kInvalid` covers invalid
 requests and malformed result IDs, ranks, scores, or metric values.
@@ -38,7 +40,8 @@ requests and malformed result IDs, ranks, scores, or metric values.
 Only `kComplete` publishes current metrics, baseline metrics, and signed
 baseline-minus-current deltas. Batches pin one synchronized judgment snapshot,
 stop at the first non-complete query, enforce count/result retention bounds, and
-never publish a partial aggregate.
+never publish a partial aggregate. Expected index generation/corpus/model and
+judgment version/digest identity are carried through complete evidence.
 
 ## Evidence and release gates
 
@@ -49,6 +52,8 @@ deterministic injected adapters and are not live retrieval evidence.
 Production performance claims require an owner-approved adapter, representative
 corpus/query/judgment identities, Recall@K/nDCG/MRR, p50/p95/p99, throughput,
 memory, at least five repeat runs with dispersion, and pre-ratified quality and
-latency thresholds. Open owner, live-adapter, deadline/cancellation, tenant
+latency thresholds. `bench_dual_read_validator` now records synthetic deterministic
+validator overhead with five repeats, but it is not a service baseline. Open
+owner, production live-adapter, tenant
 authorization, workload, and hardware gates remain in the
 [module roadmap](../../src/retrieval/ROADMAP.md).
