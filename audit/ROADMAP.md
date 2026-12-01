@@ -503,7 +503,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 - [ ] **P1 · SEC-05/06/07 – Sichere Beispielkonfigurationen** (Target: M0 · 2026-11-20) – `config/timestamp_authority.yaml:64`
   `verify_tsa_cert: true`; `config/raid_entity_config.example.yaml:172`, `:185` und `config/replication.example.yaml:6`
   auf `127.0.0.1` bzw. TLS an; Config-Lint in CI, der `0.0.0.0` ohne TLS in `config/**` ablehnt.
-- [ ] **P1 · SEC-09 – CSPRNG für SAML-Request-IDs** (Target: M1) – `src/auth/saml_authenticator.cpp:122`: `RAND_bytes` mit ≥ 128 Bit.
+- [~] **P1 · SEC-09 – CSPRNG für SAML-Request-IDs** (Target: M1) – `src/auth/saml_authenticator.cpp` uses 16 bytes from `RAND_bytes`; `src/auth/detail/saml_request_id.h` fails closed when the provider is missing or fails. `tests/security/test_saml_authenticator.cpp` covers the 128-bit identifier format, successful SP request generation, RNG failure, and a missing provider. `tools/ci/check_auth_security_randomness.py` rejects weak RNG APIs in `src/{auth,security}/` and `include/{auth,security}/`. Static lint and its Python regression tests pass locally; registered C++ tests remain unexecuted because CMake configuration is blocked by the missing required `fmt` dependency. Platform and release gates remain open.
 - [ ] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) – `tests/security/test_jwt_security.cpp.skip` lauffähig machen und registrieren.
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
@@ -1176,7 +1176,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
 - [ ] Performance-Ziele QRY-01 und STO-01 gegen eingecheckte Baselines nachweisen (Target: 2027-03-15)
 - [ ] LLM-Lasttest mit 2× Kapazität ohne OOM (AI-07, AI-09) (Target: 2027-04-30)
 - [ ] NetworkPolicy (OPS-08) and ServiceMonitor/Alerts (OPS-16, owner #7532) (Target: M1 · 2027-03-31); production Helm HA profile (OPS-09) (Target: M2 · 2027-06-30)
-- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), SAML-CSPRNG (SEC-09) (Target: 2027-02-28)
+- [ ] Base-Image-Digest-Pins (OPS-11), Plugin-Signer-Pinning (SEC-02), and SEC-09 registered test/CI evidence (Target: 2027-02-28)
 - [~] Repo-Hygiene und Dateigrößen-Gate (HYG-01) (Target: 2027-01-31)
 - [ ] Externer Pentest-Retest (Target: 2027-05-31)
 
