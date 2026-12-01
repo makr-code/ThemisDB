@@ -47,7 +47,8 @@ bool hasValidPersistedSchemaShape(const json& value) {
         if (!count.is_number_unsigned() && !count.is_number_integer()) {
             return false;
         }
-        if (!count.is_number_unsigned() && count.get<int64_t>() < 0) {
+        if (!count.is_number_unsigned() &&
+            count.get<json::number_integer_t>() < 0) {
             return false;
         }
     }

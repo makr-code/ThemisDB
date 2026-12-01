@@ -1,8 +1,8 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-01T14:04:51+00:00",
-  "source_count": 8142,
+  "generated_at": "2026-12-01T18:07:18+00:00",
+  "source_count": 8144,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -203,9 +203,9 @@
     {
       "path": ".github/workflows/gate-pr-core.yml",
       "category": "build_test_ci",
-      "size": 51640,
-      "sha256": "3258eb1c1a54f8d75a928d8b8ddc0a81bb80ab473c226513526ba4bcec898b0e",
-      "modified_utc": "2026-11-28T11:54:39+00:00"
+      "size": 51884,
+      "sha256": "d6a6a0a3f9250097597697ead3d9dd7c01b9263fd34b18cdbbd1524dbdaf4bc9",
+      "modified_utc": "2026-12-01T18:00:42+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-doc-metadata.yml",
@@ -504,9 +504,9 @@
     {
       "path": ".github/workflows/release-docker-image.yml",
       "category": "build_test_ci",
-      "size": 42559,
-      "sha256": "320963947848cecad8a52e40be2d9ddcf2efbe898cf47430650357edb09a22d4",
-      "modified_utc": "2026-11-28T11:54:39+00:00"
+      "size": 45479,
+      "sha256": "49b02a18e277dfab73179f1ae9eea5ded025185429a9bfb67c6898c230f03923",
+      "modified_utc": "2026-12-01T18:00:42+00:00"
     },
     {
       "path": ".github/workflows/release-evidence-chain.yml",
@@ -805,9 +805,9 @@
     {
       "path": "ROADMAP.md",
       "category": "governance_and_docs",
-      "size": 260659,
-      "sha256": "c5a10a93d2265f8712e6e3943fc8d8fffa53c8d298158dff5820e2dce17a3798",
-      "modified_utc": "2026-12-01T14:00:10+00:00"
+      "size": 261158,
+      "sha256": "939ad2e870af0249f350c0dc7b99e5dcca077c3336a3e5c7dfc6fe4c3d74762c",
+      "modified_utc": "2026-12-01T18:00:42+00:00"
     },
     {
       "path": "VERSIONING.md",
@@ -1118,6 +1118,13 @@
       "modified_utc": "2026-11-28T11:54:39+00:00"
     },
     {
+      "path": "ai_context/developer_llm_wiki/METADATA.md",
+      "category": "governance_and_docs",
+      "size": 3533,
+      "sha256": "88e799737dfb71238d710b43d9390073d94facb2f109b4cd8a02c404eba0a808",
+      "modified_utc": "2026-12-01T18:04:10+00:00"
+    },
+    {
       "path": "ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md",
       "category": "governance_and_docs",
       "size": 562,
@@ -1197,9 +1204,9 @@
     {
       "path": "ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md",
       "category": "governance_and_docs",
-      "size": 5740,
-      "sha256": "44a3151ecf3e13e68caf99ae455280dc35dc507d92f11a4b4b319d60aee951cb",
-      "modified_utc": "2026-11-28T11:54:39+00:00"
+      "size": 8808,
+      "sha256": "6b89ed4e1da24156b196fb34b3e36cfd387e7aeed1b7d7ebf66ddebd3c905dfa",
+      "modified_utc": "2026-12-01T18:00:42+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/UPDATES.md",
@@ -21007,9 +21014,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2343179,
-      "sha256": "14dd36ee323cc6808872f39ffe345ac68a6f1f46d1c3c09ba1ae986883395043",
-      "modified_utc": "2026-12-01T14:00:11+00:00"
+      "size": 2343824,
+      "sha256": "9d2607a98e926e86520bc9bfa889009d26ef982d4bcc8d8d7bfe51b9efde891f",
+      "modified_utc": "2026-12-01T18:00:42+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -40362,9 +40369,9 @@
     {
       "path": "include/auth/auth_error.h",
       "category": "modules_and_api",
-      "size": 8180,
-      "sha256": "98e50edb72e4c637a6fb2c9f3171498f0e464e2de6f2f8e3d0f243ed4e73bba8",
-      "modified_utc": "2026-11-30T03:02:50+00:00"
+      "size": 8315,
+      "sha256": "3193c0cc47e09680502bd2c2603cea14dc442987ec0402ca2e3e14e6dc4efd4a",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/auth/auth_event_bus.h",
@@ -40502,9 +40509,9 @@
     {
       "path": "include/auth/mfa_authenticator.h",
       "category": "modules_and_api",
-      "size": 6306,
-      "sha256": "aaf200e4aecf06c0c25ada971805cb3fc9965370fba3817e355152c692fb80c5",
-      "modified_utc": "2026-11-30T03:02:50+00:00"
+      "size": 6782,
+      "sha256": "b507a834d5fe5ba58f1a7298623d232e956e498cf3a5ef339191246519dd94d9",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/auth/mtls_authenticator.h",
@@ -45829,9 +45836,9 @@
     {
       "path": "include/metadata/schema_consistency_checker.h",
       "category": "modules_and_api",
-      "size": 6007,
-      "sha256": "8d7c9b6228c1bbcd505dc2054022ac9c2288ac256a7d8bd897f2be327bab9c3f",
-      "modified_utc": "2026-11-28T11:54:55+00:00"
+      "size": 6247,
+      "sha256": "b6596a545bfd047b5c640e4e4dd00675dd6a80de386ebf909a3525e6c6f67b17",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/metadata/schema_constraints.h",
@@ -45850,9 +45857,9 @@
     {
       "path": "include/metadata/schema_manager.h",
       "category": "modules_and_api",
-      "size": 16171,
-      "sha256": "b919814e5ddbf986b48fcf021f7b5416883df53e0809d07b5744a5cf45fbee2a",
-      "modified_utc": "2026-11-28T11:54:55+00:00"
+      "size": 18660,
+      "sha256": "e6212e61b473df2cf7916d7fbeae41c9b45dd8458611242f356f0ed029c3e14b",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/metadata/schema_version_manager.h",
@@ -49602,9 +49609,9 @@
     {
       "path": "include/security/mock_key_provider.h",
       "category": "modules_and_api",
-      "size": 2926,
-      "sha256": "287a0c4f14435382de59bad7537d2cbc9941e67a73544a799fd73e0cee29a19c",
-      "modified_utc": "2026-11-30T03:02:50+00:00"
+      "size": 2885,
+      "sha256": "efb6f03eb7b960b9aa38ac813b5acea37a532273a6291bda2ff5a67978b4b6f9",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/security/move_safety_helpers.h",
@@ -50428,9 +50435,9 @@
     {
       "path": "include/server/query_api_handler.h",
       "category": "modules_and_api",
-      "size": 7697,
-      "sha256": "02d0b8b792eb085c7c1c706a64b5c1740ba10cc97992e18d3b1793e4b6a56e47",
-      "modified_utc": "2026-11-30T15:12:18+00:00"
+      "size": 8821,
+      "sha256": "46737721b4bebe4553d066242fcb45bf60622c2d2bb0b99456d512af928ad0a2",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/server/ranger_adapter.h",
@@ -50568,9 +50575,9 @@
     {
       "path": "include/server/schema_api_handler.h",
       "category": "modules_and_api",
-      "size": 12108,
-      "sha256": "f8615353a40bb303d2bb70313f502cb412b9dcf64b5b7883c30295e024f5aeb6",
-      "modified_utc": "2026-11-28T11:54:56+00:00"
+      "size": 12355,
+      "sha256": "cc04023856afbd94f94a0d9e7c4fc678acb27a7d2a2f21c9f07cd5fc855088c9",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/server/scraper_plugin_api_handler.h",
@@ -52220,9 +52227,16 @@
     {
       "path": "include/tensor/dream_orchestrator.h",
       "category": "modules_and_api",
-      "size": 12755,
-      "sha256": "a3a7c2f75d5f886ef89b722f1a6fa69fae6725ec482fe4471bc141121f4ed63d",
-      "modified_utc": "2026-11-28T11:54:56+00:00"
+      "size": 15578,
+      "sha256": "a84dec818b090774c651bf553ce89a2c70b517fdd08ffa0de451fa7ad9e74ee2",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
+    },
+    {
+      "path": "include/tensor/dream_promotion_controller.h",
+      "category": "modules_and_api",
+      "size": 4468,
+      "sha256": "6b1e62425d48f052034fce5826481f0da7f70414be35a86881c8df6f6484692b",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "include/tensor/encoder_interface.h",
@@ -54621,9 +54635,9 @@
     {
       "path": "scripts/ai-dev-llm-wiki-sync.py",
       "category": "build_test_ci",
-      "size": 30573,
-      "sha256": "9bc4b1dcf6fd85caa1b8c018226ab5f231f87ac6f65ce9ad659f34e835bdbd92",
-      "modified_utc": "2026-12-01T14:04:37+00:00"
+      "size": 30812,
+      "sha256": "55957a00d79bb691825a113b15beafd6683a81d414ec2ebff1c8771e16a3a94f",
+      "modified_utc": "2026-12-01T18:04:14+00:00"
     },
     {
       "path": "scripts/ai-working-compact.py",
@@ -55545,9 +55559,9 @@
     {
       "path": "src/auth/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 47280,
-      "sha256": "f2d2e0277b8f8d3fa9635900c9e11bc98b601f93a113e45c9c52abe8b99af513",
-      "modified_utc": "2026-12-01T14:00:11+00:00"
+      "size": 47699,
+      "sha256": "5a31e7bfa555ba880df5dfe782211a640d33c064dac46b4a722949a53544803d",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "src/base/FUTURE_ENHANCEMENTS.md",
@@ -56245,9 +56259,9 @@
     {
       "path": "src/metadata/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 29857,
-      "sha256": "b42550572050dbe827ef8ccfcdb9947c9f88e908f6e79db22fe03b55d2481e24",
-      "modified_utc": "2026-12-01T14:00:11+00:00"
+      "size": 30886,
+      "sha256": "919b3f032e85bfec6733e083d45bcfb66870422437e0e3f681d6e85b2701c674",
+      "modified_utc": "2026-12-01T18:04:00+00:00"
     },
     {
       "path": "src/network/FUTURE_ENHANCEMENTS.md",
@@ -56602,9 +56616,9 @@
     {
       "path": "src/search/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 59067,
-      "sha256": "413bcefcad3bcf8fce3c0689fe0f9768a5ccff0452cc97626fee9ff02f3945a8",
-      "modified_utc": "2026-11-30T15:12:18+00:00"
+      "size": 59884,
+      "sha256": "f288c6bdadb9a9e2f3af803622eb4af6978e6ac549026862bfc8f72b086e1285",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "src/security/FUTURE_ENHANCEMENTS.md",
@@ -56714,9 +56728,9 @@
     {
       "path": "src/storage/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 55986,
-      "sha256": "d904f395e5685fa7dc121bb9b92d55cadde3a92f9fe52710504e2467f8c1b988",
-      "modified_utc": "2026-12-01T14:00:11+00:00"
+      "size": 56625,
+      "sha256": "820f5335640e8e453ae6fc8764c902141908a0a60bf2ae6c75606ab7f519e351",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "src/temporal/FUTURE_ENHANCEMENTS.md",
@@ -56756,9 +56770,9 @@
     {
       "path": "src/tensor/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 34438,
-      "sha256": "fb749092de586e79de2f06283d1a800d1b3675392d435780d37f3784ab4d50f6",
-      "modified_utc": "2026-12-01T14:00:11+00:00"
+      "size": 34919,
+      "sha256": "0b3c9b24ac03b689584443a8813fee9a7c84d97b5fe7f94d0bd2806239c23669",
+      "modified_utc": "2026-12-01T18:00:43+00:00"
     },
     {
       "path": "src/themis/FUTURE_ENHANCEMENTS.md",

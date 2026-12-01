@@ -187,7 +187,7 @@ Both mutation paths reject invalid input with HTTP 400 and report persistence
 failures as HTTP 500. `setTableSchema()` also validates that `schema.name`
 matches its separate table-key argument, including for direct C++ callers.
 
-[`setTableSchema`](schema_manager.cpp#L1066) stores a complete override in
+[`setTableSchema`](schema_manager.cpp#L1129) stores a complete override in
 first writing JSON to **`config:schema:<table_name>`**, then publishing the
 override to `custom_schemas_[table_name]` and `table_cache_`. Its boolean API
 remains available to existing C++ callers; `setTableSchemaWithResult()` and
@@ -197,13 +197,17 @@ properties/indexes by name; it can promote a currently cached inferred table
 to a permanent override. It does not first discover an uncached table, and
 omitting a property/index from PATCH does not delete it. Invalid or failed
 patches leave the previous cached and custom schema visible.
-[`buildCache`](schema_manager.cpp#L1033) replaces the entire discovered table
+[`buildCache`](schema_manager.cpp#L995) replaces the entire discovered table
 with that override, including its declared indexes and estimated row count;
 it does not reconcile them with existing entities or live index definitions.
 Deleting an override returns to discovery, not deletion of entities/indexes.
-On construction, [`loadCustomSchemas`](schema_manager.cpp#L1441) reloads JSON
-under that key prefix; it parses but does not call `validateSchema` or reconcile
-the persisted suffix with `schema.name`.
+On construction, [`loadCustomSchemas`](schema_manager.cpp#L1585) reloads JSON
+under that key prefix. It rejects invalid JSON shape, schemas that fail
+`validateSchema()`, empty key suffixes, and records whose key suffix does not
+match `schema.name`; each rejected record is logged and omitted from
+`custom_schemas_`. When table data exists, regular discovery remains available
+instead of the invalid override. This does not rewrite, quarantine, or repair
+the persisted record.
 
 **Publication is not a durable transaction:** checked wrapper persistence
 precedes local publication, but does not promise process-crash or

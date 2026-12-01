@@ -137,9 +137,12 @@ pending; no runtime reproduction or performance result is claimed.
     mutation outcomes distinguish invalid input, missing PATCH targets, and
     storage failures while preserving the existing boolean C++ entry points.
     HTTP PUT/PATCH return 400 for invalid input and 500 for persistence failure.
-    Focused tests cover these response categories and prior invalid-patch and
-    unavailable-storage PUT/DELETE behavior. Process-stop crash windows,
-    loaded-override validation, and concurrent real-writer coverage remain open.
+    Startup loading rejects invalid JSON shape, semantic schema failures, and
+    persisted key/name mismatches with warning diagnostics; the invalid
+    override is not published and normal discovery remains available. Focused
+    tests cover HTTP response categories, invalid-patch and unavailable-storage
+    mutations, and invalid persisted-override fallback. Process-stop crash
+    windows and concurrent real-writer coverage remain open.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

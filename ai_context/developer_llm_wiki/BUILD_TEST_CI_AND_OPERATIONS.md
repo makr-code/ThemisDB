@@ -579,7 +579,7 @@ Status: Active
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `3258eb1c1a54f8d7`
+- Hash: `d6a6a0a3f9250097`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
@@ -794,7 +794,7 @@ Status: Active
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `320963947848ceca`
+- Hash: `49b02a18e277dfab`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml

@@ -36,6 +36,7 @@ Status: Active
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
+- [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
 
 ### MCP runtime and interoperability
 

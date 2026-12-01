@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `c5a10a93d2265f87`
+- Hash: `939ad2e870af0249`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -471,6 +471,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
 
+## ai_context/developer_llm_wiki/METADATA.md
+- Kategorie: governance_and_docs
+- Hash: `88e799737dfb7123`
+- Titel: Metadata module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
 - Hash: `3d30d546388ef585`
@@ -572,7 +581,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md
 - Kategorie: governance_and_docs
-- Hash: `44a3151ecf3e13e6`
+- Hash: `6b89ed4e1da24156`
 - Titel: Tensor Dream-Mode — Developer LLM Wiki
 - Auszug:
   - ---
@@ -713,12 +722,3 @@ Status: Active
   - **Status:** READY FOR GITHUB ACTIONS EXECUTION
   - **Deadline:** Sept 3, 18:00 UTC
   - **Expected Duration:** 35-40 minutes (parallel execution)
-
-## docs/ARCHIVED/ai-working-history/08_BATCH_8_PHASE4_COMPLETION_SUMMARY_2026_09_04.md
-- Kategorie: governance_and_docs
-- Hash: `02de8ac7d806ad86`
-- Titel: Batch 8 Phase 4: Sign-Compare Hardening - Completion Summary
-- Auszug:
-  - **Date:** 2026-09-04 07:31 – 07:45 UTC
-  - **Duration:** ~14 minutes
-  - **Status:** ✅ **COMPLETE** (101.4% of target achieved)

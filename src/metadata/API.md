@@ -48,6 +48,10 @@ definition of signatures.
 - `patchTableSchema()` prepares a local candidate, rejects malformed JSON kinds,
   validates the complete candidate, and acknowledges only after persistence.
   A failed patch does not promote a discovered schema or publish the candidate.
+- On startup, persisted overrides are loaded only when their JSON shape and
+  schema semantics validate and the descriptor name equals the
+  `config:schema:<table>` key suffix. Invalid or mismatched records are logged
+  and ignored; discovery may still provide a schema for that table.
 - `deleteTableSchema()` deletes the persisted override before changing local
   state. A failed storage deletion returns `false` and retains the live schema.
 - A consistency check containing `scan_failed` is failed/degraded and must not
