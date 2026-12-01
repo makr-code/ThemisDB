@@ -51,6 +51,21 @@ make `ShardRPCServer::start()` fail. There is no plaintext fallback for an
 mTLS credential error. Outside production mode, disabling mTLS remains a
 development-only plaintext path.
 
+## Multi-node release transport gate
+
+The release build matrix requires `THEMIS_ENABLE_GRPC=ON` and
+`THEMIS_REQUIRE_SHARD_GRPC=ON` for non-Minimal editions. After building, the
+release lane verifies both cached settings and the generated
+`proto_generated/shard_rpc.grpc.pb.h`; missing transport configuration or
+stubs fail validation before packaging. The Minimal edition is excluded from
+this multi-node gate.
+
+At startup, `ShardRPCClient` rejects `inproc://` and `loopback://` endpoints in
+production mode. Non-gRPC builds also fail closed for real remote endpoints;
+they do not substitute the test-only in-process response path. A configured
+gate is not release evidence by itself: keep DIS-04 open until a successful
+release run and its artifact are reviewed.
+
 ## Primary operational signals
 
 The most useful signals in this module are:

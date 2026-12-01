@@ -205,9 +205,9 @@ jobs:
           if distribution not in allowed_distributions:
               raise ValueError(f"Unsupported distribution selector: {distribution}")
           shard_grpc_flags = (
-              ""
+              "-DTHEMIS_ENABLE_GRPC:BOOL=OFF -DTHEMIS_REQUIRE_SHARD_GRPC:BOOL=OFF "
               if edition == "minimal"
-              else "-DTHEMIS_ENABLE_GRPC=ON -DTHEMIS_REQUIRE_SHARD_GRPC=ON "
+              else "-DTHEMIS_ENABLE_GRPC:BOOL=ON -DTHEMIS_REQUIRE_SHARD_GRPC:BOOL=ON "
           )
           cmake_flags = (
               f"-DTHEMIS_EDITION={edition.upper()} -DCMAKE_BUILD_TYPE={build_type} "
@@ -520,7 +520,23 @@ jobs:
                   f'--prefix "{entry["build_directory"]}/runtime-payload" --component models\n'
                   f'python3 scripts/release/validate_runtime_payload.py "{entry["build_directory"]}/runtime-payload"\n'
               )
-              entry["validation_command"] = "set -euo pipefail\n" + payload_gate + entry["validation_command"]
+              shard_grpc_release_gate = ""
+              if edition != "minimal":
+                  shard_grpc_release_gate = (
+                      f'BUILD_DIR="{entry["build_directory"]}"\n'
+                      'grep -Fxq "THEMIS_ENABLE_GRPC:BOOL=ON" "$BUILD_DIR/CMakeCache.txt" || '
+                      '{ echo "::error::Multi-node release must configure shard gRPC"; exit 1; }\n'
+                      'grep -Fxq "THEMIS_REQUIRE_SHARD_GRPC:BOOL=ON" "$BUILD_DIR/CMakeCache.txt" || '
+                      '{ echo "::error::Multi-node release must require shard gRPC"; exit 1; }\n'
+                      'test -s "$BUILD_DIR/proto_generated/shard_rpc.grpc.pb.h" || '
+                      '{ echo "::error::Multi-node release did not generate shard gRPC stubs"; exit 1; }\n'
+                  )
+              entry["validation_command"] = (
+                  "set -euo pipefail\n"
+                  + shard_grpc_release_gate
+                  + payload_gate
+                  + entry["validation_command"]
+              )
               entry["validation_command"] = entry["validation_command"].replace("${PACKAGE_GENERATORS}", generators_for(lane_os))
               entry["validation_command"] += '\npython3 scripts/release/validate_runtime_payload.py "${PACKAGES_DIR}" --packages'
               if entry["id"] == "windows-amd64":

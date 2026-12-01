@@ -444,8 +444,11 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   (`FO_Promote_05` bis `_08`), registriert als `test_failover_wave_a_fencing_failover_FocusedTests`.
 - [ ] **P1 · DIS-15 – Quorum/Fencing im Modul erzwingen** (Target: M2) – Epoch-/Term-Fencing-Token bei jeder
   schreibenden Failover-Aktion; Ablehnung ohne Quorum; nicht nur Deployment-Empfehlung.
-- [ ] **P1 · DIS-04 – Release-Gate Shard-gRPC** (Target: M1) – Produktionspakete müssen mit `THEMIS_HAS_SHARD_GRPC=1`
-  gebaut sein; CI-Check im Release-Workflow.
+- [ ] **P1 · DIS-04 – Release-Gate Shard-gRPC** (Target: M1) – Die Release-Matrix setzt für Nicht-Minimal-Artefakte
+  `THEMIS_ENABLE_GRPC=ON` und `THEMIS_REQUIRE_SHARD_GRPC=ON`; die Post-Build-Validierung prüft Cache-Werte und
+  generierte Shard-gRPC-Stubs. `ShardRPCClient` weist Produktions-Endpunkte `inproc://`/`loopback://` ab.
+  Offen bleibt der erfolgreiche Release-Lauf samt Artefaktprüfung und Maintainer-Freigabe; Workflow-Konfiguration
+  allein ist kein Abschlussnachweis.
 - [ ] **P1 · DIS-13 – Persistenter Manifest-Store** (Target: M2) – `src/distributed_tensor/src/manifest_store.cpp` auf
   RocksDB-Column-Family; Neustart-Test.
 - [~] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `StreamTransferTask` now schedules
