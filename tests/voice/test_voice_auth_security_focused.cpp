@@ -252,8 +252,7 @@ TEST_F(AuthSecurityFixture, SessionModificationAudited) {
     
     auth_backend_->logAuditEvent(user, action, success);
     
-    // Verify audit was called
-    EXPECT_TRUE(true) << "Audit logging should complete";
+    // The strict mock expectation above verifies that the audit event was emitted.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -306,8 +305,10 @@ TEST_F(AuthSecurityFixture, AuditIncludesTimestamp) {
     std::string user = "user_123";
     std::string action = "login";
     
-    // Verify timestamp is captured
-    EXPECT_TRUE(true) << "Timestamp should be captured in audit";
+    const auto now = std::chrono::system_clock::now();
+    EXPECT_LE(timestamp, now);
+    EXPECT_FALSE(user.empty());
+    EXPECT_FALSE(action.empty());
 }
 
 TEST_F(AuthSecurityFixture, AuditIncludesUserId) {

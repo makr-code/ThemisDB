@@ -419,8 +419,8 @@ TEST_F(Phase2LockOrderingTest, LO01_CoordinatorLockHierarchy) {
     
     coordinator->stop();
     
-    // Verify: no deadlock occurred (if we reach here, we're good)
-    EXPECT_TRUE(true);
+    // Verify the coordinator shutdown completed after the concurrent operations.
+    EXPECT_FALSE(coordinator->isRunning());
 }
 
 /**

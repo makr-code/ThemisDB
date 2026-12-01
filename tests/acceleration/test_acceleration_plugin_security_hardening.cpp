@@ -223,7 +223,6 @@ TEST_F(ShaderIntegrityTest, NullShader_RejectedImmediately) {
     
     if (shader_ptr == nullptr) {
         audit_log.log_error("Shader pointer is null: cannot execute");
-        EXPECT_TRUE(true) << "Null check triggered correctly";
     }
     
     EXPECT_GE(audit_log.errors.size(), 1)
@@ -497,4 +496,3 @@ TEST_F(SecurityAcceptanceCriteriaTest, ProductionReady_AllCriteriaPass) {
     EXPECT_TRUE(final_audit.errors.empty())
         << "No errors expected when all criteria are satisfied";
 }
-

@@ -674,7 +674,7 @@ private:
 
         // Erzeuge ein Testdokument und exportiere es
         const std::string fed = ctx_.federführend();
-        if (fed.empty()) { GTEST_SKIP() << id; return; }
+        if (fed.empty()) { GTEST_SKIP() << "No federating authority configured: " << id; return; }
         ensureBehoerde(fed, id);
 
         auto bescheid = makeDoc("EXPORT-TEST-001", XDOMEAObjectType::DOKUMENT,
