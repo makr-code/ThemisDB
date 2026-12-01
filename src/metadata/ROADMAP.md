@@ -150,10 +150,15 @@ pending; no runtime reproduction or performance result is claimed.
     (`SetSchemaRetypesRelationshipCache`, `PatchSchemaRetypesRelationshipCache`,
     `ConcurrentMetadataReadsWithSetPatchRefresh`) cover relationship
     add/retype/removal across refresh and concurrent reads with set/patch/
-    refresh. The changed translation units were syntax-checked; the focused
-    ctest target was not run in this environment (no configured build tree).
-    **Remaining:** process-stop-after-persistence crash windows, representative
-    (TSan/high-cardinality) stress evidence, and cross-manager coherence.
+    refresh. The changed translation units were syntax-checked; focused
+    relationship and concurrency tests subsequently passed in a minimal
+    metadata/storage-linked executable. A later follow-up changed schema
+    writes/deletes to synchronous-WAL transactions and added
+    `AcknowledgedCustomSchemaSurvivesDatabaseReopen`; an acknowledged
+    override therefore reloads with the persisted identity after close/reopen.
+    **Remaining:** injected process-stop between durable commit and local
+    publication, representative (TSan/high-cardinality) stress evidence, and
+    cross-manager coherence.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

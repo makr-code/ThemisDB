@@ -54,6 +54,9 @@ definition of signatures.
   and ignored; discovery may still provide a schema for that table.
 - `deleteTableSchema()` deletes the persisted override before changing local
   state. A failed storage deletion returns `false` and retains the live schema.
+  Successful schema writes and deletes use a synchronous-WAL RocksDB
+  transaction, so acknowledgement follows durable WAL commit rather than the
+  wrapper's default asynchronous-WAL configuration.
 - A consistency check containing `scan_failed` is failed/degraded and must not
   be interpreted as healthy. A check containing `scan_truncated` is partial:
   the orphan scan stopped at its 5,000-key bound and is not a full

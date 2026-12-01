@@ -327,6 +327,7 @@ public:
      * @param schema Custom schema definition to persist.
      * @return true only after the schema is persisted; false on validation or
      *         storage failure, without publishing the candidate.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
     [[nodiscard]] bool setTableSchema(std::string_view table_name, const TableSchema& schema);
 
@@ -336,6 +337,7 @@ public:
      * @param schema Custom schema definition to validate and persist.
      * @return A success result after persistence, or an invalid_input or
      *         storage_failure result. Failed mutations do not publish the candidate.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
     [[nodiscard]] SchemaMutationResult setTableSchemaWithResult(
         std::string_view table_name,
@@ -348,6 +350,7 @@ public:
      * @return true only after the validated patch is persisted; false if the
      *         table is missing, input is malformed, validation fails, or storage
      *         rejects the update. Failed patches leave the prior schema visible.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
     [[nodiscard]] bool patchTableSchema(std::string_view table_name, const json& updates);
 
@@ -358,6 +361,7 @@ public:
      * @return A success result after persistence, or invalid_input,
      *         table_not_found, or storage_failure. Failed patches leave the prior
      *         schema visible; this operation does not discover uncached tables.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
     [[nodiscard]] SchemaMutationResult patchTableSchemaWithResult(
         std::string_view table_name,
@@ -369,6 +373,7 @@ public:
      * @return true if the persisted custom schema was deleted; false if it does
      *         not exist or storage rejects deletion. The live schema is retained
      *         when deletion fails.
+     * @note Acknowledged deletions use a synchronous WAL transaction.
      */
     bool deleteTableSchema(std::string_view table_name);
 

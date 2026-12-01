@@ -1402,11 +1402,21 @@ bool SchemaManager::deleteTableSchema(std::string_view table_name) {
         return false;
     }
 
-    // Storage deletion is the acknowledgement boundary. Keep the live override
-    // intact if it cannot be removed.
+    // Storage deletion is the acknowledgement boundary. Use a synchronous WAL
+    // so an acknowledged deletion remains recoverable after abrupt process exit.
+    // Keep the live override intact if it cannot be removed.
     std::string key = "config:schema:" + std::string(table_name);
-    if (!db_.del(key)) {
+    auto transaction = db_.beginDurableTransaction();
+    if (!transaction || !transaction->isActive() || !transaction->del(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
         spdlog::warn("SchemaManager: Failed to delete schema from storage for table '{}'", table_name);
+        return false;
+    }
+    if (!transaction->commit()) {
+        transaction->rollback();
+        spdlog::warn("SchemaManager: Failed to commit schema deletion for table '{}'", table_name);
         return false;
     }
 
@@ -1698,11 +1708,20 @@ bool SchemaManager::saveCustomSchema(std::string_view table_name, const TableSch
     try {
         std::string key = "config:schema:" + std::string(table_name);
         json j = schema.toJSON();
-        std::string value = j.dump();
-        
-        bool result = db_.put(key, std::vector<uint8_t>(value.begin(), value.end()));
-        if (!result) {
+        const std::string value = j.dump();
+
+        auto transaction = db_.beginDurableTransaction();
+        if (!transaction || !transaction->isActive() ||
+            !transaction->put(key, std::vector<uint8_t>(value.begin(), value.end()))) {
+            if (transaction) {
+                transaction->rollback();
+            }
             spdlog::error("SchemaManager: Failed to save schema for '{}'", table_name);
+            return false;
+        }
+        if (!transaction->commit()) {
+            transaction->rollback();
+            spdlog::error("SchemaManager: Failed to commit schema for '{}'", table_name);
             return false;
         }
         spdlog::debug("SchemaManager: Saved custom schema for '{}'", table_name);

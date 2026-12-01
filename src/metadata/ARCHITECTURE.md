@@ -209,13 +209,16 @@ match `schema.name`; each rejected record is logged and omitted from
 instead of the invalid override. This does not rewrite, quarantine, or repair
 the persisted record.
 
-**Publication is not a durable transaction:** checked wrapper persistence
-precedes local publication, but does not promise process-crash or
-power-loss durability beyond the wrapper's configured guarantees. A caller
-disconnect does not cancel an in-progress mutation and leaves the client
-outcome unknown if the write was committed. The per-instance cache mutex
-serializes these methods, but does not coordinate separate managers or undo
-an accepted storage write if the process stops before local publication.
+**Publication is not one atomic recovery transaction:** checked persistence
+precedes local publication. Schema PUT/PATCH/DELETE now use
+`beginDurableTransaction()`, which forces RocksDB synchronous WAL for the
+override write or deletion; acknowledgement therefore survives process and
+power-loss recovery according to that WAL guarantee. A process can still stop
+after the durable storage commit but before local publication; startup reload
+recovers the persisted descriptor. A caller disconnect does not cancel an
+in-progress mutation and leaves the client outcome unknown if the write was
+committed. The per-instance cache mutex serializes these methods, but does not
+coordinate separate managers.
 `setTableSchema`/`patchTableSchema` publish `rel_cache_` together with
 `table_cache_` under the write lock: a `graph_edge` override adds or replaces a
 `node -> node` relationship, and a non-edge override erases it. A full rebuild

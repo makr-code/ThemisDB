@@ -85,6 +85,11 @@
   discovery may expose an inferred schema instead; inspect startup warnings
   and correct or remove the persisted `config:schema:<table>` record rather
   than interpreting discovery as recovery of the custom descriptor.
+- Acknowledged schema PUT/PATCH/DELETE operations use a synchronous RocksDB WAL
+  transaction. If a process stops after acknowledgement, reopen/reload the
+  database and confirm the descriptor before retrying a mutation; clients that
+  disconnected before receiving the response may not know whether commit
+  occurred.
 - Configure external catalog timeouts and credentials at the deployment
   boundary. Never commit secrets or place them in examples/log attachments.
 - Treat exporter success/failure outcomes and consistency findings as

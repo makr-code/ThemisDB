@@ -55,6 +55,28 @@ protected:
     std::unique_ptr<SecondaryIndexManager> index_mgr_;
 };
 
+namespace {
+SchemaManager::TableSchema makeSchemaOfType(const std::string& name, const std::string& type) {
+    SchemaManager::TableSchema schema;
+    schema.name = name;
+    schema.type = type;
+    SchemaManager::PropertyInfo prop;
+    prop.name = "weight";
+    prop.type = "double";
+    schema.properties.push_back(prop);
+    return schema;
+}
+
+bool hasRelationship(SchemaManager& mgr, const std::string& name) {
+    for (const auto& rel : mgr.getAllRelationships()) {
+        if (rel.name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
 // ============================================================================
 // Basic Functionality Tests
 // ============================================================================
@@ -517,6 +539,37 @@ TEST_F(SchemaManagerTest, CustomSchemaPersistedAcrossInstances) {
         EXPECT_EQ(table_opt->properties.size(), 1);
         EXPECT_EQ(table_opt->properties[0].name, "email");
     }
+}
+
+TEST_F(SchemaManagerTest, AcknowledgedCustomSchemaSurvivesDatabaseReopen) {
+    const auto db_path = makeTempDbPath("test_schema_mgr_reopen_");
+    RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    config.enable_blobdb = false;
+
+    {
+        RocksDBWrapper storage(config);
+        ASSERT_TRUE(storage.open());
+        SecondaryIndexManager index_manager(storage);
+        SchemaManager schema_manager(storage, &index_manager);
+
+        const auto schema = makeSchemaOfType("durable_edge", "graph_edge");
+        ASSERT_TRUE(schema_manager.setTableSchema("durable_edge", schema));
+        storage.close();
+    }
+
+    RocksDBWrapper reopened(config);
+    ASSERT_TRUE(reopened.open());
+    {
+        SecondaryIndexManager reopened_indexes(reopened);
+        SchemaManager reloaded_manager(reopened, &reopened_indexes);
+        const auto table = reloaded_manager.getTable("durable_edge");
+        ASSERT_TRUE(table.has_value());
+        EXPECT_EQ(table->type, "graph_edge");
+        EXPECT_TRUE(hasRelationship(reloaded_manager, "durable_edge"));
+    }
+    reopened.close();
+    std::filesystem::remove_all(db_path);
 }
 
 TEST_F(SchemaManagerTest, InvalidPersistedOverridesDoNotReplaceDiscoveredSchemas) {
@@ -1122,28 +1175,6 @@ TEST_F(SchemaManagerTest, RecordMutationMultipleTablesIndependent) {
 // ============================================================================
 // META-CONTRACT-02: relation-cache coherence and concurrent metadata reads
 // ============================================================================
-
-namespace {
-SchemaManager::TableSchema makeSchemaOfType(const std::string& name, const std::string& type) {
-    SchemaManager::TableSchema schema;
-    schema.name = name;
-    schema.type = type;
-    SchemaManager::PropertyInfo prop;
-    prop.name = "weight";
-    prop.type = "double";
-    schema.properties.push_back(prop);
-    return schema;
-}
-
-bool hasRelationship(SchemaManager& mgr, const std::string& name) {
-    for (const auto& rel : mgr.getAllRelationships()) {
-        if (rel.name == name) {
-            return true;
-        }
-    }
-    return false;
-}
-}  // namespace
 
 TEST_F(SchemaManagerTest, SetSchemaRetypesRelationshipCache) {
     SchemaManager mgr(*db_, index_mgr_.get());
