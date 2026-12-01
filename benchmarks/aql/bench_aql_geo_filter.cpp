@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstddef>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +28,7 @@
 namespace {
 
 using themis::geo::GeoRTree;
+using themis::geo::GeoErrorCode;
 using themis::geo::GeometryInfo;
 using themis::geo::GeometryType;
 using themis::geo::MBR;
@@ -79,7 +81,9 @@ const GeoBenchmarkDataset& getDataset() {
             d.linear_points.emplace_back(x, y, x, y);
         }
 
-        d.rtree.bulkLoad(d.entries);
+        if (d.rtree.bulkLoad(d.entries) != GeoErrorCode::OK) {
+            throw std::runtime_error("GeoRTree benchmark fixture failed");
+        }
 
         // ~4x4 degree query windows to emulate selective ST_Within regions.
         for (int i = 0; i < kQueriesPerIteration; ++i) {

@@ -50,7 +50,10 @@ static void BM_RTree_BulkLoad(benchmark::State& state) {
 
     for (auto _ : state) {
         GeoRTree tree;
-        tree.bulkLoad(entries);
+        if (tree.bulkLoad(entries) != GeoErrorCode::OK) {
+            state.SkipWithError("GeoRTree bulk validation failed");
+            break;
+        }
         benchmark::DoNotOptimize(tree.size());
     }
     state.SetComplexityN(n);
@@ -78,7 +81,10 @@ static void BM_RTree_Intersects(benchmark::State& state) {
     }
 
     GeoRTree tree;
-    tree.bulkLoad(entries);
+    if (tree.bulkLoad(entries) != GeoErrorCode::OK) {
+        state.SkipWithError("GeoRTree bulk validation failed");
+        return;
+    }
 
     // Small query bbox (~10° × 10°)
     MBR query(-5.0, -5.0, 5.0, 5.0);
@@ -148,7 +154,10 @@ static void BM_RTree_Contains(benchmark::State& state) {
     }
 
     GeoRTree tree;
-    tree.bulkLoad(entries);
+    if (tree.bulkLoad(entries) != GeoErrorCode::OK) {
+        state.SkipWithError("GeoRTree bulk validation failed");
+        return;
+    }
 
     for (auto _ : state) {
         auto result = tree.contains(0.0, 0.0);
@@ -179,7 +188,10 @@ static void BM_RTree_IncrementalInsert(benchmark::State& state) {
     for (auto _ : state) {
         GeoRTree tree;
         for (const auto& [key, geom] : entries) {
-            tree.insert(key, geom);
+            if (tree.insert(key, geom) != GeoErrorCode::OK) {
+                state.SkipWithError("GeoRTree insert validation failed");
+                break;
+            }
         }
         benchmark::DoNotOptimize(tree.size());
     }

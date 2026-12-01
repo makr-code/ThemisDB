@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,7 @@ of the issue's status or the current build environment.
 - [x] hardening backend fallback parity for degraded and mixed-capability runtime paths (Target: Q3 2026)
 - [x] benchmark stabilization for geo CPU/GPU, indexing, and join hot paths (Target: Q3 2026)
 - [x] diagnostics consistency improvements for validation and backend-switch incidents (Target: Q3 2026)
+- [x] evidence-first in-memory spatial-index contract hardening (Issue: #7519, 2026-12-01): finite WGS84 validation, bounded query status, atomic bulk replacement, cursor staleness, and Linux Boost R-tree selection
 - [x] GPU geospatial backend CUDA: Haversine distance and point-in-polygon kernels (Target: Q3 2026)
 - [x] GPU geospatial backend CUDA: Vincenty distance path for batched per-pair kernel dispatch (Target: Q3 2026) (2026-08-08)
 - [~] GPU geospatial backend HIP: AMD ROCm feature-parity work (Target: Q3 2026; status recorded in the prior sync, not revalidated here)
@@ -66,7 +67,8 @@ execution or release evidence is implied.
   truncated/count-overflow EWKB, empty rings, NaN/Inf, invalid lon/lat,
   explicit non-4326, Z, nested collections, GeoJSON/EWKB and configured
   non-default fields across all participating paths; document antimeridian
-  semantics and budget failures.
+  semantics and budget failures. The `GeoRTree` in-memory publication path is
+  implemented; API/EWKB ingress remains open.
 - [ ] **GEO-PC-02 — geometry change publication** (Owners: entity API,
   index and storage; files: `src/server/entity_api_handler.cpp`,
   `src/api/geo_index_hooks.cpp`, `src/index/secondary_index.cpp`,
@@ -132,6 +134,8 @@ execution or release evidence is implied.
 ### Phase 5: Performance and Hardening
 - [x] Lock benchmark-backed release gates for geo hot paths: GRG-01..GRG-06 in benchmarks/geo/bench_geo_release_gates.cpp (point-in-polygon 1k p99≤5ms, bbox query 10k p99≤1ms, GeoJSON parse p99≤500µs, Haversine p99≤10µs, spatial join p99≤50ms, backend selection p99≤50µs) (Target: Q4 2026)
 - [x] Add and document release-gate benchmark fixtures (2026-08-07). The fixture source uses CPU-only mock implementations; this completion does not establish current production-path p95/p99 or GPU performance.
+- [x] Define reviewable production spatial-index correctness/latency evidence requirements and reproducible focused-test commands (Issue: #7519, 2026-12-01)
+- [ ] Record a fresh revision/hardware/build manifest for Boost R-tree and degraded linear fallback before v3.0.0 performance sign-off (Target: v3.0.0)
 
 ### Phase 6: Documentation and Acceptance (status reported 2026-07-29)
 - [x] core geo module docs reported aligned to source-verifiable behavior (as recorded 2026-07-29; this 2026-10-31 audit corrected further drift)
@@ -158,6 +162,9 @@ sync; current issue and execution status remain unverified.
 - [x] Benchmark CMakeLists registered: benchmarks/geo/CMakeLists.txt
 - [x] Deliver the listed hardening changes (GPU buffer guards, geo policy, and temporal/index updates). This does not establish that every backend/operation has parity; see the open implementation notes and current source.
 - [x] release benchmark stabilization complete (Phase 5, 2026-08-07)
+- [x] in-memory spatial index invalid-state, truncation, fallback-selection, and stale-cursor behavior documented with focused tests (Issue: #7519)
+- [ ] cross-module atomic geometry publication and exact predicate fidelity (GEO-PC-02/GEO-PC-03)
+- [ ] fresh production-path p95/p99 evidence for the reviewed build/hardware manifest (Target: v3.0.0)
 
 ## Historical Evidence Summary (Issue #5646 Sync — 2026-07-29; later note 2026-08-17)
 

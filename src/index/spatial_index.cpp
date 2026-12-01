@@ -379,7 +379,16 @@ void SpatialIndexManager::ensureRTree(std::string_view table) const {
         });
 
     if (!bulk_entries.empty()) {
-        rtrees_[table_str].bulkLoad(bulk_entries);
+        const auto status = rtrees_[table_str].bulkLoad(bulk_entries);
+        if (status != geo::GeoErrorCode::OK) {
+            rtrees_[table_str].clear();
+            cache.clear();
+            rtree_built_.erase(table_str);
+            THEMIS_ERROR("SpatialIndexManager::ensureRTree: rejecting index "
+                         "for table='{}', geo_error={}",
+                         table_str, static_cast<int>(status));
+            return;
+        }
         THEMIS_INFO("SpatialIndexManager: R-tree built for table='{}': "
                     "entries={}, geo_index_bytes_allocated={}",
                     table_str, rtrees_[table_str].size(),
@@ -587,6 +596,21 @@ SpatialIndexManager::Status SpatialIndexManager::bulkLoad(
     if (!config) {
         return Status::Error("Spatial index not found for table: " + std::string(table));
     }
+    if (entries.size() > geo::kSpatialIndexMaxEntries) {
+        return Status::Error("spatial index capacity exceeded");
+    }
+    for (const auto& [pk, sidecar] : entries) {
+        if (pk.empty() ||
+            geo::validateGeometryForIndex(mbrToGeometryInfo(sidecar.mbr)) !=
+                geo::GeoErrorCode::OK) {
+            return Status::Error("invalid spatial index entry");
+        }
+        geo::GeometryInfo centroid(geo::GeometryType::Point);
+        centroid.coords.push_back(sidecar.centroid);
+        if (geo::validateGeometryForIndex(centroid) != geo::GeoErrorCode::OK) {
+            return Status::Error("invalid spatial centroid");
+        }
+    }
 
     /**
      * @brief Table str.
@@ -665,7 +689,10 @@ SpatialIndexManager::Status SpatialIndexManager::bulkLoad(
         rtrees_[table_str].clear();
         if (!rtree_entries.empty()) {
             // STR bulk-load the R-tree (3–5× faster than incremental insert).
-            rtrees_[table_str].bulkLoad(rtree_entries);
+            if (const auto status = rtrees_[table_str].bulkLoad(rtree_entries);
+                status != geo::GeoErrorCode::OK) {
+                return Status::Error("failed to build validated spatial index");
+            }
         }
         rtree_built_.insert(table_str);
     }
@@ -700,6 +727,16 @@ SpatialIndexManager::Status SpatialIndexManager::insert(
     std::string_view primary_key,
     const geo::GeoSidecar& sidecar
 ) {
+    geo::GeometryInfo index_geometry = mbrToGeometryInfo(sidecar.mbr);
+    geo::GeometryInfo centroid_geometry(geo::GeometryType::Point);
+    centroid_geometry.coords.push_back(sidecar.centroid);
+    if (primary_key.empty() ||
+        geo::validateGeometryForIndex(index_geometry) != geo::GeoErrorCode::OK ||
+        geo::validateGeometryForIndex(centroid_geometry) !=
+            geo::GeoErrorCode::OK) {
+        return Status::Error("invalid spatial index entry");
+    }
+
     // G5: Track insert metrics
     metrics_.insert_count++;
     
@@ -764,8 +801,12 @@ SpatialIndexManager::Status SpatialIndexManager::insert(
     {
         // LOCK: Tier 1 (Global R-tree protection) — Phase 3 A-5
         std::unique_lock<std::shared_mutex> lock(rtree_mutex_);
+        const auto geo_status =
+            rtrees_[table_str].insert(pk_str, mbrToGeometryInfo(sidecar.mbr));
+        if (geo_status != geo::GeoErrorCode::OK) {
+            return Status::Error("failed to publish validated spatial entry");
+        }
         mbr_cache_[table_str][pk_str] = sidecar.mbr;
-        rtrees_[table_str].insert(pk_str, mbrToGeometryInfo(sidecar.mbr));
         // Mark the table's R-tree as built so ensureRTree won't overwrite our
         // incrementally maintained index on the first query.
         rtree_built_.insert(table_str);
@@ -807,6 +848,16 @@ SpatialIndexManager::Status SpatialIndexManager::insertBatch(
     // Write per-PK key to WriteBatch. This allows updating/deleting
     // individual PKs without rewriting an entire bucket and avoids
     // concurrent write conflicts on a shared bucket value.
+    geo::GeometryInfo index_geometry = mbrToGeometryInfo(sidecar.mbr);
+    geo::GeometryInfo centroid_geometry(geo::GeometryType::Point);
+    centroid_geometry.coords.push_back(sidecar.centroid);
+    if (primary_key.empty() ||
+        geo::validateGeometryForIndex(index_geometry) != geo::GeoErrorCode::OK ||
+        geo::validateGeometryForIndex(centroid_geometry) !=
+            geo::GeoErrorCode::OK) {
+        return Status::Error("invalid spatial index entry");
+    }
+
     // NOTE: We intentionally avoid a read-modify-write on the shared Morton
     // bucket key here, because concurrent inserts into the same bucket could
     // otherwise race and lose updates (last-writer-wins). Instead, we rely
@@ -835,8 +886,12 @@ SpatialIndexManager::Status SpatialIndexManager::insertBatch(
     {
         // LOCK: Tier 1 (Global R-tree protection) — Phase 3 A-5
         std::unique_lock<std::shared_mutex> lock(rtree_mutex_);
+        const auto geo_status =
+            rtrees_[table_str].insert(pk_str, mbrToGeometryInfo(sidecar.mbr));
+        if (geo_status != geo::GeoErrorCode::OK) {
+            return Status::Error("failed to publish validated spatial entry");
+        }
         mbr_cache_[table_str][pk_str] = sidecar.mbr;
-        rtrees_[table_str].insert(pk_str, mbrToGeometryInfo(sidecar.mbr));
         rtree_built_.insert(table_str);
     }
 
@@ -919,7 +974,12 @@ SpatialIndexManager::Status SpatialIndexManager::removeBatch(
             }
             rtrees_[table_str].clear();
             if (!bulk_entries.empty()) {
-                rtrees_[table_str].bulkLoad(bulk_entries);
+                if (const auto status = rtrees_[table_str].bulkLoad(bulk_entries);
+                    status != geo::GeoErrorCode::OK) {
+                    rtrees_[table_str].clear();
+                    return Status::Error(
+                        "failed to rebuild validated spatial index");
+                }
             }
         }
     }
@@ -1002,7 +1062,12 @@ SpatialIndexManager::Status SpatialIndexManager::remove(
             }
             rtrees_[table_str].clear();
             if (!bulk_entries.empty()) {
-                rtrees_[table_str].bulkLoad(bulk_entries);
+                if (const auto status = rtrees_[table_str].bulkLoad(bulk_entries);
+                    status != geo::GeoErrorCode::OK) {
+                    rtrees_[table_str].clear();
+                    return Status::Error(
+                        "failed to rebuild validated spatial index");
+                }
             }
         }
     }
@@ -1109,7 +1174,14 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersects(
         const auto& rtree = rtrees_[table_str];
         if (rtree.size() > 0) {
             rtree_populated = true;
-            candidate_keys = rtree.intersects(query_bbox);
+            const auto query_result = rtree.intersects(query_bbox);
+            if (query_result.status != geo::GeoErrorCode::OK) {
+                THEMIS_WARN("SpatialIndexManager::searchIntersects: rejecting "
+                            "incomplete R-tree result, geo_error={}",
+                            static_cast<int>(query_result.status));
+                return {};
+            }
+            candidate_keys = query_result.keys;
             const auto& cache = mbr_cache_[table_str];
             for (const auto& pk : candidate_keys) {
                 auto it = cache.find(pk);
@@ -1353,7 +1425,14 @@ std::vector<SpatialResult> SpatialIndexManager::searchContains(
         const auto& rtree = rtrees_[table_str];
         if (rtree.size() > 0) {
             rtree_populated = true;
-            candidate_keys = rtree.contains(x, y);
+            const auto query_result = rtree.contains(x, y);
+            if (query_result.status != geo::GeoErrorCode::OK) {
+                THEMIS_WARN("SpatialIndexManager::searchContains: rejecting "
+                            "incomplete R-tree result, geo_error={}",
+                            static_cast<int>(query_result.status));
+                return {};
+            }
+            candidate_keys = query_result.keys;
             const auto& cache = mbr_cache_[table_str];
             for (const auto& pk : candidate_keys) {
                 auto it = cache.find(pk);
@@ -1678,5 +1757,3 @@ SpatialIndexManager::IndexStats SpatialIndexManager::getStats(std::string_view t
 
 }  // namespace index
 }  // namespace themis
-
-

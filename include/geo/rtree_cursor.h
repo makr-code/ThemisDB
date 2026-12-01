@@ -10,6 +10,7 @@
  * @note This block is auto-generated and will be overwritten.
  */
 
+#include "geo/geo_api_contract.h"
 #include "utils/geo/ewkb.h"
 
 #include <cstddef>
@@ -28,6 +29,7 @@ enum class CursorStatus {
     OK,    ///< Entry written; caller may call `next()` again.
     END,   ///< No more entries; cursor is exhausted.
     STALE, ///< Underlying index was mutated; cursor result is undefined.
+    INVALID, ///< The cursor request was invalid and did not execute.
 };
 
 // ---------------------------------------------------------------------------
@@ -82,9 +84,10 @@ public:
      * @param[in] key Input parameter.
      * @param[in] geom Input parameter.
      */
-    virtual void insert(const std::string& key, const GeometryInfo& geom) = 0;
+    [[nodiscard]] virtual GeoErrorCode insert(
+        const std::string& key, const GeometryInfo& geom) = 0;
 
-    virtual void bulkLoad(
+    [[nodiscard]] virtual GeoErrorCode bulkLoad(
         const std::vector<std::pair<std::string, GeometryInfo>>& entries) = 0;
 
     /**
@@ -116,9 +119,10 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept override;
 
-    void insert(const std::string& key, const GeometryInfo& geom) override;
+    [[nodiscard]] GeoErrorCode insert(
+        const std::string& key, const GeometryInfo& geom) override;
 
-    void bulkLoad(
+    [[nodiscard]] GeoErrorCode bulkLoad(
         const std::vector<std::pair<std::string, GeometryInfo>>& entries) override;
 
     void clear() override;

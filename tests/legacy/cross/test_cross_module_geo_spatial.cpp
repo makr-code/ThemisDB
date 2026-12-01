@@ -121,18 +121,18 @@ protected:
 // A-1: bulkLoad + intersects returns all keys whose MBR overlaps the query bbox
 TEST_F(GeoSpatialTest, A1_BulkLoadAndIntersectsReturnsOverlappingKeys) {
     GeoRTree idx;
-    idx.bulkLoad(makeEuropeanCities());
+    ASSERT_EQ(idx.bulkLoad(makeEuropeanCities()), GeoErrorCode::OK);
 
     ASSERT_EQ(idx.size(), 6u) << "bulkLoad should load all six cities";
 
     // Bbox centred on Berlin – should hit only Berlin
-    auto hits = idx.intersects(makeBbox(13.405, 52.520, 0.5));
+    auto hits = idx.intersects(makeBbox(13.405, 52.520, 0.5)).keys;
     EXPECT_FALSE(hits.empty()) << "Berlin bbox should intersect at least one entry";
     EXPECT_NE(std::find(hits.begin(), hits.end(), "berlin"), hits.end())
         << "Berlin must be in the intersect result";
 
     // Wide bbox covering Western Europe – should hit Paris and London
-    auto west = idx.intersects(MBR(-5.0, 45.0, 10.0, 55.0));
+    auto west = idx.intersects(MBR(-5.0, 45.0, 10.0, 55.0)).keys;
     EXPECT_NE(std::find(west.begin(), west.end(), "paris"), west.end())
         << "Paris must appear in Western-Europe bbox";
     EXPECT_NE(std::find(west.begin(), west.end(), "london"), west.end())
@@ -142,15 +142,15 @@ TEST_F(GeoSpatialTest, A1_BulkLoadAndIntersectsReturnsOverlappingKeys) {
 // A-2: insert after bulkLoad increments size and makes the new entry queryable
 TEST_F(GeoSpatialTest, A2_InsertAfterBulkLoadIncrementsSizeAndIsQueryable) {
     GeoRTree idx;
-    idx.bulkLoad(makeEuropeanCities());
+    ASSERT_EQ(idx.bulkLoad(makeEuropeanCities()), GeoErrorCode::OK);
     ASSERT_EQ(idx.size(), 6u);
 
     GeometryInfo vienna = makePoint(16.373, 48.209);
-    idx.insert("vienna", vienna);
+    ASSERT_EQ(idx.insert("vienna", vienna), GeoErrorCode::OK);
 
     EXPECT_EQ(idx.size(), 7u) << "Size must increase by 1 after insert";
 
-    auto hits = idx.intersects(makeBbox(16.373, 48.209, 0.5));
+    auto hits = idx.intersects(makeBbox(16.373, 48.209, 0.5)).keys;
     EXPECT_NE(std::find(hits.begin(), hits.end(), "vienna"), hits.end())
         << "Newly inserted Vienna must be queryable";
 }
@@ -158,13 +158,14 @@ TEST_F(GeoSpatialTest, A2_InsertAfterBulkLoadIncrementsSizeAndIsQueryable) {
 // A-3: clear() empties the index; subsequent intersects returns empty list
 TEST_F(GeoSpatialTest, A3_ClearEmptiesIndexAndIntersectsReturnsEmpty) {
     GeoRTree idx;
-    idx.bulkLoad(makeEuropeanCities());
+    ASSERT_EQ(idx.bulkLoad(makeEuropeanCities()), GeoErrorCode::OK);
     ASSERT_EQ(idx.size(), 6u);
 
     idx.clear();
     EXPECT_EQ(idx.size(), 0u) << "clear() must leave size == 0";
 
-    auto hits = idx.intersects(MBR(-180.0, -90.0, 180.0, 90.0));
+    auto hits =
+        idx.intersects(MBR(-180.0, -90.0, 180.0, 90.0)).keys;
     EXPECT_TRUE(hits.empty()) << "After clear(), even a global bbox should return nothing";
 }
 
@@ -328,11 +329,11 @@ TEST_F(GeoSpatialTest, C4_FullPipelinePrometheusContainsGeoMetric) {
 
     // Simulate a full pipeline: index scan → spatial join → query recorded
     GeoRTree idx;
-    idx.bulkLoad(makeEuropeanCities());
+    ASSERT_EQ(idx.bulkLoad(makeEuropeanCities()), GeoErrorCode::OK);
 
     mc.recordIndexScan("geo_rtree", static_cast<size_t>(idx.size()));
 
-    auto hits = idx.intersects(MBR(-5.0, 45.0, 20.0, 55.0));
+    auto hits = idx.intersects(MBR(-5.0, 45.0, 20.0, 55.0)).keys;
     mc.recordQuery("geo_intersects", 0.5, hits.size());
 
     const std::string prom = mc.getPrometheusMetrics();
