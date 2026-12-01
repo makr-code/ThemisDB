@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <mutex>
 #include <numeric>
 #include <sstream>
@@ -22,6 +23,53 @@ namespace themis {
 namespace tensor {
 
 namespace {
+
+void validateTrainShape(const storage::TTTrain& train,
+                        const std::vector<std::size_t>& expected_modes) {
+    if (train.cores.size() != expected_modes.size() ||
+        train.mode_sizes != expected_modes) {
+        throw std::invalid_argument(
+            "TensorButterflyOperator::apply: TT mode shape does not match operator grid shape");
+    }
+    if (train.cores.empty()) {
+        throw std::invalid_argument(
+            "TensorButterflyOperator::apply: TT train must contain at least one core");
+    }
+
+    std::size_t expected_left_rank = 1;
+    for (std::size_t k = 0; k < train.cores.size(); ++k) {
+        const auto& core = train.cores[k];
+        if (core.n != expected_modes[k]) {
+            throw std::invalid_argument(
+                "TensorButterflyOperator::apply: TT core mode does not match operator grid shape");
+        }
+        if (core.r_left == 0 || core.r_right == 0 || core.r_left != expected_left_rank) {
+            throw std::invalid_argument(
+                "TensorButterflyOperator::apply: TT core ranks are invalid or discontinuous");
+        }
+        if (core.n == 0 ||
+            core.n > std::numeric_limits<std::size_t>::max() / core.r_left ||
+            core.r_right > std::numeric_limits<std::size_t>::max() /
+                                (core.r_left * core.n)) {
+            throw std::invalid_argument(
+                "TensorButterflyOperator::apply: TT core element count overflows size_t");
+        }
+        if (core.data.size() != core.r_left * core.n * core.r_right) {
+            throw std::invalid_argument(
+                "TensorButterflyOperator::apply: TT core data length does not match its shape");
+        }
+        if (!std::all_of(core.data.begin(), core.data.end(),
+                         [](float value) { return std::isfinite(value); })) {
+            throw std::invalid_argument(
+                "TensorButterflyOperator::apply: TT core contains non-finite values");
+        }
+        expected_left_rank = core.r_right;
+    }
+    if (expected_left_rank != 1) {
+        throw std::invalid_argument(
+            "TensorButterflyOperator::apply: final TT rank must be one");
+    }
+}
 
 // ============================================================================
 // Utilities
@@ -333,6 +381,10 @@ TensorButterflyOperator::build(OperatorType                      type,
         throw std::invalid_argument(
             "TensorButterflyOperator::build: grid_shape must not be empty");
     }
+    if (!std::isfinite(precision) || precision <= 0.0f) {
+        throw std::invalid_argument(
+            "TensorButterflyOperator::build: precision must be finite and positive");
+    }
 
     // PERMANENT FALLBACK NOTE (TBO-02):
     // Purpose: RADON and GREENS_FUNCTION now have a native production path
@@ -380,11 +432,14 @@ TensorButterflyOperator::build(OperatorType                      type,
 
     // Validate grid_shape for FOURIER (WHT requires power-of-2 mode sizes).
     for (std::size_t k = 0; k < grid_shape.size(); ++k) {
-        if (!isPow2(grid_shape[k])) {
+        if (grid_shape[k] == 0 ||
+            (type == OperatorType::FOURIER && !isPow2(grid_shape[k]))) {
             std::ostringstream oss = {};
             oss << "TensorButterflyOperator::build: grid_shape[" << k
                 << "] = " << grid_shape[k]
-                << " is not a power of 2 (required for FOURIER/WHT butterfly).";
+                << (grid_shape[k] == 0
+                        ? " must be non-zero."
+                        : " is not a power of 2 (required for FOURIER/WHT butterfly).");
             throw std::invalid_argument(oss.str());
         }
     }
@@ -402,6 +457,8 @@ TensorButterflyOperator::build(OperatorType                      type,
 
 storage::TTTrain
 TensorButterflyOperator::apply(const storage::TTTrain& data) const {
+    validateTrainShape(data, cfg_.grid_shape);
+
     // For RADON/GREENS_FUNCTION, delegate to the injected per-fiber backend
     // (BRIDGE_REF #268): if no fn was set, build() already prevented construction
     // of the operator, so we only reach here when a fn is available.
@@ -425,6 +482,10 @@ TensorButterflyOperator::apply(const storage::TTTrain& data) const {
                     for (std::size_t i = 0; i < n_k; ++i)
                         fiber[i] = core.data[al * n_k * r_right + i * r_right + ar];
                     fn(fiber);
+                    if (fiber.size() != n_k) {
+                        throw std::logic_error(
+                            "TensorButterflyOperator::apply: transform changed fiber size");
+                    }
                     for (std::size_t i = 0; i < n_k; ++i)
                         core.data[al * n_k * r_right + i * r_right + ar] = fiber[i];
                 }
@@ -523,24 +584,6 @@ TensorButterflyOperator::apply(const storage::TTTrain& data) const {
     }
 
     // Validate shape compatibility
-    if (data.cores.size() != cfg_.grid_shape.size()) {
-        std::ostringstream oss = {};
-        oss << "TensorButterflyOperator::apply: data has " <<data.cores.size()
-            << " modes but operator was built for " <<cfg_.grid_shape.size()
-            << " modes.";
-        throw std::invalid_argument(oss.str());
-    }
-    for (std::size_t k = 0; k <data.cores.size(); ++k) {
-        if (data.cores[k].n != cfg_.grid_shape[k]) {
-            std::ostringstream oss = {};
-            oss << "TensorButterflyOperator::apply: data mode " << k
-                << " has size " << data.cores[k].n
-                << " but operator grid_shape[" << k << "] = "
-                << cfg_.grid_shape[k] << ".";
-            throw std::invalid_argument(oss.str());
-        }
-    }
-
     // Deep-copy the TTTrain so we can transform cores in-place.
     storage::TTTrain result = data;
 
@@ -581,6 +624,10 @@ TensorButterflyOperator::apply(const storage::TTTrain& data) const {
                 }
                 if (fn_copy) {
                     fn_copy(fiber);
+                    if (fiber.size() != n_k) {
+                        throw std::logic_error(
+                            "TensorButterflyOperator::apply: FOURIER transform changed fiber size");
+                    }
                 } else {
                     whtTransform(fiber.data(), n_k);
                 }

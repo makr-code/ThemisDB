@@ -215,6 +215,17 @@ pending because CMake Tools returned process error `-1` without output and the
 Problems panel reported no diagnostics. Host authorization and distributed
 publisher/transport remain outside the tensor module boundary.
 
+Tensor execution progress (2026-12-01): TT decomposition now rejects
+zero/overflowing shapes, malformed dimensions, non-finite values and invalid
+epsilon state; butterfly execution validates complete TT structure before
+touching core storage and rejects fiber-resizing callbacks. Accelerator
+`try*` APIs distinguish invalid, successful-empty and degraded CPU outcomes,
+while compression guards no longer manufacture success from estimates or
+missing payloads. Ingestion admission is capped without an unbounded spin, and
+fallback compression has an eight-attempt ceiling. Remaining release evidence:
+focused CTest execution, ASan/UBSan/TSan results, fault injection of the GPU
+failure path, and release-profile benchmark manifests.
+
 #### W3 — v2.5.0: measured performance and operations (P1; 4–6 engineer-weeks)
 
 - [ ] **Goal/tasks:** profile the W1 graph/ingest/adapter hot paths, use Roofline

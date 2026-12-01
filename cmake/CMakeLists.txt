@@ -6263,7 +6263,8 @@ if(THEMIS_BUILD_ENTERPRISE_PLUGINS)
 
     # Scraper Plugin – src/scraper/
     # -------------------------------------------------------------------------
-    if(EXISTS "${THEMIS_ROOT_DIR}/src/scraper/CMakeLists.txt")
+    if(EXISTS "${THEMIS_ROOT_DIR}/src/scraper/CMakeLists.txt" AND
+       NOT TARGET scraper_plugin)
         add_subdirectory(${THEMIS_ROOT_DIR}/src/scraper
                          ${CMAKE_CURRENT_BINARY_DIR}/src/scraper)
     endif()

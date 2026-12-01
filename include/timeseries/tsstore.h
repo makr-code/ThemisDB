@@ -29,8 +29,9 @@
  * 
  * ## Write Contract (§1 of timeseries_api_contract.h)
  * 
- * Timestamps are signed Unix epoch milliseconds. Empty metric/entity names are
- * rejected, but zero/negative timestamps are not rejected solely by sign.
+ * Timestamps are signed Unix epoch milliseconds. Empty metric/entity names and
+ * series components containing ':' are rejected; zero/negative timestamps are
+ * not rejected solely by sign.
  * A non-positive `late_arrival_window_ms` disables watermark ordering checks. A positive
  * window accepts timestamps at or above the per-series watermark minus the
  * window, including equality, and rejects older points with
@@ -256,7 +257,8 @@ public:
     
     /**
      * @brief Write a data point with a millisecond Unix-epoch timestamp.
-     * @param point Data point to store; metric and entity must be non-empty.
+     * @param point Data point to store; metric and entity must be non-empty and
+     *        must not contain ':'.
      * @return Success, or an input, late-arrival-window, or storage error.
      * @note A non-positive late-arrival window disables ordering checks. With a
      *       positive window, a timestamp is rejected only when it is strictly
@@ -528,6 +530,12 @@ private:
         const QueryOptions& options,
         bool fail_on_decode_error) const;
 
+    Result<void> putDataPointsInternal(
+        const std::vector<DataPoint>& points,
+        bool validate_watermarks);
+
+    friend class TSAutoBuffer;
+
     // Out-of-order write statistics
     mutable std::atomic<uint64_t> ooo_accepted_{0};
     mutable std::atomic<uint64_t> ooo_rejected_{0};
@@ -581,13 +589,16 @@ private:
     bool matchesTagFilter(const DataPoint& point, const nlohmann::json& tag_filter) const;
 
     /**
-     * @brief Late-arrival enforcement helper.
+     * @brief Validate a point against the late-arrival watermark.
      * @param[in] wm_key Input parameter.
      * @param[in] timestamp_ms Input parameter.
      * @return Return value.
-     * @details Checks `timestamp_ms` against the per-series watermark identified by `wm_key` (format: "{metric}:{entity}") and updates the watermark when the point is newer. Must be called with `watermark_mutex_` held. Returns: -1 data point is too old (outside the late-arrival window) – caller must reject 0 data point is in-order or first write – accepted, watermark updated 1 data point is out-of-order but within window – accepted, watermark NOT updated
+     * @note Must be called with `watermark_mutex_` held. The watermark is not
+     *       changed here; callers publish it only after acknowledged storage.
      */
-    int checkAndUpdateWatermarkLocked(const std::string& wm_key, int64_t timestamp_ms);
+    int checkWatermarkLocked(const std::string& wm_key, int64_t timestamp_ms) const;
+
+    void updateWatermarkLocked(const std::string& wm_key, int64_t timestamp_ms);
 };
 
 } // namespace themis

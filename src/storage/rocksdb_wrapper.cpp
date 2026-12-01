@@ -2642,16 +2642,28 @@ std::string RocksDBWrapper::getCompressionType() const {
  * @param[in] end_key Input parameter.
  * @details Calls: start(), data(), size(), end(), CompactRange().
  */
-void RocksDBWrapper::compactRange(std::string_view start_key, std::string_view end_key) {
+Result<void> RocksDBWrapper::compactRange(std::string_view start_key,
+                                          std::string_view end_key) {
     if (!db_) {
-      return;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "Cannot compact range: database is not open");
     }
     
     rocksdb::Slice start(start_key.data(),start_key.size());
     rocksdb::Slice end(end_key.data(),end_key.size());
     
     rocksdb::CompactRangeOptions options;
-    db_->CompactRange(options, &start, &end);
+    rocksdb::Status status;
+    if (start_key.empty() && end_key.empty()) {
+        status = db_->CompactRange(options, nullptr, nullptr);
+    } else {
+        status = db_->CompactRange(options, &start, &end);
+    }
+    if (!status.ok()) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "RocksDB compaction failed: " + status.ToString());
+    }
+    return OkVoid();
 }
 
 /**

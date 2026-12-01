@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-04-17"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,6 +27,7 @@ test sources are:
 - `test_timeseries_metrics.cpp`
 - `test_timeseries_q4_hardening_focused.cpp`
 - `test_timeseries_retention.cpp`
+- `test_sto08_temporal_correctness.cpp`
 
 The primary loop in `CMakeLists.txt` discovers each `test_*.cpp` file and
 registers a focused unit-test target through
@@ -34,11 +35,9 @@ registers a focused unit-test target through
 named `test_<stem>.cpp`, the target is `module_timeseries_<stem>_focused` and
 the CTest name is `<stem>_TimeseriesFocusedTests`.
 
-The autogen loop also selects `test_timeseries_*.cpp`, but reuses each source's
-canonical `_focused` executable and adds the legacy
-`*_timeseries_AutoFocusedTests` CTest name with the `autogen` label. This keeps
-existing CTest selection stable while compiling each source only once. If an
-autogen source has no canonical focused target, CMake configuration fails.
+Each source is registered exactly once. Alias and autogen registrations are
+intentionally not used, so a focused CTest run executes every added timeseries
+test source one time.
 
 Example commands, after the repository has been configured. Use the same
 configured `<build-dir>` for building the target and selecting its registered

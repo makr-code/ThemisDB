@@ -872,9 +872,12 @@ public:
     std::string getCompressionType() const;
 
     /// @brief Trigger manual compaction.
-    /// @param start_key Range start.
-    /// @param end_key Range end.
-    void compactRange(std::string_view start_key, std::string_view end_key);
+    /// @param start_key Range start; empty with @p end_key compacts the full keyspace.
+    /// @param end_key Range end; empty with @p start_key compacts the full keyspace.
+    /// @return Success, or a storage error when the database is unavailable or
+    ///         RocksDB cannot complete compaction.
+    [[nodiscard]] Result<void> compactRange(std::string_view start_key,
+                                            std::string_view end_key);
 
     /// @brief Flush memtable to disk.
     void flush();

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,10 +68,10 @@ Inputs include:
 Outputs include:
 
 - current-result recall / nDCG / MRR values,
-- previous result vectors (currently empty because `ExecuteQuery()` is a placeholder),
+- explicit current/previous result vectors and side states from the injected adapter,
 - batch averages for nonempty batches.
 
-`ValidateQuery()` does not return the previous metrics or a current-versus-previous delta. `RetrievalMetrics::HasRegression()` and `ComputeDeltas()` are separate helpers that callers can invoke with metrics they already have.
+`ValidateQuery()` returns previous metrics and baseline-minus-current deltas only for a complete comparison. Missing evidence, failed sides, malformed results, or invalid limits produce degraded/invalid state and do not publish a release decision.
 
 ## Monitoring signals
 

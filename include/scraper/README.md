@@ -38,7 +38,7 @@ All headers are included as `scraper/<header>.h` because in-tree builds expose
 | `scraper/gov_source_catalog.h` | Government source registry — `GovSourceCatalog`, `GovDataSource` |
 | `scraper/scraper_api_contract.h` | Error/result contract types and constants |
 | `scraper/scraper_burst_controller.h` | Optional per-seed token-bucket controller |
-| `scraper/scraper_diagnostics.h` | Standalone fault/event/sink types; not emitted by `ScraperPlugin` |
+| `scraper/scraper_diagnostics.h` | Fault/event/sink types emitted by `ScraperPlugin` through an injected sink |
 | `scraper/scraper_render_contract.h` | Standalone renderer-result and pagination predicates; not wired into `ScraperPlugin` |
 | `scraper/scraper_run_summary.h` | Standalone collector for explicitly emitted diagnostic events |
 | `scraper/scraper_robots.h`, `scraper/scraper_sitemap.h` | Helper declarations; not invoked by `ScraperPlugin`, omitted from `scraper_plugin` source list, and not covered by scoped scraper tests |
@@ -66,6 +66,7 @@ void setSearchEngine(std::shared_ptr<IScraperSearchEngine> se);
 void setJsRenderer(std::shared_ptr<IScraperJSRenderer> r);
 void setApiClient(std::shared_ptr<IScraperApiClient> c);
 void setHttpFetch(HttpFn fn);   // inject custom HTTP backend (replaces libcurl)
+void setDiagnosticSink(std::shared_ptr<IScraperDiagnosticSink> sink);
 ```
 
 ### `ScrapedDocument`
@@ -106,10 +107,16 @@ Counters returned by `scrape()`.
 | `docs_discarded` | Documents rejected by the evaluator |
 | `docs_written` | Documents successfully persisted |
 | `write_errors` | Persistence failures |
+| `fetch_errors` | Fetch/render failures |
+| `parse_errors` | HTML/API extraction rejects |
+| `evaluation_errors` | Invalid or throwing evaluator outcomes |
+| `flush_errors` | Final writer flush failures |
+| `degraded_operations` | Explicit fallback/degraded outcomes |
 | `urls_skipped` | Seeds skipped when an injected burst controller has no token |
 | `elapsed_ms` | Total run duration |
 
-`docs_accepted` counts documents that passed evaluation, even if the writer subsequently failed. The plugin does not include the result of `flush()` in the returned statistics.
+`docs_accepted` counts documents that passed evaluation, even if the writer
+subsequently failed. `flush_errors` exposes a failed final flush.
 
 ### `ScraperConfig`
 
@@ -126,17 +133,15 @@ Key sub-structs and their defaults:
 | `GapContext` | `gap_id`, `description`, `keywords` |
 | `CrawlOptions` | `max_depth=3`, `max_pages=500`, `user_agent`, `respect_robots=true`, `same_domain_only=true`, `request_delay_ms=250`, `render_mode=STATIC` |
 | `SearchOptions` | `enabled=true`, `queries`, `max_result_pages=10`, `results_per_page=20`, `result_list_selector` |
-| `ApiOptions` | `pagination_mode="page"`, `page_param="p"`, `results_field="results"`, `max_pages=20`, `headers`, `body_template` (parsed only; not applied by current `ScraperPlugin`) |
+| `ApiOptions` | `pagination_mode="page"`, `page_param="p"`, `results_field="results"`, `max_pages=20`, `headers`, `body_template` |
 | `LlmOptions` | `quality_threshold=0.65`, `model_path`, `temperature=0.1` |
 | `GovSourcesOptions` | `bund_enabled`, `bundeslaender_enabled`, `eu_enabled`, `source_ids`, `custom_catalog_path` |
 
 `ScraperConfig` also carries `seed_urls`, `whitelist`, and `blacklist` lists that
-feed into `UrlPolicy`. Important implementation limits: `max_depth`, crawl
-`max_pages`, `respect_robots`, `same_domain_only`, and `api_options` are parsed
-but not consumed by `ScraperPlugin`. `request_delay_ms` is used in the HTML
-search path, not API pagination. API endpoint limits come from the
-`ApiEndpointConfig` passed to the client (or a catalog source), not directly
-from `ScraperConfig::api_options`.
+feed into `UrlPolicy`. `max_pages` bounds HTML requests/renders and caps API
+pagination; `api_options` configures non-catalog endpoints. `max_depth`,
+`respect_robots`, and `same_domain_only` remain parsed but unenforced.
+`request_delay_ms` is used in the HTML search path, not API pagination.
 
 ### `ScraperRenderMode`
 
@@ -150,7 +155,10 @@ from `ScraperConfig::api_options`.
 ### `UrlPolicy`
 
 Controls which URLs may be scraped:
-- Whitelist: empty = allow all HTTP(S) URLs; non-empty = URL must match at least one prefix/limited `*` pattern. The plugin checks explicit seeds and HTML result URLs, but does not check selected catalog seed URLs and exempts the exact API endpoint during API-result filtering.
+- Whitelist: empty = allow all HTTP(S) URLs; non-empty = URL must match at
+  least one prefix/limited `*` pattern. The plugin checks explicit/catalog
+  seeds and HTML result URLs, and exempts the exact API endpoint during
+  API-result filtering.
 - Blacklist: URL matching any entry is blocked regardless of the whitelist.
 - Schemes `http` and `https` only. These string checks do not provide complete SSRF/egress protection; redirect destinations are not checked again.
 

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cassert>
 #include <mutex>
+#include <stdexcept>
 
 namespace themisdb {
 namespace temporal {
@@ -266,6 +267,11 @@ IntervalTreeIndex::removeKeyNode(std::unique_ptr<Node> root,
  * @details Calls: lk(), insertNode(), std::move(), push_back().
  */
 void IntervalTreeIndex::insert(const IntervalEntry& entry) {
+    if (entry.key.empty() || !entry.range.isValid()) {
+        throw std::invalid_argument(
+            "IntervalTreeIndex::insert: key and non-empty range required");
+    }
+
     std::unique_lock<std::shared_mutex> lk(mutex_);
     root_ = insertNode(std::move(root_), entry);
     ++size_;
@@ -416,6 +422,10 @@ size_t IntervalTreeIndex::treeHeight(const Node* n) noexcept {
 
 std::vector<IntervalEntry>
 IntervalTreeIndex::queryPoint(Timestamp t) const {
+    if (t == kMaxTimestamp) {
+        return {};
+    }
+
     std::shared_lock<std::shared_mutex> lk(mutex_);
     ++stats_.point_queries;
     std::vector<IntervalEntry> result;
@@ -434,6 +444,11 @@ IntervalTreeIndex::queryPoint(Timestamp t) const {
 
 std::vector<IntervalEntry>
 IntervalTreeIndex::queryOverlap(Timestamp from, Timestamp to) const {
+    if (from >= to) {
+        throw std::invalid_argument(
+            "IntervalTreeIndex::queryOverlap: from must be less than to");
+    }
+
     std::shared_lock<std::shared_mutex> lk(mutex_);
     ++stats_.overlap_queries;
     std::vector<IntervalEntry> result;
@@ -449,6 +464,11 @@ IntervalTreeIndex::queryOverlap(const TimeRange& range) const {
 std::vector<IntervalEntry>
 IntervalTreeIndex::queryKey(const std::string& key,
                              std::optional<TimeRange> range) const {
+    if (range.has_value() && !range->isValid()) {
+        throw std::invalid_argument(
+            "IntervalTreeIndex::queryKey: range must be non-empty");
+    }
+
     std::shared_lock<std::shared_mutex> lk(mutex_);
     const auto it = key_index_.find(key);
     if (it == key_index_.end()) return {};

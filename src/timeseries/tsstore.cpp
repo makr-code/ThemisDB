@@ -199,21 +199,31 @@ bool TSStore::matchesTagFilter(const DataPoint& point,
  * @return Return value.
  * @details Calls: find(), end().
  */
-int TSStore::checkAndUpdateWatermarkLocked(const std::string& wm_key, int64_t timestamp_ms) {
+int TSStore::checkWatermarkLocked(const std::string& wm_key,
+                                   int64_t timestamp_ms) const {
     auto it = watermarks_.find(wm_key);
     if (it != watermarks_.end()) {
         int64_t watermark = it->second;
-        if (timestamp_ms < watermark - config_.late_arrival_window_ms) {
+        if (timestamp_ms < watermark &&
+            (static_cast<uint64_t>(watermark) -
+             static_cast<uint64_t>(timestamp_ms)) >
+                static_cast<uint64_t>(config_.late_arrival_window_ms)) {
             return -1; // rejected: outside late-arrival window
         }
         if (timestamp_ms < watermark) {
             return 1;  // accepted: out-of-order but within window
         }
-        it->second = timestamp_ms; // advance watermark
         return 0; // in-order
     }
-    watermarks_[wm_key] = timestamp_ms;
     return 0; // first write for this series
+}
+
+void TSStore::updateWatermarkLocked(const std::string& wm_key,
+                                     int64_t timestamp_ms) {
+    auto [it, inserted] = watermarks_.try_emplace(wm_key, timestamp_ms);
+    if (!inserted && timestamp_ms > it->second) {
+        it->second = timestamp_ms;
+    }
 }
 
 /**
@@ -237,13 +247,20 @@ Result<void> TSStore::putDataPoint(const DataPoint& point) {
         span.recordError("Entity ID cannot be empty");
         return ErrVoid(errors::ErrorCode::ERR_API_INVALID_REQUEST, "Entity ID cannot be empty");
     }
+    if (point.metric.find(':') != std::string::npos ||
+        point.entity.find(':') != std::string::npos) {
+        span.recordError("Metric and entity IDs cannot contain ':'");
+        return ErrVoid(errors::ErrorCode::ERR_API_INVALID_REQUEST,
+                       "Metric and entity cannot contain ':'");
+    }
 
-    // Late-arrival / out-of-order check
+    const std::string wm_key = point.metric + ":" + point.entity;
+    std::unique_lock<std::mutex> watermark_lock(watermark_mutex_, std::defer_lock);
+    int watermark_result = 0;
     if (config_.late_arrival_window_ms > 0) {
-        std::lock_guard<std::mutex> lock(watermark_mutex_);
-        std::string wm_key = point.metric + ":" + point.entity;
-        int result = checkAndUpdateWatermarkLocked(wm_key, point.timestamp_ms);
-        if (result < 0) {
+        watermark_lock.lock();
+        watermark_result = checkWatermarkLocked(wm_key, point.timestamp_ms);
+        if (watermark_result < 0) {
             ooo_rejected_.fetch_add(1, std::memory_order_relaxed);
             if (metrics_) {
               metrics_->recordOutOfOrderWrite(point.metric, /*rejected=*/true);
@@ -254,7 +271,7 @@ Result<void> TSStore::putDataPoint(const DataPoint& point) {
                             "(window={}ms)",
                             point.timestamp_ms, config_.late_arrival_window_ms));
         }
-        if (result > 0) {
+        if (watermark_result > 0) {
             ooo_accepted_.fetch_add(1, std::memory_order_relaxed);
             if (metrics_) {
               metrics_->recordOutOfOrderWrite(point.metric, /*rejected=*/false);
@@ -276,6 +293,9 @@ Result<void> TSStore::putDataPoint(const DataPoint& point) {
     if (config_.compression == CompressionType::Gorilla && auto_buffer_ != nullptr) {
         auto status = auto_buffer_->push(point);
         if (status == TSAutoBuffer::PushStatus::OK) {
+            if (config_.late_arrival_window_ms > 0) {
+                updateWatermarkLocked(wm_key, point.timestamp_ms);
+            }
             THEMIS_DEBUG("Buffered single-point via TSAutoBuffer: metric={}, entity={}, ts={}",
                          point.metric, point.entity, point.timestamp_ms);
             return OkVoid();
@@ -306,6 +326,9 @@ Result<void> TSStore::putDataPoint(const DataPoint& point) {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        fmt::format("Failed to write data point {}: {}", key, s.ToString()));
     }
+    if (config_.late_arrival_window_ms > 0) {
+        updateWatermarkLocked(wm_key, point.timestamp_ms);
+    }
     
     THEMIS_DEBUG("Wrote data point: metric={}, entity={}, timestamp={}, value={}, compression={}", 
                  point.metric, point.entity, point.timestamp_ms, point.value,
@@ -321,6 +344,11 @@ Result<void> TSStore::putDataPoint(const DataPoint& point) {
  * @details Calls: Tracer::startSpan(), setAttribute(), size(), std::chrono::steady_clock::now(), empty(), OkVoid(), ErrVoid(), push_back().
  */
 Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
+    return putDataPointsInternal(points, true);
+}
+
+Result<void> TSStore::putDataPointsInternal(const std::vector<DataPoint>& points,
+                                            bool validate_watermarks) {
     auto span = Tracer::startSpan("TSStore.putDataPoints");
     span.setAttribute("batch_size", static_cast<int64_t>(points.size()));
     auto start_time = std::chrono::steady_clock::now();
@@ -328,6 +356,36 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
     if (points.empty()) {
         return OkVoid();
     }
+
+    std::unique_lock<std::mutex> watermark_lock(watermark_mutex_, std::defer_lock);
+    if (validate_watermarks && config_.late_arrival_window_ms > 0) {
+        watermark_lock.lock();
+    }
+    std::unordered_map<std::string, int64_t> pending_watermarks;
+    const auto check_pending_watermark = [&](const std::string& key,
+                                             int64_t timestamp) {
+        const auto pending = pending_watermarks.find(key);
+        if (pending == pending_watermarks.end()) {
+            return checkWatermarkLocked(key, timestamp);
+        }
+        if (timestamp < pending->second &&
+            (static_cast<uint64_t>(pending->second) -
+             static_cast<uint64_t>(timestamp)) >
+                static_cast<uint64_t>(config_.late_arrival_window_ms)) {
+            return -1;
+        }
+        return timestamp < pending->second ? 1 : 0;
+    };
+    const auto stage_watermark = [&](const std::string& key, int64_t timestamp) {
+        const auto acknowledged = watermarks_.find(key);
+        if (acknowledged != watermarks_.end()) {
+            timestamp = std::max(timestamp, acknowledged->second);
+        }
+        auto [it, inserted] = pending_watermarks.try_emplace(key, timestamp);
+        if (!inserted && timestamp > it->second) {
+            it->second = timestamp;
+        }
+    };
     
     // STORAGE METHOD: Batch with Gorilla Compression (if enabled)
     // If Gorilla compression is enabled, points are:
@@ -342,9 +400,11 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
         // Group points by metric:entity
         std::map<std::string, std::vector<DataPoint>> grouped;
         for (const auto& point : points) {
-            if (point.metric.empty() || point.entity.empty()) {
+            if (point.metric.empty() || point.entity.empty() ||
+                point.metric.find(':') != std::string::npos ||
+                point.entity.find(':') != std::string::npos) {
                 return ErrVoid(errors::ErrorCode::ERR_API_INVALID_REQUEST,
-                               "Invalid data point: metric and entity cannot be empty");
+                               "Invalid data point: metric/entity must be non-empty and cannot contain ':'");
             }
             std::string group_key = point.metric + ":" + point.entity;
             grouped[group_key].push_back(point);
@@ -360,10 +420,9 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
                 });
 
             // Late-arrival / out-of-order check per group (sorted ascending)
-            if (config_.late_arrival_window_ms > 0) {
-                std::lock_guard<std::mutex> lock(watermark_mutex_);
+            if (validate_watermarks && config_.late_arrival_window_ms > 0) {
                 for (const auto& p : group_points) {
-                    int r = checkAndUpdateWatermarkLocked(group_key, p.timestamp_ms);
+                    int r = check_pending_watermark(group_key, p.timestamp_ms);
                     if (r < 0) {
                         ooo_rejected_.fetch_add(1, std::memory_order_relaxed);
                         if (metrics_) {
@@ -375,6 +434,7 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
                                         "(window={}ms)",
                                         p.timestamp_ms, config_.late_arrival_window_ms));
                     }
+                    stage_watermark(group_key, p.timestamp_ms);
                     if (r > 0) {
                         ooo_accepted_.fetch_add(1, std::memory_order_relaxed);
                         if (metrics_) {
@@ -474,6 +534,13 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
             return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                            fmt::format("Failed to write batch: {}", s.ToString()));
         }
+
+        if (validate_watermarks && config_.late_arrival_window_ms > 0) {
+            for (const auto& point : points) {
+                updateWatermarkLocked(point.metric + ":" + point.entity,
+                                      point.timestamp_ms);
+            }
+        }
         
         THEMIS_INFO("Wrote Gorilla-compressed batch of {} data points ({} chunks)", 
             points.size(),grouped.size());
@@ -487,16 +554,17 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
     rocksdb::WriteBatch batch;
     
     for (const auto& point : points) {
-        if (point.metric.empty() || point.entity.empty()) {
+        if (point.metric.empty() || point.entity.empty() ||
+            point.metric.find(':') != std::string::npos ||
+            point.entity.find(':') != std::string::npos) {
             return ErrVoid(errors::ErrorCode::ERR_API_INVALID_REQUEST,
-                           "Invalid data point: metric and entity cannot be empty");
+                           "Invalid data point: metric/entity must be non-empty and cannot contain ':'");
         }
 
         // Late-arrival / out-of-order check (no-compression path)
-        if (config_.late_arrival_window_ms > 0) {
-            std::lock_guard<std::mutex> lock(watermark_mutex_);
+        if (validate_watermarks && config_.late_arrival_window_ms > 0) {
             std::string wm_key = point.metric + ":" + point.entity;
-            int r = checkAndUpdateWatermarkLocked(wm_key, point.timestamp_ms);
+            int r = check_pending_watermark(wm_key, point.timestamp_ms);
             if (r < 0) {
                 ooo_rejected_.fetch_add(1, std::memory_order_relaxed);
                 if (metrics_) {
@@ -507,6 +575,7 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
                                 "(window={}ms)",
                                 point.timestamp_ms, config_.late_arrival_window_ms));
             }
+            stage_watermark(wm_key, point.timestamp_ms);
             if (r > 0) {
                 ooo_accepted_.fetch_add(1, std::memory_order_relaxed);
                 if (metrics_) {
@@ -536,6 +605,13 @@ Result<void> TSStore::putDataPoints(const std::vector<DataPoint>& points) {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        fmt::format("Failed to write batch of {} data points: {}",points.size(), s.ToString()));
     }
+
+    if (validate_watermarks && config_.late_arrival_window_ms > 0) {
+        for (const auto& point : points) {
+            updateWatermarkLocked(point.metric + ":" + point.entity,
+                                  point.timestamp_ms);
+        }
+    }
     
     THEMIS_INFO("Wrote batch of {} data points (raw)",points.size());
     return OkVoid();
@@ -557,6 +633,37 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
         return Ok(result);
     }
 
+    std::unique_lock<std::mutex> watermark_lock(watermark_mutex_, std::defer_lock);
+    if (config_.late_arrival_window_ms > 0) {
+        watermark_lock.lock();
+    }
+    std::vector<bool> row_committed(rows.size(), false);
+    std::unordered_map<std::string, int64_t> pending_watermarks;
+    const auto check_pending_watermark = [&](const std::string& key,
+                                             int64_t timestamp) {
+        const auto pending = pending_watermarks.find(key);
+        if (pending == pending_watermarks.end()) {
+            return checkWatermarkLocked(key, timestamp);
+        }
+        if (timestamp < pending->second &&
+            (static_cast<uint64_t>(pending->second) -
+             static_cast<uint64_t>(timestamp)) >
+                static_cast<uint64_t>(config_.late_arrival_window_ms)) {
+            return -1;
+        }
+        return timestamp < pending->second ? 1 : 0;
+    };
+    const auto stage_watermark = [&](const std::string& key, int64_t timestamp) {
+        const auto acknowledged = watermarks_.find(key);
+        if (acknowledged != watermarks_.end()) {
+            timestamp = std::max(timestamp, acknowledged->second);
+        }
+        auto [it, inserted] = pending_watermarks.try_emplace(key, timestamp);
+        if (!inserted && timestamp > it->second) {
+            it->second = timestamp;
+        }
+    };
+
     if (config_.compression == CompressionType::Gorilla) {
         // Group by metric:entity preserving string_view lifetimes via indexed groups.
         // Key: owned string "metric:entity", Value: vector of row indices.
@@ -566,16 +673,18 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
         // Validate and group
         for (size_t i = 0; i < rows.size(); ++i) {
             const auto& row = rows[i];
-            if (row.metric.empty() || row.entity.empty()) {
-                result.row_errors.emplace_back(i, "metric and entity cannot be empty");
+            if (row.metric.empty() || row.entity.empty() ||
+                row.metric.find(':') != std::string_view::npos ||
+                row.entity.find(':') != std::string_view::npos) {
+                result.row_errors.emplace_back(
+                    i, "metric/entity must be non-empty and cannot contain ':'");
                 ++result.failed_count;
                 continue;
             }
             // Late-arrival / out-of-order check
             if (config_.late_arrival_window_ms > 0) {
                 std::string wm_key; wm_key.reserve(row.metric.size() + 1 + row.entity.size() ); wm_key.append(row.metric).append(":").append(row.entity);
-                std::lock_guard<std::mutex> lock(watermark_mutex_);
-                int r = checkAndUpdateWatermarkLocked(wm_key, row.timestamp_ms);
+                int r = check_pending_watermark(wm_key, row.timestamp_ms);
                 if (r < 0) {
                     ooo_rejected_.fetch_add(1, std::memory_order_relaxed);
                     if (metrics_) {
@@ -592,6 +701,7 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
                       metrics_->recordOutOfOrderWrite(std::string(row.metric), false);
                     }
                 }
+                stage_watermark(wm_key, row.timestamp_ms);
             }
             std::string gk; gk.reserve(row.metric.size() + 1 + row.entity.size() ); gk.append(row.metric).append(":").append(row.entity);
             groups[gk].push_back(i);
@@ -664,6 +774,9 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
                 } else {
                     batch.Put(chunk_key, value);
                 }
+                for (const size_t idx : indices) {
+                    row_committed[idx] = true;
+                }
 
                 if (metrics_) {
                     size_t uncompressed = indices.size() * (sizeof(int64_t) + sizeof(double));
@@ -687,6 +800,16 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
                 std::string("putBatch WriteBatch failed: ") + s.ToString());
         }
 
+        if (config_.late_arrival_window_ms > 0) {
+            for (size_t i = 0; i < rows.size(); ++i) {
+                if (row_committed[i]) {
+                    updateWatermarkLocked(
+                        std::string(rows[i].metric) + ":" + std::string(rows[i].entity),
+                        rows[i].timestamp_ms);
+                }
+            }
+        }
+
         result.ok_count = rows.size() - result.failed_count;
         auto latency_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - start_time).count();
@@ -700,16 +823,18 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
 
     for (size_t i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
-        if (row.metric.empty() || row.entity.empty()) {
-            result.row_errors.emplace_back(i, "metric and entity cannot be empty");
+        if (row.metric.empty() || row.entity.empty() ||
+            row.metric.find(':') != std::string_view::npos ||
+            row.entity.find(':') != std::string_view::npos) {
+            result.row_errors.emplace_back(
+                i, "metric/entity must be non-empty and cannot contain ':'");
             ++result.failed_count;
             continue;
         }
 
         if (config_.late_arrival_window_ms > 0) {
             std::string wm_key; wm_key.reserve(row.metric.size() + 1 + row.entity.size() ); wm_key.append(row.metric).append(":").append(row.entity);
-            std::lock_guard<std::mutex> lock(watermark_mutex_);
-            int r = checkAndUpdateWatermarkLocked(wm_key, row.timestamp_ms);
+            int r = check_pending_watermark(wm_key, row.timestamp_ms);
             if (r < 0) {
                 ooo_rejected_.fetch_add(1, std::memory_order_relaxed);
                 if (metrics_) {
@@ -725,6 +850,7 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
                   metrics_->recordOutOfOrderWrite(std::string(row.metric), false);
                 }
             }
+            stage_watermark(wm_key, row.timestamp_ms);
         }
 
         std::string key = makeKey(std::string(row.metric), std::string(row.entity),
@@ -741,6 +867,7 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
         } else {
             batch.Put(key, value);
         }
+        row_committed[i] = true;
     }
 
     rocksdb::WriteOptions write_opts;
@@ -748,6 +875,16 @@ Result<TSStore::BatchWriteResult> TSStore::putBatch(std::span<const TSRow> rows)
     if (!s.ok()) {
         return Err<BatchWriteResult>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
             std::string("putBatch WriteBatch failed: ") + s.ToString());
+    }
+
+    if (config_.late_arrival_window_ms > 0) {
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (row_committed[i]) {
+                updateWatermarkLocked(
+                    std::string(rows[i].metric) + ":" + std::string(rows[i].entity),
+                    rows[i].timestamp_ms);
+            }
+        }
     }
 
     result.ok_count = rows.size() - result.failed_count;
@@ -804,6 +941,10 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         return Err<std::vector<DataPoint>>(errors::ErrorCode::ERR_API_INVALID_REQUEST,
                                              "Metric name is required");
     }
+    if (options.limit == 0 ||
+        options.from_timestamp_ms > options.to_timestamp_ms) {
+        return Ok(std::vector<DataPoint>{});
+    }
     
     // Scan both raw data (ts:) and compressed chunks (tsc:)
     rocksdb::ReadOptions read_opts;
@@ -820,15 +961,13 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
             "Failed to create time-series query iterator");
     }
     
-    size_t count = 0;
-    
     // First, scan raw data points (ts: prefix)
     {
         std::string start_key, end_key;
         
         if (options.entity.has_value()) {
-            start_key = makeKey(options.metric, *options.entity, options.from_timestamp_ms);
-            end_key = makeKey(options.metric, *options.entity, options.to_timestamp_ms);
+            start_key = KEY_PREFIX + options.metric + ":" + *options.entity + ":";
+            end_key = KEY_PREFIX + options.metric + ":" + *options.entity + ";";
         } else {
             start_key = KEY_PREFIX + options.metric + ":";
             end_key = KEY_PREFIX + options.metric + ";";
@@ -836,7 +975,7 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         
         it->Seek(start_key);
         
-        while (it->Valid() && count < options.limit) {
+        while (it->Valid()) {
             std::string key = it->key().ToString();
             
             if (key > end_key) {
@@ -866,7 +1005,6 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                     point.timestamp_ms <= options.to_timestamp_ms &&
                     matchesTagFilter(point, options.tag_filter)) {
                     results.push_back(point);
-                    count++;
                 }
             } catch (const std::exception& e) {
                 THEMIS_WARN("Failed to parse data point at key {}: {}", key, e.what());
@@ -882,7 +1020,7 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
     }
     
     // Second, scan Gorilla-compressed chunks (tsc: prefix)
-    if (count < options.limit) {
+    {
         std::string start_key, end_key;
         
         if (options.entity.has_value()) {
@@ -895,7 +1033,7 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         
         it->Seek(start_key);
         
-        while (it->Valid() && count < options.limit) {
+        while (it->Valid()) {
             std::string key = it->key().ToString();
             
             if (key > end_key) {
@@ -1012,15 +1150,10 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                 GorillaSIMDDecoder decoder(raw_data);
                 std::vector<std::pair<int64_t, double>> chunk_points;
                 if (options.work_meter) {
-                    const auto remaining_points = options.limit - count;
-                    const auto max_decode_points =
-                        remaining_points == std::numeric_limits<std::size_t>::max()
-                            ? remaining_points
-                            : remaining_points + 1;
-                    chunk_points.reserve(std::min<std::size_t>(128, max_decode_points));
+                    chunk_points.reserve(128);
                     bool work_budget_exhausted = false;
                     decoder.decodeAtMost(
-                        chunk_points, max_decode_points, [&] {
+                        chunk_points, std::numeric_limits<std::size_t>::max(), [&] {
                             if (!meterWork(1, 0)) {
                                 work_budget_exhausted = true;
                                 return false;
@@ -1029,12 +1162,6 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                         });
                     if (work_budget_exhausted) {
                         return budgetExceeded();
-                    }
-                    if (max_decode_points > remaining_points &&
-                        chunk_points.size() == max_decode_points) {
-                        return Err<std::vector<DataPoint>>(
-                            errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
-                            "Time-series compressed chunk exceeds the bounded decode limit");
                     }
                 } else {
                     chunk_points.reserve(128); // typical gorilla_batch_size
@@ -1066,10 +1193,6 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
                     
                     if (matchesTagFilter(dp, options.tag_filter)) {
                         results.push_back(dp);
-                        count++;
-                        if (count >= options.limit) {
-                          break;
-                        }
                     }
                 }
                 
@@ -1091,6 +1214,9 @@ TSStore::queryInternal(const QueryOptions& options, bool fail_on_decode_error) c
         [](const DataPoint& a, const DataPoint& b) {
             return a.timestamp_ms < b.timestamp_ms;
         });
+    if (results.size() > options.limit) {
+        results.resize(options.limit);
+    }
     
     if (!it->status().ok()) {
         return Err<std::vector<DataPoint>>(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
@@ -1402,6 +1528,7 @@ size_t TSStore::deleteOldDataForMetric(const std::string& metric, int64_t before
     }
 
     rocksdb::WriteBatch batch;
+    std::unordered_set<std::string> rewritten_chunk_keys;
     it->Seek(prefix);
     while (it->Valid()) {
         std::string key = it->key().ToString();
@@ -1418,6 +1545,206 @@ size_t TSStore::deleteOldDataForMetric(const std::string& metric, int64_t before
             deleted_count++;
         }
         it->Next();
+    }
+
+    const std::string chunk_prefix = std::string(GORILLA_CHUNK_PREFIX) + metric + ":";
+    it->Seek(chunk_prefix);
+    while (it->Valid()) {
+        const std::string key = it->key().ToString();
+        if (key.compare(0, chunk_prefix.size(), chunk_prefix) != 0) {
+            break;
+        }
+        if (rewritten_chunk_keys.contains(key)) {
+            it->Next();
+            continue;
+        }
+
+        try {
+            nlohmann::json chunk_meta = nlohmann::json::parse(it->value().ToString());
+            std::vector<uint8_t> raw_data;
+            if (chunk_meta.contains("data") && chunk_meta["data"].is_binary()) {
+                raw_data = chunk_meta["data"].get<std::vector<uint8_t>>();
+            } else if (chunk_meta.contains("data") && chunk_meta["data"].is_array()) {
+                raw_data = chunk_meta["data"].get<std::vector<uint8_t>>();
+            } else if (chunk_meta.contains("data") &&
+                       chunk_meta["data"].is_object() &&
+                       chunk_meta["data"].contains("bytes") &&
+                       chunk_meta["data"]["bytes"].is_array()) {
+                raw_data =
+                    chunk_meta["data"]["bytes"].get<std::vector<uint8_t>>();
+            } else {
+                throw std::runtime_error("unsupported compressed data encoding");
+            }
+
+            const std::size_t pos1 = std::strlen(GORILLA_CHUNK_PREFIX);
+            const std::size_t pos2 = key.find(':', pos1);
+            const std::size_t pos3 = pos2 == std::string::npos
+                ? std::string::npos : key.find(':', pos2 + 1);
+            const std::size_t pos4 = pos3 == std::string::npos
+                ? std::string::npos : key.find(':', pos3 + 1);
+            if (pos2 == std::string::npos || pos3 == std::string::npos ||
+                pos4 == std::string::npos) {
+                throw std::runtime_error("malformed compressed chunk key");
+            }
+
+            const std::string entity = key.substr(pos2 + 1, pos3 - pos2 - 1);
+            const std::string series_id = metric + ":" + entity;
+            const std::string chunk_range =
+                "[" + key.substr(pos3 + 1, pos4 - pos3 - 1) + "," +
+                key.substr(pos4 + 1) + "]";
+            const bool encrypted =
+                chunk_meta.value("encryption", "") == "aes-256-gcm";
+            if (encrypted) {
+                if (!enc_chunk_store_) {
+                    throw std::runtime_error("encrypted chunk store is unavailable");
+                }
+                raw_data = enc_chunk_store_->decryptChunk(
+                    series_id, raw_data, chunk_range);
+            }
+
+            GorillaSIMDDecoder decoder(raw_data);
+            std::vector<std::pair<int64_t, double>> decoded;
+            decoder.decodeAll(decoded);
+            if (decoder.hasError()) {
+                throw std::runtime_error("Gorilla chunk decode failed");
+            }
+
+            std::vector<std::pair<int64_t, double>> retained;
+            retained.reserve(decoded.size());
+            for (const auto& point : decoded) {
+                if (point.first < before_timestamp_ms) {
+                    ++deleted_count;
+                } else {
+                    retained.push_back(point);
+                }
+            }
+
+            if (retained.empty()) {
+                if (cf_) {
+                    batch.Delete(cf_, key);
+                } else {
+                    batch.Delete(key);
+                }
+            } else if (retained.size() != decoded.size()) {
+                GorillaEncoder encoder;
+                for (const auto& point : retained) {
+                    encoder.add(point.first, point.second);
+                }
+                auto encoded = encoder.finish();
+                const std::string replacement_key =
+                    std::string(GORILLA_CHUNK_PREFIX) + metric + ":" + entity +
+                    ":" + std::to_string(retained.front().first) + ":" +
+                    std::to_string(retained.back().first);
+                const std::string replacement_range =
+                    "[" + std::to_string(retained.front().first) + "," +
+                    std::to_string(retained.back().first) + "]";
+                nlohmann::json replacement = chunk_meta;
+                bool replacement_encrypted = encrypted;
+                if (replacement_key != key) {
+                    std::string existing_value;
+                    rocksdb::ReadOptions read_opts;
+                    auto existing_status = cf_
+                        ? db_->Get(read_opts, cf_, replacement_key, &existing_value)
+                        : db_->Get(read_opts, replacement_key, &existing_value);
+                    if (existing_status.ok()) {
+                        auto existing_meta =
+                            nlohmann::json::parse(existing_value);
+                        std::vector<uint8_t> existing_raw_data;
+                        if (existing_meta.contains("data") &&
+                            existing_meta["data"].is_binary()) {
+                            existing_raw_data =
+                                existing_meta["data"].get<std::vector<uint8_t>>();
+                        } else if (existing_meta.contains("data") &&
+                                   existing_meta["data"].is_array()) {
+                            existing_raw_data =
+                                existing_meta["data"].get<std::vector<uint8_t>>();
+                        } else if (existing_meta.contains("data") &&
+                                   existing_meta["data"].is_object() &&
+                                   existing_meta["data"].contains("bytes") &&
+                                   existing_meta["data"]["bytes"].is_array()) {
+                            existing_raw_data =
+                                existing_meta["data"]["bytes"]
+                                    .get<std::vector<uint8_t>>();
+                        } else {
+                            throw std::runtime_error(
+                                "destination compressed data encoding is unsupported");
+                        }
+                        const bool existing_encrypted =
+                            existing_meta.value("encryption", "") == "aes-256-gcm";
+                        if (existing_encrypted) {
+                            if (!enc_chunk_store_) {
+                                throw std::runtime_error(
+                                    "encrypted destination chunk store is unavailable");
+                            }
+                            existing_raw_data = enc_chunk_store_->decryptChunk(
+                                series_id, existing_raw_data, replacement_range);
+                            replacement_encrypted = true;
+                        }
+                        GorillaSIMDDecoder existing_decoder(existing_raw_data);
+                        std::vector<std::pair<int64_t, double>> existing_points;
+                        existing_decoder.decodeAll(existing_points);
+                        if (existing_decoder.hasError()) {
+                            throw std::runtime_error(
+                                "destination Gorilla chunk decode failed");
+                        }
+                        for (const auto& existing_point : existing_points) {
+                            if (existing_point.first >= before_timestamp_ms) {
+                                retained.push_back(existing_point);
+                            }
+                        }
+                        std::sort(retained.begin(), retained.end(),
+                                  [](const auto& lhs, const auto& rhs) {
+                                      return lhs.first < rhs.first;
+                                  });
+                        retained.erase(
+                            std::unique(retained.begin(), retained.end(),
+                                        [](const auto& lhs, const auto& rhs) {
+                                            return lhs.first == rhs.first;
+                                        }),
+                            retained.end());
+                        encoded.clear();
+                        GorillaEncoder merged_encoder;
+                        for (const auto& point : retained) {
+                            merged_encoder.add(point.first, point.second);
+                        }
+                        encoded = merged_encoder.finish();
+                        rewritten_chunk_keys.insert(replacement_key);
+                    } else if (!existing_status.IsNotFound()) {
+                        throw std::runtime_error(
+                            "failed to inspect destination Gorilla chunk: " +
+                            existing_status.ToString());
+                    }
+                }
+                replacement["count"] = retained.size();
+                if (replacement_encrypted) {
+                    replacement["encryption"] = "aes-256-gcm";
+                    auto encrypted_chunk = enc_chunk_store_->encryptChunk(
+                        series_id, encoded, replacement_range);
+                    replacement["key_id"] = encrypted_chunk.key_id;
+                    replacement["data"] =
+                        nlohmann::json::binary(encrypted_chunk.blob);
+                } else {
+                    replacement["data"] = nlohmann::json::binary(encoded);
+                }
+                if (cf_) {
+                    batch.Delete(cf_, key);
+                    batch.Put(cf_, replacement_key, replacement.dump());
+                } else {
+                    batch.Delete(key);
+                    batch.Put(replacement_key, replacement.dump());
+                }
+            }
+        } catch (const std::exception& e) {
+            THEMIS_ERROR("Failed to apply retention to Gorilla chunk {}: {}",
+                         key, e.what());
+            return 0;
+        }
+        it->Next();
+    }
+    if (!it->status().ok()) {
+        THEMIS_ERROR("Retention scan failed for metric {}: {}",
+                     metric, it->status().ToString());
+        return 0;
     }
     if (deleted_count > 0) {
         rocksdb::WriteOptions write_opts;

@@ -30,9 +30,9 @@ namespace tensor {
 enum class OperatorType {
     /// Walsh-Hadamard Transform (real-valued butterfly proxy for DFT).
     FOURIER,
-    /// Radon transform (not yet implemented — STUB #171).
+    /// Radon transform through the native kernel or an injected per-fiber backend.
     RADON,
-    /// Green's function operator (not yet implemented — STUB #171).
+    /// Green operator through the native kernel or an injected per-fiber backend.
     GREENS_FUNCTION,
 };
 
@@ -103,10 +103,11 @@ public:
      *                    powers of 2 for FOURIER).
      * @param precision   Relative reconstruction error tolerance.
      *
-     * @throws std::invalid_argument  If grid_shape is empty or any mode size
-     *                                is not a positive power of 2 (FOURIER).
-     * @throws std::logic_error       If type is RADON or GREENS_FUNCTION
-     *                                (not yet implemented — STUB #171).
+     * @throws std::invalid_argument If grid_shape is empty, any mode is zero,
+     *         precision is not finite/positive, or a FOURIER mode is not a
+     *         power of two.
+     * @throws std::logic_error If RADON or GREENS_FUNCTION has neither its
+     *                          compiled native backend nor an injected backend.
      */
     [[nodiscard]] static TensorButterflyOperator
         build(OperatorType type,
@@ -131,8 +132,10 @@ public:
      *
      * @return  Transformed TTTrain with the same shape as `data`.
      *
-     * @throws std::invalid_argument  If data shape is incompatible with the operator.
-     * @throws std::logic_error       If operator type is not yet implemented.
+     * @throws std::invalid_argument If the mode shape, rank chain, core data
+     *                               lengths, or values are invalid.
+     * @throws std::logic_error If a bridge backend was removed after build or
+     *                          changes the supplied fiber length.
      */
     [[nodiscard]] storage::TTTrain apply(const storage::TTTrain& data) const;
 

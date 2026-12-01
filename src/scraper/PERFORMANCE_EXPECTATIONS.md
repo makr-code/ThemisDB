@@ -4,7 +4,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-10-31<br>
+**Last Updated:** 2026-12-01<br>
 **Status:** review
 
 **AI_Used:** true
@@ -24,6 +24,24 @@ Exact model backend not verifiable from final document text alone.
 | `bench_scraper_pipeline_depth` | `BM_PIPE01_BatchEmit1000`, `BM_PIPE02_SummaryAggregation10k`, `BM_PIPE03_ScrapeRequestBatchAlloc`, `BM_PIPE04_FaultClassLoop10k` | PIPE-01..04; target labels include 500 µs/batch, 5 ms total, 200 µs/batch, and 10 µs/batch respectively |
 
 These are source-declared label strings, not measured results or demonstrated release baselines; the labels do not establish that the benchmark calculates p99 percentiles. A benchmark run, suitable measurement method, hardware profile, and baseline evidence are required before claiming that a threshold is met.
+
+## Evidence Gates
+
+Before a scraper performance or v3.0.0 readiness claim:
+
+1. Run a deterministic canonical `src/scraper` fixture covering fetch, extract,
+   evaluate, and write, including malformed input, degraded fallback, and
+   failure injection.
+2. Require zero writes of artifacts that violate the extraction or score
+   validation gate, and reconcile accepted/discarded/written/error counters.
+3. Record build flags, CPU/OS, compiler, workload size/content distribution,
+   p50/p95/p99 latency, documents/s, peak RSS, and error rate. Store raw output
+   next to the baseline.
+4. Treat request, pagination, JS timeout, response-size, and diagnostic limits
+   as correctness/safety gates independent of throughput. A fast run that
+   exceeds a bound is a failed run.
+5. Compare future runs on the same workload/hardware. No acceleration or tail
+   latency claim is supported solely by the helper benchmark labels above.
 
 ## Limits and Follow-up
 

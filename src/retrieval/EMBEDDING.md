@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,14 +54,14 @@ These are metadata fields; this module does not perform model adaptation or depl
 - comparison deltas,
 - total relevant count.
 
-The metric structure can hold these values, but the validator's query executor returns no results and `ValidateQuery()` does not return a comparison delta. It is not currently evidence of measured behavior across real index versions.
+The metric structure can hold these values, and an injected adapter now produces two-sided deltas only for complete evidence. The repository supplies no real index adapter, so it remains not evidence of measured behavior across real index versions.
 
 ## Assumptions and boundaries
 
 The current representation model assumes:
 
 - the artifact classes do not contain or generate embedding vectors,
-- `DualReadValidator` consumes results only from its current query implementation, which is a placeholder,
+- `DualReadValidator` consumes results from an application-supplied query adapter,
 - ground-truth judgments are provided by callers through `SetGroundTruth()`,
 - policy and verification fields are metadata; lifecycle or deployment policy is not enforced here.
 

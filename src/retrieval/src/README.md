@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,9 +24,9 @@ pinned-key primitive. The target also compiles the existing RAG quality gate
 controller implementation for the artifact deployment boundary.
 
 `dual_read_validator.cpp` is a sibling of this directory, not a file in it. It
-implements `DualReadValidator`, but it is not included in the
-`themis_retrieval` static library source list. Its query executor is currently
-a placeholder that returns no results.
+implements `DualReadValidator` and is included in the `themis_retrieval` static
+library. Its caller-supplied adapter boundary returns explicit completion
+states rather than placeholder results.
 
 No separate `retrieval_tests` target or `retrieval_engine.h` exists for this
 module. Focused test registration and synthetic benchmark details are

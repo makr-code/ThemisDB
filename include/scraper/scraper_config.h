@@ -68,7 +68,8 @@ struct CrawlOptions {
     int         request_delay_ms = 250;    ///< Polite delay between requests
     ScraperRenderMode render_mode = ScraperRenderMode::STATIC;
     std::string js_renderer_cmd;           ///< Path/command for headless renderer
-    int         js_timeout_ms    = 10000;  ///< Max wait for JS rendering
+    /// Max wait for JS rendering; initialize() requires 1..kMaxRenderTimeout.
+    int         js_timeout_ms    = 10000;
 };
 
 struct SearchOptions {
@@ -82,19 +83,20 @@ struct SearchOptions {
 };
 
 struct ApiOptions {
-    /// "page" | "cursor" | "offset" | "none"
+    /// "page" | "cursor" | "offset" | "none"; other values fail initialization.
     std::string pagination_mode  = "page";
     std::string page_param       = "p";
     std::string cursor_field     = "next_cursor";
     std::string results_field    = "results";
-    int         max_pages        = 20;
+    int         max_pages        = 20; ///< Must be > 0.
     std::map<std::string, std::string> headers;
     /// POST body template; {{QUERY}} and {{PAGE}} are replaced at runtime.
     std::string body_template;
 };
 
 struct LlmOptions {
-    double      quality_threshold = 0.65;  ///< Documents below this are discarded
+    /// Documents below this finite [0,1] threshold are discarded.
+    double      quality_threshold = 0.65;
     std::string model_path;                ///< GGUF path; empty = use plugin manager
     double      temperature       = 0.1;
 };

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,9 +31,9 @@ Exact model backend not verifiable from final document text alone.
 `src/retrieval/` currently contains two separate surfaces:
 
 - The `themis_retrieval` static library builds `src/lora_package.cc`, `src/lora_package_config.cc`, and `../../src/rag/deployment_gate_controller.cpp`. Its declarations are in `src/retrieval/include/lora_package.h`; the target exposes that directory and the repository `include/` directory publicly, links `nlohmann_json` and RocksDB, and requires C++20. It also uses `themis_core`, yaml-cpp, and OpenSSL Crypto privately.
-- `DualReadValidator` and `RetrievalMetrics` are declared in `include/retrieval/dual_read_validator.h` and implemented in `src/retrieval/dual_read_validator.cpp`. The validator implementation is not part of the `themis_retrieval` source list.
+- `DualReadValidator` and `RetrievalMetrics` are declared in `include/retrieval/dual_read_validator.h`, implemented in `src/retrieval/dual_read_validator.cpp`, and compiled into `themis_retrieval`.
 
-The top-level `include/retrieval/retrieval.h` is currently a placeholder umbrella header. It includes and declares no retrieval API. This module is not a general ANN, hybrid-search, reranking, embedding, or RAG execution stack.
+The top-level `include/retrieval/retrieval.h` exposes the dual-read validator contract. This module is not a general ANN, hybrid-search, reranking, embedding, or RAG execution stack.
 
 ## Artifact store behavior and limits
 
@@ -51,7 +51,7 @@ Product deployment is allowed only via `deployProduct()`: it checks signed packa
 
 ## Dual-read validation behavior and limits
 
-`DualReadValidator::ExecuteQuery()` is a placeholder that returns an empty result vector. `ValidateQuery()` obtains judgments from the map populated by `SetGroundTruth()`, invokes the placeholder for both index paths, and returns current-result metrics plus both result lists. It logs a previous-result metric but does not calculate or return a current-versus-previous delta. Missing ground-truth entries return an empty vector; empty results or judgments yield zero-valued quality metrics. `RetrievalMetrics` separately exposes `HasRegression()` and `ComputeDeltas()`.
+`DualReadValidator` requires a caller-owned query adapter; the default-unconfigured state is explicitly degraded and never appears as a successful empty comparison. The adapter is called once per current/baseline side with no retry or serving fallback. Context-aware overloads propagate `themis::query::RequestContext`, stop before/after callbacks, and discard late results after cancellation or deadline expiry. Expected index generation/corpus/model identity and judgment version/digest are carried into the evidence and mismatches are degraded. A complete comparison returns both metrics and baseline-minus-current deltas. Missing or judged-empty judgments are degraded, failed query states are retained, malformed result IDs/ranks/scores are invalid, and `top_k`, batch size, and retained result counts are bounded. Ground truth replacement is synchronized and each batch uses one pinned snapshot. This validates an injected owner adapter, not a production index service; repository source still provides no live index wiring.
 
 ## Build and tests
 

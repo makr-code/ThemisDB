@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -29,7 +29,14 @@ for module maturity and release readiness.
   the scheduler is stopped.
 - **Snapshots:** `TemporalSnapshotManager` captures table scans in process
   memory. Release handles or use its garbage-collection methods to bound
-  retention; snapshots are not process-restart recovery points.
+  retention; snapshots are not process-restart recovery points. Invalid table
+  pointers and identity aliases are rejected before capture. A multi-table
+  snapshot uses a common timestamp but is not cross-table atomic.
+- **Validation:** table/index/JSON range boundaries reject empty or reversed
+  ranges. System-time transitions tolerate at most 1 ms of wall-clock
+  regression; a larger regression fails without publishing the transition.
+  Migration history import is batch-atomic, and external AS-OF indexes are
+  advisory until they carry source-generation/invalidation state.
 - **CDC:** the default in-memory log is bounded and may overwrite old events.
   Check overflow before treating replay as complete. `CDCPersistentLog` is a
   separate filesystem WAL API; callers own its lifecycle and filesystem

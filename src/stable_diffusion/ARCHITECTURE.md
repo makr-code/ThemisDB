@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,9 +36,8 @@ The plugin separates three orthogonal concerns:
 
 1. **Content policy** — `SDPromptSanitizer` screens and sanitises prompts before inference.
 2. **Inference** — `ISDGenerator` (strategy) decouples model execution from lifecycle.
-3. **Provenance** — `SDPlugin` populates provenance fields along the request path; not every
-   failure result currently has every field. **TODO:** reconcile this with the public interface
-   header, which describes provenance fields as mandatory.
+3. **Provenance** — `SDPlugin` populates completion metadata on success and always identifies
+   backend mode/degradation. Completion-only fields are intentionally absent on early failures.
 
 ---
 
@@ -50,9 +49,10 @@ The plugin separates three orthogonal concerns:
   stable-diffusion.cpp is optional. Stub success is not inference qualification.
 - **Injection-friendly** — `SDPlugin(std::unique_ptr<ISDGenerator>, SDPromptSanitizer)`
   constructor enables full unit testing.
-- **Provenance owned by the plugin** — `SDPlugin`, not the generator, populates provenance
-  fields. `generation_timestamp` is currently assigned only after successful generation;
-  prompt hashes are absent on some early error paths.
+- **Provenance owned by the plugin** — `SDPlugin`, not the generator, populates provenance.
+  `generation_timestamp` is assigned only after successful completion. Backend mode and
+  degraded state are exposed through plugin getters/statistics without changing the public
+  `GeneratedImage` layout.
 - **Non-cryptographic prompt fingerprint** — `prompt_hash` uses FNV-1a 64-bit. Optional
   model SHA-256 verification is separate and requires the build-time SHA-256 gate/OpenSSL.
 
@@ -69,9 +69,9 @@ The plugin separates three orthogonal concerns:
   whereas focused fixtures do not establish production inference.
 - **Contract:** Generation calls serialize; lifecycle concurrency is not
   established. Adapter shutdown replaces the owned plugin. Invalid requests
-  return failure and some failure provenance is incomplete. An unreadable
-  configured blocklist leaves the baseline sanitizer in use
-  ([source](sd_plugin.cpp)); keyword screening is not comprehensive moderation.
+  return failure. An unreadable configured blocklist fails initialization rather than
+  falling back to the baseline sanitizer; keyword screening remains non-comprehensive
+  moderation.
   The optional model digest is not a signer trust chain; DLL admission,
   execution isolation and caller authorization are separate host concerns.
 - **Target:** Direct typed strategies, with no universal base or extra
@@ -118,7 +118,7 @@ SDPlugin::generate(prompt, cfg)
   ├─ check negative_prompt policy       → if blocked: error + hash of original prompt
   ├─ SDPromptSanitizer::sanitize(prompt)    → sanitised_prompt
   ├─ compute prompt_hash = FNV-1a(sanitised_prompt)
-  ├─ validate dimensions / control inputs / LoRA scale
+  ├─ validate dimensions, steps, CFG, sampler, capability and exact RGB shapes
   ├─ optional applyLoRA(cfg.lora_adapter_path, cfg.lora_scale)
   ├─ ISDGenerator::generate(sanitised, cfg) → rgb_bytes, width, height, seed_used
   ├─ encodeMinimalPng(rgb, width, height)   → png_data
@@ -131,7 +131,7 @@ SDPlugin::generate(prompt, cfg)
 
 | Condition | Behaviour |
 |-----------|-----------|
-| Plugin not initialised | `success=false`; `plugin_version` set, no prompt hash or timestamp |
+| Plugin not initialised | `success=false`; backend identity and `plugin_version` set |
 | Blocked prompt | `success=false`, `blocked_count++`; hash uses original prompt, no timestamp |
 | Other early error | `success=false`; hash may be set after policy checks, no timestamp |
 | Successful generation | `success=true`; hash uses sanitised prompt and timestamp is set |
@@ -149,25 +149,22 @@ in the inspected wiki and `ai_context/api_contracts` context. The
 
 #### Flow A — configuration / factory → initialization → text-to-image
 
-- [`SDConfig::fromJson`](sd_config.cpp) uses typed JSON extraction (wrong types can throw),
-  resets non-positive width/height to **512** and steps to **1**, and has no upper-dimension
-  clamp. [`SDPlugin::initialize`](sd_plugin.cpp) overrides JSON `model_path` with its explicit
+- [`SDConfig::fromJson`](sd_config.cpp) uses typed JSON extraction and throws on invalid
+  types, dimensions, steps, CFG or sampler. [`SDPlugin::initialize`](sd_plugin.cpp)
+  converts those exceptions to `false` and overrides JSON `model_path` with its explicit
   argument; it does not retain JSON width/height/steps/seed/sampler/negative prompt as
-  defaults for subsequent calls. A supplied `SDGenerationConfig` is the effective request.
-  Initialization mutates the saved path before parsing and resets the sanitizer before
-  generator initialization; there is no atomic configuration-publication contract.
-- Direct initialization accepts whatever the injected generator accepts, including empty
-  paths for the stub. [`createPlugin`](sd_plugin_registrar.cpp) skips initialization for
-  absent/empty/non-string paths and ignores the initialization boolean; adapter initialization
-  instead rejects those paths and catches parse/initialization exceptions. These are not
-  equivalent readiness signals.
-- `generateLocked` screens both prompts, validates output dimensions/control buffer/strength
-  and non-empty-path LoRA scale, then calls `applyLoRA` and `generate`. It does **not** validate
-  positive steps, finite CFG scale or a recognized sampler. The native
+  defaults for subsequent calls. Malformed JSON, policy-file errors, unsupported model
+  capability and unverifiable requested digests fail initialization without publishing the path.
+- Direct initialization requires a model-loading capability for non-empty paths and accepts
+  empty paths for explicitly degraded stub/test use. [`createPlugin`](sd_plugin_registrar.cpp) skips initialization for
+  absent/empty/non-string paths, returns `nullptr` when a supplied model cannot initialize,
+  and rejects invalid reload/admission configuration. Adapter initialization catches
+  parse/initialization exceptions and returns false.
+- `generateLocked` screens both prompts and validates dimensions, control/LoRA capability,
+  finite CFG, bounded steps, recognized sampler and exact output shape before inference. The native
   [`SDCppGenerator`](../../include/stable_diffusion/sd_generator.h) forwards the negative prompt,
   steps, CFG scale and requested dimensions to `txt2img`; any negative seed becomes a
-  clock-derived value (stub: zero). Unknown sampler names execute as `EULER_A`, while
-  `GeneratedImage::sampler` echoes the supplied name.
+  clock-derived value (stub: zero). Unknown sampler names are rejected rather than remapped.
 - Native context construction fixes F32, automatic thread count and CPU-placement flags;
   no request device selector or effective-device result exists. `applyLoRA` uses path/scale
   changes to trigger context recreation, but `recreateContext` only validates the scale and
@@ -182,17 +179,14 @@ existing typed boundary; do not add another fallback. See [SD-FUNC-01](ROADMAP.m
 
 - [`generateImg2ImgLocked`](sd_plugin.cpp) validates source/control buffers and chooses each
   target dimension from the request when positive, otherwise from the source. Thus inherited
-  `512×512` defaults are not automatic source-size preservation. Buffer validation requires
-  **at least** `width * height * 3`, not exact shape. `strength` is not checked for finiteness
-  or `[0,1]`; `mask_rgb` is neither validated nor consumed.
+  `512×512` defaults are not automatic source-size preservation. Buffer validation now requires
+  exact `width * height * 3` shape; strength must be finite and in `[0,1]`; masks fail explicitly.
 - The native wrapper copies source and optional control bytes for synchronous `img2img`,
-  forwarding negative prompt and strength but no mask. The stub returns source pixels and
-  source dimensions unchanged; the strategy's default img2img delegates to text-to-image.
-  Those existing behaviors must not be advertised as denoising/masking support.
-- Both native paths copy `width * height * images[0].channel` bytes before plugin-side
-  dimension validation, with no explicit native channel check. The plugin then treats the
-  buffer as packed RGB: undersized data fails, trailing data is accepted, and four-channel
-  data would not be converted to RGB before encoding.
+  forwarding negative prompt and strength but no mask. The stub returns source pixels as an
+  explicitly degraded pass-through; the strategy's default now throws instead of substituting
+  text-to-image. These behaviors must not be advertised as denoising/masking support.
+- Both native paths reject non-RGB channel counts before copying. Plugin-side exact-shape
+  validation rejects undersized and trailing RGB bytes before encoding.
 - `encodeMinimalPng` emits 8-bit RGB PNG (IHDR/IDAT/IEND, stored deflate), using returned
   dimensions, not necessarily requested dimensions. The
   [`GeneratedImage`](../../include/plugins/image_generation_interface.h) contract has
@@ -241,15 +235,15 @@ must distinguish not-started work from completed/partially completed batch work.
 | Field | Default | Constraint |
 |---|---|---|
 | `model_path` | `""` | path to model file |
-| `width` | `512` | values below 1 reset to 512; request dimensions separately limited to 8192 |
-| `height` | `512` | values below 1 reset to 512; request dimensions separately limited to 8192 |
-| `steps` | `20` | JSON values below 1 reset to 1; per-request steps not validated |
-| `cfg_scale` | `7.0` | classifier-free guidance |
-| `sampler` | `"euler_a"` | sampler name |
+| `width` | `512` | initialization and request values must be in `[1,8192]` |
+| `height` | `512` | initialization and request values must be in `[1,8192]` |
+| `steps` | `20` | initialization and request values must be `[1,1000]` |
+| `cfg_scale` | `7.0` | finite positive guidance scale |
+| `sampler` | `"euler_a"` | documented sampler name; unknown values fail |
 | `seed` | `-1` | `-1` = random |
 | `blocked_keywords_file` | `""` | path to keyword blocklist |
 | `negative_prompt` | `""` | negative conditioning |
-| `model_sha256` | `""` | optional expected digest; enforced only when the SHA-256 build gate is enabled |
+| `model_sha256` | `""` | when supplied, requires available verification and a valid matching 64-hex digest |
 
 ---
 
@@ -283,9 +277,11 @@ are outside this generation lock.
 ## 9. Request Validation Gates
 
 - positive dimensions only, max dimension `8192`
-- overflow-safe RGB shape validation (`width * height * 3`)
+- exact, overflow-safe RGB shape validation (`width * height * 3`)
 - ControlNet image shape validation and `control_strength ∈ [0,1]`
 - LoRA scale validation (`>0`, finite)
+- finite positive CFG, recognized sampler, bounded steps, finite img2img strength
+- capability checks before ControlNet, LoRA, or img2img execution
 
 ---
 
@@ -322,7 +318,8 @@ does not establish a direct Stable Diffusion server registration or request path
 
 [`plugins/CMakeLists.txt`](../../plugins/CMakeLists.txt) conditionally adds the module;
 the module [CMake file](CMakeLists.txt) builds a **STATIC** library and configures a manifest.
-Its native option defaults OFF; ON with no found library warns and retains stub compilation.
+Its native option defaults OFF; ON with no found library fails configuration instead of
+silently retaining stub compilation.
 Finding a library adds a link and macro but no explicit native-header include directory or
 ABI/version probe in this file. The generic
 [`PluginManager`](../plugins/plugin_manager.cpp) loader resolves `createPlugin` returning
@@ -349,6 +346,3 @@ Resolve these boundaries in [SD-FUNC-04](ROADMAP.md#sd-func-04) before native qu
 **Contract:** Model and ControlNet weights are loaded at initialisation; LoRA adapters are applied per-request within validated scale bounds.
 **Thread Safety:** `SDCppGenerator` serializes access to its context. The downstream
 library's broader runtime/threading guarantees are not established here.
-**TODO:** `include/stable_diffusion/sd_plugin.h` still describes real `SDCppGenerator`
-img2img denoising as future work, while the current `sd_generator.h` implementation
-provides an img2img override.

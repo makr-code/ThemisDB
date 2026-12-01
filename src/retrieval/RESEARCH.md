@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,9 @@ The module is not a production retrieval engine. It provides artifact data/hash 
 
 - `src/retrieval/include/lora_package.h` defines the public artifact model (`LoRAPackage`, `PortableAdapterProduct`, `LoRAManifestStore`), status states, integrity metadata, and serialization contract.
 - `src/retrieval/src/lora_package.cc` implements the canonical hashing and manifest logic used to validate package integrity and lifecycle state.
-- `src/retrieval/dual_read_validator.cpp` contains metric helpers and ground-truth lookup, but `ExecuteQuery()` returns an empty result vector and `ValidateQuery()` does not return a comparison delta.
+- `src/retrieval/dual_read_validator.cpp` contains metric helpers and a typed
+  adapter boundary; complete calls return two-sided metrics/deltas, while
+  missing, failed, or malformed evidence is explicitly non-complete.
 - `src/retrieval/ROADMAP.md` contains historical rollout material; its old phase claims are not verified current implementation status.
 
 ## Research questions
@@ -48,7 +50,7 @@ deployment authorization still belongs to the owning deployment service.
 
 The same module contains adapter metadata and metric helper types. Their coexistence does not imply an implemented runtime integration between model adaptation and retrieval.
 
-Although `DualReadValidator` has current/previous path fields, its query executor returns no results; the current implementation does not detect index regressions.
+`DualReadValidator` can detect regressions for results supplied by an owner adapter; the repository still has no production index composition or source-backed quality dataset.
 
 ### 3. Which assumptions are explicit in the current implementation?
 
@@ -57,7 +59,7 @@ The code currently implements these facts:
 - artifact metadata can be serialized and manifest hashes can be explicitly checked,
 - compatibility and lifecycle fields exist but do not enforce deployment policy,
 - ground truth is supplied by the caller and missing entries return empty data,
-- query execution is a placeholder rather than an index-drift detection path.
+- query execution is injected rather than implemented as an index-drift backend.
 
 ## Constraints and trade-offs
 
@@ -71,7 +73,7 @@ explicit authorization callback from its owning service.
 
 ### Local validation before broad retrieval claims
 
-Metric methods can calculate metrics from provided result and ground-truth values. `ValidateQuery()` cannot currently do this with live results because its executor is a placeholder.
+Metric methods calculate from adapter-supplied results and pinned ground truth. Production use still requires an owner-approved live adapter, representative data, and recorded latency/resource evidence.
 
 ### Narrow scope and staged rollout
 

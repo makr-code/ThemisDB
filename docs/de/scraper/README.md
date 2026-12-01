@@ -1,12 +1,19 @@
 # Scraper-Modul
 
-<!-- Status: current | validated: 2026-05-13 -->
+<!-- Status: review | validated against source: 2026-12-01 -->
 <!-- Links: PRIMARY_SOURCES.md · ../../../src/scraper/README.md · ../../../include/scraper/README.md -->
 
-**Stand:** 13. Mai 2026<br>
-**Version:** 1.0.0<br>
+**AI_Used:** true<br>
+**AI_Models:** unknown<br>
+**AI_Contributor:** GitHub Copilot<br>
+**Human_Review:** false<br>
+**Human_Author:** unknown<br>
+Exact model backend not verifiable from final document text alone.
+
+**Stand:** 1. Dezember 2026<br>
+**Version:** 2.5.0-Härtungsziel<br>
 **Kategorie:** Datenerfassung / Web-Scraper<br>
-**Status:** 🟢 Production-Ready
+**Status:** 🟡 Hardening, nicht release-validiert
 
 ---
 
@@ -73,15 +80,21 @@ JSON-REST/GraphQL-API-Crawl, LLM-basierte Qualitätsbewertung und Multi-Modell-P
 
 ## Laufzeitverhalten, Fehlerfälle und Grenzen
 
-- `scrape()` ohne vorheriges `initialize()` wirft `std::logic_error`.
-- HTTP-Fehler (Timeout, DNS-Fehler, Non-2xx) werden pro URL abgefangen und geloggt;
-  der Lauf bricht nicht ab.
-- LLM-Auswertungsfehler fallen automatisch auf die Heuristik zurück.
-- JS-Rendering-Timeout → `JsRenderResult{success=false}` für die betroffene URL;
-  Lauf wird fortgesetzt.
-- Nicht-http/https-Schemata werden vom SSRF-Guard in `UrlPolicy` lautlos abgelehnt.
-- `max_pages` (Standard: 500) und `request_delay_ms` (Standard: 250 ms) begrenzen
-  unkontrolliertes Crawlen.
+- `scrape()` ohne erfolgreiches `initialize()` wirft `std::runtime_error`.
+- Ungültige Limits, Quellen, Capabilities oder Katalogzustände lassen
+  `initialize()` fail-closed mit `false` enden.
+- HTTP-/Renderer-/Parsefehler werden als Statistik und optionales
+  Diagnoseevent sichtbar; der Lauf kann andere Seeds fortsetzen.
+- Fehlende oder fehlgeschlagene LLM-Inferenz kann explizit als heuristisch
+  degradiert fortfahren; malformed/nicht finite Scores werden verworfen.
+- Unter POSIX wird `js_timeout_ms` durch Beenden des Renderer-Prozesses
+  durchgesetzt.
+- Nicht-http/https-Schemata und nicht erlaubte explizite/Katalog-Seeds werden
+  abgelehnt; Redirect-Ziele benötigen weiterhin eine externe Egress-Kontrolle.
+- `max_pages` begrenzt HTML-Fetch/Render sowie das API-Paginierungsbudget;
+  Response/Renderer-Ausgabe wird auf `kMaxPageContentBytes` gedeckelt.
+- Fehlgeschlagene Writer- und Flush-Operationen erhöhen die jeweiligen
+  Fehlerzähler und werden nicht als Erfolg behandelt.
 - `ScraperRecordBuilder` setzt die drei Provenance-Felder (`is_scraper_ingested`,
   `ingestion_source_type`, `ingestion_plugin_version`) zwingend auf jeden Record.
   Diese Felder dürfen downstream nicht überschrieben werden.
@@ -132,13 +145,12 @@ for (const ScrapedDocument& doc : plugin.getResults()) {
 
 ## Performance-Erwartungen
 
-| Ziel | Erwartungswert |
-|---|---|
-| Text-Extraktion Throughput | ≥ 50 MB/s bei Standarddokumenten |
-| End-to-End Extraktion P95 | ≤ 50 ms je Dokument |
-| JS-Renderer-Overhead | ≤ 20 % ggü. Non-JS-Pfad |
-| Metadaten-Schreibpfad P99 | ≤ 15 ms |
-| Throughput-Regression unter Last | ≤ 10 % ggü. Baseline |
+Die vorhandenen Benchmark-Kennzahlen messen Hilfstypen und Diagnosepfade,
+nicht den produktiven Fetch/Extract/Evaluate/Write-Pfad. Vor einem Release
+sind reproduzierbare p50/p95/p99-, Throughput-, Peak-RSS- und Fehlerratenwerte
+mit festgehaltener Hardware, Build- und Workload-Konfiguration erforderlich.
+Die früher genannten numerischen Zielwerte sind daher keine nachgewiesenen
+Leistungsclaims.
 
 ---
 

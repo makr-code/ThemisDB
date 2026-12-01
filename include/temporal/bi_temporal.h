@@ -118,8 +118,11 @@ public:
 
     /**
      * Insert a row with an explicit valid-time period.
-     * Returns false and leaves the table unchanged when the valid-time period
-     * would overlap with an existing current row for the same key.
+     * @param key Non-empty logical row key.
+     * @param doc Payload copied into the new version.
+     * @param valid_time Non-empty half-open range `[start, end)`.
+     * @return false without mutation when key/range is invalid or the range
+     *         overlaps an existing current row for that key.
      */
     bool insertWithValidTime(const std::string& key,
                              const Document& doc,
@@ -307,8 +310,10 @@ private:
 
     using VersionList = std::vector<VersionedDocument>;
     std::map<std::string, VersionList> rows_;
-
     mutable std::mutex mutex_;
+
+    [[nodiscard]] Timestamp nextSystemTimestamp(
+        Timestamp previous_timestamp = kMinTimestamp);
 
     // Close the sys_time of all currently-open rows that match the predicate.
     // Returns the number of rows closed.  Caller must hold lock.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-06-01"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ Exact model backend not verifiable from final document text alone.
 
 `include/retrieval/` currently contains two headers:
 
-- [`retrieval.h`](retrieval.h) is an umbrella placeholder. It contains no includes or declarations.
+- [`retrieval.h`](retrieval.h) is the umbrella include for the dual-read validation contract.
 - [`dual_read_validator.h`](dual_read_validator.h) declares `RetrievalResult`, `RetrievalMetrics`, and `DualReadValidator`.
 
 The LoRA artifact declarations are in `src/retrieval/include/lora_package.h`, not this directory. They are exposed through the public include directory of the `themis_retrieval` target. See the [module README](../../src/retrieval/README.md) for target details and limitations.
@@ -45,7 +45,7 @@ controls the static `themis_retrieval` library. That target adds
 `src/retrieval/include` to its public include paths. The artifact header is
 included as `lora_package.h` with that target's include path, not as an
 `include/retrieval/` header. The dual-read validator is declared in this
-directory, but its implementation is not built into `themis_retrieval`.
+directory, and its implementation is built into `themis_retrieval`.
 
 ## See Also
 
