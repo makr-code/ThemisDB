@@ -33,11 +33,13 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[Graph module context](GRAPH.md)", index)
         self.assertIn("[Ethics AI module context](ETHICS_AI.md)", index)
         self.assertIn("[LLM Agent Skills context](LLM_SKILLS.md)", index)
+        self.assertIn("[LLM-L-Wiki context](LLM_L_WIKI.md)", index)
         self.assertIn("must not redefine project status", index)
         self.assertIn("[AQL module context](AQL.md)", modules)
         self.assertIn("[Graph module context](GRAPH.md)", modules)
         self.assertIn("[Ethics AI module context](ETHICS_AI.md)", modules)
         self.assertIn("[LLM Agent Skills context](LLM_SKILLS.md)", modules)
+        self.assertIn("[LLM-L-Wiki context](LLM_L_WIKI.md)", modules)
         self.assertIn("[Importer module context](IMPORTERS.md)", modules)
         self.assertIn("[Updates module context](UPDATES.md)", modules)
         self.assertIn("[Process module context](PROCESS.md)", modules)
@@ -237,6 +239,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "GOVERNANCE_AND_ROADMAP.md",
                 "WIKI_DELTA_REPORT.md",
                 "LLM_SKILLS.md",
+                "LLM_L_WIKI.md",
                 "AQL.md",
                 "GRAPH.md",
                 "ETHICS_AI.md",
@@ -274,6 +277,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md",
                 "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
                 "ai_context/developer_llm_wiki/LLM_SKILLS.md",
+                "ai_context/developer_llm_wiki/LLM_L_WIKI.md",
             },
         )
 

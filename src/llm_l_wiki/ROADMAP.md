@@ -146,7 +146,7 @@ The root roadmap identifies v2.4.0-alpha as the current project version. The v2.
 - No implementation, public API, module build target, direct tests, benchmark, corpus, or measured runtime behavior is currently evidenced in this path.
 - Module ownership, user scenarios, corpus, authorization model, index/storage design, and supported model/provider are open assumptions. Wave 1 is a stop/go gate.
 - Proposed numerical Wave 4 thresholds are hypotheses for owner review, not research-derived guarantees; no latency or scale threshold is asserted until representative hardware and workloads are named.
-- The [developer LLM wiki](../../ai_context/developer_llm_wiki/INDEX.md) is operational context, not implementation evidence; its generated [status snapshot](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) must not override current source and build/test inventories. No curated `llm_l_wiki` page appears in its module index.
+- The developer LLM wiki [curated context](../../ai_context/developer_llm_wiki/LLM_L_WIKI.md) and generated [status snapshot](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) are operational context, not implementation evidence; neither overrides this roadmap or current source and build/test inventories.
 
 ## Breaking Changes
 
