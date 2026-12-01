@@ -90,6 +90,22 @@ fail-closed default that rejects inserts and must override it with an atomic
 operation before writes are accepted; implementations shared across processes
 need a storage-native atomic operation.
 
+## Promotion firewall and rollback boundary
+
+`DreamPromotionController` is the fail-closed boundary for controlled pilot
+activation. It requires a matching run ID, a non-blank manifest reference,
+human approval reference, candidate IDs, a promotion-eligible report, and
+`pass` status for every required gate before calling the injected
+`IDreamPromotionTarget`. The target contract keeps transfer inside a controlled
+pilot boundary; the controller has no production truth-store handle.
+
+Activation always creates a durable rollback checkpoint before transfer or
+activation. Target implementations must provide atomic transfer and atomic
+rollback semantics. `rollbackPilot()` is required to restore the checkpoint,
+quarantine suspect synthetic artifacts, and emit the post-rollback manifest
+update as one commit boundary. Completed rollback evidence is retained by the
+controller and repeated rollback/deactivation requests are idempotent.
+
 ## Envelope and integrity boundaries
 
 `exportArtifact()` emits a version-1 JSON envelope containing the candidate ID,

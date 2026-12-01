@@ -174,6 +174,11 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/tensor/dream_candidate_store.cpp
         )
     endif()
+    if("${_stem}" STREQUAL "test_tensor_dream_promotion_controller")
+        _themis_tensor_add_test_sources(${_target}
+            ${THEMIS_ROOT_DIR}/src/tensor/dream_promotion_controller.cpp
+        )
+    endif()
     if("${_stem}" STREQUAL "test_tensor_recompress")
         _themis_tensor_add_test_sources(${_target}
             ${THEMIS_ROOT_DIR}/src/storage/tensor_compaction_filter.cpp
