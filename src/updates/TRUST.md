@@ -21,7 +21,7 @@ It complements [`SECURITY.md`](SECURITY.md); public interface details are in
 
 | Boundary | Trust assumption and control |
 |---|---|
-| Release metadata and file assets | Treat downloaded manifest fields, paths, hashes, signatures, and patch bytes as untrusted. `ManifestDatabase::verifyManifest()` requires a matching hash, configured verifier, non-empty signature and certificate, a certificate chain accepted by the system trust store, an issuer DN allowed by `PluginSecurityPolicy::trustedIssuers`, and a valid signature. Missing verifier/trust material or any mismatch rejects the manifest. |
+| Release metadata and file assets | Treat downloaded manifest fields, paths, hashes, signatures, and patch bytes as untrusted. `ManifestDatabase::verifyManifest()` requires a matching hash, configured verifier with mandatory signature policy, non-empty signature and certificate, a certificate chain accepted by the system trust store, an exact SHA-256 signer certificate pin in `PluginSecurityPolicy::trustedSignerFingerprints`, an issuer DN allowed by `PluginSecurityPolicy::trustedIssuers`, and a valid signature. Missing verifier/trust material or any mismatch rejects the manifest. |
 | Delta patch application | `DeltaUpdateEngine` validates relative paths and checks base/target hashes and output size when present. Require complete, trusted manifest values; preserve atomic replacement and reject malformed paths or mismatched content. |
 | Build identity | `verifyBuildSignature()` verifies the embedded compile-time Ed25519 signature when signature material and OpenSSL support are available. Community builds have no embedded signature; a missing signature or unavailable OpenSSL yields `verified == false`. `buildChannel()` alone is not verification. |
 | Update initiators and policy | Callers own authentication, authorization, approval, tenant isolation, and admission control. The update library does not make an authenticated API request an authorized deployment decision. |
@@ -34,8 +34,12 @@ The module offers state-transition guards, mandatory manifest signature
 verification, file hash checks, path checks for deltas, backup/rollback hooks,
 and structured failure reporting. Unsigned-update overrides are unsupported;
 `HotReloadEngine::Config::verify_signatures=false` fails the download rather
-than bypassing verification. The signature cache is not consulted to authorize
-manifests. Do not treat a parsed manifest, a `community` channel label, an
+than bypassing verification. A verifier policy that disables signature checks,
+allows unsigned artifacts, has no signer pins, or does not allow the signer
+issuer also rejects the manifest. The signature cache is not consulted to
+authorize manifests. Rotate signer certificates by overlapping approved
+fingerprints for the old and new certificates only for the reviewed transition
+window. Do not treat a parsed manifest, a `community` channel label, an
 operator-diagnostics classification, or a successful state transition as
 standalone proof of artifact authenticity.
 
