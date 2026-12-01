@@ -40,6 +40,8 @@
 #include "ingestion/ingestion_sinks.h"
 
 #include <memory>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,41 @@ public:
     }
     bool isAvailable() const override { return true; }
     std::string description() const override { return "test backend"; }
+};
+
+struct CapturedIdentity {
+    std::string file_id;
+    std::string mime;
+    uint64_t size_bytes = 0;
+};
+
+class CaptureIdentityStep final : public IIngestionStep {
+public:
+    explicit CaptureIdentityStep(std::shared_ptr<CapturedIdentity> captured)
+        : captured_(std::move(captured)) {}
+
+    const char* getName() const override { return "test.capture_identity"; }
+    const char* getVersion() const override { return "1.0.0"; }
+    plugins::PluginCapabilities getCapabilities() const override { return {}; }
+    bool initialize(const char*) override { return true; }
+    void shutdown() override {}
+    void* getInstance() override { return this; }
+    std::vector<std::string> supportedMimeTypes() const override { return {}; }
+
+    Result<void> execute(ExtractionContext& ctx, const StepConfig&) override {
+        captured_->file_id = ctx.manifest.file_id;
+        captured_->mime = ctx.manifest.detected_mime;
+        captured_->size_bytes = ctx.manifest.file_size_bytes;
+        BaseEntity entity;
+        entity.id = "entity:" + ctx.manifest.file_id;
+        entity.source_file_id = ctx.manifest.file_id;
+        entity.text = ctx.raw_text;
+        ctx.entities.push_back(std::move(entity));
+        return {};
+    }
+
+private:
+    std::shared_ptr<CapturedIdentity> captured_;
 };
 
 } // namespace
@@ -186,6 +223,57 @@ TEST(IngestionToolbox, IT14_DetailedExtractionPreservesWorkflowFailure) {
     auto result = toolbox->extractEntitySetResult(
         "content without a configured workflow", "text/plain", "failure.txt");
     EXPECT_FALSE(result.has_value());
+}
+
+TEST(IngestionToolbox, IT15_DetailedExtractionPreservesSourceIdentity) {
+    auto engine = std::make_shared<WorkflowEngine>();
+    auto captured = std::make_shared<CapturedIdentity>();
+    ASSERT_TRUE(engine->stepRegistry().registerStep(
+        "test.capture_identity",
+        std::make_shared<CaptureIdentityStep>(captured)).has_value());
+
+    const auto profile_path =
+        std::filesystem::temp_directory_path() /
+        ("themis-toolbox-identity-" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()) +
+         ".yaml");
+    {
+        std::ofstream profile(profile_path);
+        profile << R"(apiVersion: themis.ingestion/v1
+kind: IngestionWorkflow
+name: identity-test
+file_patterns:
+  mime_types: ["application/x-toolbox-identity"]
+steps:
+  - name: capture
+    plugin: test.capture_identity
+    on_failure: abort
+output:
+  quality_gate:
+    min_entities: 1
+)";
+    }
+    auto loaded = engine->loadProfile(profile_path.string());
+    std::filesystem::remove(profile_path);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().message();
+
+    IngestionToolbox toolbox;
+    toolbox.setWorkflowEngine(engine);
+    auto result = toolbox.extractEntitySetResult(
+        "identity-bearing content",
+        "application/x-toolbox-identity",
+        "identity.txt",
+        "sha256:0123456789abcdef",
+        24);
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    EXPECT_EQ(captured->file_id, "sha256:0123456789abcdef");
+    EXPECT_EQ(captured->mime, "application/x-toolbox-identity");
+    EXPECT_EQ(captured->size_bytes, 24u);
+    EXPECT_EQ(result->source_file_id, captured->file_id);
+    ASSERT_EQ(result->nodes.size(), 1u);
+    EXPECT_EQ(result->nodes[0].source_file_id, captured->file_id);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

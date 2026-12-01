@@ -232,12 +232,26 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
 
     // ── Step 2: Retrieve extracted text for Toolbox enrichment
     std::string extracted_text = {};
+    std::string effective_mime = mime_type;
+    std::string source_file_id;
+    uint64_t source_size_bytes = data.size();
     {
         std::lock_guard<std::mutex> lk(impl_->mutex_);
         auto assembly = impl_->content_manager_->assembleContent(
             cm_result.primary_content_id, /*include_text=*/true);
         if (assembly && assembly->assembled_text) {
             extracted_text = *assembly->assembled_text;
+        }
+        if (auto meta = impl_->content_manager_->getContentMeta(
+                cm_result.primary_content_id)) {
+            effective_mime = meta->mime_type;
+            if (!meta->hash_sha256.empty()) {
+                source_file_id = "sha256:" + meta->hash_sha256;
+            }
+            if (meta->size_bytes >= 0) {
+                source_size_bytes =
+                    static_cast<uint64_t>(meta->size_bytes);
+            }
         }
     }
 
@@ -278,7 +292,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     }
     
     auto extraction = toolbox_ptr->extractEntitySetResult(
-        extracted_text, mime_type, filename);
+        extracted_text, effective_mime, filename, source_file_id,
+        source_size_bytes);
     if (!extraction) {
         out.degraded = true;
         out.extraction = StageState::kFailed;
@@ -392,6 +407,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     std::string mime_type = {};
     std::string filename_hint = {};
     std::string extracted_text = {};
+    std::string source_file_id = {};
+    uint64_t source_size_bytes = 0;
 
     {
         std::lock_guard<std::mutex> lk(impl_->mutex_);
@@ -406,6 +423,12 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
         }
         mime_type     = meta->mime_type;
         filename_hint = meta->original_filename;
+        if (!meta->hash_sha256.empty()) {
+            source_file_id = "sha256:" + meta->hash_sha256;
+        }
+        if (meta->size_bytes >= 0) {
+            source_size_bytes = static_cast<uint64_t>(meta->size_bytes);
+        }
 
         auto assembly = impl_->content_manager_->assembleContent(
             content_id, /*include_text=*/true);
@@ -446,7 +469,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     }
     
     auto extraction = toolbox_ptr2->extractEntitySetResult(
-        extracted_text, mime_type, filename_hint);
+        extracted_text, mime_type, filename_hint, source_file_id,
+        source_size_bytes);
     if (!extraction) {
         out.degraded = true;
         out.extraction = StageState::kFailed;

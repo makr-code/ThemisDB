@@ -78,9 +78,10 @@ checklists and gates remain unchanged.
   `src/ingestion/entity_assembler.cpp`, `include/ingestion/base_entity.h`,
   `tests/content/test_content_toolbox_bridge.cpp`.
   **Actual / target (2026-12-01):** graph relations are now returned and
-  attempted by the bridge, and empty collection is rejected. Minimal contexts
-  still omit source ID; raw ingest forwards original rather than detected MIME
-  and does not map
+  attempted by the bridge, empty collection is rejected, and bridge ingest /
+  enrichment now pass detected metadata plus stable content hash and raw size
+  into the extraction manifest. Repeated-content and archive-child mapping
+  still needs provider integration evidence. Raw ingest does not map
   ContentManager IDs/hashes/children into enrichment. Vector `file_id:seq`
   and normalized CHUNK `chunk:file_id:seq` mappings differ; bridge drops edges.
   Define mappings using existing contracts, support or reject collection
@@ -262,6 +263,7 @@ Effort estimates are engineering effort, not calendar commitments. Dependencies 
 - Empty results may be ambiguous across orchestration; optional sink failure may not make the overall bridge result fail.
 - Current benchmark sources include simulations and a non-bridge proxy; historical thresholds and certification statements are not supported by current raw-run artifacts.
 - `BridgeResult::ok` is retained for compatibility, so callers must inspect `degraded`, `extraction`, `graph_write`, `vector_write`, and `error` before treating an operation as complete.
+- Bridge extraction now carries stable `sha256:` source identity and raw byte size from `ContentManager` metadata, while collection remains a validated but non-forwarded compatibility argument.
 - The wiki snapshot was generated at `2026-11-30T19:03:26+00:00` (`source_count: 8126`, incremental delta only `STORAGE.md`). It does not attest the shared worktree or these functional cases; module sources remain authoritative.
 
 ## Breaking Changes

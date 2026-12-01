@@ -199,12 +199,16 @@ static Result<ingestion::BaseEntitySet> runWorkflow(
     const std::shared_ptr<ingestion::WorkflowEngine>& engine,
     const std::string& text,
     const std::string& mime,
-    const std::string& filename)
+    const std::string& filename,
+    const std::string& source_file_id,
+    uint64_t source_size_bytes)
 {
     ingestion::ExtractionContext ctx;
     ctx.manifest.detected_mime  = mime;
     ctx.manifest.filename_stem  = filename;
     ctx.manifest.extension      = "";
+    ctx.manifest.file_id        = source_file_id;
+    ctx.manifest.file_size_bytes = source_size_bytes;
     ctx.raw_text                = text;
 
     return engine->execute(ctx);
@@ -260,7 +264,9 @@ ingestion::BaseEntitySet IngestionToolbox::extractEntitySet(
 Result<ingestion::BaseEntitySet> IngestionToolbox::extractEntitySetResult(
     const std::string& text,
     const std::string& mime,
-    const std::string& filename)
+    const std::string& filename,
+    const std::string& source_file_id,
+    uint64_t source_size_bytes)
 {
     if (text.empty()) {
         recordExtraction(0, 0, true);
@@ -269,7 +275,8 @@ Result<ingestion::BaseEntitySet> IngestionToolbox::extractEntitySetResult(
 
     const auto t0 = std::chrono::steady_clock::now();
     auto engine = workflowEngine();
-    auto result = runWorkflow(engine, text, mime, filename);
+    auto result = runWorkflow(
+        engine, text, mime, filename, source_file_id, source_size_bytes);
     const auto t1 = std::chrono::steady_clock::now();
     const uint64_t latency_ms = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
