@@ -64,6 +64,9 @@ struct TranscriptionResult {
     int64_t     generation_timestamp = 0;           // Unix epoch milliseconds
     bool        success = true;
     std::string error_message;
+    // Maturity/backend metadata (#7558). Whisper support is preview, not GA.
+    std::string stage = "preview";
+    std::string backend;            // "whisper_cpp" | "stub" | "injected" | "none"
 };
 
 /**

@@ -2,7 +2,15 @@
   "name": "whisper",
   "version": "@PROJECT_VERSION@",
   "type": "AUDIO_PROCESSING",
-  "description": "Audio transcription plugin backed by whisper.cpp. Supports WAV input, automatic language detection, and stub mode for CI without a model file.",
+  "description": "Audio transcription plugin backed by whisper.cpp. Supports WAV input and automatic language detection. PREVIEW maturity: not production/GA. Fails closed at initialize() when no real backend/model is available.",
+  "stage": "preview",
+  "production_ready": false,
+  "backend": "@WHISPER_MANIFEST_BACKEND@",
+  "feature_flags": {
+    "THEMIS_ENABLE_WHISPER": @WHISPER_MANIFEST_ENABLE_WHISPER@,
+    "THEMIS_WHISPER_STUB_MODE": @WHISPER_MANIFEST_STUB_MODE@,
+    "allow_stub_backend": "runtime config; honoured only when THEMIS_WHISPER_STUB_MODE is compiled in (never release)"
+  },
   "author": "ThemisDB Team",
   "license": "MIT",
   "allowed_editions": ["community", "enterprise", "hyperscaler", "military"],

@@ -3,8 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 # ============================================================================
 # ThemisDB Whisper Plugin
 # Audio transcription plugin backed by whisper.cpp (optional).
-# Without whisper.cpp the plugin compiles a stub that returns empty results,
-# allowing all unit-tests to run without a model file.
+# Preview maturity (#7558). Without whisper.cpp the default plugin has NO backend and
+# initialize() fails clearly. The stub exists only under THEMIS_WHISPER_STUB_MODE (test-only,
+# forbidden in release builds) plus runtime allow_stub_backend.
 # ============================================================================
 
 project(whisper_plugin VERSION 2.3.0 LANGUAGES CXX)
@@ -20,6 +21,8 @@ set(WHISPER_PLUGIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/whisper_transcriber.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/whisper_plugin.cpp
 )
+
+include("${THEMIS_ROOT_DIR}/cmake/WhisperStubMode.cmake")
 
 add_library(whisper_plugin STATIC ${WHISPER_PLUGIN_SOURCES})
 
@@ -39,10 +42,19 @@ if(THEMIS_ENABLE_WHISPER)
         target_compile_definitions(whisper_plugin PUBLIC THEMIS_ENABLE_WHISPER=1)
         message(STATUS "  whisper_plugin: whisper.cpp found – real transcription enabled")
     else()
-        message(WARNING "  whisper_plugin: THEMIS_ENABLE_WHISPER=ON but libwhisper not found – stub mode")
+        message(FATAL_ERROR "whisper_plugin: THEMIS_ENABLE_WHISPER=ON but libwhisper was not found. "
+                            "Install/build whisper.cpp or configure with -DTHEMIS_ENABLE_WHISPER=OFF.")
     endif()
 else()
-    message(STATUS "  whisper_plugin: whisper.cpp disabled – stub/test mode")
+    message(STATUS "  whisper_plugin: whisper.cpp disabled – plugin initialize() will fail (no backend)")
+endif()
+
+if(THEMIS_WHISPER_STUB_MODE)
+    target_compile_definitions(whisper_plugin PUBLIC THEMIS_WHISPER_STUB_MODE=1)
+    message(STATUS "  whisper_plugin: THEMIS_WHISPER_STUB_MODE=ON (TEST ONLY)")
+endif()
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+    target_compile_definitions(whisper_plugin PUBLIC THEMIS_RELEASE_BUILD=1)
 endif()
 
 # ── nlohmann/json ─────────────────────────────────────────────────────────────
@@ -57,6 +69,21 @@ else()
 endif()
 
 # ── Plugin manifest ───────────────────────────────────────────────────────────
+if(THEMIS_ENABLE_WHISPER)
+    set(WHISPER_MANIFEST_BACKEND "whisper_cpp")
+    set(WHISPER_MANIFEST_ENABLE_WHISPER "true")
+elseif(THEMIS_WHISPER_STUB_MODE)
+    set(WHISPER_MANIFEST_BACKEND "stub-test-only")
+    set(WHISPER_MANIFEST_ENABLE_WHISPER "false")
+else()
+    set(WHISPER_MANIFEST_BACKEND "none")
+    set(WHISPER_MANIFEST_ENABLE_WHISPER "false")
+endif()
+if(THEMIS_WHISPER_STUB_MODE)
+    set(WHISPER_MANIFEST_STUB_MODE "true")
+else()
+    set(WHISPER_MANIFEST_STUB_MODE "false")
+endif()
 configure_file(
     "${THEMIS_ROOT_DIR}/plugins/whisper/plugin.json.in"
     "${CMAKE_CURRENT_BINARY_DIR}/plugin.json"

@@ -3,13 +3,18 @@
  * @brief Whisper plugin implementation.
  * @version 1.9.0-beta
  * @note Score: 100/100
- * @note Status: Production Ready
+ * @note Status: Preview (#7558) - not production/GA
  */
 
 #include "whisper/whisper_plugin.h"
 #include <chrono>
 #include <stdexcept>
 #include <numeric>
+#include <cmath>
+
+#if defined(THEMIS_WHISPER_STUB_MODE) && defined(THEMIS_RELEASE_BUILD)
+#error "THEMIS_WHISPER_STUB_MODE is prohibited in release builds (#7558)"
+#endif
 
 namespace themis {
 namespace whisper {
@@ -34,41 +39,23 @@ void WhisperPlugin::setStubTranscriberFactoryFn(StubTranscriberFactoryFn fn) {
 WhisperPlugin::WhisperPlugin() {
 #ifdef THEMIS_ENABLE_WHISPER
     transcriber_ = std::make_unique<WhisperCppTranscriber>();
-#else
-    // PERMANENT HARDWARE FALLBACK NOTE (Whisper SDK not available):
-    // Purpose: Keep the plugin loadable when Whisper support is not compiled in.
-    // Activation: Compiled when THEMIS_ENABLE_WHISPER is not defined.
-    // Production Delta: Transcription uses WhisperStubTranscriber behavior instead of whisper.cpp.
-    // Hardware requirement: whisper.cpp + -DTHEMIS_ENABLE_WHISPER=ON.
-    // Roadmap ref: src/whisper/ROADMAP.md § "Planned Features"
+    backend_kind_ = "whisper_cpp";
+#elif defined(THEMIS_WHISPER_STUB_MODE)
+    // TASK-APPROVED TEST STUB PATH (#7558).
+    // Activation: compile-time THEMIS_WHISPER_STUB_MODE (forbidden in release builds) AND
+    //             runtime config "allow_stub_backend": true passed to initialize().
+    // Behavior delta: transcription uses WhisperStubTranscriber (empty/injected results) instead of
+    //             whisper.cpp; without allow_stub_backend initialize() fails closed.
+    // Roadmap ref: src/whisper/ROADMAP.md (#7558)
     StubTranscriberFactoryFn factory;
     {
-        /**
-         * @brief Lk.
-         * @param[in] s_stub_transcriber_factory_mutex Input parameter.
-         * @return Return value.
-         */
         std::lock_guard<std::mutex> lk(s_stub_transcriber_factory_mutex);
         factory = s_stub_transcriber_factory_fn;
     }
     if (factory) {
         try {
             transcriber_ = factory();
-        } catch (const nlohmann::json::exception& ex) {
-            /**
-             * @brief Lk.
-             * @param[in] error_mutex_ Input parameter.
-             * @return Return value.
-             */
-            std::lock_guard<std::mutex> lk(error_mutex_);
-            last_error_message_ = ex.what();
-            transcriber_.reset();
         } catch (const std::exception& ex) {
-            /**
-             * @brief Lk.
-             * @param[in] error_mutex_ Input parameter.
-             * @return Return value.
-             */
             std::lock_guard<std::mutex> lk(error_mutex_);
             last_error_message_ = ex.what();
             transcriber_.reset();
@@ -77,6 +64,12 @@ WhisperPlugin::WhisperPlugin() {
     if (!transcriber_) {
         transcriber_ = std::make_unique<WhisperStubTranscriber>();
     }
+    stub_backend_ = true;
+    backend_kind_ = "stub";
+#else
+    // No real backend compiled in and stub mode not enabled: initialize() fails clearly.
+    std::lock_guard<std::mutex> lk(error_mutex_);
+    last_error_message_ = "no Whisper backend available: build with -DTHEMIS_ENABLE_WHISPER=ON";
 #endif
     auto composite = std::make_unique<CompositeAudioChunkReader>();
     composite->addReader(std::make_unique<WavAudioChunkReader>());
@@ -87,7 +80,58 @@ WhisperPlugin::WhisperPlugin() {
 WhisperPlugin::WhisperPlugin(std::unique_ptr<IWhisperTranscriber> transcriber,
                              std::unique_ptr<IAudioChunkReader>   reader)
     : transcriber_(std::move(transcriber))
-    , reader_(std::move(reader)) {}
+    , reader_(std::move(reader)) {
+    backend_kind_ = transcriber_ ? "injected" : "none";
+}
+
+void WhisperPlugin::shutdown() {
+    cancel_requested_.store(true, std::memory_order_release);
+    initialized_.store(false, std::memory_order_release);
+}
+
+bool WhisperPlugin::validateInput(const std::vector<float>& pcm, float sample_rate,
+                                  std::string& err) const {
+    if (pcm.empty()) {
+        err = "invalid input: empty PCM";
+        return false;
+    }
+    if (!std::isfinite(sample_rate) || sample_rate < 8000.0f || sample_rate > 384000.0f) {
+        err = "invalid input: sample_rate must be finite and within [8000, 384000] Hz";
+        return false;
+    }
+    for (float v : pcm) {
+        if (!std::isfinite(v)) {
+            err = "invalid input: PCM contains non-finite sample";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool WhisperPlugin::finalizeResult(audio::TranscriptionResult& r) const {
+    r.stage = "preview";
+    r.backend = backend_kind_;
+    if (!r.success) return false;
+    if (!std::isfinite(r.confidence) || r.confidence < 0.0f || r.confidence > 1.0f) {
+        r.success = false;
+        r.error_message = "invalid backend output: confidence not finite within [0,1]";
+        r.text.clear();
+        return false;
+    }
+    if (!std::isfinite(r.duration_seconds) || r.duration_seconds < 0.0) {
+        r.success = false;
+        r.error_message = "invalid backend output: duration not finite and >= 0";
+        r.text.clear();
+        return false;
+    }
+    if (cfg_.quality_threshold > 0.0f && r.confidence < cfg_.quality_threshold) {
+        r.success = false;
+        r.error_message = "transcription confidence below quality_threshold";
+        r.text.clear();
+        return false;
+    }
+    return true;
+}
 
 /**
  * @brief ── initialize ───────────────────────────────────────────────────────────────
@@ -104,9 +148,30 @@ bool WhisperPlugin::initialize(const std::string& model_path,
     cfg.model_path = model_path;
     cfg_ = cfg;
 
-    const bool ok = transcriber_->initialize(cfg);
+    cancel_requested_.store(false, std::memory_order_release);
+    initialized_.store(false, std::memory_order_release);
+
+    if (!transcriber_) {
+        std::lock_guard<std::mutex> lk(error_mutex_);
+        last_error_message_ = "no Whisper backend available: build with -DTHEMIS_ENABLE_WHISPER=ON "
+                              "and provide a model";
+        return false;
+    }
+    if (stub_backend_ && !cfg.allow_stub_backend) {
+        std::lock_guard<std::mutex> lk(error_mutex_);
+        last_error_message_ = "stub backend requires explicit allow_stub_backend=true";
+        return false;
+    }
+
+    bool ok = false;
+    std::string thrown;
+    try {
+        ok = transcriber_->initialize(cfg);
+    } catch (const std::exception& ex) {
+        thrown = ex.what();
+    }
     if (!ok) {
-        auto err = transcriber_->getLastError();
+        auto err = thrown.empty() ? transcriber_->getLastError() : thrown;
         if (err.empty()) {
             err = "failed to initialize transcriber";
         }
@@ -146,6 +211,22 @@ audio::TranscriptionResult WhisperPlugin::transcribe(const std::vector<float>& p
         err.ingestion_source_type = "WHISPER";
         return err;
     }
+    {
+        std::string verr;
+        if (cancel_requested_.load(std::memory_order_acquire)) verr = "cancelled";
+        else validateInput(pcm, sample_rate, verr);
+        if (!verr.empty()) {
+            error_count_.fetch_add(1, std::memory_order_relaxed);
+            audio::TranscriptionResult err;
+            err.success = false;
+            err.error_message = verr;
+            err.ingestion_source_type = "WHISPER";
+            err.plugin_version = getPluginVersion();
+            err.stage = "preview";
+            err.backend = backend_kind_;
+            return err;
+        }
+    }
     try {
         audio::TranscriptionResult result;
         {
@@ -160,7 +241,11 @@ audio::TranscriptionResult WhisperPlugin::transcribe(const std::vector<float>& p
             result.generation_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
         }
-        transcription_count_.fetch_add(1, std::memory_order_relaxed);
+        if (finalizeResult(result)) {
+            transcription_count_.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            error_count_.fetch_add(1, std::memory_order_relaxed);
+        }
         return result;
     } catch (const std::exception& ex) {
         {
@@ -170,6 +255,8 @@ audio::TranscriptionResult WhisperPlugin::transcribe(const std::vector<float>& p
         error_count_.fetch_add(1, std::memory_order_relaxed);
         audio::TranscriptionResult err;
         err.success               = false;
+        err.stage                 = "preview";
+        err.backend               = backend_kind_;
         err.error_message         = ex.what();
         err.ingestion_source_type = "WHISPER";
         err.plugin_version        = getPluginVersion();
@@ -231,6 +318,8 @@ audio::TranscriptionResult WhisperPlugin::transcribeFile(const std::string& path
 audio::LanguageDetectionResult WhisperPlugin::detectLanguage(
         const std::vector<float>& pcm, float sample_rate) {
     if (!initialized_.load(std::memory_order_acquire)) return {};
+    if (cancel_requested_.load(std::memory_order_acquire)) return {};
+    if (!std::isfinite(sample_rate) || sample_rate <= 0.0f) return {};
     audio::LanguageDetectionResult result;
     {
         std::lock_guard<std::mutex> lock(transcriber_mutex_);
@@ -277,6 +366,17 @@ DiarisationResult WhisperPlugin::transcribeWithDiarisation(
         return result;
     }
 
+    {
+        std::string verr;
+        if (cancel_requested_.load(std::memory_order_acquire)) verr = "cancelled";
+        else validateInput(pcm_samples, sample_rate, verr);
+        if (!verr.empty()) {
+            error_count_.fetch_add(1, std::memory_order_relaxed);
+            result.success = false;
+            result.error_message = verr;
+            return result;
+        }
+    }
     try {
         DiarisationConfig effective_cfg = cfg;
         if (effective_cfg.min_speakers < 1) {
@@ -339,12 +439,33 @@ audio::TranscriptionResult WhisperPlugin::transcribeStream(
     try {
         // Apply VAD to skip silent frames if a detector is installed.
         // applyVad() holds vad_mutex_ internally, avoiding a data race.
+        std::string verr;
+        if (cancel_requested_.load(std::memory_order_acquire)) verr = "cancelled";
+        else validateInput(pcm_samples, sample_rate, verr);
+        if (!verr.empty()) {
+            error_count_.fetch_add(1, std::memory_order_relaxed);
+            audio::TranscriptionResult err;
+            err.success = false;
+            err.error_message = verr;
+            err.ingestion_source_type = "WHISPER";
+            err.plugin_version = getPluginVersion();
+            err.stage = "preview";
+            err.backend = backend_kind_;
+            return err;
+        }
         const auto effective_pcm = applyVad(pcm_samples, sample_rate);
+        audio::StreamCallback wrapped = [this, cb = std::move(callback)](
+                const audio::TranscriptionToken& tok) {
+            if (cancel_requested_.load(std::memory_order_acquire)) {
+                throw std::runtime_error("cancelled");
+            }
+            if (cb) cb(tok);
+        };
 
         audio::TranscriptionResult result;
         {
             std::lock_guard<std::mutex> lock(transcriber_mutex_);
-            result = transcriber_->transcribeStream(effective_pcm, sample_rate, std::move(callback));
+            result = transcriber_->transcribeStream(effective_pcm, sample_rate, std::move(wrapped));
         }
         // Mandatory provenance override
         result.ingestion_source_type = "WHISPER";
@@ -354,7 +475,11 @@ audio::TranscriptionResult WhisperPlugin::transcribeStream(
             result.generation_timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
         }
-        transcription_count_.fetch_add(1, std::memory_order_relaxed);
+        if (finalizeResult(result)) {
+            transcription_count_.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            error_count_.fetch_add(1, std::memory_order_relaxed);
+        }
         return result;
     } catch (const std::exception& ex) {
         {
@@ -364,6 +489,8 @@ audio::TranscriptionResult WhisperPlugin::transcribeStream(
         error_count_.fetch_add(1, std::memory_order_relaxed);
         audio::TranscriptionResult err;
         err.success               = false;
+        err.stage                 = "preview";
+        err.backend               = backend_kind_;
         err.error_message         = ex.what();
         err.ingestion_source_type = "WHISPER";
         err.plugin_version        = getPluginVersion();
@@ -438,7 +565,28 @@ nlohmann::json WhisperPlugin::getStatistics() const {
         {"initialized",        initialized_.load(std::memory_order_acquire)},
         {"transcription_count", transcription_count_.load(std::memory_order_relaxed)},
         {"error_count",        error_count_.load(std::memory_order_relaxed)},
-        {"last_error",         last_error}
+        {"last_error",         last_error},
+        {"stage",              "preview"},
+        {"production_ready",   false},
+        {"backend",            backend_kind_},
+        {"cancel_requested",   cancel_requested_.load(std::memory_order_acquire)},
+        {"feature_flags", {
+            {"THEMIS_ENABLE_WHISPER",
+#ifdef THEMIS_ENABLE_WHISPER
+             true
+#else
+             false
+#endif
+            },
+            {"THEMIS_WHISPER_STUB_MODE",
+#ifdef THEMIS_WHISPER_STUB_MODE
+             true
+#else
+             false
+#endif
+            },
+            {"allow_stub_backend", cfg_.allow_stub_backend}
+        }}
     };
 }
 

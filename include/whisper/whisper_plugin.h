@@ -30,8 +30,14 @@ namespace whisper {
  *  - IWhisperTranscriber  (model inference, injected or created from type)
  *  - IAudioChunkReader    (file I/O, injected or defaults to CompositeAudioChunkReader)
  *
+ * Maturity: PREVIEW (#7558) - not a production/GA claim.
+ *
  * The default constructor selects WhisperCppTranscriber when
- * THEMIS_ENABLE_WHISPER is defined, otherwise WhisperStubTranscriber.
+ * THEMIS_ENABLE_WHISPER is defined. Otherwise no backend is created and
+ * initialize() fails clearly. The stub/test backend is only available when
+ * compiled with THEMIS_WHISPER_STUB_MODE (forbidden in release builds) AND
+ * enabled at runtime via config "allow_stub_backend": true.
+ * The injection constructor is always available for focused tests.
  *
  * Thread-safety: transcribe(), transcribeFile(), and detectLanguage() are
  * individually thread-safe.  Concurrent calls serialize through
@@ -42,7 +48,7 @@ class WhisperPlugin : public audio::IAudioBackend {
 public:
     using StubTranscriberFactoryFn = std::function<std::unique_ptr<IWhisperTranscriber>()>;
 
-    /** Default constructor – builds production or stub backend automatically. */
+    /** Default constructor – real backend only (stub only under THEMIS_WHISPER_STUB_MODE). */
     WhisperPlugin();
 
     /** Injection constructor for tests. */
@@ -89,6 +95,13 @@ public:
                                                 float sample_rate,
                                                 const DiarisationConfig& cfg);
 
+    /** Request cancellation: aborts in-flight streams and rejects new work until initialize(). */
+    void requestCancel() { cancel_requested_.store(true, std::memory_order_release); }
+    bool isCancelRequested() const { return cancel_requested_.load(std::memory_order_acquire); }
+
+    /** Cancel outstanding work and mark the plugin uninitialized. */
+    void shutdown();
+
     std::string getModelId() const override;
     std::string getPluginVersion() const override { return "2.3.0"; }
     nlohmann::json getStatistics() const override;
@@ -115,6 +128,11 @@ private:
     std::unique_ptr<IVoiceActivityDetector> vad_;
     VadConfig vad_cfg_;
     std::atomic<bool>     initialized_{false};
+    std::atomic<bool>     cancel_requested_{false};
+    bool                  stub_backend_ = false;   ///< default ctor selected the test-only stub
+    std::string           backend_kind_ = "none";  ///< whisper_cpp | stub | injected | none
+    bool validateInput(const std::vector<float>& pcm, float sample_rate, std::string& err) const;
+    bool finalizeResult(audio::TranscriptionResult& result) const;
     std::atomic<uint64_t> transcription_count_{0};
     std::atomic<uint64_t> error_count_{0};
     std::string model_path_;

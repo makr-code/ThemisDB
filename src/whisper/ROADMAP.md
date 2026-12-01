@@ -36,7 +36,9 @@ been verified by the registered unit tests.
 - [x] `CompositeAudioChunkReader` — chains multiple readers by extension
 - [x] `IWhisperTranscriber` strategy interface
 - [x] `WhisperCppTranscriber` (production, optional compile)
-- [x] `WhisperStubTranscriber` (CI / no model file)
+- [x] `WhisperStubTranscriber` (test-only; default plugin path gated by `THEMIS_WHISPER_STUB_MODE` + `allow_stub_backend`, #7558)
+- [x] #7558: fail-closed default backend, CMake FATAL_ERROR for missing libwhisper, release-build prohibition of stub mode, input/output validation, `quality_threshold`, cancellation/shutdown, preview metadata in results/stats/manifest, nightly Whisper coverage evidence (70/60 targets; documented exception tied to #7558 if below; never reported as pass). Status stays **preview**.
+- [ ] #7558 follow-up: pin real-model fixture SHA-256 and run W1 in a model-backed nightly job
 - [x] `InMemoryWhisperTranscriber` test double
 - [x] `WhisperPlugin` — provenance stamps, error counting, DL entry points
 - [x] `WhisperConfig::fromJson` / `toJson` with validation and clamping

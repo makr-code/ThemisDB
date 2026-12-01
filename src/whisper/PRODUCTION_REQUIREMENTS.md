@@ -32,7 +32,9 @@ implementation facts and open validation requirements; it does not certify produ
 | Area | Current behavior | Limitation / evidence gap |
 |---|---|---|
 | Language/build | The module target uses C++17. `THEMIS_ENABLE_WHISPER` defaults off; `libwhisper` is optional. | Real-model behavior requires separate model-backed validation. |
-| Stub | Returns empty text, language `"unknown"`, and confidence `0`; result type defaults to success. | It is not speech recognition and must not be used as evidence of inference quality. |
+| Backend gating (#7558) | Default `WhisperPlugin` has no backend without `THEMIS_ENABLE_WHISPER`; `initialize()` fails. Stub requires compile flag `THEMIS_WHISPER_STUB_MODE` (prohibited in release) plus runtime `allow_stub_backend`. Missing `libwhisper` with `THEMIS_ENABLE_WHISPER=ON` is a CMake error. Maturity is preview; no production/GA claim. | Real-model validation requires fixture `ggml-tiny.en.bin` + SHA-256 (see README). |
+| Input/output validation (#7558) | Empty/non-finite PCM and non-finite/out-of-range sample rates are rejected; output confidence/duration validated; `quality_threshold` applied. | Cancellation is cooperative (checked per streamed token and before calls). |
+| Stub | (test-only) Returns empty text, language `"unknown"`, and confidence `0`; result type defaults to success. | It is not speech recognition and must not be used as evidence of inference quality. |
 | File input | WAV supports 16-bit PCM and float32; FFmpeg reader handles listed extensions and emits 16 kHz mono float32. | WAV is read wholly into memory without a module size limit. FFmpeg is an optional runtime executable. |
 | Model digest | Non-empty `model_sha256` is checked before whisper.cpp loads the model. | Integrity check is optional and does not prove publisher authenticity. |
 | Streaming | Callback API exists; default transcriber emits one completed-text token. | `WhisperCppTranscriber` does not provide incremental token output. |

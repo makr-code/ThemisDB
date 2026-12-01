@@ -118,8 +118,16 @@ TEST(WhisperPluginRegistrarTests, D2_DefaultReloadCallbackWithPath) {
     auto cb = WhisperPluginRegistrar::defaultReloadCallback();
     WhisperPlugin plugin;
     json cfg; cfg["model_path"] = "/stub/ggml-small.bin";
+#if defined(THEMIS_WHISPER_STUB_MODE) && !defined(THEMIS_ENABLE_WHISPER)
+    // #7558: stub backend needs explicit runtime opt-in; without it initialization fails closed.
+    EXPECT_FALSE(cb(plugin, cfg));
+    cfg["allow_stub_backend"] = true;
     EXPECT_TRUE(cb(plugin, cfg));
     EXPECT_TRUE(plugin.isInitialized());
+#else
+    EXPECT_FALSE(cb(plugin, cfg));
+    EXPECT_FALSE(plugin.isInitialized());
+#endif
 }
 
 TEST(WhisperPluginRegistrarTests, D3_DefaultReloadCallbackEmptyPath) {

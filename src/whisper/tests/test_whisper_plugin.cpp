@@ -21,6 +21,9 @@
 #include <memory>
 #include <mutex>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
 
 using namespace themis::whisper;
 using namespace themis::audio;
@@ -249,8 +252,10 @@ TEST(WhisperPluginFocusedTests, E2_TranscribeAfterInit) {
     EXPECT_EQ(p.transcribe({0.f}, 16000.f).text, "OK");
 }
 
-#ifndef THEMIS_ENABLE_WHISPER
-TEST(WhisperPluginFocusedTests, E2b_DefaultCtorUsesInjectedStubFactoryWhenWhisperDisabled) {
+// TASK-APPROVED TEST STUB PATH (#7558): requires compile-time THEMIS_WHISPER_STUB_MODE and
+// runtime allow_stub_backend=true. Behavior delta vs. production: stub/injected results.
+#if defined(THEMIS_WHISPER_STUB_MODE) && !defined(THEMIS_ENABLE_WHISPER)
+TEST(WhisperPluginFocusedTests, E2b_DefaultCtorUsesInjectedStubFactoryWhenAllowed) {
     WhisperPlugin::setStubTranscriberFactoryFn([] {
         auto t = std::make_unique<InMemoryWhisperTranscriber>();
         TranscriptionResult preset;
@@ -261,13 +266,157 @@ TEST(WhisperPluginFocusedTests, E2b_DefaultCtorUsesInjectedStubFactoryWhenWhispe
     });
 
     WhisperPlugin p;
-    ASSERT_TRUE(p.initialize("", {}));
+    EXPECT_FALSE(p.initialize("", {}));  // no explicit opt-in -> fail closed
+    ASSERT_TRUE(p.initialize("", {{"allow_stub_backend", true}}));
     auto res = p.transcribe({0.f}, 16000.f);
 
     WhisperPlugin::setStubTranscriberFactoryFn(nullptr);
 
     EXPECT_TRUE(res.success);
     EXPECT_EQ(res.text, "bridge");
+    EXPECT_EQ(res.backend, "stub");
+    EXPECT_EQ(res.stage, "preview");
+}
+#endif
+
+#if !defined(THEMIS_ENABLE_WHISPER) && !defined(THEMIS_WHISPER_STUB_MODE)
+TEST(WhisperPluginFocusedTests, E2c_DefaultCtorFailsClosedWithoutBackend) {
+    WhisperPlugin p;
+    EXPECT_FALSE(p.initialize("", {{"allow_stub_backend", true}}));
+    EXPECT_FALSE(p.isInitialized());
+    EXPECT_NE(p.getStatistics()["last_error"].get<std::string>().find("THEMIS_ENABLE_WHISPER"),
+              std::string::npos);
+}
+#endif
+
+// ── #7558 hardening: controlled injected transcribers ───────────────────────
+namespace {
+struct LoadFailTranscriber : InMemoryWhisperTranscriber {
+    bool throws = false;
+    bool initialize(const WhisperConfig&) override {
+        if (throws) throw std::runtime_error("model load exploded");
+        return false;
+    }
+    std::string getLastError() const override { return "model load failed"; }
+};
+std::unique_ptr<WhisperPlugin> makeInjected(TranscriptionResult preset) {
+    auto t = std::make_unique<InMemoryWhisperTranscriber>();
+    t->setNextResult(preset);
+    auto p = std::make_unique<WhisperPlugin>(std::move(t), std::make_unique<PresetReader>());
+    EXPECT_TRUE(p->initialize("m", {}));
+    return p;
+}
+TranscriptionResult okPreset() {
+    TranscriptionResult r; r.text = "hi"; r.confidence = 0.9f; r.success = true; return r;
+}
+}  // namespace
+
+TEST(WhisperPluginFocusedTests, V1_BackendLoadFailureFailsInitialize) {
+    auto t = std::make_unique<LoadFailTranscriber>();
+    WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
+    EXPECT_FALSE(p.initialize("missing.bin", {}));
+    EXPECT_FALSE(p.isInitialized());
+    EXPECT_EQ(p.getStatistics()["last_error"], "model load failed");
+    auto r = p.transcribe({0.1f}, 16000.f);
+    EXPECT_FALSE(r.success);
+}
+
+TEST(WhisperPluginFocusedTests, V2_BackendLoadExceptionIsContained) {
+    auto t = std::make_unique<LoadFailTranscriber>();
+    t->throws = true;
+    WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
+    EXPECT_FALSE(p.initialize("x", {}));
+    EXPECT_EQ(p.getStatistics()["last_error"], "model load exploded");
+}
+
+TEST(WhisperPluginFocusedTests, V3_RejectsInvalidInput) {
+    auto p = makeInjected(okPreset());
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(p->transcribe({}, 16000.f).success);
+    EXPECT_FALSE(p->transcribe({0.1f, nan}, 16000.f).success);
+    EXPECT_FALSE(p->transcribe({0.1f, inf}, 16000.f).success);
+    EXPECT_FALSE(p->transcribe({0.1f}, 0.f).success);
+    EXPECT_FALSE(p->transcribe({0.1f}, -16000.f).success);
+    EXPECT_FALSE(p->transcribe({0.1f}, nan).success);
+    EXPECT_FALSE(p->transcribe({0.1f}, inf).success);
+    EXPECT_FALSE(p->transcribeStream({}, 16000.f, nullptr).success);
+    EXPECT_TRUE(p->transcribe({0.1f}, 16000.f).success);
+    EXPECT_EQ(p->getStatistics()["error_count"], 8);
+}
+
+TEST(WhisperPluginFocusedTests, V4_RejectsInvalidOutput) {
+    auto bad = okPreset();
+    bad.confidence = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(makeInjected(bad)->transcribe({0.1f}, 16000.f).success);
+    bad = okPreset(); bad.confidence = 1.5f;
+    EXPECT_FALSE(makeInjected(bad)->transcribe({0.1f}, 16000.f).success);
+    bad = okPreset(); bad.duration_seconds = -1.0;
+    EXPECT_FALSE(makeInjected(bad)->transcribe({0.1f}, 16000.f).success);
+    bad = okPreset(); bad.duration_seconds = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(makeInjected(bad)->transcribe({0.1f}, 16000.f).success);
+}
+
+TEST(WhisperPluginFocusedTests, V5_QualityThresholdApplied) {
+    auto t = std::make_unique<InMemoryWhisperTranscriber>();
+    auto low = okPreset(); low.confidence = 0.3f;
+    t->setNextResult(low);
+    WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
+    ASSERT_TRUE(p.initialize("m", {{"quality_threshold", 0.5}}));
+    auto r = p.transcribe({0.1f}, 16000.f);
+    EXPECT_FALSE(r.success);
+    EXPECT_TRUE(r.text.empty());
+    EXPECT_NE(r.error_message.find("quality_threshold"), std::string::npos);
+}
+
+TEST(WhisperPluginFocusedTests, V6_CancellationAndShutdown) {
+    auto t = std::make_unique<InMemoryWhisperTranscriber>();
+    t->setNextResult(okPreset());
+    t->setStreamTokens({{"a", 0, 1, 0.9f}, {"b", 1, 2, 0.9f}});
+    WhisperPlugin p(std::move(t), std::make_unique<PresetReader>());
+    ASSERT_TRUE(p.initialize("m", {}));
+    int seen = 0;
+    auto r = p.transcribeStream({0.1f}, 16000.f, [&](const TranscriptionToken&) {
+        ++seen;
+        p.requestCancel();
+    });
+    EXPECT_FALSE(r.success);
+    EXPECT_EQ(seen, 1);
+    EXPECT_FALSE(p.transcribe({0.1f}, 16000.f).success);  // rejected while cancelled
+    ASSERT_TRUE(p.initialize("m", {}));                   // re-init clears cancellation
+    EXPECT_TRUE(p.transcribe({0.1f}, 16000.f).success);
+    p.shutdown();
+    EXPECT_FALSE(p.isInitialized());
+    EXPECT_FALSE(p.transcribe({0.1f}, 16000.f).success);
+}
+
+TEST(WhisperPluginFocusedTests, V7_PreviewMetadataAndNoGaClaim) {
+    auto p = makeInjected(okPreset());
+    auto r = p->transcribe({0.1f}, 16000.f);
+    EXPECT_EQ(r.stage, "preview");
+    EXPECT_EQ(r.backend, "injected");
+    auto st = p->getStatistics();
+    EXPECT_EQ(st["stage"], "preview");
+    EXPECT_EQ(st["production_ready"], false);
+    EXPECT_EQ(st["backend"], "injected");
+    EXPECT_TRUE(st["feature_flags"].contains("THEMIS_ENABLE_WHISPER"));
+    EXPECT_TRUE(st["feature_flags"].contains("THEMIS_WHISPER_STUB_MODE"));
+    EXPECT_TRUE(st["feature_flags"].contains("allow_stub_backend"));
+}
+
+// Opt-in real-model test (#7558). Fixture pin: ggml-tiny.en.bin; supply the path via
+// THEMIS_WHISPER_TEST_MODEL and the expected SHA-256 via THEMIS_WHISPER_TEST_MODEL_SHA256.
+// Skips explicitly only when fixture or hash is absent. No model is downloaded here.
+#ifdef THEMIS_ENABLE_WHISPER
+TEST(WhisperPluginFocusedTests, W1_RealModelFixtureOptIn) {
+    const char* model = std::getenv("THEMIS_WHISPER_TEST_MODEL");
+    const char* sha = std::getenv("THEMIS_WHISPER_TEST_MODEL_SHA256");
+    if (!model || !sha || !*model || !*sha) {
+        GTEST_SKIP() << "real-model fixture/hash absent (THEMIS_WHISPER_TEST_MODEL[_SHA256])";
+    }
+    WhisperPlugin p;
+    ASSERT_TRUE(p.initialize(model, {{"model_sha256", sha}})) << p.getStatistics()["last_error"];
+    EXPECT_EQ(p.getStatistics()["backend"], "whisper_cpp");
 }
 #endif
 
