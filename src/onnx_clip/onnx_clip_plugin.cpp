@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 #ifdef THEMIS_HAS_OPENSSL
@@ -43,6 +44,11 @@ namespace image {
 // BRIDGE_REF #94 — ModelHashFn static bridge (non-OpenSSL SHA-256 injection)
 // ---------------------------------------------------------------------------
 namespace {
+constexpr int kMaxEmbeddingDimension = 16384;
+constexpr int kMaxBatchSize = 4096;
+constexpr std::size_t kMaxImageBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxTextBytes = 1024U * 1024U;
+
 std::mutex        s_model_hash_fn_mutex;
 ONNXClipPlugin::ModelHashFn s_model_hash_fn;
 } // namespace
@@ -173,7 +179,13 @@ static uint64_t mixMetadata(uint64_t seed, const ImageMetadata* metadata) {
     if (!metadata) {
         return seed;
     }
-    seed ^= static_cast<uint64_t>(metadata->width + 31 * metadata->height + 17 * metadata->channels);
+    const auto width = static_cast<int64_t>(metadata->width);
+    const auto height = static_cast<int64_t>(metadata->height);
+    const auto channels = static_cast<int64_t>(metadata->channels);
+    const auto mixed = width
+        + static_cast<int64_t>(31) * height
+        + static_cast<int64_t>(17) * channels;
+    seed ^= static_cast<uint64_t>(mixed);
     seed *= UINT64_C(1099511628211);
     seed ^= static_cast<uint64_t>(metadata->bits_per_channel + 13);
     return seed;
@@ -232,6 +244,15 @@ struct ONNXClipPlugin::Impl {
     std::string model_name = "clip-vit-base-patch32";
     int embedding_dim = 512;
     int max_batch_size = 64;
+    bool degraded = true;
+    std::string degradation_reason =
+        "deterministic reference embeddings; no ONNX model is loaded";
+    bool integrity_verified = false;
+    bool mmap_enabled = false;
+    std::string last_error;
+    uint64_t reload_generation = 0;
+    uint64_t reload_drain_timeout_total = 0;
+    bool last_reload_drain_timeout = false;
 
     // Phase 3B: in-flight request tracking for hot-swap model reloading
     std::atomic<int> in_flight_requests_{0};
@@ -445,8 +466,13 @@ struct ONNXClipPlugin::Impl {
             result.error_message = "Image data is empty";
             return result;
         }
+        if (image_data.size() > kMaxImageBytes) {
+            result.success = false;
+            result.error_message = "Image data exceeds 64 MiB limit";
+            return result;
+        }
 
-        const int dim = std::max(1, embedding_dim_value);
+        const int dim = embedding_dim_value;
         result.embedding.resize(static_cast<size_t>(dim));
         result.dimension = dim;
         result.model_name = model;
@@ -468,6 +494,8 @@ struct ONNXClipPlugin::Impl {
         }
 
         result.success = true;
+        result.degraded = degraded;
+        result.degradation_reason = degraded ? degradation_reason : std::string{};
         return result;
     }
 
@@ -480,15 +508,21 @@ struct ONNXClipPlugin::Impl {
             result.error_message = "Text input is empty";
             return result;
         }
+        if (text.size() > kMaxTextBytes) {
+            result.success = false;
+            result.error_message = "Text input exceeds 1 MiB limit";
+            return result;
+        }
 
-        const int dim = std::max(1, embedding_dim_value);
+        const int dim = embedding_dim_value;
         result.embedding.resize(static_cast<size_t>(dim));
         result.dimension = dim;
         result.model_name = model + "_text";
 
         // BPE-style tokenization: hash each token then XOR-mix into seed
         const auto tokens = tokenize(text);
-        uint64_t seed = fnv1a64_str(text);
+        uint64_t seed = UINT64_C(1469598103934665603) ^ fnv1a64_str(text);
+        seed *= UINT64_C(1099511628211);
         for (const auto& tok : tokens) {
             seed ^= fnv1a64_str(tok);
             seed *= UINT64_C(1099511628211);
@@ -509,6 +543,8 @@ struct ONNXClipPlugin::Impl {
         }
 
         result.success = true;
+        result.degraded = degraded;
+        result.degradation_reason = degraded ? degradation_reason : std::string{};
         return result;
     }
 };
@@ -546,6 +582,148 @@ private:
     std::shared_ptr<ONNXClipPlugin::Impl> impl_;
 };
 
+static bool parseBackendName(const std::string& value, BackendType& backend) {
+    if (value == "auto") {
+        backend = BackendType::AUTO;
+        return true;
+    }
+    if (value == "cpu") {
+        backend = BackendType::CPU;
+        return true;
+    }
+    return false;
+}
+
+static bool isSha256Hex(const std::string& value) {
+    return value.size() == 64 &&
+        std::all_of(value.begin(), value.end(), [](unsigned char c) {
+            return std::isxdigit(c) != 0;
+        });
+}
+
+static bool verifyModelDigest(const std::string& path,
+                              const std::string& expected,
+                              std::string& error) {
+    if (path.empty()) {
+        error = "model.expected_sha256 requires model.path";
+        return false;
+    }
+    if (!isSha256Hex(expected)) {
+        error = "model.expected_sha256 must contain exactly 64 hexadecimal characters";
+        return false;
+    }
+
+#ifdef THEMIS_HAS_OPENSSL
+    const std::string actual = sha256HexOfFile(path);
+    if (actual.empty()) {
+        error = "model digest verification could not read model.path";
+        return false;
+    }
+#else
+    ONNXClipPlugin::ModelHashFn hasher;
+    {
+        std::lock_guard<std::mutex> lock(s_model_hash_fn_mutex);
+        hasher = s_model_hash_fn;
+    }
+    if (!hasher) {
+        error = "model digest verification is unavailable; install ModelHashFn";
+        return false;
+    }
+    const std::string actual = hasher(path);
+    if (actual.empty()) {
+        error = "model digest verifier could not read model.path";
+        return false;
+    }
+#endif
+
+    if (actual != expected) {
+        error = "model SHA-256 digest mismatch";
+        return false;
+    }
+    return true;
+}
+
+static std::shared_ptr<ONNXClipPlugin::Impl> buildImpl(
+    const PluginConfig& config,
+    const BackendType* requested_backend,
+    std::string& error) {
+    auto candidate = std::make_shared<ONNXClipPlugin::Impl>();
+    bool valid = true;
+
+    candidate->model_name =
+        config.getValidated<std::string>("model.name", "clip-vit-base-patch32", valid);
+    candidate->embedding_dim =
+        config.getValidated<int>("model.embedding_dim", 512, valid);
+    candidate->max_batch_size =
+        config.getValidated<int>("max_batch_size", 16, valid);
+    const auto model_path =
+        config.getValidated<std::string>("model.path", "", valid);
+    const auto expected_sha256 =
+        config.getValidated<std::string>("model.expected_sha256", "", valid);
+    const bool enable_mmap =
+        config.getValidated<bool>("enable_mmap_loading", false, valid);
+
+    if (!valid) {
+        error = "invalid ONNX CLIP configuration type";
+        return {};
+    }
+    if (candidate->model_name.empty()) {
+        error = "model.name must not be empty";
+        return {};
+    }
+    if (candidate->embedding_dim <= 0 ||
+        candidate->embedding_dim > kMaxEmbeddingDimension) {
+        error = "model.embedding_dim must be between 1 and 16384";
+        return {};
+    }
+    if (candidate->max_batch_size <= 0 ||
+        candidate->max_batch_size > kMaxBatchSize) {
+        error = "max_batch_size must be between 1 and 4096";
+        return {};
+    }
+
+    BackendType backend = BackendType::AUTO;
+    if (requested_backend) {
+        backend = *requested_backend;
+    } else {
+        const auto backend_name =
+            config.getValidated<std::string>("backend", "auto", valid);
+        if (!valid || !parseBackendName(backend_name, backend)) {
+            error = "backend must be 'auto' or 'cpu' for the reference implementation";
+            return {};
+        }
+    }
+    if (backend == BackendType::AUTO) {
+        backend = BackendType::CPU;
+    }
+    if (backend != BackendType::CPU) {
+        error = "the deterministic reference implementation supports only CPU";
+        return {};
+    }
+    candidate->backend = backend;
+
+    if (!expected_sha256.empty() &&
+        !verifyModelDigest(model_path, expected_sha256, error)) {
+        return {};
+    }
+    candidate->integrity_verified = !expected_sha256.empty();
+
+    if (enable_mmap) {
+        if (model_path.empty()) {
+            error = "enable_mmap_loading requires model.path";
+            return {};
+        }
+        if (!candidate->loadModelMmap(model_path)) {
+            error = "requested memory-mapped model loading failed";
+            return {};
+        }
+        candidate->mmap_enabled = true;
+    }
+
+    candidate->ready = true;
+    return candidate;
+}
+
 ONNXClipPlugin::ONNXClipPlugin()
     : impl_(std::make_shared<Impl>()) {
 }
@@ -556,11 +734,12 @@ PluginInfo ONNXClipPlugin::getInfo() const {
     PluginInfo info;
     info.name = "onnx_clip";
     info.version = "1.0.0";
-    info.description = "ONNX Runtime CLIP backend for image embeddings";
+    info.description =
+        "Degraded deterministic reference backend; no ONNX model inference";
     info.author = "ThemisDB Team";
     info.license = "Apache-2.0";
-    info.model_name = "CLIP";
-    info.model_version = "vit-b32";
+    info.model_name = "reference";
+    info.model_version = "no-model";
     info.supported_formats = {"jpeg", "jpg", "png", "bmp", "webp", "tiff"};
 
     info.capabilities.supports_embedding = true;
@@ -568,9 +747,6 @@ PluginInfo ONNXClipPlugin::getInfo() const {
     info.capabilities.thread_safe = true;
     info.capabilities.supported_backends = {
         BackendType::CPU,
-        BackendType::CUDA,
-        BackendType::DIRECTML,
-        BackendType::TENSORRT,
         BackendType::AUTO
     };
     info.capabilities.min_memory_mb = 1024;
@@ -586,89 +762,20 @@ PluginInfo ONNXClipPlugin::getInfo() const {
  * @details Calls: lock(), std::max(), empty(), sha256HexOfFile(), lk(), fn(), loadModelMmap().
  */
 bool ONNXClipPlugin::initialize(const PluginConfig& config, BackendType backend) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-
-    impl_->model_name = config.get<std::string>("model.name", "clip-vit-base-patch32");
-    impl_->embedding_dim = config.get<int>("model.embedding_dim", 512);
-    if (impl_->embedding_dim <= 0) {
-        impl_->embedding_dim = 512;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mtx_);
+    std::string error;
+    auto candidate = buildImpl(config, &backend, error);
+    if (!candidate) {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        std::lock_guard<std::mutex> current_lock(impl_->mutex);
+        impl_->last_error = error;
+        return false;
     }
 
-    if (backend == BackendType::AUTO) {
-        // In this generic implementation we keep AUTO deterministic and portable.
-        impl_->backend = BackendType::CPU;
-    } else {
-        impl_->backend = backend;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        impl_ = std::move(candidate);
     }
-
-    // CPU backend is memory-bound; cap at 16 by default.
-    const int cpu_default = (impl_->backend == BackendType::CPU) ? 16 : 64;
-    const int cfg_max = config.get<int>("max_batch_size", cpu_default);
-    impl_->max_batch_size = std::max(1, cfg_max);
-
-    // Model integrity check: if expected_model_sha256 is set, verify the file hash.
-    const std::string model_path = config.get<std::string>("model.path", "");
-    const std::string expected_sha256 = config.get<std::string>("model.expected_sha256", "");
-
-    if (!expected_sha256.empty() && !model_path.empty()) {
-#ifdef THEMIS_HAS_OPENSSL
-        const std::string actual_sha256 = sha256HexOfFile(model_path);
-        if (actual_sha256.empty()) {
-            // Could not read model file — treat as integrity failure
-            return false;
-        }
-        if (actual_sha256 != expected_sha256) {
-            // THEMIS_ERROR: model integrity check failed
-            return false;
-        }
-#else
-        // PERMANENT HARDWARE FALLBACK NOTE (OpenSSL not available — SHA-256 integrity check):
-        // Purpose: OpenSSL is unavailable; SHA-256 integrity check cannot be performed.
-        // Activation: When THEMIS_HAS_OPENSSL is not defined at compile time.
-        // Production Delta: In production (OpenSSL available) the hash is verified;
-        //                   here the injected ModelHashFn is tried first; if none is
-        //                   set the check is skipped, allowing any model file to load.
-        // Hardware requirement: OpenSSL headers + -DTHEMIS_HAS_OPENSSL in CMake.
-        // Note: This branch is retained as a build-configuration safety net;
-        //       hardened deployments must ensure OpenSSL is always linked.
-        {
-            ONNXClipPlugin::ModelHashFn fn;
-            { std::lock_guard<std::mutex> lk(s_model_hash_fn_mutex); fn = s_model_hash_fn; }
-            if (fn) {
-                const std::string actual = fn(model_path);
-                if (actual.empty()) {
-                    return false;  // I/O error from injected hasher
-                }
-                if (actual != expected_sha256) {
-                    return false;  // hash mismatch via injected hasher
-                }
-            }
-            // No injected fn — skip check (non-hardened builds only)
-        }
-#endif // THEMIS_HAS_OPENSSL
-    }
-
-    // -----------------------------------------------------------------------
-    // Memory-Mapped Model Loading (Phase 4B)
-    // -----------------------------------------------------------------------
-    // Check if memory-mapped loading is enabled
-    const bool enable_mmap = config.get<bool>("enable_mmap_loading", false);
-    
-    if (enable_mmap && !model_path.empty()) {
-        // Attempt to load model via mmap
-        if (impl_->loadModelMmap(model_path)) {
-            // Mmap load succeeded; model buffer is now memory-mapped
-            // Note: In a full ONNX implementation, we would pass mmap_ptr_
-            // to the ONNX session constructor via a memory-backed provider.
-            // For this reference implementation, we log the success but do not
-            // actually use the mmap buffer (since we're using simulated embeddings).
-        } else {
-            // Mmap load failed; silently fall back to traditional loading
-            // This is by design: mmap is an optimization, not a requirement.
-        }
-    }
-
-    impl_->ready = true;
     return true;
 }
 
@@ -677,22 +784,35 @@ bool ONNXClipPlugin::initialize(const PluginConfig& config, BackendType backend)
  * @details Calls: lock(), cleanupMmap().
  */
 void ONNXClipPlugin::shutdown() {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    
-    // Clean up memory-mapped resources (Phase 4B)
-    impl_->cleanupMmap();
-    
-    impl_->ready = false;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mtx_);
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
+    snap->cleanupMmap();
+    snap->ready = false;
 }
 
 bool ONNXClipPlugin::isReady() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->ready;
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
+    return snap->ready;
 }
 
 BackendType ONNXClipPlugin::getBackend() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->backend;
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
+    return snap->backend;
 }
 
 /**
@@ -710,11 +830,12 @@ EmbeddingResult ONNXClipPlugin::generateEmbedding(
     // Phase 3B: Snapshot impl_ under impl_swap_mtx_ to extend its lifetime across
     // potential concurrent reloadModel() hot-swaps, preventing use-after-free.
     std::shared_ptr<Impl> snap;
+    std::unique_ptr<RequestGuard> req_guard;
     {
         std::lock_guard<std::mutex> pg(impl_swap_mtx_);
         snap = impl_;
+        req_guard = std::make_unique<RequestGuard>(snap);
     }
-    RequestGuard req_guard(snap);
 
     std::lock_guard<std::mutex> lock(snap->mutex);
     if (!snap->ready) {
@@ -736,7 +857,9 @@ EmbeddingResult ONNXClipPlugin::generateEmbedding(
     snap->total_images++;
     snap->total_inferences++;
     snap->total_latency_ms += static_cast<double>(dt_ms);
-    snap->clip_embeddings_total++;
+    if (result.success) {
+        snap->clip_embeddings_total++;
+    }
     if (!result.success) {
         snap->total_errors++;
     }
@@ -756,11 +879,12 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
 
     // Phase 3B: Snapshot impl_ under impl_swap_mtx_ to extend its lifetime.
     std::shared_ptr<Impl> snap;
+    std::unique_ptr<RequestGuard> req_guard;
     {
         std::lock_guard<std::mutex> pg(impl_swap_mtx_);
         snap = impl_;
+        req_guard = std::make_unique<RequestGuard>(snap);
     }
-    RequestGuard req_guard(snap);
 
     std::lock_guard<std::mutex> lock(snap->mutex);
     std::vector<EmbeddingResult> results = {};
@@ -792,10 +916,13 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
     auto t1 = std::chrono::steady_clock::now();
     const auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
 
+    uint64_t successful_items = 0;
     for (auto& r : results) {
         r.inference_time_ms = dt_ms;
         if (!r.success) {
             snap->total_errors++;
+        } else {
+            ++successful_items;
         }
     }
 
@@ -803,14 +930,19 @@ std::vector<EmbeddingResult> ONNXClipPlugin::generateEmbeddingBatch(
     snap->total_images += static_cast<uint64_t>(images.size());
     snap->total_inferences += static_cast<uint64_t>(images.size());
     snap->total_latency_ms += static_cast<double>(dt_ms);
-    snap->clip_batch_embeddings_total += static_cast<uint64_t>(images.size());
+    snap->clip_batch_embeddings_total += successful_items;
 
     return results;
 }
 
 bool ONNXClipPlugin::healthCheck() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->ready && impl_->embedding_dim > 0;
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
+    return snap->ready && snap->embedding_dim > 0;
 }
 
 /**
@@ -824,11 +956,12 @@ EmbeddingResult ONNXClipPlugin::generateTextEmbedding(const std::string& text) {
 
     // Phase 3B: Snapshot impl_ under impl_swap_mtx_ to extend its lifetime.
     std::shared_ptr<Impl> snap;
+    std::unique_ptr<RequestGuard> req_guard;
     {
         std::lock_guard<std::mutex> pg(impl_swap_mtx_);
         snap = impl_;
+        req_guard = std::make_unique<RequestGuard>(snap);
     }
-    RequestGuard req_guard(snap);
 
     std::lock_guard<std::mutex> lock(snap->mutex);
     if (!snap->ready) {
@@ -850,7 +983,9 @@ EmbeddingResult ONNXClipPlugin::generateTextEmbedding(const std::string& text) {
     snap->total_text_inferences++;
     snap->total_inferences++;
     snap->total_latency_ms += static_cast<double>(dt_ms);
-    snap->clip_text_embeddings_total++;
+    if (result.success) {
+        snap->clip_text_embeddings_total++;
+    }
     if (!result.success) {
         snap->total_errors++;
     }
@@ -859,27 +994,41 @@ EmbeddingResult ONNXClipPlugin::generateTextEmbedding(const std::string& text) {
 }
 
 nlohmann::json ONNXClipPlugin::getStatistics() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
 
-    const double avg_latency = impl_->total_inferences > 0
-        ? impl_->total_latency_ms / static_cast<double>(impl_->total_inferences)
+    const double avg_latency = snap->total_inferences > 0
+        ? snap->total_latency_ms / static_cast<double>(snap->total_inferences)
         : 0.0;
 
     return nlohmann::json{
-        {"ready", impl_->ready},
-        {"backend", backendToString(impl_->backend)},
-        {"model_name", impl_->model_name},
-        {"embedding_dim", impl_->embedding_dim},
-        {"max_batch_size", impl_->max_batch_size},
-        {"total_inferences", impl_->total_inferences},
-        {"total_batches", impl_->total_batches},
-        {"total_images", impl_->total_images},
-        {"total_text_inferences", impl_->total_text_inferences},
-        {"total_errors", impl_->total_errors},
+        {"ready", snap->ready},
+        {"backend", backendToString(snap->backend)},
+        {"model_name", snap->model_name},
+        {"embedding_dim", snap->embedding_dim},
+        {"max_batch_size", snap->max_batch_size},
+        {"runtime_mode", "reference"},
+        {"degraded", snap->degraded},
+        {"degradation_reason", snap->degradation_reason},
+        {"integrity_verified", snap->integrity_verified},
+        {"mmap_enabled", snap->mmap_enabled},
+        {"last_error", snap->last_error},
+        {"reload_generation", snap->reload_generation},
+        {"reload_drain_timeout_total", snap->reload_drain_timeout_total},
+        {"last_reload_drain_timeout", snap->last_reload_drain_timeout},
+        {"total_inferences", snap->total_inferences},
+        {"total_batches", snap->total_batches},
+        {"total_images", snap->total_images},
+        {"total_text_inferences", snap->total_text_inferences},
+        {"total_errors", snap->total_errors},
         {"avg_latency_ms", avg_latency},
-        {"clip_embeddings_total", impl_->clip_embeddings_total},
-        {"clip_text_embeddings_total", impl_->clip_text_embeddings_total},
-        {"clip_batch_embeddings_total", impl_->clip_batch_embeddings_total}
+        {"clip_embeddings_total", snap->clip_embeddings_total},
+        {"clip_text_embeddings_total", snap->clip_text_embeddings_total},
+        {"clip_batch_embeddings_total", snap->clip_batch_embeddings_total}
     };
 }
 
@@ -888,18 +1037,23 @@ nlohmann::json ONNXClipPlugin::getStatistics() const {
  * @details Calls: lock(), computeEmbedding().
  */
 void ONNXClipPlugin::warmup() {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (!impl_->ready) {
+    std::shared_ptr<Impl> snap;
+    {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        snap = impl_;
+    }
+    std::lock_guard<std::mutex> lock(snap->mutex);
+    if (!snap->ready) {
         return;
     }
 
     // Deterministic, cheap warmup pass to prime code paths.
     const std::vector<uint8_t> dummy = {0x89, 0x50, 0x4E, 0x47};
-    EmbeddingResult r = impl_->computeEmbedding(dummy, nullptr,
-                                                impl_->model_name,
-                                                impl_->embedding_dim);
+    EmbeddingResult r = snap->computeEmbedding(dummy, nullptr,
+                                                snap->model_name,
+                                                snap->embedding_dim);
     if (!r.success) {
-        impl_->total_errors++;
+        snap->total_errors++;
     }
 }
 
@@ -910,101 +1064,29 @@ void ONNXClipPlugin::warmup() {
  * @details Calls: std::max(), empty(), sha256HexOfFile(), lk(), fn(), pg(), ol(), std::chrono::seconds().
  */
 bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
-    // Phase 3B: Hot-Swap Model Reloading
-    // ====================================
-    // Uses impl_swap_mtx_ to gate pointer-level access rather than impl_->mutex,
-    // preventing the use-after-free that would occur if impl_->mutex were held
-    // across the Impl pointer swap/destroy.
-    //
-    // Locking order: impl_swap_mtx_ (short critical sections only),
-    //                then per-Impl mutex (for config copy and drain-wait).
-    // Request functions take impl_swap_mtx_ briefly to snapshot, then impl->mutex.
-    // This order is consistent; no deadlock is possible.
-
-    // Step 1: Build new Impl configuration (no lock held – potentially expensive)
-    auto new_impl = std::make_shared<Impl>();
-
-    new_impl->model_name = new_config.get<std::string>("model.name", "clip-vit-base-patch32");
-    new_impl->embedding_dim = new_config.get<int>("model.embedding_dim", 512);
-    if (new_impl->embedding_dim <= 0) {
-        new_impl->embedding_dim = 512;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mtx_);
+    std::string error;
+    auto new_impl = buildImpl(new_config, nullptr, error);
+    if (!new_impl) {
+        std::lock_guard<std::mutex> swap_lock(impl_swap_mtx_);
+        std::lock_guard<std::mutex> current_lock(impl_->mutex);
+        impl_->last_error = error;
+        return false;
     }
 
-    // Determine backend: "auto" and "cpu" both resolve to CPU (consistent with initialize()).
-    const std::string backend_str = new_config.get<std::string>("backend", "auto");
-    if (backend_str == "auto" || backend_str == "cpu") {
-        new_impl->backend = BackendType::CPU;
-    } else if (backend_str == "cuda") {
-        new_impl->backend = BackendType::CUDA;
-    } else if (backend_str == "directml") {
-        new_impl->backend = BackendType::DIRECTML;
-    } else if (backend_str == "tensorrt") {
-        new_impl->backend = BackendType::TENSORRT;
-    } else if (backend_str == "opencl") {
-        new_impl->backend = BackendType::OPENCL;
-    } else if (backend_str == "vulkan") {
-        new_impl->backend = BackendType::VULKAN;
-    } else if (backend_str == "openvino") {
-        new_impl->backend = BackendType::OPENVINO;
-    } else if (backend_str == "metal") {
-        new_impl->backend = BackendType::METAL;
-    } else if (backend_str == "rocm") {
-        new_impl->backend = BackendType::ROCM;
-    } else {
-        new_impl->backend = BackendType::CPU;  // unknown string: safe default
-    }
-
-    const int cpu_default = (new_impl->backend == BackendType::CPU) ? 16 : 64;
-    const int cfg_max = new_config.get<int>("max_batch_size", cpu_default);
-    new_impl->max_batch_size = std::max(1, cfg_max);
-
-    // Step 2: Verify model integrity (no lock held)
-    const std::string model_path = new_config.get<std::string>("model.path", "");
-    const std::string expected_sha256 = new_config.get<std::string>("model.expected_sha256", "");
-
-    if (!expected_sha256.empty() && !model_path.empty()) {
-#ifdef THEMIS_HAS_OPENSSL
-        const std::string actual_sha256 = sha256HexOfFile(model_path);
-        if (actual_sha256.empty()) {
-            return false;  // Could not read model file
-        }
-        if (actual_sha256 != expected_sha256) {
-            return false;  // Integrity check failed
-        }
-#else
-        {
-            ONNXClipPlugin::ModelHashFn fn;
-            { std::lock_guard<std::mutex> lk(s_model_hash_fn_mutex); fn = s_model_hash_fn; }
-            if (fn) {
-                const std::string actual = fn(model_path);
-                if (actual.empty()) {
-                    return false;  // I/O error from injected hasher
-                }
-                if (actual != expected_sha256) {
-                    return false;  // hash mismatch via injected hasher
-                }
-            }
-        }
-#endif // THEMIS_HAS_OPENSSL
-    }
-
-    new_impl->ready = true;
-
-    // Step 3: Atomically swap impl_ and preserve cumulative statistics.
-    // Hold impl_swap_mtx_ for the entire critical section (pointer swap + stat copy).
-    // Also hold old_impl->mutex to read stats consistently.
     std::shared_ptr<Impl> old_impl;
     {
         std::lock_guard<std::mutex> pg(impl_swap_mtx_);
-
         if (!impl_ || !impl_->ready) {
             return false;
         }
         old_impl = impl_;
 
-        // Copy cumulative counters so statistics survive the reload.
         {
             std::lock_guard<std::mutex> ol(old_impl->mutex);
+            new_impl->reload_generation = old_impl->reload_generation + 1;
+            new_impl->reload_drain_timeout_total =
+                old_impl->reload_drain_timeout_total;
             new_impl->total_inferences          = old_impl->total_inferences;
             new_impl->total_batches             = old_impl->total_batches;
             new_impl->total_images              = old_impl->total_images;
@@ -1019,13 +1101,11 @@ bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
         impl_ = new_impl;  // Publish new Impl; new requests will snap it.
     }
 
-    // Step 4: Wait for any in-flight requests still using old_impl to complete.
-    // We must NOT hold impl_swap_mtx_ here so request functions can proceed.
     const auto drain_timeout = std::chrono::seconds(30);
     const auto deadline = std::chrono::steady_clock::now() + drain_timeout;
 
     std::unique_lock<std::mutex> ol(old_impl->mutex);
-    bool drain_success = old_impl->cv_drain_complete.wait_until(
+    const bool drain_success = old_impl->cv_drain_complete.wait_until(
         ol,
         deadline,
         [&old_impl]() {
@@ -1033,9 +1113,13 @@ bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
         }
     );
 
-    // Regardless of timeout, new_impl is already live. If drain timed out,
-    // old_impl is still valid (shared_ptr) and will be released naturally when
-    // all remaining in-flight RequestGuards destruct.
+    if (!drain_success) {
+        std::lock_guard<std::mutex> new_lock(new_impl->mutex);
+        new_impl->last_reload_drain_timeout = true;
+        ++new_impl->reload_drain_timeout_total;
+        new_impl->last_error =
+            "reload activated but old generation did not drain within 30 seconds";
+    }
     return drain_success;
 }
 
@@ -1048,4 +1132,3 @@ bool ONNXClipPlugin::reloadModel(const PluginConfig& new_config) {
 #ifndef THEMIS_IMAGE_PLUGIN_DISABLE_EXPORT
 THEMIS_IMAGE_PLUGIN(themis::plugins::image::ONNXClipPlugin)
 #endif
-

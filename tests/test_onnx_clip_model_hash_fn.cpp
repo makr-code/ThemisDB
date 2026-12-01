@@ -4,7 +4,7 @@
  *
  * Verifies that the ModelHashFn injection mechanism works correctly in
  * non-OpenSSL builds:
- *   ONNX-HASH-01  No fn set          → hash check is skipped (fn not invoked).
+ *   ONNX-HASH-01  No fn set          → integrity-requesting init fails closed.
  *   ONNX-HASH-02  Fn returns match   → check passes; fn was called.
  *   ONNX-HASH-03  Fn returns wrong   → initialize() returns false (rejected).
  *
@@ -50,23 +50,20 @@ protected:
 };
 
 // ── ONNX-HASH-01 ────────────────────────────────────────────────────────────
-// With no fn registered the hash check is skipped: initialize() must not
-// return false specifically because of the hash check.
+// With no fn registered, requesting a digest must not silently succeed.
 TEST_F(OnnxClipModelHashTest, NoHashFnSkipsIntegrityCheck) {
 #ifdef THEMIS_HAS_OPENSSL
     GTEST_SKIP() << "THEMIS_HAS_OPENSSL is ON — OpenSSL path active; skip.";
 #endif
     ONNXClipPlugin::setModelHashFn({});  // ensure clean state
 
-    bool fn_was_called = false;
-    // Do NOT register a fn.
-
-    // Any failure from initialize() here is NOT due to the hash check.
-    // The hash check path (no fn) just skips silently.
     ONNXClipPlugin plugin;
-    // We simply verify no exception is thrown and the API compiles/works.
-    EXPECT_NO_THROW(ONNXClipPlugin::setModelHashFn({}));
-    EXPECT_FALSE(fn_was_called);
+    const std::string expected_sha = "aabbccddeeff00112233445566778899"
+                                     "aabbccddeeff00112233445566778899";
+
+    EXPECT_FALSE(plugin.initialize(makeConfig(tmp_path_, expected_sha)));
+    EXPECT_FALSE(plugin.isReady());
+    EXPECT_NE("", plugin.getStatistics()["last_error"].get<std::string>());
 }
 
 // ── ONNX-HASH-02 ────────────────────────────────────────────────────────────

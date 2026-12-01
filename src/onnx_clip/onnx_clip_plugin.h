@@ -76,6 +76,7 @@ public:
     // definition in the .cpp may legally provide the concrete type).
     struct Impl;
 private:
+    mutable std::mutex lifecycle_mtx_;
     mutable std::mutex impl_swap_mtx_;
     std::shared_ptr<Impl> impl_;
 };

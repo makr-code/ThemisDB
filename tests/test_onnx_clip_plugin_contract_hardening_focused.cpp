@@ -435,3 +435,101 @@ TEST_F(OnnxClipContractHardeningTest, RegressionTest_BatchConsistencyAcrossRuns)
             << "Regression: Batch item " << i << " must be identical across runs";
     }
 }
+
+TEST_F(OnnxClipContractHardeningTest, ReferenceOutputsAreExplicitlyDegraded) {
+    ONNXClipPlugin plugin;
+    ASSERT_TRUE(plugin.initialize(PluginConfig{}, BackendType::CPU));
+
+    const auto result = plugin.generateEmbedding(makeImageBytes());
+    ASSERT_TRUE(result.success);
+    EXPECT_TRUE(result.degraded);
+    EXPECT_FALSE(result.degradation_reason.empty());
+
+    const auto stats = plugin.getStatistics();
+    EXPECT_EQ("reference", stats["runtime_mode"].get<std::string>());
+    EXPECT_TRUE(stats["degraded"].get<bool>());
+    EXPECT_FALSE(stats["degradation_reason"].get<std::string>().empty());
+}
+
+TEST_F(OnnxClipContractHardeningTest, RejectsUnsupportedProviderAndInvalidLimits) {
+    ONNXClipPlugin plugin;
+    EXPECT_FALSE(plugin.initialize(PluginConfig{}, BackendType::CUDA));
+    EXPECT_FALSE(plugin.isReady());
+
+    nlohmann::json invalid_dimension;
+    invalid_dimension["model"]["embedding_dim"] = 16385;
+    EXPECT_FALSE(plugin.initialize(PluginConfig(invalid_dimension), BackendType::CPU));
+    EXPECT_NE(std::string::npos,
+              plugin.getStatistics()["last_error"].get<std::string>().find("embedding_dim"));
+
+    nlohmann::json invalid_type;
+    invalid_type["max_batch_size"] = "sixteen";
+    EXPECT_FALSE(plugin.initialize(PluginConfig(invalid_type), BackendType::CPU));
+    EXPECT_EQ("invalid ONNX CLIP configuration type",
+              plugin.getStatistics()["last_error"].get<std::string>());
+}
+
+TEST_F(OnnxClipContractHardeningTest, IntegrityRequiresPathAndVerifier) {
+    ONNXClipPlugin plugin;
+    nlohmann::json missing_path;
+    missing_path["model"]["expected_sha256"] =
+        "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
+    ONNXClipPlugin::setModelHashFn({});
+
+    EXPECT_FALSE(plugin.initialize(PluginConfig(missing_path), BackendType::CPU));
+    EXPECT_NE(std::string::npos,
+              plugin.getStatistics()["last_error"].get<std::string>().find("model.path"));
+}
+
+TEST_F(OnnxClipContractHardeningTest, FailedReinitializeLeavesActiveStateUnchanged) {
+    ONNXClipPlugin plugin;
+    nlohmann::json valid;
+    valid["model"]["name"] = "active-reference";
+    valid["model"]["embedding_dim"] = 32;
+    ASSERT_TRUE(plugin.initialize(PluginConfig(valid), BackendType::CPU));
+
+    nlohmann::json invalid;
+    invalid["model"]["name"] = "invalid-candidate";
+    invalid["model"]["embedding_dim"] = -1;
+    EXPECT_FALSE(plugin.initialize(PluginConfig(invalid), BackendType::CPU));
+
+    EXPECT_TRUE(plugin.isReady());
+    const auto stats = plugin.getStatistics();
+    EXPECT_EQ("active-reference", stats["model_name"].get<std::string>());
+    EXPECT_EQ(32, stats["embedding_dim"].get<int>());
+}
+
+TEST_F(OnnxClipContractHardeningTest, InvalidReloadPreservesPublishedGeneration) {
+    ONNXClipPlugin plugin;
+    nlohmann::json valid;
+    valid["model"]["name"] = "generation-0";
+    ASSERT_TRUE(plugin.initialize(PluginConfig(valid), BackendType::CPU));
+
+    nlohmann::json invalid;
+    invalid["model"]["name"] = "generation-rejected";
+    invalid["backend"] = "cuda";
+    EXPECT_FALSE(plugin.reloadModel(PluginConfig(invalid)));
+
+    const auto result = plugin.generateEmbedding(makeImageBytes(128));
+    ASSERT_TRUE(result.success);
+    EXPECT_EQ("generation-0", result.model_name);
+    EXPECT_EQ(0u, plugin.getStatistics()["reload_generation"].get<uint64_t>());
+}
+
+TEST_F(OnnxClipContractHardeningTest, EnforcesPayloadBoundsAndCountsOnlySuccesses) {
+    ONNXClipPlugin plugin;
+    ASSERT_TRUE(plugin.initialize(PluginConfig{}, BackendType::CPU));
+
+    const auto text_result = plugin.generateTextEmbedding(std::string(1024 * 1024 + 1, 'x'));
+    EXPECT_FALSE(text_result.success);
+    EXPECT_NE(std::string::npos, text_result.error_message.find("1 MiB"));
+
+    auto batch = std::vector<std::vector<uint8_t>>{
+        makeImageBytes(128),
+        {},
+        makeImageBytes(256)
+    };
+    const auto results = plugin.generateEmbeddingBatch(batch);
+    ASSERT_EQ(3u, results.size());
+    EXPECT_EQ(2u, plugin.getStatistics()["clip_batch_embeddings_total"].get<uint64_t>());
+}
