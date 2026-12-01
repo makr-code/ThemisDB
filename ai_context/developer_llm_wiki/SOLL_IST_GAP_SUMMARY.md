@@ -40,7 +40,7 @@
 | importers | OK | 100% | - | 0 | 0 | 0 | 0 | 15 | 4 | 0 | 0 |
 | index | OK | 100% | - | 0 | 0 | 0 | 0 | 108 | 15 | 0 | 0 |
 | ingestion | OK | 100% | - | 0 | 0 | 0 | 0 | 81 | 7 | 0 | 0 |
-| llama_cpp | PARTIAL | 90% | PROD | 0 | 0 | 0 | 0 | 6 | 2 | 0 | 0 |
+| llama_cpp | OK | 100% | - | 0 | 0 | 0 | 0 | 10 | 2 | 0 | 0 |
 | llm | OK | 100% | - | 5 | 2 | 3 | 0 | 208 | 28 | 0 | 0 |
 | llm_streaming | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
 | llm_wiki | LOW | 40% | AUDIT, CHANGELOG, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 16 | 2 | 0 | 0 |

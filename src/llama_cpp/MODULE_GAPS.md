@@ -534,14 +534,7 @@ Total findings: 2
   Scanner: Uniform::themis_doc_freshness_rules
   Context: src/llm/FUTURE_ENHANCEMENTS.md §"LlamaCpp Plugin Model Reload"
 
-### llama_cpp
-Total findings: 1
-
-- Line 1: severity=MEDIUM; category=missing_module_doc
-  Description: Module 'llama_cpp' missing required governance doc 'PRODUCTION_REQUIREMENTS.md'
-  Remediation: Review finding and apply recommended module-specific fix.
-  Scanner: Uniform::themis_module_governance_rules
-  Context: Expected file: src/llama_cpp/PRODUCTION_REQUIREMENTS.md
+<!-- Governance finding resolved 2026-12-01: src/llama_cpp/PRODUCTION_REQUIREMENTS.md exists and is aligned with the live registrar and runtime contract. -->
 
 ## Update Workflow
 
