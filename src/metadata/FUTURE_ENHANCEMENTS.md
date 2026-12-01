@@ -50,7 +50,10 @@
 - Phase B delivered: consistency edge cases (MCH-C01..C08), lineage traversal (MCH-LN01..LN04), export failure paths (MCH-EX01..EX04).
 - Phase C delivered: distributed catalog diagnostics via RecordingChangeListener (MCH-DC01..DC04), RBAC diagnostics (MCH-SEC01..SEC04).
 - Phase D delivered: benchmark broadened to consistency/lineage hot paths with GATE-MCL-01..04.
-- expand deep concurrent-access stress coverage beyond focused unit tests (Q2 2027).
+- bounded process-stop recovery and repeated focused concurrency regressions
+  are covered, including a ThreadSanitizer run with no reported race;
+  representative high-cardinality and hardware stress evidence remains open
+  (Q2 2027).
 - reconcile deployment-runbook scope and completion status with the existing
   developer runbook; the deployment runbook's operational commands were not
   verified in this source review (Q2 2027).

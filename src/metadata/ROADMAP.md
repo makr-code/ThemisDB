@@ -160,9 +160,15 @@ pending; no runtime reproduction or performance result is claimed.
     PATCH/DELETE lock the authoritative storage key, so separate managers do
     not patch or delete from stale whole-record state. A real two-manager test
     covers create, non-overlapping property patches, retype, refresh convergence,
-    and deletion by a manager that never loaded the override. **Remaining:**
-    injected process-stop between durable commit and local publication and
-    representative (TSan/high-cardinality) stress evidence.
+    and deletion by a manager that never loaded the override.     **Remaining:** representative high-cardinality and hardware stress
+    evidence. POSIX
+    `ProcessStopAfterDurableCommitRecoversOverride` now SIGKILLs a writer after
+    the synchronous schema commit and before in-memory publication; a new
+    manager recovers the table and relationship. The focused concurrent
+    set/patch/refresh test also passed 10 shuffled repetitions; this is
+    bounded regression evidence, not a representative-hardware stress run.
+    The concurrency and two-manager tests additionally passed under GCC
+    ThreadSanitizer with no race report.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

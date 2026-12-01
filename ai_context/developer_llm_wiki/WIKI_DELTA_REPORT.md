@@ -34,5 +34,5 @@ Status: Active
 ## Changed
 
 - ai_context/developer_llm_wiki/METADATA.md
-- include/metadata/schema_manager.h
+- src/metadata/FUTURE_ENHANCEMENTS.md
 - src/metadata/ROADMAP.md

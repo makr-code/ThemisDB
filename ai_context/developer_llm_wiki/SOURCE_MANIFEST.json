@@ -1,7 +1,7 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-01T19:28:57+00:00",
+  "generated_at": "2026-12-01T20:20:45+00:00",
   "source_count": 8144,
   "sources": [
     {
@@ -1120,9 +1120,9 @@
     {
       "path": "ai_context/developer_llm_wiki/METADATA.md",
       "category": "governance_and_docs",
-      "size": 4264,
-      "sha256": "5ba8526e7a4f7c6ddf1420816bdb65c1c3bc58ad7b0d7968a05ad6300f9bdb75",
-      "modified_utc": "2026-12-01T19:27:40+00:00"
+      "size": 4426,
+      "sha256": "e4784b6ea6b2094b619090e8be8aa899aec81bfc3cb676c8f9662d8b86166068",
+      "modified_utc": "2026-12-01T20:20:41+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md",
@@ -56245,9 +56245,9 @@
     {
       "path": "src/metadata/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 3783,
-      "sha256": "d8e51431ce7f03b3f78de8acea1263f7998dd8cd0992884670d07b21752eb619",
-      "modified_utc": "2026-11-28T11:55:02+00:00"
+      "size": 3934,
+      "sha256": "6f30f57598a9339a8ac849575cd1d1df22985c36d6c8f181ad64e595902a47e8",
+      "modified_utc": "2026-12-01T20:20:41+00:00"
     },
     {
       "path": "src/metadata/README.md",
@@ -56259,9 +56259,9 @@
     {
       "path": "src/metadata/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 32329,
-      "sha256": "64925706b9c7a12874d74a294d1c912ec6848e7052a8bfe8ddee9046fb4a041d",
-      "modified_utc": "2026-12-01T19:27:40+00:00"
+      "size": 32756,
+      "sha256": "e939da2bf0a984da40799f2c1e5e0839c7de2c23e88f2484dcef2845c4c02206",
+      "modified_utc": "2026-12-01T20:20:41+00:00"
     },
     {
       "path": "src/network/FUTURE_ENHANCEMENTS.md",

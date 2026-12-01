@@ -9,6 +9,14 @@
 #include <vector>
 #include <cstdlib>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
+#include <csignal>
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "metadata/schema_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
@@ -571,6 +579,96 @@ TEST_F(SchemaManagerTest, AcknowledgedCustomSchemaSurvivesDatabaseReopen) {
     reopened.close();
     std::filesystem::remove_all(db_path);
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+TEST_F(SchemaManagerTest, ProcessStopAfterDurableCommitRecoversOverride) {
+    // Avoid forking a process with a live RocksDB handle inherited from the
+    // fixture. This test owns a separate crash/reopen database.
+    index_mgr_.reset();
+    db_->close();
+
+    const auto db_path = makeTempDbPath("test_schema_mgr_crash_");
+    int control[2] = {-1, -1};
+    ASSERT_EQ(::pipe(control), 0);
+
+    const pid_t child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        ::close(control[0]);
+
+        RocksDBWrapper::Config config;
+        config.db_path = db_path;
+        config.enable_blobdb = false;
+        RocksDBWrapper storage(config);
+        if (!storage.open()) {
+            ::_exit(101);
+        }
+
+        auto transaction = storage.beginDurableTransaction();
+        if (!transaction || !transaction->isActive()) {
+            ::_exit(102);
+        }
+        const auto schema = makeSchemaOfType("crash_edge", "graph_edge");
+        const std::string key = "config:schema:crash_edge";
+        const std::string value = schema.toJSON().dump();
+        if (!transaction->getForUpdate(key) ||
+            !transaction->put(
+                key, std::vector<uint8_t>(value.begin(), value.end())) ||
+            !transaction->commit()) {
+            transaction->rollback();
+            ::_exit(103);
+        }
+
+        constexpr char committed = 'C';
+        if (::write(control[1], &committed, 1) != 1) {
+            ::_exit(104);
+        }
+        // Do not close the database or publish an in-memory schema. The parent
+        // kills this process at the durable-commit/pre-publication boundary.
+        ::pause();
+        ::_exit(105);
+    }
+
+    ::close(control[1]);
+    char marker = '\0';
+    pollfd descriptor{control[0], POLLIN, 0};
+    const int ready = ::poll(&descriptor, 1, 15000);
+    const ssize_t bytes_read =
+        ready > 0 ? ::read(control[0], &marker, 1) : 0;
+    ::close(control[0]);
+
+    const int kill_result = ::kill(child, SIGKILL);
+    int status = 0;
+    pid_t waited = -1;
+    do {
+        waited = ::waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    ASSERT_GT(ready, 0);
+    ASSERT_EQ(bytes_read, 1);
+    ASSERT_EQ(marker, 'C');
+    ASSERT_EQ(kill_result, 0);
+    ASSERT_EQ(waited, child);
+    ASSERT_TRUE(WIFSIGNALED(status));
+    ASSERT_EQ(WTERMSIG(status), SIGKILL);
+
+    RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    config.enable_blobdb = false;
+    RocksDBWrapper reopened(config);
+    ASSERT_TRUE(reopened.open());
+    {
+        SecondaryIndexManager indexes(reopened);
+        SchemaManager recovered(reopened, &indexes);
+        const auto table = recovered.getTable("crash_edge");
+        ASSERT_TRUE(table.has_value());
+        EXPECT_EQ(table->type, "graph_edge");
+        EXPECT_TRUE(hasRelationship(recovered, "crash_edge"));
+    }
+    reopened.close();
+    std::filesystem::remove_all(db_path);
+}
+#endif
 
 TEST_F(SchemaManagerTest, ExistingManagerConvergesOnOtherManagerMutations) {
     SchemaManager writer(*db_, index_mgr_.get());

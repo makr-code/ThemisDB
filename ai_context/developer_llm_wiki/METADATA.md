@@ -47,12 +47,14 @@ Human_Author: "ThemisDB Team"
   infer that an in-progress write failed.
 - Schema write/delete acknowledgment follows synchronous WAL commit. A process
   stop between that commit and local cache publication is still possible, but
-  construction reloads the persisted override; the stop window is not yet
-  injected in a deterministic crash test. PUT/PATCH/DELETE lock the authoritative
+  a POSIX SIGKILL test verifies construction reloads the committed table and
+  relationship before local publication occurred. PUT/PATCH/DELETE lock the authoritative
   storage key while mutating, and refresh reloads the complete validated
   override snapshot, so separate managers converge at TTL expiry or explicit
   refresh. This is bounded eventual read coherence, not push notification. It
-  does not prove that declared indexes were installed/backfilled.
+  does not prove that declared indexes were installed/backfilled. Focused
+  concurrency and two-manager tests passed under ThreadSanitizer without a race
+  report; representative high-cardinality stress remains open.
 
 ## Consistency outcomes
 

@@ -473,7 +473,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/METADATA.md
 - Kategorie: governance_and_docs
-- Hash: `5ba8526e7a4f7c6d`
+- Hash: `e4784b6ea6b2094b`
 - Titel: Metadata module context
 - Auszug:
   - ---

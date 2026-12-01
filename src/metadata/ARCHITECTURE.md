@@ -233,6 +233,12 @@ iterator scan; iterator errors retain the previous published snapshot and are
 logged. This establishes bounded eventual read convergence across managers, not
 immediate push notification.
 
+A POSIX process test commits the same synchronous-WAL schema record used by
+`SchemaManager`, stops the writer with `SIGKILL` before any in-memory
+publication, then opens a new manager and verifies table and relationship
+recovery. This tests the storage/publication boundary directly; it does not
+inject a production-only crash hook into the manager.
+
 The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
 trigger the optional continuous-learning loop after a successful response.
 That call supplies no table/schema/index specification and discards its
