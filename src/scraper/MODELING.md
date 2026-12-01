@@ -16,7 +16,12 @@ Human_Author: "ThemisDB Team"
 
 ## Inputs and outputs
 
-`IScraperLLMEvaluator::evaluate(text, url, gap, threshold)` receives extracted page text and a `GapContext` containing an ID, description, and keyword list. The result carries `quality_score`, `gap_relevance`, summary, key entities, discard reason, and `below_threshold`. Scores are represented on a 0–1 scale; the interface does not independently validate that model output falls in that range.
+`IScraperLLMEvaluator::evaluate(text, url, gap, threshold)` receives extracted
+page text and a `GapContext` containing an ID, description, and keyword list.
+The result carries `quality_score`, `gap_relevance`, summary, key entities,
+discard state, evaluation-failure state, and fallback/degradation fields.
+Production orchestration independently requires both scores to be finite
+values in `[0, 1]`.
 
 ## LLM path
 
@@ -39,7 +44,13 @@ With no keywords, relevance is zero and quality is only the length contribution.
 
 ## Decision semantics and evaluation
 
-The configured `quality_threshold` sets `below_threshold`; a non-empty `discard_reason` also causes discard. The pipeline does not require `gap_relevance` to exceed a separate threshold. Integrators should inspect both scores and the chosen path (LLM or heuristic) before using accepted documents in a high-consequence workflow.
+The configured `quality_threshold` sets `below_threshold`; a non-empty
+`discard_reason` or `evaluation_failed` also causes discard. Missing/malformed
+score fields and out-of-range/non-finite values cannot be written. The
+pipeline does not require `gap_relevance` to exceed a separate threshold.
+Heuristic output is marked `used_fallback` with a reason; production
+integrations must treat it as degraded and inspect both scores before
+high-consequence use.
 
 Regression tests should pin identical text, keywords, and threshold, then assert score components, boundary behavior at the threshold, malformed model output, and inference failure fallback. Track acceptance/discard counts from `ScraperRunStats`; those counters describe pipeline decisions, not model accuracy. See [RESEARCH.md](./RESEARCH.md), [API.md](./API.md), and [`scraper_llm_evaluator.cpp`](./scraper_llm_evaluator.cpp).
 

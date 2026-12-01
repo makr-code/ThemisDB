@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-11-30<br>
+**Last Updated:** 2026-12-01<br>
 **Status:** review
 
 **AI_Used:** true
@@ -21,15 +21,43 @@ Exact model backend not verifiable from final document text alone.
 
 ### Provider / consumer follow-up (proposed)
 
-- [ ] Reconcile the [`IScraperPlugin`](../../include/scraper/scraper_plugin.h)
+- [x] Reconcile the [`IScraperPlugin`](../../include/scraper/scraper_plugin.h)
   lifecycle with [`reset()`](scraper_plugin.cpp), which clears results but
-  leaves `initialized_` true; specify serialization of setters and borrowed
-  results with a running scrape. **Validation:** focused actual-plugin tests
-  assert the agreed post-reset initialization state, reinitialization and
-  dependency preservation; exercise concurrent lifecycle/result access under
-  a supported race sanitizer. Target: proposed v2.5.0.
+  leaves `initialized_` true; setters and `isInitialized()` are now serialized
+  with an active scrape and invalid initialization remains uninitialized.
+  Borrowed result access must still be serialized by the caller. **Validation:**
+  focused canonical-source tests assert the post-reset state and failure-safe
+  initialization. Concurrent borrowed-result access still requires sanitizer
+  evidence. Target: v2.5.0.
 
-**Maturity assessment — partial implementation, not production-validated.** The module has a synchronous scraper path, configuration and API helpers, metadata writing, and focused helper tests. Code inspection identifies important controls and failure behavior that are declared or partly implemented but not consistently enforced in the runtime path. Existing test sources and helper microbenchmarks do not establish end-to-end operation, durable-write behavior, runtime safety, or performance. No tests, builds, or benchmarks were run for this roadmap update.
+### v2.5.0 evidence-first hardening delivered in this change
+
+- [x] Reject invalid quality thresholds, limits, missing required
+  dependencies/capabilities, unknown/unloadable catalogs, source-less
+  configuration, and disallowed explicit/catalog seed URLs.
+- [x] Bound HTML request/render work by `crawl_options.max_pages`; stop API
+  pagination on finite limits or repeated cursor/URL state; cap page bodies at
+  `kMaxPageContentBytes`.
+- [x] Treat malformed/non-object API items, malformed HTML extraction, and
+  non-finite/out-of-range evaluator scores as explicit rejects. No affected
+  artifact is written.
+- [x] Label heuristic evaluation fallback as degraded and expose fetch,
+  evaluation, write, flush, and degraded counters through `ScraperRunStats`;
+  inject an `IScraperDiagnosticSink` for structured events.
+- [x] Enforce the POSIX renderer timeout by terminating the child and reporting
+  timeout/output-limit outcomes. There is no retry loop; transient failures
+  terminate the affected operation without unbounded repetition.
+- [~] Focused deterministic quality/failure tests now exercise the canonical
+  `src/scraper` implementation. End-to-end network/durable-write performance
+  and soak evidence remain open.
+
+**Maturity assessment — partial implementation, not production-validated.**
+The module has a synchronous scraper path, configuration and API helpers,
+metadata writing, and focused helper tests. The hardened paths now validate
+configuration, scores, and finite work and expose degraded/failure outcomes.
+Existing focused tests and helper microbenchmarks still do not establish
+real-network operation, durable-write behavior, comprehensive redirect/egress
+safety, or end-to-end performance.
 
 Planning version labels below are targets, not release commitments or dates. The root [`../../ROADMAP.md`](../../ROADMAP.md) remains authoritative for project version and release readiness: it currently identifies `v2.4.0-alpha`. `VERSIONING.md` identifies `v2.5.0` as the next minor stable path. There is no verified release date or approved `v3.0.0` schedule. The v2.5.0 plan preserves stable APIs; v3.0.0 may redesign contracts only with explicit migration documentation.
 
@@ -37,10 +65,10 @@ Planning version labels below are targets, not release commitments or dates. The
 
 | Area | Present in source | Test/benchmark evidence and limit |
 |---|---|---|
-| Crawl policy and fetch | Configuration parses crawl controls; URL policy uses string-prefix patterns. `collectSeeds()` adds catalog URLs without policy validation; fetch follows redirects and ignores curl result. The synchronous main loop does not apply depth/page limits, robots, same-domain policy, cancellation, or diagnostics. | Focused tests do not establish enforcement in the live plugin path. No end-to-end SSRF/redirect or bounded-crawl evidence is documented. |
-| API retrieval | API configuration and a client with pagination are present. The plugin API loop skips denied results but permits the exact endpoint; HTML request delay is not applied to API requests. Pagination stops on fetch/parse failures; the client follows redirects, uses a fixed 30-second timeout, and has no evident response-size cap. | No documented integration evidence for request limits, retry/error semantics, or large/failed responses. |
+| Crawl policy and fetch | Configuration and catalog/explicit seed state are validated; HTTP and POSIX renderer output is capped; crawl HTML work is bounded by `max_pages`. Redirect revalidation, depth, robots, same-domain policy and cancellation remain outside the current plugin boundary. | Focused canonical-source tests cover invalid state and the request budget. No end-to-end SSRF/redirect evidence is documented. |
+| API retrieval | API pagination has finite endpoint/crawl limits, repeated cursor/URL detection, and response caps. Malformed/non-object items are rejected. The exact endpoint remains exempt during result filtering and HTTP delay is not applied to API requests. | Focused tests cover scalar-item rejection and repeated-cursor termination. Real HTTP/error-class evidence remains open. |
 | Robots and sitemap | Helper source files exist. Robots handling is simplified and treats network error/empty results as allow-all. Neither helper is included in `src/scraper/CMakeLists.txt`, so they are not part of the normal plugin target. | Standalone helper presence is not runtime integration or standards conformance. |
-| Diagnostics, cancellation, writes | Diagnostic types/helpers and writer result types exist. Plugin diagnostic emission and cancellation are not wired through the synchronous loop; writer flush return is ignored. | Contract declarations in `include/scraper/scraper_api_contract.h` are stronger than demonstrated plugin behavior. No durable-writer runtime soak evidence. |
+| Diagnostics, cancellation, writes | The plugin emits fetch/render/evaluation/write/flush events through an injectable sink and reports failures in run stats. Cancellation is not wired. A false/throwing flush is surfaced as a failure. | Focused tests inject write/flush failures and observe degraded/failure counters. No durable-writer runtime soak evidence. |
 | Tests and performance | Focused tests are auto-registered by `tests/scraper/CMakeLists.txt`; helper/type microbenchmarks are present. | Integration soak and high-cardinality stress sources use stubs. Benchmark thresholds are labels, not pass/fail results or measured percentiles; no end-to-end scrape baseline exists. |
 
 ### Research findings mapped to current gaps
@@ -58,7 +86,9 @@ Research supports design choices and validation criteria; it is not evidence tha
 
 ## Present in source (not evidence of end-to-end integration)
 
-- [x] Diagnostic event/sink types and fault-classification helpers exist — evidence: `include/scraper/scraper_diagnostics.h`; `ScraperPlugin` does not emit these events.
+- [x] Diagnostic event/sink types and fault-classification helpers are emitted
+  by the plugin when a sink is injected — evidence:
+  `include/scraper/scraper_diagnostics.h`, `src/scraper/scraper_plugin.cpp`.
 - [x] Token-bucket controller can be injected and applied once per seed — evidence: `include/scraper/scraper_burst_controller.h`, `src/scraper/scraper_plugin.cpp`; this does not demonstrate per-host/API pacing.
 - [x] Benchmark targets cover helper/type paths — evidence: `benchmarks/scraper/`; they do not measure end-to-end extraction or scraping throughput.
 - [x] Configuration parses crawl and API controls — evidence: `src/scraper/scraper_config.cpp`; parsing does not establish that the main loop enforces those controls.
@@ -200,11 +230,13 @@ Version targets are planning lanes, not schedule or release promises. Effort est
 
 ### Phase 2: Core Implementation
 - [x] define fetch/search/evaluator interfaces and failure/result types — evidence: relevant `include/scraper/` headers. Runtime paths have not been verified against all declared contracts.
-- [ ] Align metadata-writer behavior to bounded runtime contracts — writer result fields exist; no demonstrated end-to-end write deadline or plugin-emitted write diagnostic.
+- [x] Align metadata-writer failure signaling to runtime stats and diagnostics;
+  cross-layer deadlines/atomic rollback remain writer-specific.
 
 ### Phase 3: Error Handling and Edge Cases
 - [x] provide fault-classification helpers and a sink interface — evidence: `include/scraper/scraper_diagnostics.h`.
-- [ ] Wire consistent diagnostics through fetch, parse, evaluator, and writer paths — `ScraperPlugin` does not currently emit `ScraperDiagnosticEvent`.
+- [x] Wire diagnostics through fetch/render, parse, evaluator, writer, and
+  flush paths. A production sink must still be injected.
 
 ### Phase 4: Tests
 - [x] add focused tests for API contract value types and fail-closed predicates — evidence: `tests/scraper/test_scraper_contract_hardening_focused.cpp`; not malformed-source integration tests.
@@ -223,18 +255,30 @@ Version targets are planning lanes, not schedule or release promises. Effort est
 - [x] Core scraper surfaces and source evidence documented; this is not a production-readiness approval.
 - [x] Known module failure, policy, and integration gaps recorded in this roadmap.
 - [x] Helper benchmark scope and evidence limitations documented.
-- [ ] Remaining fetch/parse/write hardening verified with runtime evidence.
+- [x] Focused runtime evidence covers invalid config, bounded work, malformed
+  extraction/API data, invalid scores, fallback labeling, and failed
+  write/flush.
+- [ ] Real-network, redirect/egress, and durable-writer integration evidence.
 - [ ] Release benchmark stabilization verified against an agreed representative baseline.
 - [ ] Legal/privacy and source-use policy approved; provenance metadata alone is not approval.
 
 ## Known Issues and Limitations
 
 - Runtime behavior depends on source quality, render mode, and crawl policy configuration.
-- `collectSeeds()` does not policy-validate catalog URLs; the plugin main loop does not apply `respect_robots`, `same_domain_only`, crawl `max_depth`/`max_pages`, cancellation, or diagnostics.
-- URL policy is string-prefix pattern matching, not resolved-IP or redirect egress enforcement. HTTP fetch follows redirects and ignores the curl result.
-- HTML request delay is not applied to API requests; the API loop skips denied results but permits the exact endpoint. API pagination stops on fetch/parse failures; the client follows redirects, uses a fixed 30-second timeout, and has no evident response-size cap.
+- Catalog and explicit URLs are policy-checked; the plugin still does not apply
+  `respect_robots`, `same_domain_only`, crawl `max_depth`, cancellation, or
+  redirect revalidation.
+- URL policy is string-prefix pattern matching, not resolved-IP or redirect
+  egress enforcement. HTTP fetch follows validated-scheme URLs and handles
+  curl/status failure as an error, but redirect destinations are not
+  rechecked.
+- HTML request delay is not applied to API requests; the API loop permits the
+  exact configured endpoint. API pagination is finite and response-capped but
+  lacks end-to-end pacing/status-class policy.
 - Robots and sitemap helper sources are omitted from `src/scraper/CMakeLists.txt`; robots helper network-error/empty-result behavior is allow-all and parsing is simplified.
-- Writer flush return is ignored. Contract declarations in `include/scraper/scraper_api_contract.h` are stronger than demonstrated plugin behavior.
+- Writer flush failure is surfaced. Cross-layer atomic rollback remains
+  writer-defined rather than guaranteed by the default in-memory
+  implementation.
 - Integration soak and high-cardinality stress sources use stubs; no durable-writer runtime soak or measured end-to-end benchmark baseline is documented.
 - Metadata writer provenance fields exist, but source-use, retention, and licensing decisions have not been established. This roadmap makes no legal/privacy compliance claim.
 
@@ -263,7 +307,9 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 ### Wave D Contribution for `scraper`
 - [x] Add a high-cardinality stress test source (Target: Q1 2027) — evidence: `tests/scraper/test_scraper_highcardinality_stress.cpp`; it uses stub fetch/rate-limiter paths, and execution/exporter reliability are not established.
 - [ ] Validate long-duration soak coverage for the module's actual runtime paths (Target: Q1 2027) — `tests/integration/test_scraper_ingestion_soak.cpp` currently exercises in-process stubs, not the plugin and durable writer.
-- [x] Maintain a scraper ingestion runbook reference (Target: Q1 2027) — evidence: `docs/operability/RUNBOOK_SCRAPER_INGESTION.md`; log/telemetry patterns in that file are not emitted by reviewed plugin code.
+- [x] Maintain a scraper ingestion runbook reference (Target: Q1 2027) —
+  evidence: `docs/operability/RUNBOOK_SCRAPER_INGESTION.md`; a deployment must
+  still map emitted events into its chosen telemetry/redaction pipeline.
 
 ### Cross-Wave Requirements
 - `release_critical` CI must remain green on `develop` throughout all waves (Target: ongoing).

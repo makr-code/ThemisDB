@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 using namespace themis::scraper;
@@ -185,12 +186,10 @@ TEST(ScraperV12Contract, ApiClientRejectsNonObjectAndEmptyItems) {
     cfg.url = "https://example.test/api";
     cfg.max_pages = 1;
 
-    const auto results = client.fetchAll(cfg, "");
-    ASSERT_EQ(results.size(), 1u);
-    EXPECT_EQ(results[0].title, "valid");
+    EXPECT_THROW(client.fetchAll(cfg, ""), std::runtime_error);
 }
 
-TEST(ScraperV12Contract, ApiCursorRepetitionStopsAtFiniteBound) {
+TEST(ScraperV12Contract, ApiCursorRepetitionFailsExplicitlyAtFiniteBound) {
     int calls = 0;
     HttpScraperApiClient client(
         [&](const std::string&, const std::string&,
@@ -205,7 +204,6 @@ TEST(ScraperV12Contract, ApiCursorRepetitionStopsAtFiniteBound) {
     cfg.cursor_field = "next";
     cfg.max_pages = 50;
 
-    const auto results = client.fetchAll(cfg, "");
-    EXPECT_EQ(results.size(), 2u);
+    EXPECT_THROW(client.fetchAll(cfg, ""), std::runtime_error);
     EXPECT_EQ(calls, 2);
 }

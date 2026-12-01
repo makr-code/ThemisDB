@@ -21,12 +21,34 @@ The scraper module provides a synchronous C++17 ingestion pipeline over configur
 
 ## Data Flow
 
-1. `ScraperPlugin::initialize()` stores configuration, resets run state, optionally constructs the configured JS renderer, and attempts a source-catalog overlay. Overlay-load errors are swallowed; initialization otherwise returns `true` without comprehensive config validation.
-2. `scrape()` collects explicit and selected catalog seeds. `UrlPolicy` filters explicit seeds but the current loop does not apply it to catalog seeds; an injected `BurstCrawlController`, when present, gates each seed.
-3. API-mode seeds go to `IScraperApiClient::fetchAll()`. HTML/JS seeds are fetched/rendered; with search enabled the plugin uses the first discovered form and effective queries, parses results, then fetches each allowed result. With search disabled it processes the seed page directly.
-4. HTML text or flattened API text is evaluated. Accepted documents are converted to relational, graph, and vector records and passed to `IScraperMetadataWriter`; the writer is flushed after the run.
+1. `ScraperPlugin::initialize()` validates required dependencies, bounded
+   limits, source configuration, URL policy, and configured catalog state.
+   Invalid state returns `false` and leaves the plugin uninitialized; catalog
+   overlay failures no longer fall back silently.
+2. `scrape()` collects explicit and selected catalog seeds under the same
+   `UrlPolicy`. A crawl-wide `max_pages` budget bounds HTML fetch/render work;
+   an injected `BurstCrawlController`, when present, additionally gates each
+   seed.
+3. API-mode seeds go to `IScraperApiClient::fetchAll()`. Pagination is bounded
+   by the smaller endpoint/configured and crawl budgets; malformed/non-object
+   items are rejected. HTML/JS seeds are fetched/rendered; with search enabled
+   the plugin uses the first discovered form and effective queries, parses
+   results, then fetches each allowed result. POSIX JS subprocesses have an
+   enforced timeout and output ceiling.
+4. HTML text or flattened API text is evaluated. Model scores are fail-closed
+   unless finite and within `[0, 1]`; inference unavailability can use a
+   heuristic path, but the result and run statistics explicitly label it as
+   degraded. Accepted documents are converted to relational, graph, and vector
+   records and passed to `IScraperMetadataWriter`; failed writes and the final
+   flush are counted and emitted as diagnostics.
 
-The pipeline does not emit the structured events declared in `scraper_diagnostics.h`; diagnostics, run summaries, and event sinks are standalone integration primitives. `scraper_robots.*` and `scraper_sitemap.*` are also standalone helpers, not invoked by `ScraperPlugin`. Their `.cpp` files are omitted from both the `scraper_plugin` source list and the scoped test CMake registration, so the normal plugin archive does not provide their symbols and scoped tests do not cover them.
+The pipeline emits structured events declared in `scraper_diagnostics.h` when
+an `IScraperDiagnosticSink` is supplied; the default no-op sink preserves
+silent-by-default library construction. `scraper_robots.*` and
+`scraper_sitemap.*` remain standalone helpers, not invoked by `ScraperPlugin`.
+Their `.cpp` files are omitted from both the `scraper_plugin` source list and
+the scoped test CMake registration, so the normal plugin archive does not
+provide their symbols and scoped tests do not cover them.
 
 ## Relevant Interfaces
 
@@ -55,13 +77,22 @@ Out of scope:
 
 ## Runtime Behavior and Limits
 
-- `UrlPolicy` allows only HTTP(S), then applies blacklist-before-whitelist string-pattern checks. Explicit seed URLs and HTML result URLs are checked; selected catalog seed URLs are added without a plugin-side policy check, and the exact API endpoint is exempted when API results are checked. An empty whitelist allows all HTTP(S) URLs; this is not a complete network-egress/SSRF boundary.
-- `search_options.max_result_pages` bounds HTML result-page iteration; API pagination is bounded by the endpoint configuration used by the API client.
-- `crawl_options.max_depth`, `max_pages`, `respect_robots`, and `same_domain_only` are parsed but not enforced by the main plugin loop. `request_delay_ms` is used in the HTML search path, not by API pagination.
+- `UrlPolicy` allows only HTTP(S), then applies blacklist-before-whitelist string-pattern checks to explicit/catalog seeds and HTML result URLs. The exact API endpoint is exempted when API results are checked. An empty whitelist allows all HTTP(S) URLs; this is not a complete network-egress/SSRF boundary.
+- `search_options.max_result_pages` bounds HTML result-page iteration; `crawl_options.max_pages` is also a global HTML fetch/render ceiling. API pagination uses finite endpoint and crawl limits and stops on repeated cursors/URLs.
+- `crawl_options.max_depth`, `respect_robots`, and `same_domain_only` are validated/parsed but are not yet enforced as independent crawler controls. `request_delay_ms` is used in the HTML search path, not by API pagination.
 - `api_options`, `search_options.results_per_page`, `llm_options.model_path`, and `llm_options.temperature` are parsed but not consumed by the current plugin path. API endpoint settings come from the selected catalog source or the API client's defaults; the evaluator uses a default LLM plugin and fixed request temperature.
-- Without yaml-cpp, YAML loaders throw. Without libcurl, the built-in HTTP fetch returns empty content; without pugixml, form discovery/result-list parsing returns empty results (direct text extraction has a fallback tag stripper). LLM inference uses a keyword/length heuristic when unavailable or failing.
-- `js_timeout_ms` is passed to the renderer command; the subprocess adapter does not independently terminate a renderer that hangs. The `scraper_render_contract.h` timeout helper is not wired into the plugin.
-- `reset()` clears results and counters but does not de-initialize the plugin. Call `initialize()` with the next config to reset state and configure another run.
+- Without yaml-cpp, YAML loaders throw. Without libcurl, built-in HTTP/API
+  fetch is reported as an unavailable degraded capability rather than a
+  successful scrape. Without pugixml, direct text extraction and limited
+  search parsing use the documented fallback implementation. LLM inference
+  uses a keyword/length heuristic when unavailable or throwing; the fallback
+  is explicitly labeled.
+- On POSIX, `js_timeout_ms` is enforced by the subprocess adapter; output is
+  also capped. The `scraper_render_contract.h` timeout helper remains
+  standalone and is not wired into the plugin.
+- `reset()` clears results/counters and returns the plugin to the
+  uninitialized state. Call `initialize()` with the next config before another
+  run.
 
 ## Sourcecode Verification (Module: scraper/readme)
 
@@ -93,4 +124,8 @@ yaml-cpp, pugixml, and libcurl are discovered optionally; the nlohmann_json pack
 
 Focused tests are registered from `tests/scraper/CMakeLists.txt`: each `test_scraper_*.cpp` becomes a `module_scraper_<filename>_focused` target and a `<filename>_scraper_FocusedTests` CTest entry labeled `scraper`. See [MODULE_GUIDE.md](./MODULE_GUIDE.md) for focused regression guidance.
 
-The test CMake file neither adds these helper implementations nor has scoped tests for `RobotsTxtCache` or `SitemapCrawler`. TODO: register the implementations and focused tests, or define/document a separate supported build target.
+The focused tests compile the canonical `src/scraper` implementations rather
+than the legacy plugin copy. The test CMake file neither adds the robots/
+sitemap implementations nor has scoped tests for `RobotsTxtCache` or
+`SitemapCrawler`. TODO: register the implementations and focused tests, or
+define/document a separate supported build target.

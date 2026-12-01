@@ -249,7 +249,7 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
                 ? cfg.url
                 : buildGetUrl(cfg, query, page, offset, cursor));
         if (!seen_page_urls.insert(url).second) {
-            break;
+            throw std::runtime_error("API pagination repeated a request URL");
         }
         const std::string body = (cfg.method == "POST")
             ? buildBody(cfg, query, page, cursor)
@@ -259,14 +259,40 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
         try {
             response = fetch_fn_(url, cfg.method, cfg.headers, body);
         } catch (const std::exception& e) {
-            // Network error: stop pagination
-            break;
+            throw std::runtime_error(
+                std::string("API pagination fetch failed: ") + e.what());
         }
         if (response.empty()) {
-          break;
+            throw std::runtime_error("API pagination returned an empty response");
         }
         if (response.size() > kMaxPageContentBytes) {
-            break;
+            throw std::runtime_error("API response exceeded maximum page size");
+        }
+
+        json root;
+        try {
+            root = json::parse(response);
+        } catch (const json::parse_error& e) {
+            throw std::runtime_error(std::string("API response is invalid JSON: ") +
+                                     e.what());
+        }
+        const bool has_results_array = cfg.results_field.empty()
+            ? root.is_array()
+            : (root.is_object() && root.contains(cfg.results_field) &&
+               root[cfg.results_field].is_array());
+        if (!has_results_array) {
+            throw std::runtime_error("API response does not contain a results array");
+        }
+        const json& result_array = cfg.results_field.empty()
+            ? root
+            : root[cfg.results_field];
+        for (const auto& item : result_array) {
+            if (!item.is_object() ||
+                flattenJson(item.dump()).find_first_not_of(" \t\r\n") ==
+                    std::string::npos) {
+                throw std::runtime_error(
+                    "API results array contains a non-object or empty item");
+            }
         }
 
         auto batch = parseResultsArray(response, cfg.results_field, url);
@@ -290,7 +316,7 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
                     const auto& nv = root[cfg.next_url_field];
                     const std::string next = nv.is_string() ? nv.get<std::string>() : std::string{};
                     if (next.empty()) {
-                      break;
+                      throw std::runtime_error("API next URL is invalid");
                     }
                     request_url = std::move(next);
                     continue;
@@ -299,10 +325,10 @@ std::vector<ApiResult> HttpScraperApiClient::fetchAll(
                 }
             } catch (...) { break; }
             if (cursor.empty()) {
-              break;
+                throw std::runtime_error("API cursor is empty");
             }
             if (!seen_cursors.insert(cursor).second) {
-                break;
+                throw std::runtime_error("API pagination repeated a cursor");
             }
         } else {
             break; // "none"
@@ -389,6 +415,10 @@ struct CurlWriteBuffer {
     }
 
     const CURLcode rc = curl_easy_perform(curl);
+    long status_code = 0;
+    if (rc == CURLE_OK) {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
+    }
     if (hlist) {
       curl_slist_free_all(hlist);
     }
@@ -396,6 +426,8 @@ struct CurlWriteBuffer {
 
     if (rc != CURLE_OK)
         throw std::runtime_error(std::string("curl error: ") + curl_easy_strerror(rc));
+    if (status_code >= 400)
+        throw std::runtime_error("HTTP status " + std::to_string(status_code));
     return buf.data;
 #else
     (void)url; (void)method; (void)headers; (void)body;

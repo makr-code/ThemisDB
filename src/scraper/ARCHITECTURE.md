@@ -37,17 +37,16 @@ JS renderer. Custom HTTP functions are injectable test seams.
 YAML and LLM support are optional, and robots/sitemap sources are omitted.
 Focused helper tests and stub soak/stress cases are not live-host evidence.
 
-**Contract.** `scrape()` holds a mutex for its synchronous run, but setters,
-`isInitialized()` and the borrowed results reference are not uniformly
-synchronized; callers must serialize lifecycle, dependency replacement and
-result access. The implementation's `reset()` clears results/stats but does
-not clear `initialized_`, contrary to the header. There is no wired in-flight
-cancellation; fetch errors can appear as empty data and writer failures are
-counted while the final flush result is ignored. Default in-memory writes are
-not durable. URL prefix checks, redirects and unenforced crawl controls are not
-a complete network or tenant authorization boundary; the hosting service
-must govern identity, egress, secrets and access to results. Declared limits
-and helper tests are not measured performance or isolation guarantees.
+**Contract.** Lifecycle methods and setters are serialized with a synchronous
+run; the borrowed results reference must still be serialized by callers.
+`reset()` de-initializes the plugin and preserves injected dependencies. There
+is no wired in-flight cancellation. Fetch, evaluation, write, and flush
+failures are counted and can be emitted to an injected diagnostic sink.
+Default in-memory writes are not durable. URL prefix checks and followed
+redirects are not a complete network or tenant authorization boundary; the
+hosting service must govern identity, egress, secrets, and result access.
+Declared limits and focused helper tests are not measured performance or
+isolation guarantees.
 
 **Target (proposed).** Retain direct composition and separate artifact
 admission, execution isolation and request authorization; no universal wrapper
@@ -80,10 +79,13 @@ evidence work.
 
 ## Failure Semantics
 
-- fetch failures can result in empty content and are not uniformly surfaced in logs or run statistics.
+- fetch/render failures increment failure counters and may emit diagnostics;
+  they produce no content for the affected request.
 - search/parser empty outcomes are not necessarily distinguishable from unsupported or unmatched page structure.
-- evaluation outcomes are returned; accepted documents are passed to the writer.
-- individual writer failures increment `write_errors`; `flush()` failure is not represented in returned stats.
+- evaluation outcomes are returned; invalid scores are fail-closed, while
+  heuristic fallback is explicitly labeled degraded.
+- individual writer failures increment `write_errors`; a false or throwing
+  `flush()` increments `flush_errors`.
 
 ## Sourcecode Verification (Module: scraper/architecture)
 
@@ -96,12 +98,15 @@ evidence work.
   - src/scraper/gov_source_catalog.cpp
 - Verified architecture claims:
   - seed/fetch + parse/evaluation + persistence/provenance plane split
-  - path-specific fetch/parse/evaluate/write outcomes; failures are not uniformly surfaced as diagnostics
+  - path-specific fetch/parse/evaluate/write outcomes with optional diagnostics
   - module-local ownership of scraper ingestion behavior
 
-## Diagnostics Primitives (not wired into the plugin)
+## Diagnostics
 
-The public headers provide diagnostic event/sink types, fault-classification helpers, and a run-summary collector. These are standalone integration primitives: `ScraperPlugin` has no diagnostic-sink dependency and does not emit these events. Do not interpret the declarations or associated tests as end-to-end plugin instrumentation.
+The plugin emits diagnostic event/sink types for fetch, render, parse,
+evaluation, crawl-control, write, and flush outcomes. The default sink is a
+no-op; production integrations must inject an operator-visible sink. The
+run-summary collector remains an optional aggregation helper.
 
 `scraper_robots.h` and `scraper_sitemap.h` also declare standalone helpers. Their implementations are omitted from the `scraper_plugin` target's CMake source list and the focused scraper test registration; the normal archive does not provide their symbols. See [IMPLEMENTATION.md](./IMPLEMENTATION.md) for the build/test TODO.
 

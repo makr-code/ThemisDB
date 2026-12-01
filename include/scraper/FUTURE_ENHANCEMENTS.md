@@ -52,7 +52,8 @@ Planned extensions follow the same namespace (`themis::scraper`) and include-gua
 
 - [ ] Review deprecated entry points and add migration notes if applicable.
 - [ ] Review `noexcept` specifications on query/read paths where justified.
-- [ ] Connect diagnostic types to runtime errors where required. `scraper_diagnostics.h` currently defines standalone primitives; `ScraperPlugin` does not emit events.
+- [x] Connect diagnostic types to runtime failures; `ScraperPlugin` emits
+  events through `setDiagnosticSink()`, with a no-op default for compatibility.
 
 ### Additional TODOs (priority/date not established)
 

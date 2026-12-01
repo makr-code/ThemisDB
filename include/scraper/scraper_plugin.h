@@ -72,9 +72,9 @@ struct ScrapedDocument {
 /**
  * @brief Counters and timing returned by ScraperPlugin::scrape().
  *
- * All fields are zero-initialised and incremented atomically during a run.
- * Inspect after scrape() returns to measure throughput, acceptance rate,
- * and error counts.
+ * All fields are zero-initialised per run and updated while scrape() holds the
+ * plugin lifecycle mutex. Inspect after scrape() returns to measure acceptance
+ * and failure counts.
  */
 struct ScraperRunStats {
     int  urls_visited       = 0;  ///< Total URLs fetched (includes discarded and policy-blocked URLs)
@@ -87,6 +87,7 @@ struct ScraperRunStats {
     int  docs_written       = 0;  ///< Documents successfully persisted to the DB
     int  write_errors       = 0;  ///< Persistence failures (run continues despite errors)
     int  fetch_errors       = 0;  ///< Fetch or render requests that produced no content
+    int  parse_errors       = 0;  ///< HTML/API extraction/schema rejects
     int  evaluation_errors  = 0;  ///< Evaluator exceptions or invalid evaluator output
     int  flush_errors       = 0;  ///< Metadata-writer flush failures
     int  degraded_operations= 0;  ///< Explicit fallback/degraded outcomes observed by the run
@@ -116,7 +117,8 @@ public:
      * @param config  Complete scraper configuration (seed URLs, crawl options, …).
      * @return true on success; false when config, required dependencies, or
      *         configured catalog/capability state is invalid.
-     * @throws std::runtime_error  When config.loadFromFile/Yaml parsing fails.
+     * @note Catalog-load exceptions are converted to false plus a diagnostic.
+     *       YAML parsing belongs to ScraperConfig and can still throw there.
      */
     virtual bool initialize(const ScraperConfig& config) = 0;
 
@@ -129,7 +131,7 @@ public:
      *
      * @pre initialize() must have been called and returned true.
      * @return Run statistics (URLs visited, documents accepted/discarded, …).
-     * @throws std::logic_error  When called before a successful initialize().
+     * @throws std::runtime_error When called before a successful initialize().
      */
     virtual ScraperRunStats scrape() = 0;
 

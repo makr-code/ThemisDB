@@ -201,6 +201,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
     bool child_exited = false;
     bool timed_out = false;
     bool output_limit = false;
+    bool pipe_error = false;
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::milliseconds(req.timeout_ms > 0 ? req.timeout_ms : 1);
     std::array<char, 4096> buf{};
@@ -220,9 +221,32 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
             continue;
         }
         if (n == 0) {
-            break;
+            if (child_exited) {
+                break;
+            }
+            const pid_t waited = ::waitpid(pid, &status, WNOHANG);
+            if (waited == pid) {
+                child_exited = true;
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                timed_out = true;
+                ::kill(pid, SIGKILL);
+                ::waitpid(pid, &status, 0);
+                child_exited = true;
+                break;
+            }
+            ::usleep(1000);
+            continue;
+        }
+        if (errno == EINTR) {
+            continue;
         }
         if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            pipe_error = true;
+            ::kill(pid, SIGKILL);
+            ::waitpid(pid, &status, 0);
+            child_exited = true;
             break;
         }
         if (!child_exited) {
@@ -261,6 +285,9 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
     } else if (output_limit) {
         result.success = false;
         result.error = "Renderer output exceeded maximum page size";
+    } else if (pipe_error) {
+        result.success = false;
+        result.error = "Failed while reading renderer output";
     } else if (exit_code == 0 && !html.empty()) {
         result.success     = true;
         result.html        = std::move(html);

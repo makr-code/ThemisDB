@@ -24,7 +24,10 @@ Human_Author: "ThemisDB Team"
 
 Create a `ScraperConfig` with explicit `seed_urls`, a narrow whitelist, a blacklist for known out-of-scope paths, and an explicit gap context. For HTML direct-page ingestion set `search_options.enabled` to `false`; otherwise the plugin searches the first discovered form and may return no documents when no supported form is found. Choose `STATIC`, `JS_RENDERED`, or API mode deliberately and verify optional dependencies in the actual build.
 
-Do not infer that every declared crawl option is enforced. In particular, `respect_robots`, `same_domain_only`, `max_depth`, and crawl `max_pages` are parsed but are not consumed by the orchestration loop. The standalone robots and sitemap helpers are not automatically wired into `ScraperPlugin`.
+Do not infer that every declared crawl option is enforced. `max_pages` now
+bounds HTML requests/renders and caps API pagination; `respect_robots`,
+`same_domain_only`, and `max_depth` remain unenforced. The standalone robots
+and sitemap helpers are not automatically wired into `ScraperPlugin`.
 
 ## Implement a change
 

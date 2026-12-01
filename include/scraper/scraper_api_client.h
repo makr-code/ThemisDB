@@ -111,6 +111,9 @@ public:
      * @param query  Search query (replaces {{QUERY}} in body_template or
      *               appended as search_param to GET URLs).
      * @return All collected results across all pages.
+     * @throws std::runtime_error for network/HTTP/JSON/schema failure, repeated
+     *         pagination state, or an oversized response. Partial result sets
+     *         are not returned as successful completion.
      */
     virtual std::vector<ApiResult> fetchAll(
         const ApiEndpointConfig& cfg,
@@ -205,4 +208,3 @@ private:
 
 } // namespace scraper
 } // namespace themis
-

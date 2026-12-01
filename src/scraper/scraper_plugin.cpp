@@ -153,7 +153,14 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
         config.crawl_options.max_pages <= 0 ||
         config.crawl_options.request_delay_ms < 0 ||
         config.crawl_options.js_timeout_ms <= 0 ||
+        config.crawl_options.js_timeout_ms >
+            static_cast<int>(kMaxRenderTimeout.count()) ||
         config.search_options.max_result_pages < 0 ||
+        config.api_options.max_pages <= 0 ||
+        (config.api_options.pagination_mode != "page" &&
+         config.api_options.pagination_mode != "cursor" &&
+         config.api_options.pagination_mode != "offset" &&
+         config.api_options.pagination_mode != "none") ||
         !std::isfinite(config.llm_options.quality_threshold) ||
         config.llm_options.quality_threshold < 0.0 ||
         config.llm_options.quality_threshold > 1.0;
@@ -163,13 +170,27 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
                          "Invalid scraper limits or quality threshold");
         return false;
     }
+    const bool has_sources =
+        !config.seed_urls.empty() ||
+        !config.gov_sources.source_ids.empty() ||
+        config.gov_sources.bund_enabled ||
+        config.gov_sources.bundeslaender_enabled ||
+        config.gov_sources.eu_enabled;
+    if (!has_sources) {
+        reportDiagnostic(ScraperError::kSourceNotFound,
+                         ScraperFaultSeverity::kFatal, "",
+                         "Scraper configuration contains no enabled source");
+        return false;
+    }
     if (!evaluator_ || !writer_) {
         reportDiagnostic(ScraperError::kInternalError,
                          ScraperFaultSeverity::kFatal, "",
                          "Required evaluator or metadata writer is unavailable");
         return false;
     }
-    if (config.search_options.enabled && !config.seed_urls.empty() && !search_engine_) {
+    if (config.search_options.enabled && !search_engine_ &&
+        config.crawl_options.render_mode != ScraperRenderMode::API_JSON &&
+        config.crawl_options.render_mode != ScraperRenderMode::API_GRAPHQL) {
         reportDiagnostic(ScraperError::kInternalError,
                          ScraperFaultSeverity::kFatal, "",
                          "Search is enabled but no search engine is available");
@@ -212,6 +233,7 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
     }
 
     // Load gov catalog overrides
+    gov_catalog_ = GovSourceCatalog{};
     if (!config_.gov_sources.custom_catalog_path.empty()) {
         try {
             gov_catalog_.loadFromFile(config_.gov_sources.custom_catalog_path);
@@ -568,6 +590,7 @@ void ScraperPlugin::processDocument(
         const std::string& title_hint) {
     const std::string text = extractText(html);
     if (text.size() < 50) {
+        ++stats_.parse_errors;
         reportDiagnostic(ScraperError::kParseError,
                          ScraperFaultSeverity::kError, url,
                          "Extracted content is too short for quality evaluation");
@@ -843,6 +866,14 @@ void ScraperPlugin::runApiLoop(
     if (queries.empty()) {
         queries.emplace_back();
     }
+    if (queries.size() >
+        static_cast<std::size_t>(config_.crawl_options.max_pages)) {
+        queries.resize(static_cast<std::size_t>(config_.crawl_options.max_pages));
+    }
+    cfg.max_pages = std::min(
+        cfg.max_pages,
+        std::max(1, config_.crawl_options.max_pages /
+                       static_cast<int>(queries.size())));
     UrlPolicy policy(config_);
 
     for (const auto& query : queries) {
@@ -866,6 +897,13 @@ void ScraperPlugin::runApiLoop(
         for (const auto& r : results) {
             if (!policy.isAllowed(r.url) && r.url != endpoint_url) {
               continue;
+            }
+            if (r.extracted_text.size() < 50) {
+                ++stats_.parse_errors;
+                reportDiagnostic(ScraperError::kParseError,
+                                 ScraperFaultSeverity::kError, r.url,
+                                 "API item text is too short for quality evaluation");
+                continue;
             }
             ++stats_.docs_scraped;
             ++stats_.urls_visited;
@@ -1069,22 +1107,21 @@ ScraperRunStats ScraperPlugin::scrape() {
     }
 
     bool flushed = false;
+    std::string flush_error;
     try {
         flushed = writer_->flush();
     } catch (const std::exception& e) {
-        reportDiagnostic(ScraperError::kMetadataWriteFailed,
-                         ScraperFaultSeverity::kError, "",
-                         std::string("Metadata writer flush threw: ") + e.what());
+        flush_error = std::string("Metadata writer flush threw: ") + e.what();
     } catch (...) {
-        reportDiagnostic(ScraperError::kMetadataWriteFailed,
-                         ScraperFaultSeverity::kError, "",
-                         "Metadata writer flush threw an unknown exception");
+        flush_error = "Metadata writer flush threw an unknown exception";
     }
     if (!flushed) {
         ++stats_.flush_errors;
         reportDiagnostic(ScraperError::kMetadataWriteFailed,
                          ScraperFaultSeverity::kError, "",
-                         "Metadata writer flush failed");
+                         flush_error.empty()
+                             ? "Metadata writer flush failed"
+                             : flush_error);
     }
 
     const auto t1 = std::chrono::steady_clock::now();
