@@ -167,6 +167,14 @@ struct WALManagerConfig {
     size_t max_segments = 100;
     /** @brief Maximum number of entries kept in memory for read-range serving. */
     size_t max_in_memory_entries = 10'000;    // Entry-count bound, not a byte limit
+    /** @brief Maximum serialized payload bytes retained by the serving cache. */
+    size_t max_in_memory_bytes = 64 * 1024 * 1024;
+    /** @brief Maximum serialized bytes accepted for one logical WAL entry. */
+    size_t max_entry_bytes = 16 * 1024 * 1024;
+    /** @brief Maximum physical records replayed during one startup. */
+    uint64_t max_recovery_records = 100'000;
+    /** @brief Maximum physical value bytes replayed during one startup. */
+    uint64_t max_recovery_bytes = 256ULL * 1024 * 1024;
     /** @brief Flush stream on each append (durability over throughput). */
     bool sync_on_write = true;                // fsync after each write
     /** @brief Buffered-write threshold before forced flush. */
@@ -225,16 +233,27 @@ public:
 
     /**
      * @brief Atomically snapshot the complete cached history from sequence 1.
-     * @return Copy of cached entries, bounded by the configured entry count.
+     * @return Copy of cached entries, bounded by configured entry and byte counts.
      * @throws std::runtime_error if eviction, truncation, an incomplete or
      *         non-contiguous startup scan, or an ambiguous write prevents proof.
-     * @note Bounded by max_in_memory_entries, not a persistent disk scan.
+     * @note Bounded by max_in_memory_entries and max_in_memory_bytes, not a
+     *       persistent disk scan.
      *       Requires exclusive WAL-directory ownership and intact storage.
      *       Strict tail rejection must be configured for every open; earlier
      *       permissive repair or external deletion cannot be detected here.
      *       Callers must serialize recovery with writes and truncation.
      */
     [[nodiscard]] std::vector<WALEntry> readCompleteHistory() const;
+
+    /**
+     * @brief Report whether physical replay state is trustworthy for recovery.
+     * @return True after a complete, contiguous startup scan and while no
+     *         explicit truncation or ambiguous append has invalidated it.
+     * @note This intentionally excludes bounded serving-cache eviction:
+     *       recovery_callback consumers retain their independently rebuilt
+     *       state even when readCompleteHistory() is no longer available.
+     */
+    [[nodiscard]] bool hasCompleteRecoveryReplay() const;
     
     /**
      * @brief Best-effort flush buffered WAL bytes to the active segment stream.
@@ -296,7 +315,12 @@ private:
     std::vector<WALEntry> entries_;
     /** @brief True only when the current WAL tail has been durably flushed. */
     bool durability_confirmed_{false};
+    /** @brief True while the physical replay/append integrity is trustworthy. */
+    bool recovery_replay_complete_{true};
+    /** @brief True only while the complete history remains in the serving cache. */
     bool complete_history_{true};
+    /** @brief Serialized bytes currently retained in the serving cache. */
+    size_t cached_bytes_{0};
     
     // Current write position
     LSN current_lsn_;

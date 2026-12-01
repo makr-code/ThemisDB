@@ -77,6 +77,57 @@ class RuntimeSmokeGateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SYSTEMROOT is required"):
                 GATE.runtime_environment()
 
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required for canonical package policy")
+    def test_windows_os_dlls_block_runtime_before_any_server_execution(self):
+        run_command = GATE.command
+        for name in ("bin/BcRyPt.DlL", "bin/nested/Ws2_32.DlL"):
+            for dependencies_only in (False, True):
+                with self.subTest(name=name, dependencies_only=dependencies_only):
+                    with tempfile.TemporaryDirectory() as temporary:
+                        root = Path(temporary)
+                        server = root / "bin/themis_server.exe"
+                        server.parent.mkdir()
+                        server.write_bytes(b"MZ test fixture; must never execute")
+                        dll = root / name
+                        dll.parent.mkdir(parents=True, exist_ok=True)
+                        dll.write_bytes(b"OS DLL fixture")
+
+                        def inspect_only(argv, **kwargs):
+                            self.assertEqual(argv[0], "cmake",
+                                             "Server executed before Windows package admission")
+                            return run_command(argv, **kwargs)
+
+                        with mock.patch.object(GATE.os, "name", "nt"), \
+                                mock.patch.object(GATE, "runtime_environment", return_value={}), \
+                                mock.patch.object(GATE, "command", side_effect=inspect_only) as invoke:
+                            with self.assertRaisesRegex(ValueError, "Windows OS DLL in package staging"):
+                                GATE.validate_tree(root, {}, 3, dependencies_only)
+                        self.assertEqual(invoke.call_count, 1)
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake required for canonical package policy")
+    def test_windows_package_admission_preserves_vc_and_third_party_runtimes(self):
+        run_command = GATE.command
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            server = root / "bin/themis_server.exe"
+            server.parent.mkdir()
+            server.write_bytes(b"MZ test fixture")
+            for name in ("VCRUNTIME140.dll", "libcrypto-3-x64.dll"):
+                (server.parent / name).write_bytes(b"redistributable fixture")
+
+            def inspect_then_version(argv, **kwargs):
+                if argv[0] == "cmake":
+                    return run_command(argv, **kwargs)
+                self.assertEqual(argv, [str(server.resolve()), "--version"])
+                return "1.2.3"
+
+            report = {}
+            with mock.patch.object(GATE.os, "name", "nt"), \
+                    mock.patch.object(GATE, "runtime_environment", return_value={}), \
+                    mock.patch.object(GATE, "command", side_effect=inspect_then_version):
+                GATE.validate_tree(root, report, 3, dependencies_only=True)
+            self.assertEqual(report["version"], "1.2.3")
+
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_native_server_reaches_health_and_is_stopped(self):
         with tempfile.TemporaryDirectory() as temporary:

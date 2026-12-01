@@ -1,3 +1,19 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-11-30"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> The Created date above records this metadata declaration, not the unverified
+> original file creation date. Exact model backend not verifiable from final
+> document text alone.
+
 # GPU Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
@@ -41,6 +57,36 @@ to its tenant-aware overloads; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - [~] GPU vector index HIP backend feature-parity (Target: Q4 2026)
 
 ## Planned Features
+
+### Resource lifecycle and owner-bound admission
+
+The following four tasks are source-derived proposals, not evidence that a
+hardware gate or runtime failure has already been reproduced. The v2.5.0
+target refers to the proposed milestone below, not a release commitment.
+
+- [ ] GPU-RES-01 — Bind each admission reservation to an exact owner and release identity (Target: v2.5.0)
+  - Source: [`GPUMemoryManager` record and release methods](../../include/themis/gpu/memory_manager.h#L51-L57) and [`gpu_memory_manager_edition.cpp`](gpu_memory_manager_edition.cpp#L431-L563). Current records store byte count/tag/optional tenant, while release matches byte count (and optionally tenant), without allocation ID, backend, device, or memory location.
+  - Keep the canonical manager an accounting/admission provider; do not make it own device allocation or introduce a universal provider/result/service abstraction. Add the smallest owner-held lease identity needed for the selected direct consumers, recording requested and committed/aligned bytes, owner plus model/allocation generation, tenant when supplied, backend/device, and host/pinned/device location.
+  - Acceptance: out-of-order free of same-size allocations from different owners/devices/tenants releases only the matching lease; duplicate, unknown, and wrong-owner release cannot change another owner's totals; concurrent admission never exceeds configured global/per-tenant/per-device budgets; backend allocation failure rolls back only its own reservation. If a caller deadline/cancellation is added, cancellation or timeout before allocation must leave no live reservation. Report configured limit, admitted bytes, and observed physical bytes separately.
+  - Exercise zero, overflow, and alignment boundaries plus concurrent reserve/release and shutdown with outstanding leases. Add a contention benchmark at several live-reservation counts and report lock/release p50/p95 against a recorded pre-change baseline; do not claim a universal latency bound without representative evidence.
+
+- [ ] GPU-RES-02 — Separate vector-index quota from tenant and physical residency accounting (Target: v2.5.0)
+  - Source: [`GPUVectorIndex::Impl` quota registration and host vector storage](../index/gpu_vector_index.cpp#L50-L97) / [initialization](../index/gpu_vector_index.cpp#L246-L319), [insert/remove](../index/gpu_vector_index.cpp#L530-L649), [batch insert](../index/gpu_vector_index.cpp#L1236-L1321), [load](../index/gpu_vector_index.cpp#L1645-L1701), and [statistics](../index/gpu_vector_index.cpp#L1735-L1751).
+  - Keep per-index admission distinct from authenticated tenant attribution. Account separately for CPU-resident vectors, actual backend/device buffers, and transfer/staging allocations; report physical bytes only when tied to an owning backend allocation. Document which backends are selected and do not describe the current float-count estimate as actual VRAM.
+  - Acceptance: CPU-only and GPU builds with no active device do not report the same bytes as physically device-resident; CUDA/HIP/Vulkan enabled cases reconcile index counts with backend-owned allocation/release counts; insert, upsert, remove, backend switch, and shutdown preserve the configured per-index budget without creating a tenant identity.
+  - Inject per-vector and batch admission rejection, allocation failure, malformed/truncated index load, and host allocation failure. A failed operation must either roll back content and reservation atomically or expose a documented, observable partial outcome; test dimension/count/byte overflow and concurrent budget reservations. Expose configured limit and host/device/reserved usage separately.
+
+- [ ] GPU-RES-03 — Make LLM allocation, spill, restore, and shutdown preserve device and transfer outcomes (Target: v2.5.0)
+  - Source: [`ActiveVRAMAllocator::allocate/restore/spill`](../llm/active_vram_allocator.cpp#L185-L278), [`copyMemory`](../llm/active_vram_allocator.cpp#L63-L88), [`AllocationHandle`](../../include/llm/active_vram_allocator.h#L35-L67), and [`LLM GPUMemoryManager`](../llm/gpu_memory_manager.cpp#L1786-L1926). Current handle does not retain per-call device identity; restore uses the resolved device. The synchronous copy helper returns no status, tries `std::memcpy` after CUDA-copy failure, and spill/restore continue to release or publish buffers. Non-CUDA builds use `malloc` while the device-specific path records logical VRAM.
+  - Preserve owner/allocation generation and actual device/location through every state transition. Make copy failure prevent source release and destination publication; do not treat a CUDA pointer as a host pointer for a best-effort copy. Keep the existing one-recovery/one-retry limit observable, and release the exact reservation when admission, physical allocation, metadata insertion, or recovery fails.
+  - Acceptance: device-override allocations spill and restore to the same device; injected pinned allocation and copy failures leave the original valid location/handle intact; restore failure leaves the CPU copy authoritative; rejected/OOM/retry-exhausted outcomes report actual location and budget counters. A request timeout/cancellation must not publish a stale pointer or strand a pinned/device reservation. Concurrent free/evict/restore cannot double-free or publish stale handles.
+  - The inspected path uses synchronous `cudaMemcpy` and carries no consumer stream/event completion identity. Before eviction/free, prove the last device use is complete or state and test the required caller synchronization precondition. Teardown must release owned allocations without resetting or invalidating unrelated device owners; test outstanding handles and shutdown with another live owner. Keep configured VRAM, physical device bytes, pinned bytes, and CPU bytes independently observable.
+
+- [ ] GPU-RES-04 — Account LoRA allocator blocks by aligned size and physical pool residency (Target: v2.5.0)
+  - Source: [`VRAMAllocator::allocate/deallocate`](../llm/lora_framework/vram_allocator.cpp#L577-L679), [backend allocation/release](../llm/lora_framework/vram_allocator.cpp#L850-L1000), [pool reuse/coalescing/reset](../llm/lora_framework/vram_allocator.cpp#L828-L841) / [free-block lifecycle](../llm/lora_framework/vram_allocator.cpp#L1038-L1069), and [`VRAMTensor` ownership](../llm/lora_framework/vram_allocator.cpp#L1075-L1144). Current admission occurs before alignment, rollback/release uses the aligned block size, freeing a logical block releases accounting while retaining the backend block, and tensors borrow a raw allocator pointer.
+  - Reserve and release the exact committed block identity/size and explicit backend/device/location. Keep live-use bytes distinct from cached physical pool bytes until the block is actually freed by coalescing/reset/shutdown; distinguish Vulkan host-visible mapped memory from device-local memory. Make allocator/tensor lifetime ordering explicit without adding a generic wrapper layer.
+  - Acceptance: non-aligned request and best-fit block reuse leave no reservation drift; backend and metadata insertion failures release both physical memory and the matching reservation; cache reuse does not double-charge or under-report resident memory; coalesce/reset/shutdown release each physical block exactly once. Reject invalid/zero alignment and size-overflow before reservation. Keep configured pool/budget limits and live, resident, and host-visible usage independently observable.
+  - Exercise concurrent allocate/free/reuse, duplicate free, cleanup during outstanding tensor lifetime, and CUDA/HIP/Vulkan/CPU build/runtime gates separately. Publish active bytes, cached resident bytes, pinned/host-visible bytes, and failures. Benchmark allocation/free under pool reuse and fragmentation against a recorded baseline; no backend performance claim follows from CPU/stub runs.
 
 > **Wave A GPU CUDA Reduction Target:** ≥40% reduction vs Wave 7 baseline (Phase C pre-requisite)  
 > **Tracking Document:** `GPU_CUDA_REDUCTION_TRACKING.md` (comprehensive progress tracking)  
@@ -143,7 +189,7 @@ to its tenant-aware overloads; see [ARCHITECTURE.md](ARCHITECTURE.md).
 - [ ] remaining hardening tasks closed for topology/partition/fallback edge paths
 - [ ] release benchmark stabilization complete
 
-## Known Issues and Limitations
+## Known Issues & Limitations
 
 - runtime behavior depends on available hardware capability and configured feature gates.
 - advanced topology and partition surfaces need continued hardening in mixed environments.

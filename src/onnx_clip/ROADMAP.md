@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-14"
+Last Updated: "2026-11-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,7 @@ Canonical_Sources:
   - "tests/onnx_clip/"
   - "benchmarks/onnx_clip/"
 Related_Issue: "#7438"
+Related_Milestone: "DOC-WEEKLY-2026-49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -47,10 +48,156 @@ as evidence of loaded weights or semantic quality.
 
 - [ ] Complete v2.5.0 Waves 1–4: approve the model contract, add bounded CPU ONNX
   inference, and establish correctness, retrieval-quality, and measured
-  performance evidence (Target: v2.5.0).
+  performance evidence (Target: v2.5.0; detailed ownership:
+  [CLIP-FUNC-01–04](#bounded-functional-contract-packets)).
 - [ ] Complete v3.0.0 Waves 5–7: add only validated acceleration/optimization,
   operational and supply-chain controls, and release acceptance evidence
   (Target: v3.0.0).
+
+## Bounded Functional Contract Packets
+
+Source-traced review: 2026-11-30; documentation milestone
+`DOC-WEEKLY-2026-49`. All four packets are **open**, refining existing Waves 1–7
+rather than duplicating their broad release tasks. The
+[architecture flows](ARCHITECTURE.md#source-traced-request-and-result-contracts)
+record observations, not approval of reference/simulation production use.
+No implementation, release gate, model-backed test or hardware result is closed
+by this documentation update.
+
+### CLIP-FUNC-01 — learned output and snapshot identity
+
+- [ ] **CLIP-FUNC-01 (P0; Waves 1–2):** bind image/text output and its identity
+  to the same approved learned model space; never substitute reference vectors
+  after provider/model failure.
+  - **Observed:** image seeds use bytes/selected metadata; text uses raw/token
+    hashes. A lowercase one-token text cancels its seed to zero, making `"dog"`
+    and `"cat"` the same constant normalized vector. `model.name` only relabels
+    output (`_text` on text); fixed `getInfo()` version, configured device and
+    matching dimensions cannot identify an artifact or embedding space
+    ([compute](onnx_clip_plugin.cpp#L438-L512),
+    [metadata](onnx_clip_plugin.cpp#L550-L578)).
+  - **Target/files:** refine the existing typed contract in
+    `include/plugins/image_analysis_interface.h`,
+    `src/onnx_clip/onnx_clip_plugin.h`,
+    `src/onnx_clip/onnx_clip_plugin.cpp`; extend
+    `tests/onnx_clip/test_onnx_clip_golden_embeddings_focused.cpp`.
+    Own approved sessions/tokenizer/preprocessing directly in `Impl`; decide
+    compatibility before adding snapshot-bound artifact revision/digest,
+    effective provider/device and embedding-space/preprocessing identity.
+    No universal facade, generic result wrapper, service locator or passthrough.
+  - **Edges/acceptance:** pin both graph shapes/names, dtype, context length,
+    normalization and licensed assets. Reject wrong output length, zero norm,
+    NaN/Inf, missing tokenizer/graph and unavailable required provider explicitly.
+    If future ONNX work is approved, run optional pinned-artifact CPU image/text
+    parity tests and each approved provider lane against the same independent
+    reference/tolerances from Waves 1–2; disabled/unavailable lanes report no
+    evidence, not success. Assert result identity remains attached to its
+    snapshot across a barrier-controlled reload. Include raw-case/punctuation,
+    tokenless text and image-metadata differences in migration tests. Generated
+    byte fixtures may check contracts, never semantic quality; use Wave 4's
+    fixed licensed retrieval protocol for that evidence.
+
+### CLIP-FUNC-02 — shape, batch and resource accounting
+
+- [ ] **CLIP-FUNC-02 (P0; Waves 1, 3–4):** make effective configuration, ordered
+  partial results, timing/counters and request allocation bounds explicit.
+  - **Observed:** config getter defaults on conversion errors; nonpositive `D`
+    becomes 512, positive `D` is uncapped and unrelated to weights. Metadata
+    mixing uses unchecked signed-int arithmetic. A batch reserves `N` results
+    and retains `O(N*D*sizeof(float))` output despite chunking; it passes null
+    metadata, holds one mutex, counts failed items as attempts, and assigns
+    whole-batch integral milliseconds to every item. The reported average mixes
+    request-duration numerators with item-count denominators
+    ([config type](../../include/plugins/image_analysis_interface.h#L248-L268),
+    [image/batch](onnx_clip_plugin.cpp#L705-L809),
+    [stats](onnx_clip_plugin.cpp#L861-L904)).
+  - **Target/files:** `src/onnx_clip/onnx_clip_plugin.cpp`,
+    `include/plugins/image_analysis_interface.h`,
+    `tests/test_onnx_clip_plugin_contract_hardening_focused.cpp`,
+    `tests/onnx_clip/test_onnx_clip_golden_embeddings_focused.cpp`.
+    Approve fail-fast config/shape limits and safe metadata arithmetic, bound
+    bytes/text/tokens/dimensions/total items before allocation, and distinguish
+    attempt/success/error counts and request versus provider timing using
+    existing typed results and statistics.
+  - **Edges/acceptance:** deterministic tests at each approved limit and one
+    beyond, wrong JSON types, negative/extreme metadata, allocation/provider
+    failure, `N=0`, not-ready and `[valid, empty, valid]`; assert count/order,
+    per-item failure defaults, no neighbor suppression, and exact counter
+    deltas. Batch-of-one parity requires null metadata on the single call.
+    Define failure atomicity if allocation throws (currently not caught).
+    Test initialize enum versus reload JSON backend normalization. Record
+    bounded retained bytes/peak RSS and lock contention on the actual plugin;
+    no streaming-memory or speedup claim from chunk size alone. Numerical
+    provider acceptance, when approved, belongs to CLIP-FUNC-01.
+
+### CLIP-FUNC-03 — atomic lifecycle, integrity and drain
+
+- [ ] **CLIP-FUNC-03 (P0; Waves 3, 6):** synchronize management with snapshot
+  publication and define rejection, activation, shutdown and drain separately.
+  - **Observed:** reload verifies a candidate before publishing, but a false
+    drain result does not roll back. Management methods directly read `impl_`
+    without its swap mutex; reinitialize mutates live configuration before
+    verification and may return false while still ready. Counters copied before
+    old queued work finishes can miss its later increments; pointer capture
+    precedes guard registration. The 30-second wait is not a total reload bound;
+    reload does not reapply mmap. Optional digest can be skipped, and verification
+    and mapping reopen a mutable path
+    ([initialize/management](onnx_clip_plugin.cpp#L588-L699),
+    [reload](onnx_clip_plugin.cpp#L912-L1045)).
+  - **Target/files:** `src/onnx_clip/onnx_clip_plugin.h`,
+    `src/onnx_clip/onnx_clip_plugin.cpp`,
+    `tests/onnx_clip/test_onnx_clip_hot_swap_focused.cpp`,
+    `tests/onnx_clip/test_onnx_clip_mmap_focused.cpp`.
+    Reuse direct snapshots for every state reader/mutator; stage initialization
+    and reload without changing live state on rejection, coordinate admission
+    and retirement, define cumulative-counter ownership, and expose activation
+    versus drain without a new generic wrapper. Define immutable verified-byte
+    ownership before any approved session consumes it; integrity-required mode
+    fails closed without a verifier. Keep signer trust/host auth separate.
+  - **Edges/acceptance:** barrier-controlled capture-before-guard and
+    queued-before-publication tests prove exact request completion/generation
+    and counter totals, including shutdown, getters, warmup and concurrent
+    reloaders. Force prepublication digest rejection, missing verifier,
+    unreadable/changed artifact and postpublication drain timeout; assert live
+    identity/readiness explicitly in each case. Test failed reinitialize leaves
+    the previous state unchanged and retained mappings release only after their
+    last owner. Use supported sanitizer lanes; sleeps/no-hang checks alone do
+    not establish synchronization or timeout semantics. Define and test deadline
+    scope without inventing a measured reload SLO.
+
+### CLIP-FUNC-04 — host and actual provider evidence
+
+- [ ] **CLIP-FUNC-04 (P1; Waves 4–7):** establish the real host handoff and
+  actual-plugin resource/provider evidence before operational claims.
+  - **Observed:** image C exports and shared-library install rules exist;
+    `include/plugins/image_analysis_manager.h` declares loading/owning handles,
+    but bounded `src` lookup found no manager definition or image-export caller.
+    Fixtures directly construct the plugin; optional focused tests can compile
+    its source without ONNX. Benchmarks instantiate `MockOnnxClipModel` and
+    `MockOnnxClipBackendModel`, not the plugin
+    ([exports](../../include/plugins/image_analysis_interface.h#L570-L581),
+    [test registration](../../tests/onnx_clip/CMakeLists.txt#L11-L61),
+    [CPU mock](../../benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp#L58-L66),
+    [backend mock](../../benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp#L76-L91)).
+  - **Target/files:** `src/onnx_clip/CMakeLists.txt`,
+    `tests/onnx_clip/CMakeLists.txt`,
+    `include/plugins/image_analysis_manager.h` (verify the intended host owner
+    before implementation; no host implementation path is established),
+    `benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp`,
+    `benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp`.
+    Compose the existing typed backend directly at the approved host boundary,
+    with explicit ownership/admission/auth and vector-identity handoff; do not
+    imply RocksDB persistence or semantic consumers from library installation.
+  - **Edges/acceptance:** add an approved-host integration test that exercises
+    image ABI creation/version/destruction, config, mixed outcomes and shutdown;
+    record actual executed tests rather than source/target presence. After
+    model approval, optional provider lanes must record actual session placement,
+    graph/runtime/artifact/hardware and fail clearly on required-provider
+    absence. Benchmark the actual plugin at Waves 4–5's batch sizes, cold/warm
+    startup, contention and reload overlap; report latency distributions,
+    throughput and peak RSS (device bytes where applicable), not mock values.
+    Keep reference parity separate from semantic evaluation; unsupported lanes
+    remain unproven. No new measured SLO is asserted.
 
 ## Research Findings and Design Implications
 

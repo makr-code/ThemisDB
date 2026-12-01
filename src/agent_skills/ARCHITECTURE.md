@@ -29,6 +29,117 @@ registry and adapter have separate public headers and targets. See the
 [module README](README.md) for source migration and shared error-registry
 linkage requirements.
 
+Source level: **level1**, SOT: **module-behavior** (build registration:
+**build-test**); review milestone: **DOC-WEEKLY-2026-49**. Canonical evidence
+is the [public contract](../../include/agent_skills/skill_registry.h),
+[implementation](skill_registry.cpp), [core build](CMakeLists.txt), and
+[focused tests](../../tests/agent_skills/test_skill_registry.cpp), not the
+derived wiki. This is a source review, not runtime or performance evidence.
+
+## Components and actual composition
+
+- `SkillRegistry` owns immutable options and a shared metadata snapshot, not
+  a database connection. Filesystem helpers and yaml-cpp remain local
+  implementation details. The typed operations return existing
+  `themis::Result<T>` values; there is no RocksDB read/write, package executor,
+  or dependency resolver in this flow.
+- [Core CMake](CMakeLists.txt) lines 17–31 builds the C++20 static
+  `themis_agent_skills` target, linking yaml-cpp, spdlog and nlohmann_json.
+  The root [build](../../cmake/CMakeLists.txt) lines 3809–3814 adds it when
+  `yaml-cpp::yaml-cpp` exists and errors if required by enabled LLM without
+  that target. The monolithic LLM-enabled core links it at lines 4183–4185;
+  [modular LLM](../../cmake/ModularBuild.cmake) lines 2983–2993 also links it.
+  Compiling/linking the adapter is not runtime tool registration.
+- The [optional adapter](../llm/skill_tool_adapter.cpp) lines 23–117 directly
+  captures `shared_ptr<SkillRegistry>` in three ordinary ToolRegistry
+  callbacks. The callbacks retain the registry; no background discovery,
+  refresh timer or shutdown worker exists in the core. Hosts must refresh
+  explicitly before use and retain the object for outstanding direct calls.
+- The standalone [test registration](../../tests/agent_skills/CMakeLists.txt)
+  creates `module_agent_skills_registry_focused`, registered as
+  `registry_AgentSkillsFocusedTests` (120-second timeout). Root
+  [test discovery](../../tests/CMakeLists.txt) lines 286–310 discovers module
+  folders; the LLM fixture separately registers `LlmSkillRegistryFocusedTests`
+  at lines 15068–15074. Scoped searches of `src/`, `include/`, and `examples/`
+  found no production registry construction or `registerSkillTools()` call:
+  the inspected activation callers are tests, not a serving host.
+
+## Three call and data flows
+
+### 1. Configured roots to published metadata
+
+Host input `SkillRegistryOptions{roots=[R], limits=...}` is copied/moved into
+the registry; construction performs no scan. `refresh()` canonicalizes each
+root, scans immediate children (not recursively), ignores non-directories
+and directories without a manifest, and rejects symlinked entries. It reads
+`R/weather/SKILL.md` frontmatter, parses YAML and validates unique scalar
+keys, a 1–64-byte lowercase alphanumeric/hyphen name matching the directory,
+and a nonempty UTF-8 description of at most 1,024 bytes. Unknown metadata
+fields are not execution declarations or validated dependency contracts.
+Output is `Result<size_t>{count}` and a published map of
+`SkillDescriptor{name, description, canonical package_root}`.
+See [parser](skill_registry.cpp) lines 249–377 and refresh lines 468–575.
+
+The candidate is built outside the mutex and published under an exclusive
+lock only after every root succeeds. Invalid roots, duplicate names, malformed
+metadata, size/encoding/path or I/O errors return an error without replacing
+the old snapshot. Before any successful refresh, reads return
+`ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED`. A successful empty scan publishes an
+empty snapshot. `list()` copies descriptors and sorts by name; it returns no
+instructions. Failure preserves metadata, not availability of the old files.
+
+### 2. Selected metadata to actual file contents
+
+`load("weather")` takes a shared snapshot, finds the exact name and selected
+root, validates `SKILL.md`, then reads the current whole file. It reparses
+frontmatter and compares **name and description only** with the descriptor.
+A changed description yields `ERR_LLM_SKILL_INVALID_METADATA`; unchanged
+metadata plus changed body yields the new body. Output is
+`SkillDocument{descriptor, instructions}` with owned string/path values,
+not an immutable revision. The header's “changed since discovery” error
+description is therefore broader than the implemented check.
+See [load](skill_registry.cpp) lines 599–650 and
+[contract](../../include/agent_skills/skill_registry.h) lines 94–103.
+
+`readResource("weather", "references/format.md")` selects the same metadata
+root but does **not** call `load()` or revalidate `SKILL.md`; it returns only
+`Result<string>{"Use Celsius.\n"}` from the current file. A resource can
+change independently or remain readable after manifest deletion.
+`canonicalPackageFile()` rejects empty/absolute/rooted paths, dot/traversal
+components, symlinks, nonregular files and out-of-root resolution; malformed
+UTF-8/NUL paths fail before conversion. Missing files produce NOT_FOUND,
+other filesystem failures IO_FAILED, invalid content INVALID_CONTENT and
+oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
+See [path checks and resource read](skill_registry.cpp) lines 379–446,
+652–696. Neither operation pins opened bytes to the earlier validation.
+
+### 3. Optional tools to explicit host handoff
+
+`registerSkillTools(tools, shared_registry)` registers ordinary handlers:
+`list_skills({}) -> {skills:[{name,description}]}`,
+`load_skill({name}) -> {name,description,instructions}`, and
+`read_skill_resource({name,path}) -> {name,path,content}`.
+The [adapter](../llm/skill_tool_adapter.cpp) lines 15–117 drops the core
+descriptor's root from list/load output; resource output echoes the requested
+path, not an opened-file identity. It supplies neither digest nor revision.
+Registry failures become `{error,error_code}` without success content.
+Null registry or a detected name conflict throws before registration;
+the three prechecks/registrations are not an atomic registration transaction.
+Schema declarations do not establish full validation: load/resource handlers
+check required string fields, while the list handler ignores arguments.
+
+[ToolRegistry dispatch](../llm/ai_orchestrator.cpp) lines 450–550 applies
+deny-before-allow and invokes a copied handler outside its mutex. Empty allow
+lists deny all; dispatch denial/exception output can be `{error}` without a
+registry error code. These ordinary handlers do not accept or consume a
+`SkillDelegationContext`; its separate delegated-dispatch path is not a
+registry execution guarantee. The host must associate selected root/path and
+actual returned bytes with any subsequently admitted operation and authorize
+that operation separately. Instructions are text, not admitted execution
+authority. [Adapter fixtures](../../tests/llm/test_skill_registry.cpp) lines
+744–845 cover mode gates, errors and a preexisting-name conflict, not a
+production end-to-end handoff.
+
 ## Data, failure and trust boundaries
 
 Each configured root contains package directories with a `SKILL.md` manifest.
@@ -44,3 +155,49 @@ are not atomic. Reads may buffer ahead during discovery. Neither discovery nor
 loading runs scripts, authorizes tools or persists package state in ThemisDB.
 Revision pinning, path race mitigation and end-to-end authorization are tracked
 in the [roadmap](ROADMAP.md).
+
+### Lifetime, concurrent reads and resource costs
+
+[Snapshot acquisition](skill_registry.cpp) lines 463–466 holds a shared lock
+only while copying the shared pointer. A reader retains its selected snapshot
+through its operation; returned values are copies. Concurrent refreshes may
+scan concurrently and publish in completion order, with no generation token
+or multi-call list/load consistency guarantee. Existing
+[concurrency coverage](../../tests/agent_skills/test_skill_registry.cpp)
+lines 163–209 uses stable package bytes, not concurrent filesystem mutation.
+
+Default limits are 16 KiB frontmatter, 1 MiB instructions and 1 MiB resources
+([options](../../include/agent_skills/skill_registry.h) lines 29–34).
+Discovery bounds characters consumed through the closing delimiter, not
+physical filesystem read-ahead; it does not apply the body limit.
+[Whole-file reads](skill_registry.cpp) lines 131–175 check file size, then use
+4,096-byte reads and check before appending. A growth/overflowing read can
+consume bytes past the accepted-content budget; this is not a strict physical
+read cap. Load checks frontmatter-plus-instruction addition for overflow,
+then separately checks body size. UTF-8 validation and parsing scan buffered
+content; load also copies the body. `list()` copies N descriptors and sorts
+O(N log N). There is no package/entry count, aggregate scan-byte, deadline,
+refresh-concurrency or aggregate concurrent-read memory limit. Candidate
+maps, old snapshots and caller copies can coexist. These are source-derived
+risks, not measured regressions or latency claims.
+
+## Target, missing context and non-goals
+
+Preserve flat composition: host -> typed `SkillRegistry`, optionally host ->
+existing `ToolRegistry` adapter. Keep parser/path helpers internal and policy
+decisions host-owned; do not introduce a universal provider/result/facade,
+service locator or another delegation mechanism. Revision identity, atomic
+filesystem strategy, aggregate budgets and host activation remain decisions
+with acceptance work in [SKILL-FUNC-01–04](ROADMAP.md#priority-action-packets).
+
+This new module directory currently contains three Markdown documents,
+`CMakeLists.txt` and one implementation source. There are no module-local
+FEATURES, CHANGELOG, FUTURE_ENHANCEMENTS, audit/security/performance/readiness
+or gap documents, and the expected developer-wiki `modules/` evidence directory
+is absent. Record missing context rather than inventing files or qualification.
+The read [wiki context](../../ai_context/developer_llm_wiki/LLM_SKILLS.md)
+already describes read-only discovery and separate delegation. Its
+[inventory status](../../ai_context/developer_llm_wiki/WIKI_STATUS.json)
+is `2026-11-30T19:03:26+00:00`, source_count 8126, one changed
+`STORAGE.md`; that snapshot is not proof of this dirty worktree.
+No broad LLM, toolbox, Excerpt, security or storage audit is implied.

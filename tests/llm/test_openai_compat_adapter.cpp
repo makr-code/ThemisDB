@@ -916,8 +916,8 @@ TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryA
     manager.setDefaultPlugin(kPluginName);
 
     std::vector<std::thread> active;
-    active.reserve(themis::llm::kMaxConcurrentInferenceRequests);
-    for (std::size_t i = 0; i < themis::llm::kMaxConcurrentInferenceRequests; ++i) {
+    active.reserve(themis::llm::kMaxConcurrentInferenceRequestsPerModel);
+    for (std::size_t i = 0; i < themis::llm::kMaxConcurrentInferenceRequestsPerModel; ++i) {
         active.emplace_back([&manager] {
             InferenceRequest request;
             request.model_id = "default";
@@ -930,7 +930,7 @@ TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryA
     }
 
     const bool saturated = gate->waitForEntered(
-        themis::llm::kMaxConcurrentInferenceRequests);
+        themis::llm::kMaxConcurrentInferenceRequestsPerModel);
     auto non_streaming = handler_->handleRequest(makeChatRequest(
         "", R"({"model":"default","stream":false,"messages":[{"role":"user","content":"hi"}]})"));
     auto streaming = handler_->handleRequest(makeChatRequest(
@@ -948,7 +948,7 @@ TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryA
 
     EXPECT_TRUE(saturated);
     EXPECT_EQ(admitted_calls,
-              static_cast<int>(themis::llm::kMaxConcurrentInferenceRequests));
+              static_cast<int>(themis::llm::kMaxConcurrentInferenceRequestsPerModel));
     for (const auto* response : {&non_streaming, &streaming}) {
         EXPECT_EQ(response->result_int(), 429);
         const auto retry_after = response->find("Retry-After");

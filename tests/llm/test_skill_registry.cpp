@@ -352,6 +352,10 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
         mode);
     ASSERT_TRUE(entity_reference.contains("content"));
     EXPECT_FALSE(entity_reference["content"].get<std::string>().empty());
+    EXPECT_TRUE(entity_reference.contains("manifest_sha256"));
+    EXPECT_EQ(entity_reference["manifest_sha256"].get<std::string>().size(), 64u);
+    EXPECT_TRUE(entity_reference.contains("resource_sha256"));
+    EXPECT_EQ(entity_reference["resource_sha256"].get<std::string>().size(), 64u);
 
     mode.tools_denied = {"load_skill"};
     const auto denied =

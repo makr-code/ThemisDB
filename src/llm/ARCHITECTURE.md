@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,10 @@ Exact model backend not verifiable from final document text alone.
 - **Provides:** [`ILLMPlugin`](../../include/llm/llm_plugin_interface.h) and
   [`LLMPluginManager`](llm_plugin_manager.cpp) expose typed inference; the
   [server inference handler](../server/llm_api_handler.cpp) calls the manager.
+  In-tree managed generation, RAG, embeddings, subagents, engine and
+  orchestrator dispatches share non-queueing limits of 8 active calls
+  process-wide and 4 per resolved model. GPU dispatch also requires configured
+  per-device transient VRAM estimates and shared RAII reservations.
   `AsyncInferenceEngine` additionally accepts an injected plugin and returns
   handles; this is not the HTTP stream route's execution path.
 - **Consumes:** the manager owns registered plugin handles and dispatches to a
@@ -55,11 +59,13 @@ Exact model backend not verifiable from final document text alone.
   model inference.
 - **Contract:** manager generation keeps a shared plugin handle during the call;
   async constructors accept either a raw or shared plugin, so raw-pointer callers
-  must manage lifetime. Queue limits, deadlines and cancellation apply to that
-  engine, not automatically to other routes. Backend failure and policy handling
-  vary by path. Host authentication/authorization, native artifact admission and
-  process isolation are distinct from an `ILLMPlugin` interface; an in-process
-  backend shares the host failure domain. See
+  must manage lifetime. In-tree direct plugin dispatches use managed wrappers;
+  external consumers calling primitive plugin methods directly can bypass this
+  admission contract. Queue limits, deadlines and cancellation apply to their
+  respective engines, not automatically to other routes. Backend failure and
+  policy handling vary by path. Host authentication/authorization, native
+  artifact admission and process isolation are distinct from an `ILLMPlugin`
+  interface; an in-process backend shares the host failure domain. See
   [plugin boundary](../llama_cpp/ARCHITECTURE.md#provider--consumer-boundary)
   and [streaming boundary](../llm_streaming/ARCHITECTURE.md#provider--consumer-boundary).
 - **Target:** use direct typed dependencies and composition rather than a common

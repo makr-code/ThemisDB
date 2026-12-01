@@ -364,7 +364,9 @@ public:
      * @brief Re-drive unresolved transactions from the coordinator WAL.
      * @return Number of transactions whose decision delivery and completion record
      *         were both confirmed durable.
-     * @throws std::runtime_error if WAL history is not provably complete.
+     * @throws std::runtime_error if physical WAL replay is not provably
+     *         complete. Serving-cache eviction alone is not a replay failure;
+     *         callbacks retain compact transaction recovery state.
      * @note Legacy or malformed WAL records without valid participant identities,
      *       missing endpoint resolution, transport failures, and WAL failures stay
      *       unresolved and must keep service readiness false.
@@ -518,6 +520,8 @@ private:
         const std::vector<Participant>* participants = nullptr
     );
 
+    void applyRecoveryEntry(const themis::sharding::WALEntry& entry);
+
     /**
      * @brief Run Phase1 Unlocked.
      * @param[in] txn_id Identifier of the txn.
@@ -607,6 +611,12 @@ private:
     DistributedTxnManagerConfig   config_;
 
     mutable std::mutex                                        mutex_;
+    mutable std::recursive_mutex                              wal_replay_mutex_;
+    std::map<std::string, themis::sharding::WALEntryType>     recovery_last_decision_;
+    std::map<std::string, std::vector<Participant>>           recovery_participants_;
+    std::set<std::string>                                     recovery_invalid_participants_;
+    std::set<std::string>                                     recovery_completed_txns_;
+    std::string                                               wal_replay_error_;
     std::condition_variable                                   vote_cv_;
     std::unordered_map<TransactionId, DistributedTransaction> transactions_;
     std::unordered_map<TransactionId, StaticRpcBridgeSnapshot> static_rpc_bridges_;

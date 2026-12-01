@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -135,6 +135,26 @@ transport.
 - confirm the rebalancer is not blocking indefinitely,
 - verify that migration conflict and rollback states are being resolved on time,
 - review progress metrics to ensure the system does not drift into long partial-migration states.
+
+### Stream transfer retry behavior (DIS-14)
+
+`StreamTransferTask` schedules work on a process-wide pool of four workers; retry
+delays are timer-queued and do not occupy a worker. A failed chunk write is
+retried up to `StreamSessionConfig::max_retries` (values above eight are capped),
+with exponential delay starting at `retry_delay_ms` and capped at five seconds.
+The overall task deadline is `timeout_ms` from `start()` (`0` selects
+`DEFAULT_TIMEOUT_MS`); retries are not scheduled past that deadline. `abort()`
+is terminal even before `start()`, cancels queued steps, and waits for an active
+file operation to return. A successful final chunk commits task completion
+without an additional scheduled poll.
+`StreamFileProgress::retry_count` reports additional attempts scheduled after
+initial failures.
+
+This contract describes the current local staging writer in
+`StreamTransferTask::sendChunk`; it does not establish a network transport or
+remote shard transfer. The registered DIS-14 test covers local staging failures
+and bounded process thread growth; platform-specific release evidence remains
+separate.
 
 For DIS-03 staging, provision a dedicated RocksDB directory on durable storage
 and explicit X.509 transfer bindings on the target. Register the trusted

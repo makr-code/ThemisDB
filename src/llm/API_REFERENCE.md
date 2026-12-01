@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,11 @@ Exact model backend not verifiable from final document text alone.
 
 # LLM Module - API Reference
 
-<!-- Status: audit preview | managed inference limits are enforced independently -->
+<!-- Status: audit preview | in-tree managed dispatch uses shared count and configured VRAM bounds; runtime evidence pending -->
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Module Path: src/llm/ & include/llm/
 
 ---
@@ -271,9 +271,25 @@ struct LLMConfig {
 
 `LLMPluginManager` routes a non-default `model_id` to the matching registered
 plugin/model and rejects unknown IDs; it does not silently route them to the
-default plugin. Managed inference allows at most 8 active calls process-wide
-across manager instances and model IDs; excess calls are rejected immediately,
-not queued. This count limit is not GPU-memory-aware or per-model.
+default plugin. Calls through `LLMPluginManager` allow at most 8 active
+requests process-wide and 4 active requests per resolved model across manager
+instances. In-tree managed generation, RAG, embedding, subagent, engine,
+orchestrator, speculative draft and target-logit paths use the same
+non-queueing controller; excess calls raise `InferenceAdmissionRejected` (HTTP
+handlers return 429 with `Retry-After: 1`). External consumers that call the
+primitive plugin methods directly instead of managed wrappers are outside this
+contract.
+
+GPU-backed plugins must supply a per-operation peak incremental VRAM estimate,
+device identity and configured per-device inference budget. Same-device
+reservations aggregate across plugin instances and are released on return or
+exception. Missing, invalid or exhausted estimates reject the request without
+queueing, CPU fallback, retry or model eviction. `LlamaCppPlugin` obtains these
+values from `inference_vram_device_id`, `inference_vram_budget_mb` and
+`inference_vram_reservation_mb`; the configured reservation is a conservative
+per-call upper bound, not a measurement, and the budget excludes resident model
+and adapter memory. Hardware, real-model and TSan validation remain separate
+open evidence gates.
 
 The combined input byte limit is 1 MiB across prompt, system prompt, and (for
 RAG) query/template/document content and metadata. It is a byte limit, not a
@@ -439,5 +455,5 @@ for (auto handle : handles) {
 
 ---
 
-**Last Updated:** 2026-11-02
+**Last Updated:** 2026-12-01
 **Status:** AUDIT PREVIEW (not GA; no real-model, TSan, or hardware validation evidence asserted)

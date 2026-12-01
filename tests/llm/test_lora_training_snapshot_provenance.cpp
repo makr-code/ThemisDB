@@ -751,6 +751,55 @@ TEST_F(MvccSnapshotStoreTest, PrefixSelectionUsesOneRocksDbSequence) {
     EXPECT_FALSE(snapshot->selectVisiblePrefix(prefix, HLCTimestamp(25), 0));
 }
 
+TEST_F(MvccSnapshotStoreTest, BinaryKeyExtensionDoesNotJoinAnotherVersionChain) {
+    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto key = prefix + "a";
+    const auto extended = key + std::string("\0x", 2);
+    const auto old_value = bytes(sample("old", "a"));
+    const auto extended_value = bytes(sample("other", "x"));
+    store_->putWithTimestamp(key, old_value, HLCTimestamp(10));
+    store_->putWithTimestamp(key, bytes(sample("middle", "a")), HLCTimestamp(20));
+    store_->putWithTimestamp(key, bytes(sample("new", "a")), HLCTimestamp(30));
+    store_->putWithTimestamp(extended, extended_value, HLCTimestamp(15));
+
+    const auto pin = pins_->acquire(HLCTimestamp(15), "binary-key");
+    ASSERT_TRUE(pin);
+    const auto at = store_->getVersionAtTimestamp(key, HLCTimestamp(UINT64_MAX));
+    ASSERT_TRUE(at);
+    ASSERT_TRUE(at->has_value());
+    EXPECT_EQ(at->value().timestamp.value, 30u);
+    EXPECT_EQ(store_->getAtTimestamp(key, HLCTimestamp(UINT64_MAX)),
+              std::optional<std::vector<uint8_t>>(bytes(sample("new", "a"))));
+    std::vector<uint64_t> versions;
+    store_->scanVersions(key, [&](const MVCCStore::VersionEntry& entry) {
+        versions.push_back(entry.timestamp.value);
+        return true;
+    });
+    EXPECT_EQ(versions, (std::vector<uint64_t>{10, 20, 30}));
+
+    auto snapshot = store_->beginSnapshot();
+    ASSERT_TRUE(snapshot);
+    auto selected = snapshot->selectVisiblePrefix(prefix, HLCTimestamp(UINT64_MAX), 10);
+    ASSERT_TRUE(selected);
+    ASSERT_EQ(selected->size(), 2u);
+    EXPECT_EQ((*selected)[0].key, key);
+    EXPECT_EQ((*selected)[0].timestamp.value, 30u);
+    EXPECT_EQ((*selected)[1].key, extended);
+    EXPECT_EQ((*selected)[1].value, extended_value);
+
+    EXPECT_EQ(store_->deleteVersions(key, {HLCTimestamp(10)}), 0u);
+    EXPECT_EQ(store_->gcVersionsBefore(key, HLCTimestamp(UINT64_MAX)), 1u);
+    const auto pinned = store_->getVersionAtTimestamp(key, HLCTimestamp(15));
+    ASSERT_TRUE(pinned);
+    ASSERT_TRUE(pinned->has_value());
+    EXPECT_EQ(pinned->value().value, old_value);
+    const auto other = store_->getVersionAtTimestamp(extended, HLCTimestamp(15));
+    ASSERT_TRUE(other);
+    ASSERT_TRUE(other->has_value());
+    EXPECT_EQ(other->value().value, extended_value);
+    EXPECT_TRUE(pins_->release(pin->lease_id));
+}
+
 TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
     const auto key = SnapshotSelector::keyPrefixFor("docs") + "many-versions";
     uint32_t rng = 0x12345678;

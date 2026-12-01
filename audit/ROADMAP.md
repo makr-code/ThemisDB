@@ -448,8 +448,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   gebaut sein; CI-Check im Release-Workflow.
 - [ ] **P1 · DIS-13 – Persistenter Manifest-Store** (Target: M2) – `src/distributed_tensor/src/manifest_store.cpp` auf
   RocksDB-Column-Family; Neustart-Test.
-- [ ] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `sleep_for` in `src/sharding/stream_protocol.cpp:135`
-  durch Timer/Scheduler ersetzen; Worker-Pool begrenzen; Test mit 1.000 parallelen fehlschlagenden Transfers ohne Thread-Erschöpfung.
+- [~] **P1 · DIS-14 – Nicht-blockierender Retry-Backoff** (Target: M2) – `StreamTransferTask` now schedules
+  retries through a four-worker timer scheduler; the focused suite is registered, including 1,000 failing tasks.
+  Build/test evidence is still open: local CMake configuration stopped because `fmt` is unavailable.
+  The current tests exercise local staging only, not remote shard transport.
 - [ ] **P0 · STO-03 – Redis-Cache-Koordinator fail-closed** (Target: M2) – konfiguriert, aber ohne hiredis gebaut →
   Startfehler bzw. `readiness=false` (`src/cache/redis_cache_coordinator.cpp:105-111`).
 - [ ] **P1 · STO-02 – Kafka-CDC-Readiness** (Target: M2) – konfigurierter Kafka-Producer ohne librdkafka →
@@ -546,12 +548,17 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
     Wiki-Phase-B-, RAG- und AdaLoRA-Tests mit Skip-Budget 0 aus und muss bei übersprungenen Jobs fehlschlagen.
   - Weiter offen: erfolgreicher CI-Lauf samt Artefakt, echte Vision-/Whisper-Modelltests und der Modul-Gesamtwert
     `GTEST_SKIP` ≤ 20. Diese Änderung allein schließt AI-03 nicht.
-- [ ] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
-  - Managed inference now has explicit model routing, a process-wide non-queueing cap of 8 active calls,
-    a 4096 generated-token limit, a combined 1 MiB input byte limit, and overload HTTP 429 with `Retry-After: 1`.
-    Per-model/GPU-memory-aware admission is not implemented; focused validation remains pending.
-  - Remaining evidence: managed-overload and broader manager-boundary validation remain pending; TaskDecomposer's direct-plugin input boundary is covered by WO-27/28 (29/29 focused workflow tests passed on Linux with the registered source compiled directly). Do not infer real-model, TSan, or hardware results.
-  - [x] AI-07 TaskDecomposer direct-plugin requests enforce the same combined 1 MiB prompt/system-prompt byte ceiling and 4096 generated-token cap; exact-limit acceptance, over-limit rejection without plugin invocation, and token-cap behavior are covered by `tests/llm/test_llm_workflow_orchestration_focused.cpp` (broader AI-09/per-model admission and execution evidence remain open).
+- [~] **P1 · AI-07/AI-09 – Zentrale Admission Control** (Target: M3 · 2027-04-30)
+  - Source implementation now routes in-tree manager, engine, orchestrator, subagent, speculative draft, target-logit,
+    generation, RAG and embedding dispatches through one non-queueing controller (8 process-wide / 4 per resolved model).
+    GPU operations require a configured backend peak incremental VRAM reservation and per-device inference budget;
+    reservations aggregate by device and release through RAII. Missing or exhausted estimates reject. Count/memory
+    rejection remains `InferenceAdmissionRejected`; applicable HTTP handlers return 429 with `Retry-After: 1`.
+  - Focused regression source covers manager/direct shared per-model admission, the global limit, missing/valid/over-budget
+    GPU estimates, same-device aggregation, embedding workload classification and exception cleanup. The focused CMake
+    configure was attempted on 2026-12-01 but stopped because `fmt` is not installed; no build or CTest result is claimed.
+    Real-model, TSan, platform, hardware and 2×-capacity OOM evidence remain open. Raw primitive plugin methods called by
+    external consumers can bypass the managed wrappers; no hardware measurement or general production-readiness claim follows.
 - [ ] **P1 · SEC-10 – Stub-Backends im Produktionsmodus sperren** (Target: M1) – `src/whisper/whisper_plugin.cpp:18-29` und
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung

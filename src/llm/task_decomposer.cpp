@@ -1001,17 +1001,7 @@ TaskDecompositionResult TaskDecomposer::decompose(
             "You are a structured planning assistant.  "
             "Always output valid JSON arrays as instructed.");
 
-        if (!detail::promptWithinByteLimit(req)) {
-            final_result.success = false;
-            final_result.subtasks.clear();
-            final_result.decomposition_prompt = prompt;
-            final_result.error =
-                "Task decomposition request exceeds the 1 MiB combined prompt and system prompt byte limit";
-            final_result.llm_calls_made = attempts;
-            return final_result;
-        }
-
-        InferenceResponse resp = plugin->generate(req);
+        InferenceResponse resp = plugin->managedGenerate(req);
         ++attempts;
 
         final_result = parseResponse(resp.success ? resp.text : "", prompt);

@@ -326,7 +326,7 @@ TEST(DistributedTransactionRecovery, MissingLegacyParticipantStateRemainsInDoubt
     removeTempWalDir(wal_dir);
 }
 
-TEST(DistributedTransactionRecovery, EvictedRealWalHistoryBlocksReadiness) {
+TEST(DistributedTransactionRecovery, EvictedRealWalHistoryReplaysWithoutCacheLoss) {
     ScopedTempWalDir dir("evicted-history");
     {
         themis::sharding::WALManagerConfig cfg;
@@ -335,8 +335,36 @@ TEST(DistributedTransactionRecovery, EvictedRealWalHistoryBlocksReadiness) {
         themis::sharding::WALManager wal(cfg);
         themis::sharding::WALEntry begin;
         begin.type = themis::sharding::WALEntryType::BEGIN_TX;
-        begin.transaction_id = "old";
+        begin.transaction_id = "old-commit";
+        begin.data = {{"participants", nlohmann::json::array({
+            {{"node_id", "remote"}}
+        })}};
         wal.append(begin);
+        themis::sharding::WALEntry decision;
+        decision.type = themis::sharding::WALEntryType::COMMIT_TX;
+        decision.transaction_id = "old-commit";
+        decision.data = {{"participants", nlohmann::json::array({
+            {{"node_id", "remote"}}
+        })}};
+        wal.append(decision);
+
+        themis::sharding::WALEntry completed_begin = begin;
+        completed_begin.transaction_id = "already-completed";
+        wal.append(completed_begin);
+        themis::sharding::WALEntry completed_decision;
+        completed_decision.type = themis::sharding::WALEntryType::ABORT_TX;
+        completed_decision.transaction_id = "already-completed";
+        completed_decision.data = begin.data;
+        wal.append(completed_decision);
+        themis::sharding::WALEntry completed;
+        completed.type = themis::sharding::WALEntryType::ABORT_TX;
+        completed.transaction_id = "already-completed";
+        completed.data = {
+            {"detail", "phase2_complete"},
+            {"participants", nlohmann::json::array({{{"node_id", "remote"}}})}
+        };
+        wal.append(completed);
+
         themis::sharding::WALEntry filler;
         filler.type = themis::sharding::WALEntryType::CHECKPOINT;
         for (int i = 0; i < 10001; ++i) wal.append(filler);
@@ -349,12 +377,62 @@ TEST(DistributedTransactionRecovery, EvictedRealWalHistoryBlocksReadiness) {
     DistributedTxnManagerConfig cfg;
     cfg.wal_directory = dir.path();
     cfg.sync_wal_writes = false;
+    std::atomic<int> phase2_calls{0};
+    cfg.recovery_endpoint_resolver =
+        [](const std::string&) -> std::optional<std::string> {
+            return "resolved-endpoint";
+        };
+    cfg.phase2_rpc_fn = [&phase2_calls](
+        const std::string&, const std::string& txn_id, bool do_commit) {
+        EXPECT_EQ(txn_id, "old-commit");
+        EXPECT_TRUE(do_commit);
+        ++phase2_calls;
+    };
     DistributedTransactionManager recovered("coord", cfg);
     for (int i = 0; i < 2; ++i) {
         const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
-        EXPECT_TRUE(report.startupBlocked());
-        EXPECT_TRUE(report.recovery_failed);
+        EXPECT_TRUE(report.ready_for_service);
+        EXPECT_FALSE(report.recovery_failed);
+        EXPECT_EQ(phase2_calls.load(), 1);
+        const auto completed = recovered.getTransaction("already-completed");
+        EXPECT_FALSE(completed && completed->state != DistributedTxnState::ABORTED);
     }
+}
+
+TEST(DistributedTransactionRecovery, PhysicalGapSuppressesPhase2) {
+    ScopedTempWalDir dir("physical-gap");
+    {
+        themis::sharding::WALManagerConfig wal_cfg;
+        wal_cfg.wal_directory = dir.path();
+        wal_cfg.sync_on_write = false;
+        wal_cfg.segment_size = 128;
+        themis::sharding::WALManager wal(wal_cfg);
+        for (int i = 0; i < 20; ++i) {
+            themis::sharding::WALEntry entry;
+            entry.type = themis::sharding::WALEntryType::CHECKPOINT;
+            entry.data = {{"padding", std::string(256, 'x')}};
+            ASSERT_GT(wal.append(entry).offset, 0u);
+        }
+        ASSERT_TRUE(wal.flushDurable());
+    }
+    std::vector<std::filesystem::path> segments;
+    for (const auto& file : std::filesystem::directory_iterator(dir.path())) {
+        if (file.path().extension() == ".log") {
+            segments.push_back(file.path());
+        }
+    }
+    std::sort(segments.begin(), segments.end());
+    ASSERT_GE(segments.size(), 2u);
+    ASSERT_TRUE(std::filesystem::remove(segments.front()));
+
+    std::atomic<int> phase2_calls{0};
+    DistributedTxnManagerConfig cfg;
+    cfg.wal_directory = dir.path();
+    cfg.phase2_rpc_fn = [&phase2_calls](
+        const std::string&, const std::string&, bool) { ++phase2_calls; };
+    DistributedTransactionManager recovered("coord", cfg);
+    EXPECT_THROW((void)recovered.recoverInDoubtTransactions(), std::runtime_error);
+    EXPECT_EQ(phase2_calls.load(), 0);
 }
 
 TEST(DistributedTransactionRecovery, IncompleteTailRemainsBlockedAcrossOpens) {

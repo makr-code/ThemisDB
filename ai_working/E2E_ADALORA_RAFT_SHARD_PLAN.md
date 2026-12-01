@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,11 @@ states for operator follow-up. Job cancellation now signals the backend;
 the captured reader remains bound to its job and `waitForJob` waits or
 times out. The successful batch test used a real local base model with a
 test-generated compatible GGUF adapter, not a trained adapter.
+The MVCC version scans now distinguish binary keys that extend another key
+after a NUL; a real RocksDB regression test reproduces the previous wrong
+snapshot/GC behavior. With isolated compiled objects and existing libraries,
+33 snapshot tests and 10 pruner tests pass. This does not constitute a clean
+build or CTest run.
 A prior intermittent pin-release failure with a shared corrupted backend was
 not reproduced after separating the test's pin backend; its root cause remains
 unconfirmed. A clean CMake build and standard CTest runs remain required.

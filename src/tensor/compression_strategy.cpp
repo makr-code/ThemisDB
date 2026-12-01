@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <unordered_map>
 
@@ -84,11 +86,21 @@ CompressionResult TTDecompositionStrategy::compress(
     
     std::vector<float> data_vec(data, data + dim);
     const auto decomposition = decomposer.decompose(data_vec, mode_sizes, tt_config);
+    const auto& train = decomposition.first;
     const auto& stats = decomposition.second;
-    
-    result.original_size = stats.dense_elements * sizeof(float);
-    result.compressed_size = stats.total_params * sizeof(float);
-    result.compression_ratio = stats.compression_ratio;
+    const auto serialized_train = train.serialize();
+    if (serialized_train.empty()) {
+        result.error_message = "TT-SVD produced an empty serialized representation";
+        return result;
+    }
+
+    result.original_size = dim * sizeof(float);
+    result.compressed_data.assign(
+        reinterpret_cast<const char*>(serialized_train.data()),
+        serialized_train.size());
+    result.compressed_size = result.compressed_data.size();
+    result.compression_ratio = static_cast<float>(result.original_size) /
+                               static_cast<float>(result.compressed_size);
     result.achieved_error = static_cast<float>(stats.achieved_eps);
     result.achieved_rank = stats.max_rank;
     result.compression_metadata = "TT_DECOMPOSITION(eps=" + std::to_string(config.tt_epsilon) + 
@@ -345,30 +357,69 @@ float HashingStrategy::estimateRatio(
 // CompressionFactory implementation
 // ============================================================================
 
-// Static registry for custom compression strategies
-static std::unordered_map<std::string, std::shared_ptr<ICompressionStrategy>>& 
-getStrategyRegistry() {
-    static std::unordered_map<std::string, std::shared_ptr<ICompressionStrategy>> registry;
+namespace {
+
+struct CompressionStrategyRegistry {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::shared_ptr<ICompressionStrategy>> strategies;
+};
+
+CompressionStrategyRegistry& getStrategyRegistry() {
+    static CompressionStrategyRegistry registry;
     return registry;
 }
 
-/**
- * @brief Create.
- * @param[in] strategy_name Name of the strategy.
- * @return Return value.
- * @details Calls: find().
- */
+class RegisteredCompressionStrategy final : public ICompressionStrategy {
+public:
+    explicit RegisteredCompressionStrategy(
+        std::shared_ptr<ICompressionStrategy> strategy)
+        : strategy_(std::move(strategy)) {}
+
+    [[nodiscard]] std::string name() const noexcept override {
+        return strategy_->name();
+    }
+
+    [[nodiscard]] CompressionResult compress(
+        const float* data,
+        std::size_t dim,
+        const std::vector<size_t>& mode_sizes,
+        const CompressionConfig& config) const override {
+        return strategy_->compress(data, dim, mode_sizes, config);
+    }
+
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain& train,
+        const CompressionConfig& config) const override {
+        return strategy_->compressTTTrain(train, config);
+    }
+
+    [[nodiscard]] float estimateRatio(
+        const float* data,
+        std::size_t dim,
+        const CompressionConfig& config) const override {
+        return strategy_->estimateRatio(data, dim, config);
+    }
+private:
+    std::shared_ptr<ICompressionStrategy> strategy_;
+};
+
+} // namespace
+
 std::unique_ptr<ICompressionStrategy> CompressionFactory::create(
     const std::string& strategy_name) {
 
-    // Check custom registry first
+    std::shared_ptr<ICompressionStrategy> registered_strategy;
     auto& registry = getStrategyRegistry();
-    auto it = registry.find(strategy_name);
-    if (it != registry.end()) {
-        // Clone the registered strategy using make_unique
-        // Note: This is a simplified approach; for true cloning, strategies should
-        // implement a clone() method. For now, we return the same shared instance.
-        return std::unique_ptr<ICompressionStrategy>(it->second.get());
+    {
+        std::lock_guard lock(registry.mutex);
+        const auto it = registry.strategies.find(strategy_name);
+        if (it != registry.strategies.end()) {
+            registered_strategy = it->second;
+        }
+    }
+    if (registered_strategy) {
+        return std::make_unique<RegisteredCompressionStrategy>(
+            std::move(registered_strategy));
     }
 
     // Fall back to built-in strategies
@@ -390,23 +441,27 @@ std::unique_ptr<ICompressionStrategy> CompressionFactory::create(
     return nullptr;
 }
 
-/**
- * @brief Register Strategy.
- * @param[in] name Input parameter.
- * @param[in] strategy Input parameter.
- * @details Implements registerStrategy without additional internal calls.
- */
 void CompressionFactory::registerStrategy(
     const std::string& name,
     std::unique_ptr<ICompressionStrategy> strategy) {
-    
     if (!strategy) {
-        return;  // Ignore null strategies
+        return;
     }
-    
-    // Store strategy in registry as a shared pointer
+
+    std::shared_ptr<ICompressionStrategy> registered_strategy(std::move(strategy));
     auto& registry = getStrategyRegistry();
-    registry[name] = std::shared_ptr<ICompressionStrategy>(std::move(strategy));
+    std::shared_ptr<ICompressionStrategy> replaced_strategy;
+    {
+        std::lock_guard lock(registry.mutex);
+        const auto it = registry.strategies.find(name);
+        if (it == registry.strategies.end()) {
+            registry.strategies.emplace(name, std::move(registered_strategy));
+        } else {
+            replaced_strategy = std::move(it->second);
+            it->second = std::move(registered_strategy);
+        }
+    }
+    replaced_strategy.reset();
 }
 
 } // namespace tensor

@@ -266,9 +266,12 @@ public:
      *         completed transactions.
      *         No replayed Phase-2 calls are made for validation errors; callers
      *         must not report service ready after an exception.
-     *         Incomplete cached history also throws, including after eviction
-     *         or a missing physical prefix. An incomplete physical tail causes
-     *         construction to fail without truncating it.
+     *         Incomplete physical replay throws, including a missing prefix or
+     *         LSN gap. Serving-cache eviction alone is not a recovery loss:
+     *         startup callbacks maintain compact transaction replay state.
+     *         Explicit truncation or an ambiguous write still invalidates it.
+     *         An incomplete physical tail causes construction to fail without
+     *         truncating it.
      * @note Callers must serialize recovery with transaction lifecycle calls;
      *       it is not an online recovery or admission gate.
      */
@@ -315,6 +318,10 @@ private:
     std::map<std::string, GlobalTxnRecord>           transactions_;
 
     std::unique_ptr<themis::sharding::WALManager> wal_;
+    mutable std::recursive_mutex wal_replay_mutex_;
+    std::map<std::string, GlobalTxnRecord> recovery_transactions_;
+    std::map<std::string, bool> recovery_decisions_;
+    std::string wal_replay_error_;
 
     // Statistics
     std::atomic<uint64_t> total_transactions_{0};
@@ -357,6 +364,8 @@ private:
         const nlohmann::json&          data,
         bool                           force_sync = false
     );
+
+    void applyRecoveryEntry(const themis::sharding::WALEntry& entry);
 
     /**
      * @brief Generate Transaction Id.

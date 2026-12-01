@@ -1,5 +1,6 @@
 **
 !dist/*.js
+!dist/*.LICENSE.txt
 !dist/codeql/*.py
 !skills/**/SKILL.md
 !instructions/*.instructions.md

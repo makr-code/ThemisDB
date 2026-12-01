@@ -100,6 +100,68 @@ module meets their properties or prescribe universal numeric SLOs.
   partition/overload scenarios, and operational audit requirements (Target:
   v3.0.0).
 
+## Functional lifecycle work
+
+These items refine Waves 1–4 rather than asserting implemented integration.
+The [source-traced lifecycle](ARCHITECTURE.md#source-traced-failover-lifecycle)
+separates local observations from durable authority and actual consumer effects.
+Deployment owner must choose concrete components and their identity mapping;
+no universal provider base or global result envelope is proposed.
+
+- [ ] **FO-OBS-01 — Fresh, scoped failure decision** (Target: v2.5.0;
+  Waves 1–2): define and validate cluster/shard/node/endpoint mapping and a
+  coherent, timestamped membership/health/config generation. Respect automatic
+  failover enablement; revalidate failure and requested target at dequeue,
+  coalesce duplicate work and make timeout, stale/missing observations and
+  queue rejection explicit. Fix/test the partition predicate against majority
+  cases rather than treating a state label as read-only enforcement.
+  Acceptance: empty/duplicate IDs, removed nodes, missing versus delayed health,
+  false suspicion/recovery, config updates during polling, duplicate concurrent
+  submissions, stopped/full queue and partition boundaries cannot trigger an
+  unauthorized promotion. Make observation age, queue pressure and deadlines
+  configurable and observable; benchmark representative load before budgets.
+- [ ] **FO-ACTIVATE-02 — Authority to actual writer and routing** (Target:
+  v2.5.0; Waves 1 and 3): define the host-owned promotion contract linking the
+  eligible node and shard to a current authoritative membership, fencing epoch,
+  WAL term and independently established durable/applied position. Connect
+  the existing concrete election/promotion and routing/storage-writer owners;
+  reject remote target, stale/mismatched view, epoch or insufficient catch-up
+  until the selected implementation can prove the transition. Make result and
+  event meaning distinguish requested, activated, routed, verified and partial
+  outcomes; do not infer client ACK from a local log or callback.
+  Acceptance: local and remote target, witness/observer eligibility, requested
+  target mismatch, competing promotions, stale epoch/term/LSN, log-write
+  failure after activation, old-leader demotion, partition and restart all
+  exercise actual writer acceptance/rejection and consumer read/write routing;
+  verify at most one authorized writer in the explicitly tested topology.
+  Record configurable catch-up/activation budgets and measured outcomes.
+- [ ] **FO-LIFECYCLE-03 — Bounded recovery, rejoin and transition ownership**
+  (Target: v2.5.0; Waves 2–4): replace health-only recovery completion with
+  explicit demotion, catch-up, fencing and membership/routing rejoin evidence;
+  reconcile partial promotion/spare/metadata effects on failure and restart.
+  Snapshot configuration consistently; serialize incompatible transitions and
+  make callback invocation safe for slow/reentrant consumers. Define
+  cooperative cancellation and bounded shutdown without abandoning live work.
+  Acceptance: block/throw/reenter callbacks, timeout during quorum/promotion/
+  spare/recovery, stop/restart with queued or active work, concurrent config
+  changes, old-primary return with stale epoch and recovery retries; distinguish
+  incomplete, cancelled and completed operations with observable configurable
+  deadlines and no false success. Verify actual post-restart authority rather
+  than replaying a label.
+- [ ] **FO-DR-04 — Scoped DR proof and traffic handoff** (Target: v2.5.0;
+  Waves 2–4): specify concrete adapters and independent proof binding plan,
+  source/recovery site, cluster, shard, node, writer epoch, term and
+  durable/applied position; relate checksum and traffic observation to the
+  intended restored writer. Integrate and read back the real handoff and
+  authoritative completion record before reporting success, documenting
+  compensation/manual recovery for effects preceding later failures.
+  Acceptance: wrong shard/node/site, stale epoch or term, observed-but-not-durable
+  position, absent or fabricated proof, disabled traffic shift, slow/blocked
+  verifier, concurrent plans, metadata failure after traffic change, partial
+  retry and process restart cannot be mistaken for verified service recovery.
+  Bound and expose budgets cooperatively; exercise real adapters in the chosen
+  topology rather than treating test hooks as deployment evidence.
+
 ## Implementation Phases
 
 1. **Phase 1 — Design / API contract:** agree failover authority, supported
@@ -317,6 +379,14 @@ are planning assumptions, not commitments from root release governance.
   are skipped until that future completes.
 - `target_promote_id` is queued but ignored when selecting a promotion
   candidate.
+- Failure detection can reuse stale counters, queue duplicate nodes, and does
+  not consult the automatic-enable flag on the inspected path; the current
+  partition predicate is inverted relative to its comment.
+- Local health/quorum, fencing epochs, election roles, quorum-log read-back and
+  DR site proof do not establish an authoritative writer/routing handoff or a
+  durable applied position for the selected shard.
+- Recovery completion currently checks health and resets tracking; it does not
+  prove old-writer demotion, catch-up or safe rejoin.
 - Quorum-log recovery is logged, not applied as restored manager state.
 - Required spare activation depends on a runtime hook and independent `ACTIVE`
   read-back; failure blocks completion and records a degraded outcome.

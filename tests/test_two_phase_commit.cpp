@@ -12,6 +12,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "sharding/distributed_transaction.h"
 #include "sharding/two_phase_commit_participant.h"
 #include "sharding/cross_shard_transaction.h"
 #include "sharding/consensus_module.h"
@@ -3480,7 +3481,7 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, ReplaysTransactionsOlderThanServingC
     EXPECT_EQ(coordinator.getStatistics()["wal_recovery_status"], "complete");
 }
 
-TEST(TwoPhaseCommitCoordinatorRecoveryTest, PreservesTruncatedTailRecoveryStatus) {
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, RejectsIncompleteTailAtStartup) {
     TemporaryTransactionLog log("2pc_coord_truncated_tail");
     const auto wal_directory = log.logPath().parent_path().string();
     {
@@ -3504,11 +3505,237 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, PreservesTruncatedTailRecoveryStatus
 
     TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = wal_directory;
-    TwoPhaseCommitCoordinator coordinator("coord-truncated-tail", config);
+    EXPECT_THROW(
+        TwoPhaseCommitCoordinator("coord-truncated-tail", config),
+        std::runtime_error);
 
-    EXPECT_EQ(coordinator.getStatistics()["wal_recovery_status"], "truncated_tail");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        EXPECT_THROW(
+            TwoPhaseCommitCoordinator("coord-truncated-tail", config),
+            std::runtime_error);
+    }
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, DistributedCoordinatorRejectsIncompleteTailAtStartup) {
+    TemporaryTransactionLog log("distributed_coord_truncated_tail");
+    const auto wal_directory = log.logPath().parent_path().string();
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = wal_directory;
+        WALManager wal(wal_config);
+        WALEntry checkpoint;
+        checkpoint.type = WALEntryType::CHECKPOINT;
+        checkpoint.data = nlohmann::json::object();
+        ASSERT_GT(wal.append(checkpoint).offset, 0u);
+    }
+
+    const auto segment_path = std::filesystem::path(wal_directory) /
+        themis::WALStorage::segmentName(1);
+    {
+        std::ofstream segment(segment_path, std::ios::binary | std::ios::app);
+        ASSERT_TRUE(segment.is_open());
+        const char partial_header[] = {0x34, 0x12, static_cast<char>(0xAB)};
+        segment.write(partial_header, sizeof(partial_header));
+    }
+
+    DistributedTransactionCoordinator::Config config;
+    config.wal_directory = wal_directory;
+    auto truetime = std::make_shared<TrueTime>(TrueTime::Config{});
+    EXPECT_THROW(
+        DistributedTransactionCoordinator(truetime, config),
+        std::runtime_error);
+    EXPECT_THROW(
+        DistributedTransactionCoordinator(truetime, config),
+        std::runtime_error);
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     MissingPhysicalPrefixBlocksBothCoordinatorPaths) {
+    const auto create_wal_with_missing_prefix =
+        [](const std::filesystem::path& directory) {
+        {
+            WALManagerConfig wal_config;
+            wal_config.wal_directory = directory.string();
+            wal_config.segment_size = 128;
+            wal_config.sync_on_write = false;
+            WALManager wal(wal_config);
+            for (int i = 0; i < 20; ++i) {
+                WALEntry entry;
+                entry.type = WALEntryType::CHECKPOINT;
+                entry.data = {
+                    {"ordinal", i},
+                    {"padding", std::string(256, static_cast<char>('a' + (i % 3)))}
+                };
+                ASSERT_GT(wal.append(entry).offset, 0u);
+            }
+            ASSERT_TRUE(wal.flushDurable());
+        }
+
+        std::vector<std::filesystem::path> segments;
+        for (const auto& item : std::filesystem::directory_iterator(directory)) {
+            if (item.path().filename().string().starts_with("wal_")) {
+                segments.push_back(item.path());
+            }
+        }
+        std::sort(segments.begin(), segments.end());
+        ASSERT_GE(segments.size(), 2u);
+        ASSERT_TRUE(std::filesystem::remove(segments.front()));
+    };
+
+    {
+        TemporaryTransactionLog log("2pc_coord_missing_prefix");
+        const auto directory = log.logPath().parent_path();
+        create_wal_with_missing_prefix(directory);
+        TwoPhaseCommitCoordinator::Config config;
+        config.wal_directory = directory.string();
+        TwoPhaseCommitCoordinator coordinator("coord-missing-prefix", config);
+        EXPECT_FALSE(coordinator.isReady());
+        EXPECT_EQ(coordinator.getStatistics()["recovery_status"], "failed");
+        EXPECT_THROW(
+            (void)coordinator.recoverInDoubtTransactions(),
+            std::runtime_error);
+        EXPECT_FALSE(coordinator.isReady());
+    }
+
+    {
+        TemporaryTransactionLog log("distributed_coord_missing_prefix");
+        const auto directory = log.logPath().parent_path();
+        create_wal_with_missing_prefix(directory);
+        DistributedTransactionCoordinator::Config config;
+        config.wal_directory = directory.string();
+        auto truetime = std::make_shared<TrueTime>(TrueTime::Config{});
+        EXPECT_THROW(
+            DistributedTransactionCoordinator(truetime, config),
+            std::runtime_error);
+    }
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     DistributedReplayUsesPhysicalHistoryBeyondServingCache) {
+    TemporaryTransactionLog log("distributed_coord_full_replay");
+    const auto wal_directory = log.logPath().parent_path().string();
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = wal_directory;
+        wal_config.sync_on_write = false;
+        WALManager wal(wal_config);
+
+        WALEntry begin;
+        begin.type = WALEntryType::BEGIN_TX;
+        begin.transaction_id = "old-distributed-commit";
+        begin.data = {{"participants", nlohmann::json::array({
+            {{"shard_id", "shard-a"}, {"endpoint", "127.0.0.1:1"}}
+        })}};
+        ASSERT_GT(wal.append(begin).offset, 0u);
+
+        WALEntry decision;
+        decision.type = WALEntryType::COMMIT_TX;
+        decision.transaction_id = begin.transaction_id;
+        decision.data = {
+            {"phase", "decision"},
+            {"commit_timestamp_ns", 42}
+        };
+        ASSERT_GT(wal.append(decision).offset, 0u);
+
+        WALEntry filler;
+        filler.type = WALEntryType::CHECKPOINT;
+        filler.data = nlohmann::json::object();
+        for (size_t i = 0; i < wal_config.max_in_memory_entries + 1; ++i) {
+            ASSERT_GT(wal.append(filler).offset, 0u);
+        }
+        ASSERT_TRUE(wal.flushDurable());
+        EXPECT_EQ(wal.readRange(wal.getOldestLSN()).size(),
+                  wal_config.max_in_memory_entries);
+        EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
+    }
+
+    DistributedTransactionCoordinator::Config config;
+    config.wal_directory = wal_directory;
+    auto truetime = std::make_shared<TrueTime>(TrueTime::Config{});
+    DistributedTransactionCoordinator coordinator(truetime, config);
+    EXPECT_EQ(coordinator.getTransactionState("old-distributed-commit"),
+              TransactionState::COMMITTING);
+    EXPECT_EQ(coordinator.getRecoveryBlockerCount(), 1u);
     EXPECT_EQ(coordinator.recoverInDoubtTransactions(), 0u);
-    EXPECT_EQ(coordinator.getStatistics()["recovery_status"], "complete");
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     ReplayIntegrityIsIndependentFromServingCacheButNotTruncation) {
+    TemporaryTransactionLog log("wal_replay_integrity");
+    WALManagerConfig config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.max_in_memory_entries = 2;
+    config.sync_on_write = false;
+    WALManager wal(config);
+    WALEntry entry;
+    entry.type = WALEntryType::CHECKPOINT;
+    entry.data = nlohmann::json::object();
+    ASSERT_GT(wal.append(entry).offset, 0u);
+    ASSERT_GT(wal.append(entry).offset, 0u);
+    ASSERT_GT(wal.append(entry).offset, 0u);
+    EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
+    EXPECT_THROW((void)wal.readCompleteHistory(), std::runtime_error);
+
+    wal.truncate(wal.getCurrentLSN());
+    EXPECT_FALSE(wal.hasCompleteRecoveryReplay());
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, ServingCacheHonorsByteAndEntryLimits) {
+    TemporaryTransactionLog log("wal_cache_limits");
+    WALManagerConfig config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.max_in_memory_entries = 100;
+    config.max_in_memory_bytes = 128;
+    config.sync_on_write = false;
+    WALManager wal(config);
+
+    WALEntry entry;
+    entry.type = WALEntryType::CHECKPOINT;
+    entry.data = {{"padding", std::string(96, 'x')}};
+    wal.append(entry);
+    wal.append(entry);
+
+    EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
+    EXPECT_LE(wal.readRange(wal.getOldestLSN()).size(), 1u);
+    EXPECT_THROW((void)wal.readCompleteHistory(), std::runtime_error);
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, StartupRecoveryHonorsExplicitLimits) {
+    TemporaryTransactionLog log("wal_recovery_limits");
+    const auto directory = log.logPath().parent_path().string();
+    {
+        WALManagerConfig config;
+        config.wal_directory = directory;
+        config.sync_on_write = false;
+        WALManager wal(config);
+        WALEntry entry;
+        entry.type = WALEntryType::CHECKPOINT;
+        entry.data = nlohmann::json::object();
+        wal.append(entry);
+        wal.append(entry);
+        wal.append(entry);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+
+    WALManagerConfig bounded;
+    bounded.wal_directory = directory;
+    bounded.max_recovery_records = 2;
+    EXPECT_THROW((void)WALManager(bounded), std::runtime_error);
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest, RejectsOversizedLogicalEntries) {
+    TemporaryTransactionLog log("wal_entry_limit");
+    WALManagerConfig config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.max_entry_bytes = 128;
+    config.sync_on_write = false;
+    WALManager wal(config);
+
+    WALEntry entry;
+    entry.type = WALEntryType::CHECKPOINT;
+    entry.data = {{"padding", std::string(256, 'x')}};
+    EXPECT_THROW((void)wal.append(entry), std::runtime_error);
+    EXPECT_EQ(wal.getStatistics().total_entries, 0u);
 }
 
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, RecoverWithWALReplaysDurableCommitDecision) {

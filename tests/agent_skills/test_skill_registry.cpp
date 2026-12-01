@@ -91,10 +91,57 @@ TEST(SkillRegistryTest, DiscoversMetadataAndLoadsInstructionsOnRequest) {
     const auto document = registry.load("weather");
     ASSERT_TRUE(document);
     EXPECT_EQ(document->instructions, "Use the documented process.\n");
+    ASSERT_EQ(document->descriptor.revision_sha256.size(), 64u);
+    for (const char character : document->descriptor.revision_sha256) {
+        EXPECT_TRUE(std::isxdigit(static_cast<unsigned char>(character)));
+    }
 
     const auto resource = registry.readResource("weather", "references/format.md");
     ASSERT_TRUE(resource);
     EXPECT_EQ(*resource, "Use Celsius.\n");
+}
+
+TEST(SkillRegistryTest, ManifestChangesRejectStaleSelectedRevision) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    const auto original = registry.load("docs");
+    ASSERT_TRUE(original);
+
+    writeFile(package / "SKILL.md",
+              "---\nname: docs\ndescription: Guide for docs.\n---\nChanged instructions.\n");
+
+    const auto changed = registry.load("docs");
+    ASSERT_FALSE(changed);
+    EXPECT_EQ(changed.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+}
+
+TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    writeFile(package / "references" / "format.md", "Use Celsius.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    const auto selected = registry.readResourceWithRevision(
+        "docs", "references/format.md");
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->content, "Use Celsius.\n");
+    EXPECT_EQ(selected->manifest_sha256.size(), 64u);
+    EXPECT_EQ(selected->resource_sha256.size(), 64u);
+
+    writeFile(package / "references" / "format.md", "Use Fahrenheit.\n");
+    const auto changed = registry.readResourceWithRevision(
+        "docs", "references/format.md");
+    ASSERT_TRUE(changed);
+    EXPECT_EQ(changed->content, "Use Fahrenheit.\n");
+    EXPECT_NE(changed->resource_sha256, selected->resource_sha256);
+    EXPECT_EQ(changed->manifest_sha256, selected->manifest_sha256);
 }
 
 TEST(SkillRegistryTest, DiscoveryDoesNotApplyInstructionBodyLimit) {

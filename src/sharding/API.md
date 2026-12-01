@@ -772,10 +772,32 @@ it does not mean every in-doubt transaction is resolved. `ready`,
 `recovery_status`, and `active_in_doubt` expose resolution blockers. Recovered,
 expired or failed-apply prepares block health/new PREPARE while decision RPCs
 remain available. Ordinary live prepares do not block readiness.
-Terminal history is retained for replay idempotency, including decisions older
-than the WAL serving cache; retention/compaction requires a separately agreed
-retry horizon and is not introduced here. Coordinator, participant and
-replication WAL encodings are unchanged and are not interchangeable.
+`WALManager` deliberately separates the bounded serving cache from physical
+recovery integrity. `readCompleteHistory()` returns the former and fails after
+cache eviction or explicit truncation. Callback-based `TwoPhaseCommitCoordinator`,
+`DistributedTransactionCoordinator`, `TwoPhaseCommitParticipant`,
+`GlobalTransactionManager`, and `DistributedTransactionManager` recovery retain
+compact state built for every complete physical entry before the cache is
+trimmed. They do not promise to retain or expose raw history; the serving cache
+is limited by 10,000 entries and 64 MiB by default. One logical entry is
+limited to 16 MiB. Startup replay fails closed after 100,000 records or 256 MiB
+of physical value bytes by default. Eviction alone does not invalidate callback
+state. These limits bound accepted replay input and the raw cache, not the
+total heap used by callback-maintained transaction maps.
+`hasCompleteRecoveryReplay()` remains fail-closed for a missing
+sequence prefix, LSN gaps, non-complete storage recovery, explicit truncation,
+an append with an ambiguous failure outcome, or an unsuccessful durability
+confirmation; recovery also requires a confirmed durable tail.
+
+Coordinator WAL startup uses strict incomplete-tail rejection: a physically
+partial final record prevents construction, remains on disk as evidence, and
+requires operator reconciliation. The participant preserves the canonical
+WAL-storage `truncated_tail` status for its separate permissive-tail contract.
+Neither path replays a partial frame. Transaction-aware retention/compaction
+still requires a separately agreed retry horizon. Explicit transaction-aware WAL
+deletion remains outside this contract, as does detection of loss of the entire
+WAL directory. Coordinator, participant, and replication WAL encodings are
+unchanged and are not interchangeable.
 
 ## `ShardRouter` public surface
 

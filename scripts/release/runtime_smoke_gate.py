@@ -115,6 +115,10 @@ def validate_tree(root, report, timeout, dependencies_only=False):
     if len(servers) != 1:
         raise ValueError(f"Expected exactly one server executable in {root}, found {len(servers)}")
     server = servers[0].resolve()
+    if os.name == "nt":
+        policy = os.path.join(os.path.dirname(__file__), "..", "..", "cmake",
+                              "packaging", "ValidateWindowsPackage.cmake")
+        command(["cmake", f"-DCPACK_TEMPORARY_DIRECTORY={root.resolve()}", "-P", policy])
     env = runtime_environment()
     check_libraries(root, env, report)
     report["version"] = command([str(server), "--version"], env=env, cwd=server.parent).strip()

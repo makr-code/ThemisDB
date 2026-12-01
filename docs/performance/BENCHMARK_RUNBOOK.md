@@ -248,6 +248,31 @@ nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
   `MergeBranchesFastForward/real_time` at 55.213 µs, replacing the earlier
   implausible 5.6e12 ns measurements.
 
+### W4/W7 release gate rerun - 2026-11-30
+
+- 10/10 CTest cases passed: setup, W4A-W4D, W7A-W7D, and postprocessing.
+- W4A passed in 50.95 s, W4B in 67.89 s, W4C in 59.18 s, and W4D in 12.18 s.
+- W7A passed in 418.21 s, W7B in 87.49 s, W7C in 144.45 s, and W7D in
+  210.03 s.
+- The setup case passed in 2.84 s and postprocessing in 0.89 s. Aggregate
+  benchmark process time was 1050.39 s; CTest wall time was 1058.90 s.
+- This rerun is evidence of CTest passability for the W4/W7 targets, not a
+  hardware-baseline certificate beyond the target-specific thresholds recorded
+  in the benchmark manifests.
+
+### W8/W9 release gate rerun - 2026-11-30
+
+- 10/10 CTest cases passed: setup, W8A-W8D, W9A-W9D, and postprocessing.
+- W8A passed in 131.18 s, W8B in 214.46 s, W8C in 46.48 s, and W8D in
+  246.81 s.
+- W9A passed in 3.90 s, W9B in 2.78 s, W9C in 8.21 s, and W9D in 1.90 s.
+- The setup case passed in 0.25 s and postprocessing in 2.31 s. Aggregate
+  benchmark process time was 655.73 s; CTest wall time was 659.15 s.
+- The rerun superseded an interrupted stale-lease attempt. The repository
+  confirmed its owner PID was gone, and only `current.lease` was removed before
+  the successful rerun. This run validates CTest passability for W8/W9; it does
+  not replace target-specific threshold and hardware evidence.
+
 ### Projektstruktur
 
 ```

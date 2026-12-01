@@ -181,6 +181,9 @@ backend capability, numerical/quality tests and runtime evidence. See
 | bridge contract | explicit ingestion/core/mmap bridge outcomes |
 | fingerprint contract | observable insert/query/neighbour/export behavior |
 | structural contract | bounded behavior for tensor helper and transformation paths |
+| compression factory | synchronized registry with uniquely owned handles that retain shared registered implementations across replacement |
+| freshness prioritization | strict UTC timestamps; invalid, unsupported-offset, or future values receive zero freshness |
+| adaptive routing | synchronized outcome snapshots, finite latency metrics, deterministic positive-score ties, and independent copy snapshots |
 | Dream gate contract | normalized `pass|hold|fail` report and fail-closed candidate transitions |
 
 ## Performance Expectations

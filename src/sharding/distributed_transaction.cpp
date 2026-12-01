@@ -164,6 +164,7 @@ DistributedTransactionCoordinator::DistributedTransactionCoordinator(
         wal_config.wal_directory = config_.wal_directory;
         wal_config.segment_size = 16 * 1024 * 1024;  // 16 MB
         wal_config.sync_on_write = true;             // Durability
+        wal_config.reject_incomplete_tail = true;
         wal_config.recovery_callback = [this](const WALEntry& entry) {
             validateDistributedRecoveryEntry(recovery_history_, entry);
             if (entry.type == WALEntryType::BEGIN_TX ||
@@ -1575,6 +1576,15 @@ size_t DistributedTransactionCoordinator::recoverTransactions() {
     THEMIS_INFO("Starting transaction recovery from WAL");
     
     try {
+        if (!wal_manager_->hasCompleteRecoveryReplay()) {
+            throw std::runtime_error(
+                "distributed coordinator WAL physical replay is incomplete; "
+                "reconciliation required");
+        }
+        if (!wal_manager_->flushDurable()) {
+            throw std::runtime_error(
+                "cannot confirm WAL durability before distributed transaction recovery");
+        }
         themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions recovered;
         {
             std::lock_guard<std::mutex> lock(recovery_history_mutex_);

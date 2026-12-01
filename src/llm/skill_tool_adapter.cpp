@@ -80,6 +80,7 @@ void registerSkillTools(ToolRegistry& tools,
         return json{
             {"name", result->descriptor.name},
             {"description", result->descriptor.description},
+            {"revision_sha256", result->descriptor.revision_sha256},
             {"instructions", result->instructions},
         };
     });
@@ -108,11 +109,17 @@ void registerSkillTools(ToolRegistry& tools,
         }
         const auto& name = args["name"].get_ref<const std::string&>();
         const auto& path = args["path"].get_ref<const std::string&>();
-        auto result = skills->readResource(name, path);
+        auto result = skills->readResourceWithRevision(name, path);
         if (!result) {
             return toolError(result.error());
         }
-        return json{{"name", name}, {"path", path}, {"content", *result}};
+        return json{
+            {"name", name},
+            {"path", path},
+            {"content", result->content},
+            {"manifest_sha256", result->manifest_sha256},
+            {"resource_sha256", result->resource_sha256},
+        };
     });
 }
 

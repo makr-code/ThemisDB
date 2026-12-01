@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-19"
+Last Updated: "2026-11-30"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
 # ThemisDB Project Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
@@ -36,6 +48,25 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 
 **Overall Timeline:** Q1 2026 – Q4 2027  
 **Current Release:** v2.4.0-alpha
+
+### Developer tooling setup
+
+- [~] VSIX guided isolated backend and optional GGUF setup (Target: Q4 2026).
+  Acceptance: explicit per-stage approval, official host-matched digest-verified
+  packages, confined extraction, separate persistent data/config, loopback
+  runtime ownership, pinned optional model, failure/cancellation cleanup and
+  focused tests. See [VSIX setup boundaries](tools/themisdb-devdb-vscode/README.md#guided-local-setup-preview-0118).
+  Source and focused verification cover the setup mechanism. An unmodified
+  published Windows `v2.4.0-alpha` package failed two isolated native startup
+  attempts with `0xC0E90002`; Code Integrity identified its bundled `bcrypt.dll`.
+  VSIX 0.1.19 reuses the canonical packaging OS-DLL policy to reject affected
+  packages before native start/model download; the Windows release runtime
+  gate also applies that policy to extracted packages before executing them.
+  The corrected-source Windows lane in run `46497902684` failed its packaging
+  fixture (`Runtime sync lost the source symlink`) before producing an
+  artifact; the skipped Windows runtime gate is not startup evidence.
+  Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
+  Chat E2E evidence remain open. No GA/readiness gate is closed.
 
 ## Canonical Status Authority
 
@@ -854,6 +885,15 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 - **Protocol asymmetry risk:** 2PC/3PC/Percolator/Calvin/SAGA exist only in sharding; replication has different commit semantics (quorum/WAL), so shared refactoring must preserve module-specific invariants.
 - **Error-path consistency risk:** 3PC depends on injected PreCommit RPC callback and fail-closed behavior; misconfiguration handling differs from 2PC and from replication failover paths.
 - **Durability policy drift risk:** Multiple WAL layers (transaction WAL, sharding WAL manager, replication WAL manager, archival manager) increase chance of inconsistent fsync/retention/replay assumptions.
+
+---
+
+## Issue #8205 — DIS-14 Non-blocking Stream Retry Backoff
+
+**Status:** [~] The per-task sleeping retry path has been replaced with timer-scheduled work on a fixed four-worker pool. Retry attempts are capped, use bounded exponential delay, and honor the task deadline; cancellation removes queued work and waits for active callbacks.
+**Test registration:** `tests/sharding/test_dis14_async_retry_focused.cpp` is registered as `DIS14AsyncRetryFocusedTests`, including 1,000 failing local staging tasks. Execution evidence remains open: local CMake configuration stopped because the required `fmt` dependency is unavailable. These tests cover the local staging writer and do not establish remote shard transport behavior.
+**Operations contract:** `src/sharding/OPERATIONS.md` documents retry/deadline settings, worker bounds, cancellation, and evidence scope.
+**Last Updated:** 2026-12-01
 
 ---
 

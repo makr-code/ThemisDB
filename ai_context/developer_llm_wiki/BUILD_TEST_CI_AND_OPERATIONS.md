@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 
 Inventory hashes below are historical snapshot values, not verified hashes of
@@ -25,6 +25,16 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
   excludes module-local sources from that aggregate, and separately registers
   focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
+- DIS-14's `tests/sharding/test_dis14_async_retry_focused.cpp` is registered as
+  `DIS14AsyncRetryFocusedTests` (unit, 60-second timeout), covering retry
+  exhaustion, deadline-bounded retry, transient local staging recovery, and
+  1,000 failing local staging tasks. Configuration was attempted with
+  `cmake -S /home/runner/work/ThemisDB/ThemisDB -B /tmp/themis-dis14-build
+  -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF
+  -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON -DTHEMIS_DIAGNOSTIC_MODE=ON
+  -DTHEMIS_EDITION=COMMUNITY -DCMAKE_BUILD_TYPE=Debug
+  -DCMAKE_TOOLCHAIN_FILE=`; CMake stopped at `Dependencies.cmake:773` because
+  `fmt` is not installed. The target has not been built or executed.
 - `tests/test_auto_failover_recovery.cpp` has a separate focused target labeled
   `legacy_simulation;not_release_critical`. It exercises in-memory mocks only
   and is not evidence of real multi-node failover.
@@ -146,6 +156,18 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
   38.746 us for DeleteBranch and 55.213 us for fast-forward merge in the
   current JSON. RAID's model-backed cases are explicitly skipped without a
   configured GGUF model path, so CTest completion is not a model-load result.
+- The W4/W7 benchmark gate rerun completed 10/10 cases on 2026-11-30:
+  setup 2.84 s, W4A 50.95 s, W4B 67.89 s, W4C 59.18 s, W4D 12.18 s,
+  W7A 418.21 s, W7B 87.49 s, W7C 144.45 s, W7D 210.03 s, and postprocessing
+  0.89 s. Aggregate benchmark process time was 1050.39 s and CTest wall time
+  was 1058.90 s. This validates passability of the W4/W7 CTest targets; it is
+  not a substitute for the target-specific production baseline evidence.
+- The W8/W9 benchmark gate rerun completed 10/10 cases on 2026-11-30:
+  setup 0.25 s, W8A 131.18 s, W8B 214.46 s, W8C 46.48 s, W8D 246.81 s,
+  W9A 3.90 s, W9B 2.78 s, W9C 8.21 s, W9D 1.90 s, and postprocessing 2.31 s.
+  Aggregate benchmark process time was 655.73 s and CTest wall time was
+  659.15 s. The successful rerun followed removal of a stale benchmark
+  `current.lease` after its owner PID was confirmed gone.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive
@@ -387,6 +409,8 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 ## Platform-independent release artifacts
 
 - [`release-build-matrix.yml`](../../.github/workflows/release-build-matrix.yml) validates packages per selected OS/architecture lane. If a lane fails before producing its package artifact, the runtime gate skips that lane rather than treating the missing package as a validation failure.
+- The final Windows runtime gate checks each extracted package tree against `cmake/packaging/WindowsRuntimePolicy.cmake` via CMake before executing `--version` or starting the server. Missing CMake/policy or a forbidden OS DLL fails the check; VC and third-party runtimes remain admissible. This source change is not evidence that an updated official release exists or starts successfully.
+- Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. Local native fixture execution passed without symlink privileges, so that CI-specific behavior is not reproduced locally.
 - `release-build-matrix.yml` defaults to `run_ctest: true` for existing release callers. `build-mainline.yml` sets `run_ctest: false` and runs CTest/benchmarks only through its separate reusable validation gates.
 - Mainline packaging and nightly GitHub Release publication may proceed when at least one package exists and every produced package passes the runtime gate. A runtime validation failure still blocks publication, and a release with no distributable package fails closed.
 - A partial platform release does not hide the failed build lane: the aggregate matrix and final release status remain failed. Nightly Docker manifest promotion still requires both validated `amd64` and `arm64` image digests.
@@ -407,6 +431,8 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
 
 ## Isolated local Gemma 4 DevDB
+
+- The VSIX's separate [guided native setup](../../tools/themisdb-devdb-vscode/README.md#guided-local-setup-preview-0118) installs only explicitly selected, platform-matched official portable packages with a GitHub asset SHA-256, confined extraction and new user-owned storage. Optional TinyLlama uses the existing CI-pinned revision/digest, not Gemma. Download, native start and user-setting changes have separate approval gates; there is no activation-time install, Docker migration, corpus import or MCP enablement. Two fresh network-disabled Windows Sandbox attempts of the unmodified published `v2.4.0-alpha` package failed before health with `0xC0E90002`; guest Code Integrity events identified the packaged `bcrypt.dll`. VSIX 0.1.19 consumes the canonical `cmake/packaging/WindowsRuntimePolicy.cmake` OS-DLL names and rejects affected Windows ZIPs/old installations without deleting DLLs or weakening Windows protections. Successful native release/model and Copilot Chat E2E remain unverified; this source-context update does not refresh the generated inventory.
 
 - The local Gemma 4 GGUF is copied once into an isolated Docker model volume by [`scripts/start-devdb-gemma4.ps1`](../../scripts/start-devdb-gemma4.ps1), which resolves the already-installed Ollama model, validates its GGUF header and SHA-256, and never downloads it. [`docker/docker-compose.devdb-gemma4.yml`](../../docker/docker-compose.devdb-gemma4.yml) mounts that volume read-only.
 - The canonical llama.cpp source is the develop-pinned `makr-code/llama.cpp` fork gitlink, which includes Gemma 4 architecture support. LLM builds require that submodule initialized at the gitlink before building. The filtered Docker context cannot verify Git identity, so verify the checkout before packaging. A new merged build and Gemma inference remain unverified. See [`cmake/LlamaCppSubmodule.cmake`](../../cmake/LlamaCppSubmodule.cmake).

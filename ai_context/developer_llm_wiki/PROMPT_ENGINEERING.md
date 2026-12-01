@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-01"
-Last Updated: "2026-11-01"
+Last Updated: "2026-11-30"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,12 +47,26 @@ interfaces and then consult the corresponding header for its exact contract.
 - `PromptEngineeringIntegration::beforeExecution()` prepares an
   `ExecutionContext`; the host sends its enhanced prompt through its own LLM
   adapter and supplies the result to `afterExecution()`. The façade does not
-  make that model call or enforce that the host invokes both hooks.
+  make that model call or enforce that the host invokes both hooks. The
+  source-traced pass did not establish a production hook-pair caller.
+  Actual LLM RAG preparation uses a separate assembler/formatter path.
 - `PromptManager` validates, stores, reads, and renders templates. Context
-  injection is literal placeholder substitution: it does not escape inserted
-  values, authorize them, recursively expand them, or report missing keys.
-  Persistence failures can be logged while an in-memory operation still
-  reports success; verify durability separately when it is a requirement.
+  injection is sequential literal substitution: placeholders introduced by
+  an earlier replacement can be interpreted by a later one. It does not
+  establish escaping, authorization, chat roles or source provenance.
+  Duplicate creation can retain old RAM content while persisting/returning
+  supplied content; DB-first lookup does not hydrate RAM-dependent updates
+  after restart. Verify publication and durability separately.
+- Manager content, version heads and execution snapshots are not one atomic
+  revision contract. Hooks can render one state while recording the previous
+  head ID; they do not enforce the template's `active` flag. Completion needs
+  explicit handling for duplicate/unknown IDs, partial failure, cancellation
+  and abandoned executions rather than equating counters with model effects.
+- Standalone RAG prompt formatting can admit an oversized first chunk and
+  excludes framing overhead; actual RAG hosts apply additional budgeting.
+  Budget-reservation callbacks depend on manager lifetime and can affect new
+  allocations after reset. These paths need distinct bounds and ownership
+  contracts, not an assumed module-wide guarantee.
 - `PromptEvaluator` uses lexical scoring by default. Semantic scoring requires
   a caller-supplied embedding provider with the expected output contract.
 - `PromptInjectionDetector` is heuristic detection, not a complete security
