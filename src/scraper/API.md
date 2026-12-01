@@ -34,7 +34,12 @@ the plugin to the uninitialized state; injected dependencies are preserved.
 
 ## Configuration and policy
 
-`ScraperConfig` groups `GapContext`, `CrawlOptions`, `SearchOptions`, `ApiOptions`, `LlmOptions`, and `GovSourcesOptions`, plus `seed_urls`, `whitelist`, and `blacklist`. Explicit search queries take precedence; otherwise gap keywords are used. `api_options` is parsed by the YAML loader but is not consumed by the current `ScraperPlugin` API path. Catalog-backed REST sources construct endpoint settings from their `GovDataSource`; other API calls use `ApiEndpointConfig` defaults. The separate `HttpScraperApiClient` supports `ApiEndpointConfig::body_template` substitutions `{{QUERY}}`, `{{PAGE}}`, and `{{CURSOR}}` when callers configure and invoke that client directly.
+`ScraperConfig` groups `GapContext`, `CrawlOptions`, `SearchOptions`, `ApiOptions`, `LlmOptions`, and `GovSourcesOptions`, plus `seed_urls`, `whitelist`, and `blacklist`. Explicit search queries take precedence; otherwise gap keywords
+are used. Parsed `api_options` configure non-catalog endpoints; catalog-backed
+REST sources construct endpoint settings from `GovDataSource`. Both paths use
+finite crawl/API page ceilings. The `HttpScraperApiClient` supports
+`ApiEndpointConfig::body_template` substitutions `{{QUERY}}`, `{{PAGE}}`, and
+`{{CURSOR}}`.
 
 `UrlPolicy` permits only `http://` and `https://`. A blacklist match always rejects; an empty whitelist permits any remaining URL, and a non-empty whitelist requires a prefix or the supported leading/trailing `*` match. Patterns are string-based, not a parsed hostname/ IP policy. See [TRUST.md](./TRUST.md) before exposing this API to untrusted callers.
 
@@ -44,9 +49,15 @@ API-result filtering because result objects may refer to the endpoint itself.
 Redirect destinations are still not rechecked by the module and require an
 egress control at the integration/network boundary.
 
-The config contains fields (`respect_robots`, `same_domain_only`, `max_depth`, and crawl `max_pages`) that are currently parsed but not applied by the main plugin loop. `request_delay_ms` is used in the HTML search path, not in API pagination. Do not use these settings as a security boundary or assume they limit the crawl. HTML result traversal uses `max_result_pages`; the API client's `ApiEndpointConfig::max_pages` limits pagination only when configured on the endpoint passed to that client.
+`crawl_options.max_pages` is enforced as a shared crawl/HTML/API request budget.
+HTML result traversal also observes `max_result_pages`. `respect_robots`,
+`same_domain_only`, and `max_depth` are parsed but not independently enforced;
+`request_delay_ms` is used only in the HTML search path.
 
-Other parsed fields not consumed by the current plugin path include `SearchOptions::results_per_page`, `LlmOptions::model_path`, `LlmOptions::temperature`, and `ScraperConfig::api_options`. The evaluator uses the default LLM plugin and a fixed request temperature when LLM inference is available.
+Other parsed fields not consumed by the current plugin path include
+`SearchOptions::results_per_page`, `LlmOptions::model_path`, and
+`LlmOptions::temperature`. The evaluator uses the default LLM plugin and a
+fixed request temperature when LLM inference is available.
 
 ## Extension interfaces
 
@@ -59,6 +70,11 @@ Other parsed fields not consumed by the current plugin path include `SearchOptio
 | `IScraperMetadataWriter` | Writes relational, graph, and vector records and exposes `flush()`. Partial layer status is represented by `WriteResult`. |
 
 `ScraperPlugin` exposes setters for these dependencies, an injectable simple HTTP function, and an optional burst controller (disabled by default). The default writer is in-memory; durable persistence requires an explicitly supplied writer.
+
+API `next_url_field` values must remain on the configured endpoint origin
+before request headers are reused. `lastRequestCount()` lets the plugin account
+the actual bounded request cost; custom clients that return zero are
+conservatively charged one operation.
 
 ## Results and failure behavior
 

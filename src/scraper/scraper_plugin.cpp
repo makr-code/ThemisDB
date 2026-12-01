@@ -235,6 +235,12 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
     // Load gov catalog overrides
     gov_catalog_ = GovSourceCatalog{};
     if (!config_.gov_sources.custom_catalog_path.empty()) {
+#ifndef THEMIS_ENABLE_YAML
+        reportDiagnostic(ScraperError::kSourceNotFound,
+                         ScraperFaultSeverity::kFatal, "",
+                         "Configured source catalog requires yaml-cpp support");
+        return false;
+#else
         try {
             gov_catalog_.loadFromFile(config_.gov_sources.custom_catalog_path);
         } catch (const std::exception& e) {
@@ -244,15 +250,40 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
                                  e.what());
             return false;
         }
+#endif
     }
 
-    for (const auto& id : config_.gov_sources.source_ids) {
-        const auto* source = gov_catalog_.findById(id);
-        if (!source) {
-            reportDiagnostic(ScraperError::kSourceNotFound,
-                             ScraperFaultSeverity::kFatal, "",
-                             "Configured source id is unknown: " + id);
-            return false;
+    std::vector<const GovDataSource*> selected_sources;
+    if (!config_.gov_sources.source_ids.empty()) {
+        for (const auto& id : config_.gov_sources.source_ids) {
+            const auto* source = gov_catalog_.findById(id);
+            if (!source) {
+                reportDiagnostic(ScraperError::kSourceNotFound,
+                                 ScraperFaultSeverity::kFatal, "",
+                                 "Configured source id is unknown: " + id);
+                return false;
+            }
+            selected_sources.push_back(source);
+        }
+    } else {
+        const auto append_type = [&](GovSourceType type) {
+            const auto sources = gov_catalog_.byType(type);
+            selected_sources.insert(
+                selected_sources.end(), sources.begin(), sources.end());
+        };
+        if (config_.gov_sources.bund_enabled) {
+            append_type(GovSourceType::BUND);
+        }
+        if (config_.gov_sources.bundeslaender_enabled) {
+            append_type(GovSourceType::BUNDESLAND);
+        }
+        if (config_.gov_sources.eu_enabled) {
+            append_type(GovSourceType::EU);
+        }
+    }
+    for (const auto* source : selected_sources) {
+        if (!source->enabled) {
+            continue;
         }
         const std::string url = source->search_url.empty()
             ? source->base_url
@@ -260,7 +291,29 @@ bool ScraperPlugin::initialize(const ScraperConfig& config) {
         if (url.empty() || !policy.isAllowed(url)) {
             reportDiagnostic(ScraperError::kSourceNotFound,
                              ScraperFaultSeverity::kFatal, url,
-                             "Configured catalog source URL is invalid or denied: " + id);
+                             "Configured catalog source URL is invalid or denied: " +
+                                 source->id);
+            return false;
+        }
+        if (source->search_style == GovSearchStyle::REST_JSON &&
+            !source->api_endpoint.empty() &&
+            source->api_endpoint != url) {
+            if (!policy.isAllowed(source->api_endpoint)) {
+                reportDiagnostic(
+                    ScraperError::kSourceNotFound,
+                    ScraperFaultSeverity::kFatal, source->api_endpoint,
+                    "Configured catalog API endpoint is invalid or denied: " +
+                        source->id);
+                return false;
+            }
+        }
+        if (!api_client_ &&
+            source->search_style == GovSearchStyle::REST_JSON) {
+            reportDiagnostic(
+                ScraperError::kInternalError,
+                ScraperFaultSeverity::kFatal, url,
+                "Catalog source requires an unavailable API client: " +
+                    source->id);
             return false;
         }
     }
@@ -486,12 +539,9 @@ std::string ScraperPlugin::fetchPage(const std::string& url) const {
 /*static*/ std::string ScraperPlugin::extractText(const std::string& html) {
 #ifdef THEMIS_ENABLE_PUGIXML
     pugi::xml_document doc;
-    const auto parsed = doc.load_string(
-        html.c_str(), pugi::parse_default | pugi::parse_fragment);
-    if (parsed.status != pugi::status_ok &&
-        parsed.status != pugi::status_no_document_element) {
-        return {};
-    }
+    // HTML is not necessarily well-formed XML; retain pugi's recoverable tree
+    // and let the text-length/data-quality gate reject unusable extraction.
+    doc.load_string(html.c_str(), pugi::parse_default | pugi::parse_fragment);
     std::ostringstream out = {};
     std::function<void(const pugi::xml_node&)> walk = [&](const pugi::xml_node& n) {
         for (const auto& child : n.children()) {
@@ -612,6 +662,13 @@ void ScraperPlugin::processDocument(
     if (!eval.evaluation_failed && !eval.hasValidScores()) {
         eval.evaluation_failed = true;
         eval.discard_reason = "Evaluator returned invalid score values";
+    }
+    if (!eval.evaluation_failed &&
+        eval.quality_score < config_.llm_options.quality_threshold) {
+        eval.below_threshold = true;
+        if (eval.discard_reason.empty()) {
+            eval.discard_reason = "Quality score below configured threshold";
+        }
     }
     if (eval.used_fallback) {
         ++stats_.degraded_operations;
@@ -858,7 +915,7 @@ void ScraperPlugin::runApiLoop(
         cfg.body_template = config_.api_options.body_template;
         cfg.max_pages = config_.api_options.max_pages;
     }
-    cfg.max_pages = std::min(
+    const int endpoint_page_limit = std::min(
         cfg.max_pages > 0 ? cfg.max_pages : config_.crawl_options.max_pages,
         config_.crawl_options.max_pages);
 
@@ -870,29 +927,57 @@ void ScraperPlugin::runApiLoop(
         static_cast<std::size_t>(config_.crawl_options.max_pages)) {
         queries.resize(static_cast<std::size_t>(config_.crawl_options.max_pages));
     }
-    cfg.max_pages = std::min(
-        cfg.max_pages,
-        std::max(1, config_.crawl_options.max_pages /
-                       static_cast<int>(queries.size())));
     UrlPolicy policy(config_);
+    if (!policy.isAllowed(cfg.url)) {
+        reportDiagnostic(
+            ScraperError::kSourceNotFound,
+            ScraperFaultSeverity::kError, cfg.url,
+            "API endpoint is denied by URL policy");
+        ++stats_.fetch_errors;
+        return;
+    }
 
-    for (const auto& query : queries) {
+    for (std::size_t query_index = 0; query_index < queries.size(); ++query_index) {
+        if (pages_attempted_ >=
+            static_cast<std::size_t>(config_.crawl_options.max_pages)) {
+            reportDiagnostic(
+                ScraperError::kPaginationLimit,
+                ScraperFaultSeverity::kWarning, cfg.url,
+                "Crawl-wide max_pages budget exhausted before API fetch");
+            break;
+        }
+        const auto remaining_budget =
+            static_cast<std::size_t>(config_.crawl_options.max_pages) -
+            pages_attempted_;
+        cfg.max_pages = static_cast<int>(std::min<std::size_t>(
+            endpoint_page_limit, remaining_budget));
+        const auto account_requests = [&]() {
+            const int reported = api_client_->lastRequestCount();
+            const auto attempted = static_cast<std::size_t>(
+                reported > 0 ? reported : cfg.max_pages);
+            pages_attempted_ += std::min(
+                attempted, static_cast<std::size_t>(config_.crawl_options.max_pages) -
+                               pages_attempted_);
+        };
         std::vector<ApiResult> results;
         try {
-            results = api_client_->fetchAll(cfg, query);
+            results = api_client_->fetchAll(cfg, queries[query_index]);
         } catch (const std::exception& e) {
+            account_requests();
             reportDiagnostic(ScraperError::kFetchFailed,
                              ScraperFaultSeverity::kError, endpoint_url,
                              std::string("API fetch threw: ") + e.what());
             ++stats_.fetch_errors;
             continue;
         } catch (...) {
+            account_requests();
             reportDiagnostic(ScraperError::kFetchFailed,
                              ScraperFaultSeverity::kError, endpoint_url,
                              "API fetch threw an unknown exception");
             ++stats_.fetch_errors;
             continue;
         }
+        account_requests();
         stats_.api_pages_fetched += results.size();
         for (const auto& r : results) {
             if (!policy.isAllowed(r.url) && r.url != endpoint_url) {
@@ -922,6 +1007,13 @@ void ScraperPlugin::runApiLoop(
             if (!eval.evaluation_failed && !eval.hasValidScores()) {
                 eval.evaluation_failed = true;
                 eval.discard_reason = "Evaluator returned invalid score values";
+            }
+            if (!eval.evaluation_failed &&
+                eval.quality_score < config_.llm_options.quality_threshold) {
+                eval.below_threshold = true;
+                if (eval.discard_reason.empty()) {
+                    eval.discard_reason = "Quality score below configured threshold";
+                }
             }
             if (eval.used_fallback) {
                 ++stats_.degraded_operations;

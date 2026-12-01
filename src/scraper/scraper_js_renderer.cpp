@@ -33,6 +33,16 @@
 namespace themis {
 namespace scraper {
 
+#if defined(__unix__) || defined(__APPLE__)
+namespace {
+void terminateRendererProcess(pid_t pid) {
+    if (::kill(-pid, SIGKILL) != 0) {
+        ::kill(pid, SIGKILL);
+    }
+}
+} // namespace
+#endif
+
 // ============================================================================
 // SubprocessJSRenderer
 // ============================================================================
@@ -174,6 +184,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
     }
 
     if (pid == 0) {
+        ::setsid();
         // Child: redirect stdout → write end of pipe; close stderr
         ::dup2(pipefd[1], STDOUT_FILENO);
         ::close(pipefd[0]);
@@ -189,7 +200,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
     ::close(pipefd[1]);
     if (::fcntl(pipefd[0], F_SETFL,
                 ::fcntl(pipefd[0], F_GETFL, 0) | O_NONBLOCK) == -1) {
-        ::kill(pid, SIGKILL);
+        terminateRendererProcess(pid);
         ::waitpid(pid, nullptr, 0);
         ::close(pipefd[0]);
         result.success = false;
@@ -206,13 +217,20 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
         std::chrono::milliseconds(req.timeout_ms > 0 ? req.timeout_ms : 1);
     std::array<char, 4096> buf{};
     while (true) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            terminateRendererProcess(pid);
+            ::waitpid(pid, &status, 0);
+            child_exited = true;
+            break;
+        }
         const ssize_t n = ::read(
             pipefd[0], buf.data(), static_cast<std::size_t>(buf.size()));
         if (n > 0) {
             const auto bytes = static_cast<std::size_t>(n);
             if (bytes > kMaxPageContentBytes - html.size()) {
                 output_limit = true;
-                ::kill(pid, SIGKILL);
+                terminateRendererProcess(pid);
                 ::waitpid(pid, &status, 0);
                 child_exited = true;
                 break;
@@ -231,7 +249,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
             }
             if (std::chrono::steady_clock::now() >= deadline) {
                 timed_out = true;
-                ::kill(pid, SIGKILL);
+                terminateRendererProcess(pid);
                 ::waitpid(pid, &status, 0);
                 child_exited = true;
                 break;
@@ -244,7 +262,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
         }
         if (errno != EAGAIN && errno != EWOULDBLOCK) {
             pipe_error = true;
-            ::kill(pid, SIGKILL);
+            terminateRendererProcess(pid);
             ::waitpid(pid, &status, 0);
             child_exited = true;
             break;
@@ -258,7 +276,7 @@ JsRenderResult SubprocessJSRenderer::render(const JsRenderRequest& req) {
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             timed_out = true;
-            ::kill(pid, SIGKILL);
+            terminateRendererProcess(pid);
             ::waitpid(pid, &status, 0);
             child_exited = true;
             break;

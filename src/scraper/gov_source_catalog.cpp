@@ -154,14 +154,19 @@ void GovSourceCatalog::loadFromYaml(const std::string& yaml_content) {
 #ifdef THEMIS_ENABLE_YAML
     try {
         YAML::Node root = YAML::Load(yaml_content);
-        if (!root["sources"] || !root["sources"].IsSequence()) {
-          return;
+        if (!root["sources"] || !root["sources"].IsSequence() ||
+            root["sources"].size() == 0) {
+            throw std::runtime_error(
+                "GovSourceCatalog::loadFromYaml: missing non-empty sources sequence");
         }
         for (const auto& n : root["sources"]) {
-            GovDataSource src = {};
-            if (n["id"]) {
-              src.id           = n["id"].as<std::string>();
+            if (!n.IsMap() || !n["id"] ||
+                n["id"].as<std::string>().empty()) {
+                throw std::runtime_error(
+                    "GovSourceCatalog::loadFromYaml: source entry requires id");
             }
+            GovDataSource src = {};
+            src.id = n["id"].as<std::string>();
             if (n["name"]) {
               src.name         = n["name"].as<std::string>();
             }
@@ -241,9 +246,7 @@ void GovSourceCatalog::loadFromYaml(const std::string& yaml_content) {
                 for (const auto& kv : n["extra_params"])
                     src.extra_params[kv.first.as<std::string>()] = kv.second.as<std::string>();
             }
-            if (!src.id.empty()) {
-              upsert(std::move(src));
-            }
+            upsert(std::move(src));
         }
     } catch (const YAML::Exception& e) {
         throw std::runtime_error(
@@ -251,6 +254,8 @@ void GovSourceCatalog::loadFromYaml(const std::string& yaml_content) {
     }
 #else
     (void)yaml_content;
+    throw std::runtime_error(
+        "GovSourceCatalog::loadFromYaml: yaml-cpp support is unavailable");
 #endif
 }
 
@@ -540,4 +545,3 @@ void GovSourceCatalog::populateBuiltinEU() {
 
 } // namespace scraper
 } // namespace themis
-

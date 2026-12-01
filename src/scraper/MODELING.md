@@ -27,7 +27,12 @@ values in `[0, 1]`.
 
 When compiled with `THEMIS_ENABLE_LLM`, a default LLM plugin is available, and text is non-empty, the evaluator sends a German-language prompt containing the gap fields and a text prefix capped at 3,000 characters. It requests JSON with `quality_score`, `gap_relevance`, `summary`, `key_entities`, and `discard_reason`, at temperature 0.1 and a 256-token limit.
 
-The parser extracts the outermost JSON object. Missing numeric score fields retain their zero defaults. Missing/invalid JSON sets a discard reason and marks the result below threshold; exceptions during inference use the heuristic path. The model path is therefore sensitive to model availability, model behavior, truncation, and schema omissions.
+The parser extracts the outermost JSON object. Missing numeric score fields,
+malformed JSON, and non-finite/out-of-range values mark `evaluation_failed`
+and cannot be written. Exceptions during inference before a response use the
+heuristic path as an explicitly labeled degraded result. The model path is
+therefore sensitive to model availability, model behavior, truncation, and
+schema omissions.
 
 ## Heuristic fallback
 

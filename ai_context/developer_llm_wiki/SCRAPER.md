@@ -34,9 +34,9 @@ module docs and source retain source-of-truth precedence.
   degraded result.
 - Write and flush failures are counted and emitted. A false or throwing flush
   is not treated as success.
-- POSIX subprocess rendering terminates at `js_timeout_ms`; the Windows
-  subprocess path does not yet provide the same independently enforced wall
-  clock kill contract.
+- POSIX subprocess rendering enforces `js_timeout_ms` on every read cycle and
+  terminates the renderer process group; the Windows subprocess path does not
+  yet provide the same independently enforced wall-clock kill contract.
 
 ## Observability
 

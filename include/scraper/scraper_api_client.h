@@ -31,6 +31,9 @@ namespace scraper {
  *  - Government REST APIs (e.g. Bundesanzeiger, EUR-Lex REST)
  *  - JS-build API endpoints (webpack-dev-server, Vite, Next.js)
  *  - React SPA backends that expose /api/\* routes
+ *
+ * For cursor pagination, next_url_field values must remain on the configured
+ * endpoint origin before headers are reused.
  */
 struct ApiEndpointConfig {
     std::string url = {};
@@ -118,6 +121,14 @@ public:
     virtual std::vector<ApiResult> fetchAll(
         const ApiEndpointConfig& cfg,
         const std::string& query) = 0;
+
+    /**
+     * @brief Number of HTTP requests attempted by the most recent fetchAll().
+     * @return Request count, or 0 when the implementation cannot report it.
+     * @note ScraperPlugin conservatively accounts one operation when 0 is
+     *       returned, so custom clients remain budget-bounded.
+     */
+    [[nodiscard]] virtual int lastRequestCount() const noexcept { return 0; }
 };
 
 // ============================================================================
@@ -142,8 +153,13 @@ public:
         const ApiEndpointConfig& cfg,
         const std::string& query) override;
 
+    [[nodiscard]] int lastRequestCount() const noexcept override {
+        return last_request_count_;
+    }
+
 private:
     HttpFetchFn fetch_fn_;
+    int last_request_count_ = 0;
 
     std::string buildGetUrl(const ApiEndpointConfig& cfg,
                             const std::string& query,
@@ -197,12 +213,18 @@ public:
         const std::string& query) override {
         ++call_count_;
         last_query_ = query;
+        last_request_count_ = 1;
         return injected_;
+    }
+
+    [[nodiscard]] int lastRequestCount() const noexcept override {
+        return last_request_count_;
     }
 
 private:
     std::vector<ApiResult> injected_;
     mutable int call_count_ = 0;
+    int last_request_count_ = 0;
     std::string last_query_;
 };
 
