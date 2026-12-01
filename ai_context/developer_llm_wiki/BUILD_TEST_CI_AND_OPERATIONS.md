@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-11-30
+Datum: 2026-12-01
 Status: Active
 
 Inventory hashes below are historical snapshot values, not verified hashes of
@@ -25,6 +25,16 @@ the merged worktree. See [WIKI_DELTA_REPORT.md](WIKI_DELTA_REPORT.md).
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
   excludes module-local sources from that aggregate, and separately registers
   focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
+- DIS-14's `tests/sharding/test_dis14_async_retry_focused.cpp` is registered as
+  `DIS14AsyncRetryFocusedTests` (unit, 60-second timeout), covering retry
+  exhaustion, deadline-bounded retry, transient local staging recovery, and
+  1,000 failing local staging tasks. Configuration was attempted with
+  `cmake -S /home/runner/work/ThemisDB/ThemisDB -B /tmp/themis-dis14-build
+  -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF
+  -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON -DTHEMIS_DIAGNOSTIC_MODE=ON
+  -DTHEMIS_EDITION=COMMUNITY -DCMAKE_BUILD_TYPE=Debug
+  -DCMAKE_TOOLCHAIN_FILE=`; CMake stopped at `Dependencies.cmake:773` because
+  `fmt` is not installed. The target has not been built or executed.
 - `tests/test_auto_failover_recovery.cpp` has a separate focused target labeled
   `legacy_simulation;not_release_critical`. It exercises in-memory mocks only
   and is not evidence of real multi-node failover.

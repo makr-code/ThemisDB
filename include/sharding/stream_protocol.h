@@ -162,7 +162,9 @@ struct StreamSessionConfig {
     // Transfer settings
     uint32_t chunk_size = DEFAULT_CHUNK_SIZE;
     uint32_t window_size = DEFAULT_WINDOW_SIZE;
-    uint32_t timeout_ms = DEFAULT_TIMEOUT_MS;
+    uint32_t timeout_ms = DEFAULT_TIMEOUT_MS; ///< Overall transfer-task deadline; zero uses DEFAULT_TIMEOUT_MS.
+    uint32_t max_retries = 3;                 ///< Retries after the initial attempt; values above eight are capped.
+    uint32_t retry_delay_ms = 50;             ///< Initial asynchronous retry delay; exponential and deadline-bounded.
     
     // Compression
     CompressionAlgorithm compression = CompressionAlgorithm::LZ4;
@@ -282,7 +284,7 @@ struct StreamFileProgress {
     uint64_t total_bytes = 0;
     uint32_t chunks_transferred = 0;
     uint32_t total_chunks = 0;
-    uint32_t retry_count = 0;
+    uint32_t retry_count = 0; ///< Number of additional chunk-send attempts scheduled after failures.
     double compression_ratio = 1.0;
     std::chrono::steady_clock::time_point start_time;
     std::chrono::steady_clock::time_point last_activity;
@@ -425,20 +427,35 @@ private:
 // Stream Transfer Task
 // ============================================================================
 
-/** @brief Worker responsible for sending one file within a session. */
+/**
+ * @brief Transfers one file using a process-wide bounded worker pool.
+ *
+ * Retry delays are scheduled without occupying workers. Each task applies the
+ * configured overall deadline and finite retry limit; abort cancels queued work
+ * and waits for any active callback before returning.
+ */
 class StreamTransferTask {
 public:
-    /** @brief Construct transfer task for one file. */
+    /**
+     * @brief Construct transfer task for one file.
+     * @param file File metadata and source path; the source must remain readable until completion.
+     * @param rate_limiter Optional shared limiter; null means unlimited throughput.
+     * @param config Chunk, retry, and overall deadline settings.
+     */
     StreamTransferTask(
         const StreamFileInfo& file,
         std::shared_ptr<StreamRateLimiter> rate_limiter,
         const StreamSessionConfig& config
     );
 
-    /** @brief Destructor stops worker thread if running. */
+    /** @brief Destructor cancels queued work and waits for active work to stop. */
     ~StreamTransferTask();
     
-    /** @brief Start asynchronous file transfer worker. */
+    /**
+     * @brief Schedule asynchronous file transfer work.
+     * @return True when the task was accepted for scheduling; false if already started, terminal, or scheduling failed.
+     * @note Worker count is globally bounded. The operation deadline starts when this method succeeds.
+     */
     bool start();
     
     /** @brief Pause transfer progress until resume is called. */
@@ -447,7 +464,10 @@ public:
     /** @brief Resume a previously paused transfer. */
     void resume();
     
-    /** @brief Abort transfer and mark task as failed/incomplete. */
+    /**
+     * @brief Abort transfer, cancel pending retries, and mark the task failed/incomplete.
+     * @note Waits for any currently executing file operation to return.
+     */
     void abort();
     
     /** @brief Mark chunk as acknowledged by receiver. */
@@ -471,25 +491,31 @@ private:
     std::shared_ptr<StreamRateLimiter> rate_limiter_;
     
     std::atomic<bool> running_{false};
+    std::atomic<bool> started_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> complete_{false};
     std::atomic<bool> failed_{false};
+    uint64_t scheduler_owner_id_ = 0;
+    std::chrono::steady_clock::time_point deadline_;
     
     // Chunk tracking
     std::vector<bool> chunks_acked_;
     std::queue<uint32_t> pending_retries_;
     uint32_t next_chunk_to_send_ = 0;
+    std::optional<uint32_t> active_chunk_;
+    uint32_t active_retry_count_ = 0;
+    uint64_t scheduled_generation_ = 0;
+    bool step_scheduled_ = false;
+    bool step_active_ = false;
+    std::chrono::steady_clock::time_point scheduled_at_{};
     
     // Progress
     StreamFileProgress progress_;
-    mutable std::mutex progress_mutex_;
     
-    // Worker thread
-    std::thread transfer_thread_;
-    std::condition_variable cv_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     
-    void transferLoop();
+    bool scheduleTransferStep(std::chrono::steady_clock::time_point when);
+    void transferLoop(uint64_t generation);
     std::optional<StreamChunk> createChunk(uint32_t chunk_index);
     bool sendChunk(const StreamChunk& chunk);
 };

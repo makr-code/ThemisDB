@@ -888,6 +888,15 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 
 ---
 
+## Issue #8205 — DIS-14 Non-blocking Stream Retry Backoff
+
+**Status:** [~] The per-task sleeping retry path has been replaced with timer-scheduled work on a fixed four-worker pool. Retry attempts are capped, use bounded exponential delay, and honor the task deadline; cancellation removes queued work and waits for active callbacks.
+**Test registration:** `tests/sharding/test_dis14_async_retry_focused.cpp` is registered as `DIS14AsyncRetryFocusedTests`, including 1,000 failing local staging tasks. Execution evidence remains open: local CMake configuration stopped because the required `fmt` dependency is unavailable. These tests cover the local staging writer and do not establish remote shard transport behavior.
+**Operations contract:** `src/sharding/OPERATIONS.md` documents retry/deadline settings, worker bounds, cancellation, and evidence scope.
+**Last Updated:** 2026-12-01
+
+---
+
 ## 🎯 Q3 2026 Milestone — ~83 % (Hybrid-Retrieval + CUDA-Kernels + Transaction-Härtung)
 
 **Target:** End of September 2026  
