@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-12-14"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,12 +30,16 @@ The release workflows build [Dockerfile.unified](Dockerfile.unified). The root
 
 ## Base Image Versioning Strategy
 
-### Primary Dockerfile (Dockerfile.unified)
+### Root and release Dockerfiles
 
-- **Base image:** `ubuntu:24.04`
-- **Rationale:** pinned LTS base improves reproducibility between CI and Docker Desktop
-- **Benefit for cross-compilation:** avoids implicit base-image drift between registries/runs
-- **Security:** receives Ubuntu LTS security patches via package updates
+- `../Dockerfile` and `Dockerfile.unified` pin Ubuntu 24.04 by manifest digest in
+  their build/runtime stages. Monitoring images are already digest-pinned.
+- Dependabot checks `/` and `/docker` weekly and opens update pull requests
+  against `develop`; updates are not auto-merged.
+- The release workflow signs the staged multi-architecture digest with keyless
+  Cosign, verifies its GitHub Actions identity, then publishes release tags only
+  when the promoted tags retain that signed digest. SLSA provenance remains a
+  separate attestation.
 
 ### Ethics AI Dockerfile (Dockerfile.ethics-ai)
 

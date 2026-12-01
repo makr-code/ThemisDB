@@ -508,7 +508,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
 - [ ] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – `src/plugins/plugin_manager.cpp:1545-1560`; Negativtest unbekannter Signer.
-- [ ] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – `Dockerfile:18`, `:181`; automatisierte Digest-Updates.
+- [~] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – Ubuntu-Build-/Runtime-Stages in `Dockerfile` und
+  `docker/Dockerfile.unified` per Digest gepinnt; wöchentliche Dependabot-Updates und Cosign-Signatur/Verifikation
+  vor Veröffentlichung der Release-Tags ergänzt. Lokale Regressionstests belegen Konfiguration und fail-closed
+  Workflow-Verhalten; GHCR-/Docker-Hub-Publikationsevidenz steht noch aus.
 - [ ] **P1 · Pentest-Retest** (Target: M3 · 2027-05-31) – nach Abschluss aller WS3-P0-Items; Exit: 0 Critical, 0 High.
 - [ ] **P2 · SEC-04 – Pfad-Redaction in Audit-Logger-Fehlern** (Target: M3) – `src/utils/audit_logger.cpp:231-238`.
 - [ ] **P2 · SEC-08 – Jitter-Helper ohne `std::rand()`** (Target: M3) – `src/auth/ldap_connection_pool.cpp:213`.

@@ -50,6 +50,7 @@ on:
       - tests/test_wal_process_crash_workflows.py
       - tests/test_final_runtime_inference_gate.py
       - tests/test_runtime_smoke_gate.py
+      - tests/test_docker_base_image_security.py
       - tests/test_docker_runtime_package_regressions.py
       - tests/test_docker_platform_validation.py
       - tests/test_release_runtime_payload.py
@@ -58,6 +59,8 @@ on:
       - scripts/release/validate_runtime_payload.py
       - scripts/release/runtime-dependencies-ubuntu-24.04.txt
       - docker/Dockerfile.unified
+      - Dockerfile
+      - .github/dependabot.yml
       - .github/workflows/**/*.yml
       - .github/workflows/**/*.yaml
       - .github/actions/**/action.yml
@@ -96,6 +99,7 @@ on:
       - tests/test_wal_process_crash_workflows.py
       - tests/test_final_runtime_inference_gate.py
       - tests/test_runtime_smoke_gate.py
+      - tests/test_docker_base_image_security.py
       - tests/test_docker_runtime_package_regressions.py
       - tests/test_docker_platform_validation.py
       - tests/test_release_runtime_payload.py
@@ -104,6 +108,8 @@ on:
       - scripts/release/validate_runtime_payload.py
       - scripts/release/runtime-dependencies-ubuntu-24.04.txt
       - docker/Dockerfile.unified
+      - Dockerfile
+      - .github/dependabot.yml
       - tools/ci/check_test_registration.py
       - tools/ci/workflow_fail_open_allowlist.json
       - tools/ci/check_workflow_fail_open.py
@@ -264,7 +270,8 @@ jobs:
       - name: Test deployment runtime and package guards
         working-directory: tests
         run: |
-          python3 -m unittest test_runtime_smoke_gate test_docker_runtime_package_regressions \
+          python3 -m unittest test_runtime_smoke_gate test_docker_base_image_security \
+            test_docker_runtime_package_regressions \
             test_docker_platform_validation test_release_runtime_payload -q
 
   # ────────────────────────────────────────────────────────────────────────────
