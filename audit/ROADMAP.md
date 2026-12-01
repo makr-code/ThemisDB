@@ -1313,7 +1313,7 @@ Diese Zuordnung erfasst die 55 Findings, die bei der Erstprüfung kein offenes I
 |---|---|
 | [AI-01](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-01) | [#8188](https://github.com/makr-code/ThemisDB/issues/8188) |
 | [AI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-03) | [#8189](https://github.com/makr-code/ThemisDB/issues/8189) |
-| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) |
+| [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) — TaskDecomposer request-boundary slice implemented; close after PR merge and evidence review |
 | [AI-08](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-08) | [#8191](https://github.com/makr-code/ThemisDB/issues/8191) |
 | [AI-09](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-09) | [#8192](https://github.com/makr-code/ThemisDB/issues/8192) |
 | [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) |
