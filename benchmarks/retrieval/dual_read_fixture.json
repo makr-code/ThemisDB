@@ -1,7 +1,6 @@
 {
   "fixture_version": "retrieval-dual-read-v1",
   "judgment_version": "retrieval-judgments-v1",
-  "judgment_digest": "sha256:generated-by-runner-from-fixture",
   "queries": [
     {
       "text": "vector cancellation semantics",

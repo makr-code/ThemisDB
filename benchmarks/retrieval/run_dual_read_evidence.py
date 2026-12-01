@@ -34,15 +34,38 @@ def main() -> int:
     fixture = Path(__file__).with_name("dual_read_fixture.json").resolve()
     raw_output = output.with_suffix(output.suffix + ".raw.json")
     output.parent.mkdir(parents=True, exist_ok=True)
+    fixture_json = json.loads(fixture.read_text(encoding="utf-8"))
+    judgment_bytes = json.dumps(
+        [
+            {"text": query["text"], "relevant": query["relevant"]}
+            for query in fixture_json["queries"]
+        ],
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    judgment_digest = "sha256:" + hashlib.sha256(judgment_bytes).hexdigest()
     command = [
         str(binary),
         f"--benchmark_out={raw_output}",
         "--benchmark_out_format=json",
         "--benchmark_counters_tabular=true",
     ]
-    subprocess.run(command, check=True)
+    environment = os.environ.copy()
+    environment["THEMIS_RETRIEVAL_BENCH_FIXTURE"] = str(fixture)
+    environment["THEMIS_RETRIEVAL_JUDGMENT_DIGEST"] = judgment_digest
+    subprocess.run(command, check=True, env=environment)
 
     raw = json.loads(raw_output.read_text(encoding="utf-8"))
+    rows = raw.get("benchmarks")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("benchmark output contains no benchmark rows")
+    if any(row.get("error_occurred") for row in rows):
+        raise ValueError("benchmark output contains an error")
+    repetitions = sum(
+        1 for row in rows if row.get("run_type", "iteration") == "iteration"
+    )
+    if repetitions < 2:
+        raise ValueError("benchmark output lacks repeated-run evidence")
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=Path(__file__).resolve().parents[2],
@@ -61,9 +84,8 @@ def main() -> int:
             "bench_dual_read_validator.cpp").resolve()),
         "fixture_sha256": sha256(fixture),
         "raw_result_sha256": sha256(raw_output),
-        "fixture": json.loads(fixture.read_text(encoding="utf-8"))[
-            "fixture_version"
-        ],
+        "fixture": fixture_json["fixture_version"],
+        "judgment_digest": judgment_digest,
         "environment": {
             "system": platform.system(),
             "release": platform.release(),
@@ -72,7 +94,7 @@ def main() -> int:
             "cpu_count": os.cpu_count(),
             "benchmark_context": raw.get("context", {}),
         },
-        "repetitions": 5,
+        "repetitions": repetitions,
         "raw_result": str(raw_output),
         "quality_metrics": ["recall_at_10", "ndcg_at_10", "mrr_at_10"],
         "latency_metrics": ["p50_us", "p95_us", "p99_us", "real_time"],

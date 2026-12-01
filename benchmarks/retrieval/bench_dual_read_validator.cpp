@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -38,12 +39,15 @@ struct QueryFixture {
 struct Fixture {
   std::string fixture_version;
   std::string judgment_version;
-  std::string judgment_digest;
   std::vector<QueryFixture> queries;
 };
 
 Fixture LoadFixture() {
-  std::ifstream input(THEMIS_RETRIEVAL_BENCH_FIXTURE);
+  const auto* override_path =
+      std::getenv("THEMIS_RETRIEVAL_BENCH_FIXTURE");
+  std::ifstream input(override_path != nullptr && override_path[0] != '\0'
+                          ? override_path
+                          : THEMIS_RETRIEVAL_BENCH_FIXTURE);
   if (!input) {
     throw std::runtime_error("retrieval benchmark fixture is unavailable");
   }
@@ -52,7 +56,6 @@ Fixture LoadFixture() {
   Fixture fixture;
   fixture.fixture_version = json.at("fixture_version").get<std::string>();
   fixture.judgment_version = json.at("judgment_version").get<std::string>();
-  fixture.judgment_digest = json.at("judgment_digest").get<std::string>();
   for (const auto& query : json.at("queries")) {
     fixture.queries.push_back(
         {query.at("text").get<std::string>(),
@@ -131,7 +134,35 @@ void BM_DualReadValidatorEvidence(benchmark::State& state) {
   }
   validator.SetGroundTruth(
       judgments, RetrievalEvidenceIdentity{fixture.judgment_version,
-                                            fixture.judgment_digest});
+                                            [] {
+                                              const auto* digest = std::getenv(
+                                                  "THEMIS_RETRIEVAL_JUDGMENT_DIGEST");
+                                              if (digest == nullptr ||
+                                                  digest[0] == '\0') {
+                                                throw std::runtime_error(
+                                                    "THEMIS_RETRIEVAL_JUDGMENT_DIGEST "
+                                                    "is required");
+                                              }
+                                              return std::string(digest);
+                                            }()});
+
+  double recall_at_10 = 0.0;
+  double ndcg_at_10 = 0.0;
+  double mrr_at_10 = 0.0;
+  for (const auto& query : fixture.queries) {
+    const auto validation = validator.ValidateQuery(query.text, 10);
+    if (validation.state != ValidationState::kComplete) {
+      state.SkipWithError(validation.diagnostic.c_str());
+      return;
+    }
+    recall_at_10 += validation.metrics.recall_at_10;
+    ndcg_at_10 += validation.metrics.ndcg_at_10;
+    mrr_at_10 += validation.metrics.mrr_at_10;
+  }
+  const auto query_count = static_cast<double>(fixture.queries.size());
+  recall_at_10 /= query_count;
+  ndcg_at_10 /= query_count;
+  mrr_at_10 /= query_count;
 
   std::vector<double> latencies_us;
   latencies_us.reserve(static_cast<size_t>(state.max_iterations));
@@ -150,11 +181,9 @@ void BM_DualReadValidatorEvidence(benchmark::State& state) {
     query_index = (query_index + 1) % fixture.queries.size();
   }
 
-  if (last.state == ValidationState::kComplete) {
-    state.counters["recall_at_10"] = last.metrics.recall_at_10;
-    state.counters["ndcg_at_10"] = last.metrics.ndcg_at_10;
-    state.counters["mrr_at_10"] = last.metrics.mrr_at_10;
-  }
+  state.counters["recall_at_10"] = recall_at_10;
+  state.counters["ndcg_at_10"] = ndcg_at_10;
+  state.counters["mrr_at_10"] = mrr_at_10;
   state.counters["p50_us"] = Percentile(latencies_us, 50.0);
   state.counters["p95_us"] = Percentile(latencies_us, 95.0);
   state.counters["p99_us"] = Percentile(latencies_us, 99.0);
