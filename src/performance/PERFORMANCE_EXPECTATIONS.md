@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -44,12 +44,14 @@ The helper applies release compile flags only when `CMAKE_BUILD_TYPE` is
 | GATE-PFM-04 | `BM_CostEstimate_Arithmetic` | Arithmetic on `CostEstimate` values |
 | GATE-PFM-05 | `BM_CacheStats_BatchAlloc` | Vector allocation and initialization for 1,000 `CacheStats` entries |
 | GATE-PFM-06 | `BM_PoolAcquireResult_Batch` | Vector allocation and initialization for 1,000 result entries |
+| GATE-PFM-07 | `BM_CacheStats_FailClosed` | Zero-sample availability and bounded hit-rate computation; `invalid_success_percent` must remain 0 |
+| GATE-PFM-08 | `BM_BottleneckClassifier_FailClosed` | Invalid/degraded classification behavior; `classification_error_percent` must remain 0 |
 
 Each GATE-PFM case uses five repetitions. Deterministic seeds are used for the
-cases that generate random values. These microbenchmarks do not exercise
-end-to-end query, storage, distributed, or vector-search workloads and the C++
-source contains no numeric pass/fail thresholds or cross-run baseline
-comparison.
+cases that generate random values. GATE-PFM-07/08 provide executable safety
+gates: their error counters must be zero. The remaining cases are measurements,
+not numeric runtime claims. These microbenchmarks do not exercise end-to-end
+query, storage, distributed, or vector-search workloads.
 
 ## Random-access and prefetch cases
 
@@ -80,5 +82,14 @@ command/output, host, workload, and raw results. Until that evidence exists,
 the repository expectation comparator has no defensible numeric limit for
 this module, and the benchmarks are measurements rather than enforced release
 gates.
+
+The module release evidence entry point is
+[`benchmarks/baselines/performance/baseline.json`](../../benchmarks/baselines/performance/baseline.json).
+Its committed `unmeasured` state intentionally fails
+[`check_performance_gate.py`](../../benchmarks/performance/check_performance_gate.py);
+promotion requires a completed host/build/run manifest and measured runtime
+values. Run/SHA artifacts and broader module inventory belong to issue #7828;
+this module links [`audit/BENCHMARK_MODULE_COVERAGE.json`](../../audit/BENCHMARK_MODULE_COVERAGE.json)
+instead of duplicating the global matrix.
 
 Exact model backend not verifiable from final document text alone.

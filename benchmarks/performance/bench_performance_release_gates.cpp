@@ -115,4 +115,46 @@ static void BM_PoolAcquireResult_Batch(benchmark::State& state) {
 }
 BENCHMARK(BM_PoolAcquireResult_Batch)->Arg(1000)->Repetitions(5)->ReportAggregatesOnly(true);
 
+// ---------------------------------------------------------------------------
+// GATE-PFM-07: Missing statistics remain unavailable, while observed values
+// are computed in bounded time.
+// ---------------------------------------------------------------------------
+static void BM_CacheStats_FailClosed(benchmark::State& state) {
+    uint64_t rejected = 0;
+    for (auto _ : state) {
+        const auto unavailable = cacheHitRatePercent(0, 0);
+        const auto available = cacheHitRatePercent(9, 1);
+        rejected += static_cast<uint64_t>(unavailable.available);
+        benchmark::DoNotOptimize(available.valuePercent);
+    }
+    state.counters["invalid_success_percent"] =
+        benchmark::Counter(static_cast<double>(rejected) * 100.0
+                           / static_cast<double>(state.iterations()));
+}
+BENCHMARK(BM_CacheStats_FailClosed)->Repetitions(5)->ReportAggregatesOnly(true);
+
+// ---------------------------------------------------------------------------
+// GATE-PFM-08: Bottleneck classification is bounded and reports unavailable
+// evidence as degraded rather than as a healthy system.
+// ---------------------------------------------------------------------------
+static void BM_BottleneckClassifier_FailClosed(benchmark::State& state) {
+    const BottleneckThresholds thresholds{20.0, 10.0, 3.0};
+    uint64_t silent_success = 0;
+    for (auto _ : state) {
+        const auto missing = classifyBottleneck(BottleneckSignals{}, thresholds);
+        const auto bottleneck = classifyBottleneck(
+            BottleneckSignals{25.0, 0.0, 10.0, 20.0}, thresholds);
+        silent_success += static_cast<uint64_t>(
+            missing.kind != BottleneckKind::kInsufficientData
+            || !missing.degraded
+            || bottleneck.kind != BottleneckKind::kCacheMissBound);
+        benchmark::DoNotOptimize(missing);
+        benchmark::DoNotOptimize(bottleneck);
+    }
+    state.counters["classification_error_percent"] =
+        benchmark::Counter(static_cast<double>(silent_success) * 100.0
+                           / static_cast<double>(state.iterations()));
+}
+BENCHMARK(BM_BottleneckClassifier_FailClosed)->Repetitions(5)->ReportAggregatesOnly(true);
+
 BENCHMARK_MAIN();

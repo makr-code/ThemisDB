@@ -9,39 +9,25 @@
  *
  * @section purpose Purpose
  * This header documents the binding contracts for the performance module:
- * query compilation, adaptive caching, resource pooling, cost modelling,
- * and load balancing.  All public interfaces MUST adhere to the contracts
- * described here.  Any deviation is a regression.
+ * measurement, cache statistics, cost validation, and bounded bottleneck
+ * classification. The other public performance interfaces retain their own
+ * header-specific result and failure contracts. Names in a module plan are not
+ * made callable by this header.
  *
  * @section contracts API Contracts
  *
- * ### Query Compiler
- * - `AdaptiveQueryCompiler::compile()` returns a compiled plan within the
- *   configured timeout; timeout → PERF_COMPILE_TIMEOUT.
- * - Compiled plan is deterministic for the same query text + schema version.
- * - Plan cache invalidation is synchronous — stale plans are never executed.
+ * ### Implemented shared helpers
+ * - `cacheHitRatePercent()` explicitly reports unavailable statistics when no
+ *   lookup samples exist; an absent observation is not a successful zero.
+ * - `validateCostEstimate()` rejects negative, NaN, and infinite values while
+ *   accepting zero.
+ * - `classifyBottleneck()` accepts caller-supplied thresholds and marks missing
+ *   or invalid evidence as degraded. It does not invent a release target.
  *
- * ### Cache Manager
- * - `AdvancedCacheManager::get()` returns nullopt on miss (never throws for
- *   missing keys).
- * - Eviction policy (LRU/LFU/ARC) is configurable at construction; policy
- *   cannot be changed after the cache is warm.
- * - Cache hit rate is observable via `cacheStats()`.
- *
- * ### Resource Pool
- * - `ResourcePool::acquire()` blocks until a resource is available or timeout
- *   expires → PERF_POOL_EXHAUSTED.
- * - Resources are returned to pool on RAII destructor; double-return is safe.
- *
- * ### Cost Model
- * - `CostModel::estimate()` returns a non-negative cost; zero cost is valid
- *   (in-memory table scan).
- * - Estimates are monotonically consistent: adding more predicates ≤ cost
- *   without predicates.
- *
- * ### Load Balancer
- * - `LoadBalancer::selectNode()` returns a healthy node or throws
- *   PERF_NO_HEALTHY_NODE if all nodes are degraded.
+ * ### Reserved error vocabulary
+ * `PerfError` is a stable vocabulary for future and module-specific callers.
+ * It does not establish that a query compiler, resource pool, or load balancer
+ * implementation currently emits every value.
  *
  * @section error_taxonomy Error Taxonomy
  * | Code                      | Meaning                                      |
@@ -55,15 +41,15 @@
  * | PERF_STATS_UNAVAILABLE    | Performance statistics not yet collected     |
  *
  * @section threading Threading Guarantees
- * - `AdvancedCacheManager` is thread-safe (internal mutex).
- * - `ResourcePool::acquire()` and `release()` are thread-safe.
- * - `AdaptiveQueryCompiler` is thread-safe for concurrent compilations.
- * - `LoadBalancer` read path is lock-free; health-update path acquires a
- *   shared mutex.
+ * - The header-only helpers are pure and thread-safe.
+ * - Threading and lifetime guarantees for concrete implementations remain in
+ *   their respective public headers.
  *
  * @section contract_freeze Contract Freeze
- * This contract is frozen for ThemisDB v2.x.  Breaking changes require a
- * major version bump and deprecation notice in CHANGELOG.md.
+ * The numeric `PerfError` values and shared value types are frozen for
+ * ThemisDB v2.x. Breaking changes require a major-version bump and a
+ * deprecation notice in CHANGELOG.md. Helper behavior added for v2.5+ is
+ * validated as a shared contract in the focused performance tests.
  *
  * @see src/performance/ROADMAP.md — Phase 1 / Phase 5 gates
  * @see benchmarks/performance/bench_performance_release_gates.cpp
@@ -71,6 +57,7 @@
  */
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -105,5 +92,160 @@ struct CacheStats {
 
 /// @brief Query cost estimate (non-negative).
 using CostEstimate = double;
+
+/// @brief Computed cache hit-rate value with explicit availability semantics.
+struct CacheHitRateResult {
+    double valuePercent{0.0};
+    bool available{false};
+};
+
+/**
+ * @brief Compute a bounded cache hit rate without treating absent data as a hit.
+ * @param hits Number of successful cache lookups.
+ * @param misses Number of unsuccessful cache lookups.
+ * @return A result marked available exactly when at least one lookup exists.
+ * @note Overflow is avoided by evaluating the sum in extended precision.
+ */
+[[nodiscard]] inline CacheHitRateResult cacheHitRatePercent(
+    uint64_t hits,
+    uint64_t misses) noexcept {
+    const long double total = static_cast<long double>(hits)
+                            + static_cast<long double>(misses);
+    if (total == 0.0L) {
+        return {};
+    }
+
+    return {
+        static_cast<double>(
+            100.0L * static_cast<long double>(hits) / total),
+        true,
+    };
+}
+
+/**
+ * @brief Validate a cost estimate before it is used for plan comparison.
+ * @param estimate Candidate estimate. Zero is valid.
+ * @return std::nullopt for a finite non-negative value, otherwise
+ *         PerfError::kCostModelInvalid.
+ */
+[[nodiscard]] inline std::optional<PerfError> validateCostEstimate(
+    CostEstimate estimate) noexcept {
+    if (!std::isfinite(estimate) || estimate < 0.0) {
+        return PerfError::kCostModelInvalid;
+    }
+    return std::nullopt;
+}
+
+/// @brief Bottleneck classes that can be derived from bounded runtime signals.
+enum class BottleneckKind {
+    kNone,
+    kCacheMissBound,
+    kPoolSaturation,
+    kTailLatency,
+    kInsufficientData,
+    kInvalidConfiguration,
+};
+
+/// @brief Explicit threshold inputs for bottleneck classification.
+struct BottleneckThresholds {
+    double cacheMissRatePercent{0.0};
+    double poolWaitRatePercent{0.0};
+    double tailAmplificationRatio{0.0};
+};
+
+/// @brief Optional measured signals; an unavailable channel remains degraded.
+struct BottleneckSignals {
+    std::optional<double> cacheMissRatePercent;
+    std::optional<double> poolWaitRatePercent;
+    std::optional<double> p95LatencyUs;
+    std::optional<double> p99LatencyUs;
+};
+
+/// @brief A classification result and whether operation is degraded.
+struct BottleneckAssessment {
+    BottleneckKind kind{BottleneckKind::kInsufficientData};
+    bool degraded{true};
+};
+
+/**
+ * @brief Classify a bounded set of measured signals without inventing a target.
+ * @param signals Optional cache, pool, and tail-latency measurements.
+ * @param thresholds Caller-supplied release thresholds; percentage thresholds
+ *        must be in [0, 100], and tail amplification must be finite and >= 1.
+ * @return kInvalidConfiguration for invalid thresholds, kInsufficientData when
+ *         no complete channel exists, otherwise the first applicable class in
+ *         cache, pool, then tail-latency priority. Equality with a threshold
+ *         is not a regression.
+ * @note This classifier has no retries or unbounded fallback behavior. Missing
+ *       evidence is explicitly degraded and never reported as success.
+ */
+[[nodiscard]] inline BottleneckAssessment classifyBottleneck(
+    const BottleneckSignals& signals,
+    const BottleneckThresholds& thresholds) noexcept {
+    const bool invalid_threshold =
+        !std::isfinite(thresholds.cacheMissRatePercent)
+        || thresholds.cacheMissRatePercent < 0.0
+        || thresholds.cacheMissRatePercent > 100.0
+        || !std::isfinite(thresholds.poolWaitRatePercent)
+        || thresholds.poolWaitRatePercent < 0.0
+        || thresholds.poolWaitRatePercent > 100.0
+        || !std::isfinite(thresholds.tailAmplificationRatio)
+        || thresholds.tailAmplificationRatio < 1.0;
+    if (invalid_threshold) {
+        return {BottleneckKind::kInvalidConfiguration, true};
+    }
+
+    const bool partial_tail =
+        signals.p95LatencyUs.has_value() != signals.p99LatencyUs.has_value();
+    const bool invalid_cache =
+        signals.cacheMissRatePercent
+        && (!std::isfinite(*signals.cacheMissRatePercent)
+            || *signals.cacheMissRatePercent < 0.0
+            || *signals.cacheMissRatePercent > 100.0);
+    const bool invalid_pool =
+        signals.poolWaitRatePercent
+        && (!std::isfinite(*signals.poolWaitRatePercent)
+            || *signals.poolWaitRatePercent < 0.0
+            || *signals.poolWaitRatePercent > 100.0);
+    const bool invalid_tail =
+        signals.p95LatencyUs
+        && signals.p99LatencyUs
+        && (!std::isfinite(*signals.p95LatencyUs)
+            || !std::isfinite(*signals.p99LatencyUs)
+            || *signals.p95LatencyUs <= 0.0
+            || *signals.p99LatencyUs < 0.0
+            || *signals.p99LatencyUs < *signals.p95LatencyUs);
+    if (invalid_cache || invalid_pool || invalid_tail) {
+        return {BottleneckKind::kInvalidConfiguration, true};
+    }
+    if (partial_tail) {
+        return {BottleneckKind::kInsufficientData, true};
+    }
+
+    bool has_complete_signal = false;
+    if (signals.cacheMissRatePercent) {
+        has_complete_signal = true;
+        if (*signals.cacheMissRatePercent > thresholds.cacheMissRatePercent) {
+            return {BottleneckKind::kCacheMissBound, true};
+        }
+    }
+    if (signals.poolWaitRatePercent) {
+        has_complete_signal = true;
+        if (*signals.poolWaitRatePercent > thresholds.poolWaitRatePercent) {
+            return {BottleneckKind::kPoolSaturation, true};
+        }
+    }
+    if (signals.p95LatencyUs && signals.p99LatencyUs) {
+        has_complete_signal = true;
+        const double ratio = *signals.p99LatencyUs / *signals.p95LatencyUs;
+        if (ratio > thresholds.tailAmplificationRatio) {
+            return {BottleneckKind::kTailLatency, true};
+        }
+    }
+
+    return has_complete_signal
+        ? BottleneckAssessment{BottleneckKind::kNone, false}
+        : BottleneckAssessment{BottleneckKind::kInsufficientData, true};
+}
 
 } // namespace themis::performance

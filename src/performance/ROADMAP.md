@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -54,8 +54,9 @@ Evidence and gaps at this update:
   have both `_focused` and `_autofocused` registrations; whether to deduplicate
   remains unresolved.
 - `benchmarks/performance/CMakeLists.txt` registers two executables.
-  `bench_performance_release_gates.cpp` has six deterministic microbenchmark
-  cases and five repetitions, but no threshold, baseline, or pass/fail decision.
+  `bench_performance_release_gates.cpp` has eight deterministic cases and five
+  repetitions. Cases 07/08 enforce zero-error safety counters; the timing
+  cases still have no measured runtime threshold or baseline.
   `bench_random_access_prefetch.cpp` measures paired prefetch on/off point,
   batch, and scan cases and other range/scaling cases; source comments are not
   acceptance criteria.
@@ -290,12 +291,21 @@ Local evidence is still required: the current benchmark executables do not encod
 a cross-run baseline or pass/fail threshold, and the isolated CMake registration
 check did not compile or run tests.
 
+The module now owns executable zero-error gates for unavailable statistics and
+bottleneck-classification failures. Runtime regression evidence remains
+blocked until a representative, measured baseline is reviewed. The
+cross-module workload, run, and SHA inventory is owned by issue #7828 and
+[`audit/BENCHMARK_MODULE_COVERAGE.json`](../../audit/BENCHMARK_MODULE_COVERAGE.json);
+this roadmap records only the performance-owned workload and gate state.
+
 ## Implementation Phases
 
-1. **Phase 1 — Design / API:** Keep the existing shared error/result contract
-   stable. Specify workload, control, manifests, capability assumptions, and
-   acceptance method before expanding benchmark claims. Any proposal to change
-   the frozen v2.x contract requires explicit major-version coordination.
+1. **Phase 1 — Design / API:** Keep the shared error/result vocabulary stable
+   and use explicit unavailable/invalid state for cache statistics, cost
+   validation, and bottleneck signals. Specify workload, control, manifests,
+   capability assumptions, and acceptance method before expanding benchmark
+   claims. Any proposal to change the frozen v2.x contract requires explicit
+   major-version coordination.
 2. **Phase 2 — Core:** Complete the benchmark/test inventory decision and
    implement only evidence-backed harness or reliability changes needed for the
    v2.5.0 single-node evaluation. Avoid adding optimization paths merely to
@@ -322,6 +332,8 @@ check did not compile or run tests.
 
 - [ ] Relevant test targets are configured, built, and executed; the current
   registration-only check is not sufficient.
+- [x] Normal, invalid, and degraded instrumentation state is represented by
+  fail-closed shared helpers and focused contract tests.
 - [ ] Duplicate focused/autofocused test registration has a documented
   disposition.
 - [ ] Representative single-node baseline includes repeated runs, valid
@@ -348,15 +360,17 @@ check did not compile or run tests.
 - Root `test_performance_*.cpp` files are currently included in both focused and
   autofocused registration paths; the intended deduplication policy remains
   unresolved.
-- The six release-gate-named microbench cases have no numerical thresholds,
-  cross-run baseline, or executable pass/fail gate. The name “release gates”
-  does not establish release acceptance.
+- Six timing microbench cases have no numerical runtime threshold or cross-run
+  baseline. GATE-PFM-07/08 add zero-error safety gates, but those counters do
+  not establish an end-to-end runtime regression budget.
 - The random-access benchmark's paired results do not calculate an on/off ratio
   or enforce a threshold. Its WAL-disabled setup needs a production-realism
   assessment before release use.
 - No representative-host module baseline exists. p95/p99 refresh, mixed and
   distributed scenarios, and long-duration workload-shift evaluation remain
   open work.
+- The baseline manifest remains `unmeasured`; it intentionally blocks the
+  release gate until host/build/run/SHA evidence is reviewed.
 - Forecasting, cost calibration, benchmark comments, and published research
   cannot substitute for measured control comparisons on the intended
   ThemisDB workload.
