@@ -322,9 +322,10 @@ public:
      * Index-accelerated AS-OF query (query optimization).
      *
      * Uses an externally managed TemporalIndex to identify candidate keys
-     * before consulting the table, reducing the scan space for large
-     * history tables.  Falls back to a full scan when the index returns
-     * no candidates.
+     * before consulting the table. Because the index has no source generation
+     * or invalidation contract, it is advisory: results are verified against an
+     * authoritative table scan and partial/stale indexes cannot silently
+     * suppress rows.
      *
      * @param table   Source table.
      * @param index   Temporal index built over the same table.

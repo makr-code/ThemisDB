@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -49,3 +49,20 @@ threshold configuration, or manifest-completeness validation.
 **TODO:** before treating a threshold as an active release gate, identify its
 canonical release configuration, runtime workload, baseline artifact, and
 recorded run result. No numeric acceptance target is asserted by this page.
+
+## Correctness and safety gates
+
+Runtime validation required before release sign-off:
+
+- Zero accepted empty/reversed ranges in table, index, query, and JSON paths.
+- Rapid revision transitions remain strictly ordered and contiguous; a wall
+  clock regression above the documented 1 ms correction budget fails
+  without closing the current revision.
+- Stale or partial external indexes cannot suppress rows from an AS-OF read.
+- Invalid snapshot identities fail before any snapshot is stored.
+- Retention retries remain within the configured 0..8 bound and report errors.
+- Migration backfill installs all requested exact revisions or none.
+
+These are correctness gates, not benchmark claims. Performance evidence still
+requires a versioned manifest naming revision, build flags, hardware, dataset,
+seed, concurrency, warm-up, repetitions, and a recorded baseline/result.

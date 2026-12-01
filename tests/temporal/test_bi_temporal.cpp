@@ -38,6 +38,12 @@ TEST_F(BiTemporalTableTest, Insert_DifferentKeys_NoConflict) {
     EXPECT_EQ(table.keyCount(), 2u);
 }
 
+TEST_F(BiTemporalTableTest, Insert_InvalidRange_IsRejectedWithoutMutation) {
+    EXPECT_FALSE(table.insertWithValidTime("empty", {{"v", 1}}, {100, 100}));
+    EXPECT_FALSE(table.insertWithValidTime("reversed", {{"v", 1}}, {200, 100}));
+    EXPECT_EQ(table.keyCount(), 0u);
+}
+
 // ── updateForValidTime ────────────────────────────────────────────────────────
 
 TEST_F(BiTemporalTableTest, Update_ExistingValidTime_CreatesNewVersion) {
@@ -53,6 +59,10 @@ TEST_F(BiTemporalTableTest, Update_ExistingValidTime_CreatesNewVersion) {
     auto current = table.queryCurrentByValidTime("c1", 2000);
     ASSERT_EQ(current.size(), 1u);
     EXPECT_EQ(current[0].data["amount"], 1200);
+
+    ASSERT_EQ(history.size(), 2u);
+    EXPECT_LT(history[0].sys_time.start, history[0].sys_time.end);
+    EXPECT_EQ(history[0].sys_time.end, history[1].sys_time.start);
 }
 
 TEST_F(BiTemporalTableTest, Update_NoMatchingValidTime_ReturnsFalse) {

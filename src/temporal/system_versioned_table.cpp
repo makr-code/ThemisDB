@@ -19,6 +19,7 @@
 #include "temporal/system_versioned_table.h"
 #include <algorithm>
 #include <stdexcept>
+#include <thread>
 
 namespace themisdb {
 namespace temporal {
@@ -115,7 +116,11 @@ bool SystemVersionedTable::insert(const std::string& key, const Document& doc) {
         }
     }
 
-    Timestamp ts = now();
+    Timestamp previous = kMinTimestamp;
+    for (const auto& version : versions) {
+        previous = std::max(previous, version.sys_time.start);
+    }
+    const Timestamp ts = nextSystemTimestamp(previous);
     versions.push_back(makeVersion(key, doc, ts));
     return true;
 }
@@ -149,18 +154,19 @@ bool SystemVersionedTable::update(const std::string& key,
         return false;
     }
 
-    Timestamp ts = now();
-
-    // Close the old version
-    current->sys_time.end = ts;
-
-    // Create a new version with merged data
+    // Stage the replacement before publishing any state change. If allocation
+    // or merge fails, the existing current version remains open.
     Document merged = current->data;
     for (auto& [k, val] : updates.items()) {
         merged[k] = val;
     }
 
-    versions.push_back(makeVersion(key, std::move(merged), ts));
+    const size_t current_index =
+        static_cast<size_t>(current - versions.data());
+    const Timestamp ts = nextSystemTimestamp(current->sys_time.start);
+    auto replacement = makeVersion(key, std::move(merged), ts);
+    versions.push_back(std::move(replacement));
+    versions[current_index].sys_time.end = ts;
     return true;
 }
 
@@ -185,7 +191,11 @@ bool SystemVersionedTable::upsert(const std::string& key, const Document& doc) {
         }
     }
 
-    Timestamp ts = now();
+    Timestamp previous = kMinTimestamp;
+    for (const auto& version : versions) {
+        previous = std::max(previous, version.sys_time.start);
+    }
+    const Timestamp ts = nextSystemTimestamp(previous);
 
     if (!current) {
         // Insert path
@@ -193,13 +203,16 @@ bool SystemVersionedTable::upsert(const std::string& key, const Document& doc) {
         return true;
     }
 
-    // Update path: close existing version and open a new merged one
-    closeCurrentVersion(versions, ts);
+    // Stage the replacement before closing the current version.
     Document merged = current->data;
     for (auto& [k, val] : doc.items()) {
         merged[k] = val;
     }
-    versions.push_back(makeVersion(key, std::move(merged), ts));
+    auto replacement = makeVersion(key, std::move(merged), ts);
+    const size_t current_index =
+        static_cast<size_t>(current - versions.data());
+    versions.push_back(std::move(replacement));
+    versions[current_index].sys_time.end = ts;
     return false;
 }
 
@@ -217,7 +230,19 @@ bool SystemVersionedTable::deleteRow(const std::string& key) {
         return false;
     }
 
-    closeCurrentVersion(it->second, now());
+    VersionedDocument* current = nullptr;
+    for (auto& version : it->second) {
+        if (version.isCurrent()) {
+            current = &version;
+            break;
+        }
+    }
+    if (!current) {
+        return false;
+    }
+
+    const Timestamp close_time = nextSystemTimestamp(current->sys_time.start);
+    current->sys_time.end = close_time;
     return true;
 }
 
@@ -513,6 +538,81 @@ size_t SystemVersionedTable::enforceRetentionPolicy() {
         // Remove historical versions whose sys_end is before the cutoff
         return v.sys_time.end < cutoff;
     });
+}
+
+Timestamp SystemVersionedTable::nextSystemTimestamp(
+    Timestamp previous_timestamp) {
+    Timestamp wall_clock = now();
+    if (previous_timestamp == kMaxTimestamp) {
+        throw std::overflow_error("temporal system timestamp exhausted");
+    }
+    if (previous_timestamp > wall_clock &&
+        previous_timestamp - wall_clock > kMaxLogicalClockSkewMs) {
+        throw std::runtime_error(
+            "temporal system clock regression exceeds bounded correction");
+    }
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(2);
+    while (wall_clock <= previous_timestamp) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            throw std::runtime_error(
+                "temporal system clock did not advance within bound");
+        }
+        std::this_thread::yield();
+        wall_clock = now();
+    }
+    return wall_clock;
+}
+
+bool SystemVersionedTable::importInitialVersion(
+    const std::string& key,
+    const Document& doc,
+    Timestamp sys_start) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (key.empty() || sys_start == kMaxTimestamp) {
+        return false;
+    }
+
+    auto existing = rows_.find(key);
+    if (existing != rows_.end()) {
+        for (const auto& version : existing->second) {
+            if (version.isCurrent()) {
+                return false;
+            }
+        }
+    }
+    auto version = makeVersion(key, doc, sys_start);
+    rows_[key].push_back(std::move(version));
+    return true;
+}
+
+bool SystemVersionedTable::importHistoricalVersions(
+    const std::vector<VersionedDocument>& incoming) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& version : incoming) {
+        if (version.key.empty() || !version.sys_time.isValid() ||
+            version.sys_time.end == kMaxTimestamp) {
+            return false;
+        }
+    }
+
+    auto staged = rows_;
+    for (const auto& version : incoming) {
+        auto& versions = staged[version.key];
+        for (const auto& existing : versions) {
+            if (existing.sys_time.overlaps(version.sys_time)) {
+                return false;
+            }
+        }
+        const auto position = std::lower_bound(
+            versions.begin(), versions.end(), version.sys_time.start,
+            [](const VersionedDocument& item, Timestamp start) {
+                return item.sys_time.start < start;
+            });
+        versions.insert(position, version);
+    }
+    rows_ = std::move(staged);
+    return true;
 }
 
 /**

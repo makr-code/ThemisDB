@@ -236,6 +236,18 @@ TEST_F(TemporalMigratorTest, Migrate_PreservesDocumentData) {
     EXPECT_EQ(current->data["salary"], 80000);
 }
 
+TEST_F(TemporalMigratorTest, Migrate_UsesExactCreatedAtTimestamp) {
+    std::unordered_map<std::string, Document> docs = {
+        {"emp1", {{"name", "Alice"}, {"_created_at", 1234}}}
+    };
+    auto plan = migrator.analyzeMigration("employees", docs);
+    auto [table, ok] = migrator.migrateToTemporal(plan, docs);
+    ASSERT_TRUE(ok);
+    const auto current = table.getCurrent("emp1");
+    ASSERT_TRUE(current.has_value());
+    EXPECT_EQ(current->sys_time.start, 1234);
+}
+
 TEST_F(TemporalMigratorTest, Migrate_StatusIsCompleteOnSuccess) {
     auto docs = makeSourceDocs(2);
     auto plan = migrator.analyzeMigration("employees", docs);
@@ -279,8 +291,37 @@ TEST_F(TemporalMigratorTest, Backfill_AcceptsClosedVersions) {
 
     auto history = makeHistory("emp1", 2);
     size_t inserted = migrator.backfillHistory(table, history);
-    // At least some versions should have been processed
-    EXPECT_GE(inserted, 0u);
+    EXPECT_EQ(inserted, history.size());
+    EXPECT_EQ(table.getHistory("emp1").front().data, history.front().data);
+    EXPECT_EQ(table.getHistory("emp1").front().sys_time, history.front().sys_time);
+}
+
+TEST_F(TemporalMigratorTest, Backfill_RejectsOverlapWithoutMutation) {
+    auto docs = makeSourceDocs(1);
+    auto plan = migrator.analyzeMigration("test", docs);
+    auto [table, ok] = migrator.migrateToTemporal(plan, docs);
+    ASSERT_TRUE(ok);
+
+    const auto before = table.getHistory("emp1");
+    VersionedDocument duplicate = before.front();
+    duplicate.sys_time.end = kMaxTimestamp - 1;
+    const size_t inserted = migrator.backfillHistory(table, {duplicate});
+    EXPECT_EQ(inserted, 0u);
+    EXPECT_EQ(table.getHistory("emp1").size(), before.size());
+    EXPECT_FALSE(migrator.getStats().errors.empty());
+}
+
+TEST_F(TemporalMigratorTest, Backfill_InvalidBatchIsAllOrNothing) {
+    auto docs = makeSourceDocs(1);
+    auto plan = migrator.analyzeMigration("test", docs);
+    auto [table, ok] = migrator.migrateToTemporal(plan, docs);
+    ASSERT_TRUE(ok);
+    const size_t before = table.versionCount();
+
+    auto history = makeHistory("emp1", 2);
+    history[1].sys_time = {1100, 1200}; // overlaps history[0]
+    EXPECT_EQ(migrator.backfillHistory(table, history), 0u);
+    EXPECT_EQ(table.versionCount(), before);
 }
 
 TEST_F(TemporalMigratorTest, Backfill_EmptyList_ReturnsZero) {

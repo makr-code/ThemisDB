@@ -19,6 +19,7 @@
 #include "temporal/temporal_index.h"
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
 
 namespace themisdb {
 namespace temporal {
@@ -39,6 +40,11 @@ TemporalIndex::TemporalIndex(std::string name) : name_(std::move(name)) {}
  * @details Calls: lock(), emplace().
  */
 void TemporalIndex::insert(const TemporalIndexEntry& entry) {
+    if (entry.key.empty() || !entry.range.isValid()) {
+        throw std::invalid_argument(
+            "TemporalIndex::insert: key and non-empty range required");
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     entries_by_start_.emplace(entry.range.start, entry);
@@ -126,6 +132,11 @@ std::vector<TemporalIndexEntry> TemporalIndex::queryPoint(Timestamp t) const {
 
 std::vector<TemporalIndexEntry> TemporalIndex::queryRange(Timestamp from,
                                                            Timestamp to) const {
+    if (from >= to) {
+        throw std::invalid_argument(
+            "TemporalIndex::queryRange: from must be less than to");
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
 
     ++stats_.range_queries;
@@ -148,6 +159,10 @@ std::vector<TemporalIndexEntry> TemporalIndex::queryRange(Timestamp from,
 std::vector<TemporalIndexEntry> TemporalIndex::queryKey(
     const std::string& key,
     std::optional<TimeRange> range) const {
+    if (range.has_value() && !range->isValid()) {
+        throw std::invalid_argument(
+            "TemporalIndex::queryKey: range must be non-empty");
+    }
 
     std::lock_guard<std::mutex> lock(mutex_);
 
