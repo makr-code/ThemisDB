@@ -43,7 +43,7 @@
  * diagnostics, so callers do not need an external lifecycle lock. Methods
  * invoked before initialization return an empty result or failure status.
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @note Maturity: 🟡 BETA — Phase 1 (API contract); implementation in private plugin
  * @note Edition: enterprise / hyperscaler / military
  */
@@ -266,7 +266,7 @@ public:
 
     /// @return "llm_wiki"
     [[nodiscard]] virtual const char* pluginId()      const noexcept = 0;
-    /// @return Human-readable name, e.g., "ThemisDB LLM Wiki Plugin v0.1.0"
+    /// @return Human-readable name, e.g., "ThemisDB LLM Wiki Plugin v0.2.0"
     [[nodiscard]] virtual const char* pluginVersion() const noexcept = 0;
     [[nodiscard]] PluginType getType() const override { return PluginType::CUSTOM; }
 

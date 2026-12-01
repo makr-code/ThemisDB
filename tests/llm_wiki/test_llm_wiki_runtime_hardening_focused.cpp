@@ -106,6 +106,24 @@ TEST_F(LlmWikiRuntimeHardeningTest, GuardrailsFailClosedAndLabelExplicitFallback
     EXPECT_TRUE(degraded.query_flagged_for_prompt_injection);
 }
 
+TEST_F(LlmWikiRuntimeHardeningTest, WorkspaceRootCannotChangeAcrossOperations) {
+    auto plugin = makePlugin(root_ / "workspace-a");
+    const auto source = write("source.md", "# Source\n\nScoped evidence.\n");
+    ASSERT_TRUE(plugin->ingest(source.string()).status.ok());
+
+    WikiIngestOptions ingest_options;
+    ingest_options.workspace_root = (root_ / "workspace-b").string();
+    EXPECT_EQ(plugin->ingest(source.string(), ingest_options).status.code,
+              Status::Code::InvalidArgument);
+
+    WikiQueryOptions query_options;
+    query_options.save_as_page = true;
+    query_options.workspace_root = (root_ / "workspace-b").string();
+    EXPECT_EQ(plugin->query("Scoped evidence", query_options).status.code,
+              Status::Code::InvalidArgument);
+    EXPECT_FALSE(std::filesystem::exists(root_ / "workspace-b"));
+}
+
 TEST_F(LlmWikiRuntimeHardeningTest, UnsupportedOperationsDoNotReportFabricatedSuccess) {
     auto plugin = makePlugin(root_ / "workspace");
 
@@ -129,6 +147,8 @@ TEST_F(LlmWikiRuntimeHardeningTest, WorkspacePersistsSourceAndConfidenceProvenan
     EXPECT_EQ(stats.wiki_pages, 1);
     EXPECT_GE(stats.provenance_records, 1);
     EXPECT_EQ(stats.reanchor_required_pages, 0);
+    EXPECT_DOUBLE_EQ(stats.average_provenance_confidence, 1.0);
+    EXPECT_DOUBLE_EQ(stats.average_synthetic_chain_length, 0.0);
 
     WikiQueryOptions options;
     options.save_as_page = true;

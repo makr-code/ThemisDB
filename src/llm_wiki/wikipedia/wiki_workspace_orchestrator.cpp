@@ -860,34 +860,34 @@ WikiWorkspaceStats WikiWorkspaceOrchestrator::stats(const std::string& workspace
         if (task.status == "open") {
           s.open_tasks++;
         }
-        double confidence_sum = 0.0;
-        double chain_sum = 0.0;
-        for (const auto& [slug, provenance] : state.page_provenance) {
-            (void)slug;
-            if (!provenance.is_object()) {
-                continue;
-            }
-            const double confidence = provenance.value("provenance_confidence", 0.0);
-            const double chain_length =
-                static_cast<double>(provenance.value("synthetic_chain_length", 0));
-            confidence_sum += confidence;
-            chain_sum += chain_length;
-            s.max_synthetic_chain_length = std::max(s.max_synthetic_chain_length, chain_length);
-            if (provenance.value("reanchor_required", false)
-                || chain_length >= 3.0
-                || confidence < 0.6) {
-                s.reanchor_required_pages += 1;
-            }
-            if (provenance.value("origin_type", std::string{}) != "imported") {
-                s.llm_iterations += provenance.value("transform_step_count", 0);
-            }
+    }
+    double confidence_sum = 0.0;
+    double chain_sum = 0.0;
+    for (const auto& [slug, provenance] : state.page_provenance) {
+        (void)slug;
+        if (!provenance.is_object()) {
+            continue;
         }
-        if (!state.page_provenance.empty()) {
-            s.average_provenance_confidence =
-                confidence_sum / static_cast<double>(state.page_provenance.size());
-            s.average_synthetic_chain_length =
-                chain_sum / static_cast<double>(state.page_provenance.size());
+        const double confidence = provenance.value("provenance_confidence", 0.0);
+        const double chain_length =
+            static_cast<double>(provenance.value("synthetic_chain_length", 0));
+        confidence_sum += confidence;
+        chain_sum += chain_length;
+        s.max_synthetic_chain_length = std::max(s.max_synthetic_chain_length, chain_length);
+        if (provenance.value("reanchor_required", false)
+            || chain_length >= 3.0
+            || confidence < 0.6) {
+            s.reanchor_required_pages += 1;
         }
+        if (provenance.value("origin_type", std::string{}) != "imported") {
+            s.llm_iterations += provenance.value("transform_step_count", 0);
+        }
+    }
+    if (!state.page_provenance.empty()) {
+        s.average_provenance_confidence =
+            confidence_sum / static_cast<double>(state.page_provenance.size());
+        s.average_synthetic_chain_length =
+            chain_sum / static_cast<double>(state.page_provenance.size());
     }
 
     std::unordered_set<std::string> link_targets = {};

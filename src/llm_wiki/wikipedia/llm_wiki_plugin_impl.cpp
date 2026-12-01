@@ -406,6 +406,14 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
 
     const std::string requested_workspace =
         opts.workspace_root.value_or(workspace_root_);
+    if (!requested_workspace.empty() && !workspace_root_.empty()
+        && requested_workspace != workspace_root_) {
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        result.errors = 1;
+        result.failed_files.push_back(source_path);
+        return result;
+    }
     if (!requested_workspace.empty() && !workspace_) {
         workspace_ = std::make_unique<WikiWorkspaceOrchestrator>();
         workspace_root_ = requested_workspace;
@@ -547,6 +555,12 @@ WikiQueryResult LLMWikiPluginImpl::query(
             result.candidates.clear();
             result.status = Status::InvalidArgument(
                 "save_as_page requires an initialized workspace");
+            return result;
+        }
+        if (save_root != workspace_root_) {
+            result.candidates.clear();
+            result.status = Status::InvalidArgument(
+                "requested workspace_root does not match the initialized workspace");
             return result;
         }
         CandidateReader reader(result.candidates);
@@ -735,9 +749,21 @@ WikiLintResult LLMWikiPluginImpl::wikiLint(
         result.status = Status::NotInitialized();
         return result;
     }
+    if (!workspace_root_.empty() && workspace_root != workspace_root_) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "requested workspace_root does not match the initialized workspace");
+        return result;
+    }
     if (workspace_root.empty()) {
         WikiLintResult result;
         result.status = Status::InvalidArgument("workspace_root must not be empty");
+        return result;
+    }
+    if (max_staleness_days < 0) {
+        WikiLintResult result;
+        result.status = Status::InvalidArgument(
+            "max_staleness_days must be non-negative");
         return result;
     }
     if (!workspace_) {
@@ -798,7 +824,6 @@ WikiWorkspaceStats LLMWikiPluginImpl::stats(const std::string& workspace_root) {
     if (!initialized_) {
         return result;
     }
-
     std::unordered_set<std::string> docs;
     for (const auto& chunk : chunks_) {
         if (!chunk.doc_id.empty()) {

@@ -26,7 +26,7 @@
  *   index state; this intentionally serializes query and lifecycle operations
  * - `ingest()`, `initialize()`, `shutdown()` take an exclusive lock
  *
- * @version 0.1.0
+ * @version 0.2.0
  * @note Maturity: 🟡 BETA (Phase 2)
  * @note Edition: enterprise / hyperscaler / military
  */
@@ -91,8 +91,8 @@ public:
 
     /// @return "LLM Wiki Plugin"
     [[nodiscard]] const char* getName()    const override { return "LLM Wiki Plugin"; }
-    /// @return "0.1.0"
-    [[nodiscard]] const char* getVersion() const override { return "0.1.0"; }
+    /// @return "0.2.0"
+    [[nodiscard]] const char* getVersion() const override { return "0.2.0"; }
     /// @return `PluginType::CUSTOM`
     [[nodiscard]] PluginType  getType()    const override { return PluginType::CUSTOM; }
 
@@ -127,7 +127,7 @@ public:
     // ── ILLMWikiPlugin identity ───────────────────────────────────────────────
 
     [[nodiscard]] const char* pluginId()      const noexcept override { return "llm_wiki"; }
-    [[nodiscard]] const char* pluginVersion() const noexcept override { return "0.1.0"; }
+    [[nodiscard]] const char* pluginVersion() const noexcept override { return "0.2.0"; }
 
     // ── ILLMWikiPlugin lifecycle ──────────────────────────────────────────────
 

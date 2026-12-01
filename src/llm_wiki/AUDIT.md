@@ -46,6 +46,9 @@ This audit compares module documentation with the current source tree under `inc
   fail-closed and explicit degraded guardrails, unsupported Wikipedia import,
   and provenance persistence. This source presence is not reported as an
   executed CTest result until a configured lane produces a nonzero test count.
+  Both in-tree and embedded plugin implementations now use the v0.2.0
+  status/degradation contract; mixed v0.1.0/v0.2.0 host-plugin binaries are
+  explicitly unsupported.
 - The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
 - The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. That artifact predates the 2026-12-01 public-contract and implementation edits in this branch.
 - Running `scripts/check_module_direct_doxygen.py` against that artifact and this checkout's source produced `source_mode=direct_doxygen_markers` because `ai_working/sourcecode_graph.json` is absent. It reported symbol presence ratio 0.4776, with 35 `missing_symbol`, 45 `missing_brief`, 26 `missing_param_docs`, and 29 `missing_return_docs`. This is actionable evidence, not a clean documentation gate: classify the findings against source and Doxygen output before closure. The scheduled workflow's aggregate gate had `enforce=false`.

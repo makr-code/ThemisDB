@@ -56,6 +56,9 @@ foreach(_src IN LISTS LLM_WIKI_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_llm_wiki_runtime_hardening_focused")
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
 
     target_compile_definitions(${_target} PRIVATE
         THEMIS_TEST_BUILD=1

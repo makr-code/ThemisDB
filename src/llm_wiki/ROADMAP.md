@@ -548,7 +548,9 @@ claimed here.
 
 - Public request/result structures, plugin lifecycle, thread-safety guarantees,
   and workspace/persisted schema changes require API/ABI and data migration
-  review before v2.5.0.
+  review before v2.5.0. Status/degradation fields change the public result
+  layout and the beta plugin contract therefore advances from 0.1.0 to 0.2.0;
+  mixed 0.1.0/0.2.0 host-plugin binaries are not supported.
 - v3.0.0 is the proposed point to adopt versioned knowledge-sphere and
   migration contracts. No compatibility alias or silent legacy path is planned;
   any required transition must have an approved scope, owner, and sunset.

@@ -59,6 +59,12 @@ overlap, embedding provider/model/dimension, skip-existing and workspace root;
 query top-k, minimum score and optional saved page; and Wikipedia language,
 batch size, article limit, projections, checkpoint and category filters.
 
+## Beta ABI compatibility
+
+The status/degradation-bearing result contract is SDK v0.2.0. Hosts and plugin
+libraries compiled against v0.1.0 must not be mixed with v0.2.0 because the
+returned aggregate layout changed. Rebuild and deploy both sides together.
+
 ## Thread-safety contract
 
 The public header declares that all methods are thread-safe after successful
