@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -282,6 +282,15 @@ The [index read contract](../index/ARCHITECTURE.md#index-read-error-boundary)
 and [search roadmap](ROADMAP.md) track error propagation and interface review.
 
 ## HTTP search ingress notes
+
+`POST /query` also receives a server-derived request context at HTTP dispatch.
+The query handler applies `request_timeout_ms` as its outer deadline and keeps
+the body `timeout_ms` as a stricter bound (HTTP 408 if it expires before the
+server deadline; otherwise an observed server stop is HTTP 504). The opt-in
+`allow_full_scan` execution path uses request-aware QueryEngine scans and drops
+partial results. Indexed execution remains checkpoint-only and may finish after
+the deadline before the handler discards its result; this route does not
+establish a hard wall-clock bound.
 
 Source review of the current HTTP routes found that `/search/fulltext` maps an
 observed request stop to HTTP 504, a non-OK scan to HTTP 500, and a missing

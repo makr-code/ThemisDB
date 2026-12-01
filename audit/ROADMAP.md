@@ -533,7 +533,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 - [ ] **P1 · QRY-02 – Zahlen-Parsing ohne Exceptions** (Target: M1) – `src/aql/aql_query_validator.cpp:261-262`:
   `std::from_chars` mit Bereichsprüfung → Validierungsfehler (HTTP 400); Fuzz-Seed mit überlangen Zahlen.
 - [ ] **P1 · QRY-07 – Search-Timeouts erzwingen** (Target: M1) – Deadline/Cancellation durch alle Search-Pfade
-  (`src/search/ROADMAP.md:266-284`); Test mit künstlich langsamer Teilsuche.
+  (`src/search/ROADMAP.md`, QRY-07 status and remaining-gap sections); HTTP `POST /query` now receives a server request context and its opt-in full-scan fallback polls cooperatively. Indexed calls and the remaining HTTP/gRPC/backend paths are still checkpoint-only or unbound; focused regression source is not yet executed. Keep the issue open until remaining-route and slow-search integration evidence is verified.
 - [~] **P0 · QRY-03 – Semantischer Fallback sichtbar** (Target: M1) – `UTRConverter::fromDocument()` verlangt standardmäßig einen Provider;
   lexikalischer Fallback erfordert `UTRConfig::allow_lexical_fallback=true`, liefert `degraded=true` und
   `degradation_reason=lexical_fallback`, und bleibt im Produktionsmodus gesperrt. Regressionstests:
