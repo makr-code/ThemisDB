@@ -119,6 +119,11 @@ regression only after the baseline and configuration exist and are approved.
     half-open ranges, adjacent/overlapping intervals, system/valid-time
     transitions, timestamp extremes, and malformed inputs; tie each case to
     the relevant runtime API.
+    - **Evidence update 2026-12-01:** [~] initial runtime hardening now rejects
+      malformed table/index/query/JSON ranges, protects the maximum-timestamp
+      point query, and tests strict revision ordering, stale-index fail-safe
+      reads, invalid snapshots, bounded retention retries, and atomic exact
+      migration backfill. Broader property and sanitizer evidence remains open.
   - [ ] **Target: v2.5.0** Replace or clearly separate stub-only
     high-cardinality examples with stress cases that instantiate temporal
     runtime classes; assert invariants and deterministic cleanup, not only

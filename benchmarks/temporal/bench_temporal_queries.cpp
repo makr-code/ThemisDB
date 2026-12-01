@@ -67,6 +67,10 @@ static void BM_BiTemporalTable_Insert(benchmark::State& state) {
             "k" + std::to_string(idx / rows_per_key),
             {{"v", idx}},
             {vs, vs + 10});
+        if (!ok) {
+            state.SkipWithError("insertWithValidTime rejected benchmark input");
+            break;
+        }
         benchmark::DoNotOptimize(ok);
     }
 
@@ -143,6 +147,10 @@ static void BM_BiTemporalTable_Update(benchmark::State& state) {
 
     for (auto _ : state) {
         bool ok = tbl->updateForValidTime("k", {{"updated", 1}}, valid_at);
+        if (!ok) {
+            state.SkipWithError("updateForValidTime rejected benchmark input");
+            break;
+        }
         benchmark::DoNotOptimize(ok);
     }
 

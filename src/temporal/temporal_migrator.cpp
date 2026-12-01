@@ -276,9 +276,20 @@ std::pair<SystemVersionedTable, bool> TemporalMigrator::migrateToTemporal(
     bool overall_ok = true;
 
     for (const auto& [key, doc] : source_docs) {
-        // Insert into the versioned table.  SystemVersionedTable::insert()
-        // sets sys_start = now(); sys_start reflects migration time.
-        bool inserted = table.insert(key, doc);
+        Timestamp sys_start = plan.baseline_timestamp;
+        const auto created_it = doc.find("_created_at");
+        if (created_it != doc.end()) {
+            if (!created_it->is_number_integer()) {
+                stats_.errors.push_back(
+                    "_created_at must be an integer for key: " + key);
+                ++stats_.rows_skipped;
+                overall_ok = false;
+                continue;
+            }
+            sys_start = created_it->get<Timestamp>();
+        }
+
+        bool inserted = table.importInitialVersion(key, doc, sys_start);
         if (inserted) {
             ++stats_.rows_migrated;
         } else {
@@ -317,52 +328,23 @@ size_t TemporalMigrator::backfillHistory(
     SystemVersionedTable& table,
     const std::vector<VersionedDocument>& history_entries) {
 
-    size_t inserted = 0;
-
     for (const auto& entry : history_entries) {
-        // Skip open-ended versions (they would clash with the current version)
-        if (entry.sys_time.end == kMaxTimestamp) {
+        if (!entry.sys_time.isValid() || entry.sys_time.end == kMaxTimestamp) {
             stats_.errors.push_back(
-                "Skipped open-ended backfill entry for key: " + entry.key);
-            continue;
-        }
-
-        // Inject as a closed historical version via the replaceHistoricalPayload
-        // pathway: first insert a placeholder if the key is not present, then
-        // use replaceHistoricalPayload.  For a fully correct backfill we insert
-        // the entry as a normal insert and then close it with the correct
-        // sys_end.  The SystemVersionedTable API does not expose a direct
-        // "inject historical version" method, so we use the update path:
-        //   1. Insert current version at entry.sys_time.start (if key absent)
-        //   2. Immediately close it (update with a no-op) to push the start
-        //      version into history.
-        // For the purposes of this migrator we expose the replaceHistoricalPayload
-        // API: insert the entry and patch the payload/timestamp via the public API.
-        // The cleanest approach: use the table insert + deleteRow flow to create a
-        // closed version with the correct data, then patch the payload.
-        bool needs_insert = !table.getAsOf(entry.key, entry.sys_time.start).has_value();
-        if (needs_insert) {
-            table.insert(entry.key, entry.data);
-        }
-
-        // Attempt to replace the payload of the historical slot closest to
-        // entry.sys_time.start.
-        bool replaced = table.replaceHistoricalPayload(
-            entry.key, entry.sys_time.start, entry.data);
-
-        if (replaced || !needs_insert) {
-            ++inserted;
-            ++stats_.versions_backfilled;
-        } else {
-            // Fallback: the slot didn't exist at that exact sys_start because
-            // we used a live insert (sys_start = now()).  Record as a warning.
-            stats_.errors.push_back(
-                "Could not pin backfill version to sys_start=" +
-                std::to_string(entry.sys_time.start) + " for key: " + entry.key);
+                "Rejected invalid or open-ended backfill entry for key: " +
+                entry.key);
+            return 0;
         }
     }
 
-    return inserted;
+    if (!table.importHistoricalVersions(history_entries)) {
+        stats_.errors.push_back(
+            "Rejected backfill batch: duplicate or overlapping intervals");
+        return 0;
+    }
+
+    stats_.versions_backfilled += history_entries.size();
+    return history_entries.size();
 }
 
 /**

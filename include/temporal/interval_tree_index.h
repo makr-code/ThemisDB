@@ -120,8 +120,10 @@ public:
     // ── Mutation ──────────────────────────────────────────────────────────────
 
     /**
-     * Insert an entry into the tree.
-     * Amortised O(log n).
+     * @brief Insert an entry into the tree.
+     * @param entry Entry whose range must be non-empty and key non-empty.
+     * @throws std::invalid_argument when the key or range is invalid.
+     * @note Amortised O(log n).
      */
     void insert(const IntervalEntry& entry);
 
@@ -186,6 +188,7 @@ public:
      * @param from Inclusive start of the query interval.
      * @param to Exclusive end of the query interval.
      * @return Matching entries, or an empty vector when none match.
+     * @throws std::invalid_argument when `from >= to`.
      */
     std::vector<IntervalEntry> queryOverlap(Timestamp from, Timestamp to) const;
 
@@ -194,6 +197,7 @@ public:
      * Convenience overload for queryOverlap(range.start, range.end).
      * @param range Half-open interval to query.
      * @return Matching entries, or an empty vector when none match.
+     * @throws std::invalid_argument when the range is empty or reversed.
      */
     std::vector<IntervalEntry> queryOverlap(const TimeRange& range) const;
 
