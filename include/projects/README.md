@@ -83,9 +83,10 @@ Related dependency contract:
   skipped), and unavailable (scan failure) reads. `getAuditTrail()` remains a
   compatibility view of valid entries only and must not be used where complete
   audit evidence is required.
-- per-instance locking does not serialize competing `ProjectLifecycle`
-  instances; callers must provide storage-level ownership or fencing when
-  multiple processes or managers can mutate the same project
+- lifecycle validation and mutation use one RocksDB transaction with a locked
+  state key, so competing managers over the same storage cannot both
+  acknowledge the same transition. Independent storage processes remain outside
+  this contract.
 - typical failures include prefixed status messages for an empty project ID or
   actor, an unknown lifecycle, malformed persisted state, and a disallowed
   state transition (for example `applyTransition: invalid transition from ...`)

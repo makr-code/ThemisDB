@@ -28,7 +28,7 @@ The scoped implementation is in `src/projects/` and its public contracts in `inc
 
 | Area | Verified implementation / contract | Current evidence and gap |
 |---|---|---|
-| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, atomic RocksDB state/audit batch, and explicit complete/degraded/unavailable audit reads | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; cross-instance conditional mutation/fencing remains open, and local compile evidence still depends on the configured dependencies |
+| Lifecycle | `src/projects/project_lifecycle.cpp`, `include/projects/project_lifecycle.h`; non-empty actor, locked RocksDB state/audit transaction, and explicit complete/degraded/unavailable audit reads | `tests/projects/test_projects.cpp`, `test_projects_phase4_hardening_focused.cpp`; same-storage manager races are transaction-gated; independent process semantics remain outside the current contract, and local compile evidence still depends on the configured dependencies |
 | Snapshot/versioning | `src/projects/project_versioning.cpp`, `include/projects/project_versioning.h`; scans project document keys, serializes metadata, stores snapshot data and SHA-256 checksum, verifies before restore | Focused tests cover snapshot creation and corruption rejection; no scale, crash-recovery, or runtime benchmark evidence |
 | Diff/merge | `src/projects/project_diff.cpp`, `include/projects/project_diff.h`; recursive JSON comparison and three-way conflict reporting | Focused tests cover nested changes and merge conflicts; unordered-map traversal means output ordering is not a documented deterministic contract, and the registered runtime cases do not establish an ordering guarantee |
 | Collaboration | `src/projects/collaboration_manager.cpp`, `include/projects/collaboration_manager.h`; RocksDB-backed share/change records, in-process locks, bounded in-memory feed, synchronous subscriber callbacks | Tests cover permissions, locks, callbacks, and contention; no cross-process lock semantics or sustained-load evidence |
@@ -77,9 +77,9 @@ See the [source-traced paths](ARCHITECTURE.md#source-traced-project-contracts-20
   [`project_lifecycle.h`](../../include/projects/project_lifecycle.h), focused
   project tests. Status: state and audit now commit atomically, empty actors
   fail closed, and degraded audit reads are explicit. Remaining invariant:
-  competing instances must not both validate stale state. Use storage-supported
-  conditional mutation or explicitly expose a recoverable conflict/outcome;
-  clarify actor,
+  same-storage instances must not both validate stale state. A locked RocksDB
+  transaction now provides that boundary; remaining work is lock-timeout/restart
+  evidence and the independent-process contract. Clarify actor,
   nonexistent project, archive write policy and logical deletion versus
   foreign-record retention. Input `(project_id,actor,reason,target state)`;
   output identifies committed state/log or failure. Exercise missing/invalid
@@ -166,7 +166,7 @@ No public API or persisted-format break is planned for this release. Any newly d
 - **Tasks:**
   - [ ] Define and test stable ordering for diff/merge results (Target: v2.5.0 / Wave 2).
   - [ ] Add deterministic seeded stress tests for snapshot churn, conflicting merges, and concurrent collaboration calls (Target: v2.5.0 / Wave 2).
-  - [ ] Add storage-failure injection around snapshot metadata/content/index writes and lifecycle state/audit writes (Target: v2.5.0 / Wave 2).
+  - [~] Add storage-failure injection around snapshot metadata/content/index writes and lifecycle state/audit writes (Target: v2.5.0 / Wave 2). Lifecycle closed-storage and concurrent-manager cases are covered; snapshot cases remain open.
   - [ ] Specify which partial states are rolled back or surfaced and ensure diagnostics identify the failed stage (Target: v2.5.0 / Wave 2).
 - **Estimate:** 3–5 engineer-weeks.
 - **Dependencies:** Wave 1 fixtures and agreed deterministic output contract; storage fault injection must not introduce test-only production behavior.
@@ -306,12 +306,22 @@ These are strategic design proposals. Persisted schema changes, new concurrency 
 - Diff result ordering is not currently a documented deterministic guarantee.
 - Locks and provided audit storage are manager-local/in-memory; the in-memory audit implementation evicts entries when its capacity is exceeded.
 - Collaboration subscribers execute synchronously; callback stalls can delay notification processing.
-- Lifecycle state persistence and its audit entry are not atomic when the audit write fails.
+- Historical actor-less lifecycle audit records remain readable only as degraded
+  evidence; callers must migrate or explicitly accept that state before
+  compliance use.
 - The module does not supply general authentication/authorization middleware or a concrete project-bundle implementation.
 
 ## Breaking Changes
 
-No breaking change is planned for v2.5.0. v3.0.0 may introduce versioned persisted records and revised concurrency/event APIs only after Wave 4 design approval. Any accepted break requires a migration and rollback plan, compatibility tests, and release notes under `VERSIONING.md`.
+The v3.0.0 lifecycle contract removes optional actor arguments: new
+initialization and transitions require an explicit non-empty actor at compile
+time and reject empty runtime values. This is a source break relative to the
+v2.x convenience defaults. Historical actor-less persisted records are retained
+and labeled degraded rather than silently discarded. Before promoting this
+branch to a release target, release governance must classify the break, update
+migration guidance, and run caller compatibility checks under `VERSIONING.md`.
+Other persisted record and concurrency/event API breaks remain subject to Wave
+4 approval and migration/rollback plans.
 
 ## Research References
 

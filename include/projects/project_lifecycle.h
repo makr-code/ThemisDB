@@ -81,8 +81,9 @@ struct ProjectStateTransition {
      * @brief Deserialize and validate a lifecycle audit entry.
      * @param j JSON object containing required transition fields.
      * @return Validated transition.
-     * @throws std::exception if required fields, types, states, timestamp, or
-     *         actor identity are invalid.
+     * @throws std::exception if required fields, types, states, or timestamp
+     *         are invalid. Empty actors are accepted only for historical
+     *         persisted records and make a checked trail read degraded.
      */
     static ProjectStateTransition fromJson(const json& j);
 };
@@ -92,7 +93,7 @@ struct ProjectStateTransition {
  */
 enum class ProjectAuditTrailState {
     COMPLETE,   ///< All persisted records were read and validated.
-    DEGRADED,   ///< Some records were malformed and were not returned.
+    DEGRADED,   ///< Records are missing attribution or malformed.
     UNAVAILABLE ///< Storage could not complete the audit scan.
 };
 
@@ -100,13 +101,15 @@ enum class ProjectAuditTrailState {
  * @brief Checked result for a lifecycle audit-trail read.
  *
  * @note A degraded result must not be treated as a complete security or
- *       compliance audit history. UNAVAILABLE indicates that the returned
- *       records are only a potentially partial prefix.
+ *       compliance audit history. Historical actor-less records are retained
+ *       for migration visibility but increment unattributed_entries.
+ *       UNAVAILABLE indicates that returned records are only a partial prefix.
  */
 struct ProjectAuditTrailResult {
     ProjectAuditTrailState state = ProjectAuditTrailState::COMPLETE;
     std::vector<ProjectStateTransition> entries;
     std::size_t invalid_entries = 0;
+    std::size_t unattributed_entries = 0;
     std::string message;
 
     [[nodiscard]] bool isComplete() const noexcept {
@@ -125,7 +128,8 @@ struct ProjectAuditTrailResult {
  *
  * State transitions are validated against the allowed transition table
  * before being committed.  Both the new state record and the audit-log
- * entry are written in a single RocksDB write batch to ensure atomicity.
+ * entry are written in one locked RocksDB transaction to ensure atomic,
+ * conditional state validation and audit publication.
  *
  * RocksDB key layout
  * ──────────────────
@@ -162,7 +166,7 @@ public:
      */
     Status initProject(
         const std::string& project_id,
-        const std::string& actor = {}
+        const std::string& actor
     );
 
     /**
@@ -175,7 +179,7 @@ public:
      */
     Status activate(
         const std::string& project_id,
-        const std::string& actor = {}
+        const std::string& actor
     );
 
     /**
@@ -191,7 +195,7 @@ public:
      */
     Status archive(
         const std::string& project_id,
-        const std::string& actor = {},
+        const std::string& actor,
         const std::string& reason = {}
     );
 
@@ -205,7 +209,7 @@ public:
      */
     Status deleteProject(
         const std::string& project_id,
-        const std::string& actor = {}
+        const std::string& actor
     );
 
     /**

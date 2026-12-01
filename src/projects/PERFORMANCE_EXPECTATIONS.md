@@ -38,7 +38,7 @@ Human_Author: "ThemisDB Team"
 | PRJP-1 | Measure production `ProjectVersioning` snapshot creation at 100/1,000 documents, metadata retrieval, and 1,000-document restore; numeric release threshold pending a representative baseline | BM_ProjectVersioning_CreateSnapshot/100, BM_ProjectVersioning_CreateSnapshot/1000, BM_ProjectVersioning_GetSnapshot, BM_ProjectVersioning_RestoreSnapshot |
 | PRJP-2 | Measure production snapshot diff at 100/1,000 documents and three-way merge at 1,000 documents with overlapping changes/conflicts; numeric release threshold pending a representative baseline | BM_ProjectDiff_Snapshots/100, BM_ProjectDiff_Snapshots/1000, BM_ProjectMerge_ThreeWay |
 | PRJP-3 | Measure production web-application template instantiation, collaboration lock/unlock cycles, and persisted change notifications; numeric release threshold pending a representative baseline | BM_ProjectTemplate_Instantiate, BM_CollaborationManager_LockCycle, BM_CollaborationManager_ChangeNotification |
-| PRJP-4 | Measure complete lifecycle initialization and transition latency with RocksDB state+audit batching; correctness requires exactly one state record and one audit record per accepted operation | Lifecycle focused tests plus a future registered workflow benchmark |
+| PRJP-4 | Measure complete lifecycle initialization and transition latency with the locked RocksDB state+audit transaction; correctness requires exactly one state record and one audit record per accepted operation | Lifecycle focused tests plus a future registered workflow benchmark |
 
 ## Release-Gate Status
 

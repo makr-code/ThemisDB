@@ -25,8 +25,30 @@ std::vector<uint8_t> toBytes(std::string_view value) {
     return {value.begin(), value.end()};
 }
 
-RocksDBWrapper::KeyValuePair makePair(std::string key, std::string_view value) {
-    return {std::move(key), toBytes(value)};
+Status selectAuditKey(
+    RocksDBWrapper::TransactionWrapper& transaction,
+    const std::string& project_id,
+    int64_t timestamp_ns,
+    std::string& selected_key)
+{
+    constexpr int64_t kMaxKeyAttempts = 1024;
+    for (int64_t attempt = 0; attempt < kMaxKeyAttempts; ++attempt) {
+        const std::string candidate =
+            "lifecycle_log:" + project_id + ":" +
+            std::to_string(timestamp_ns + attempt);
+        auto existing = transaction.getChecked(candidate);
+        if (!existing) {
+            return Status::Error(
+                "failed to inspect lifecycle audit key: " +
+                existing.error().context());
+        }
+        if (!*existing) {
+            selected_key = candidate;
+            return Status::OK();
+        }
+    }
+    return Status::Error(
+        "failed to select a lifecycle audit key within the bounded attempt limit");
 }
 
 } // namespace
@@ -92,7 +114,7 @@ ProjectStateTransition ProjectStateTransition::fromJson(const json& j) {
     const std::string actor = j.at("actor").get<std::string>();
 
     if (project_id.empty() || !from_state || !to_state ||
-        timestamp < 0 || actor.empty()) {
+        timestamp < 0) {
         throw std::invalid_argument("lifecycle audit entry violates the contract");
     }
 
@@ -161,15 +183,34 @@ Status ProjectLifecycle::applyTransition(
     if (actor.empty())
         return Status::Error("applyTransition: actor must not be empty");
 
-    // Read current state (already held under unique_lock by callers)
-    std::string state_str = {};
-    std::optional<ProjectState> current = {};
+    const std::string state_key = "lifecycle:" + project_id;
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::ReadCommitted);
+    if (!transaction || !transaction->isActive()) {
+        return Status::Error(
+            "applyTransition: failed to begin lifecycle transaction");
+    }
+    if (!transaction->getForUpdate(state_key)) {
+        return Status::Error(
+            "applyTransition: failed to lock lifecycle state");
+    }
 
-    if (storage_->get("lifecycle:" + project_id, state_str))
-        current = projectStateFromString(state_str);
-
+    auto persisted_state = transaction->getChecked(state_key);
+    if (!persisted_state) {
+        return Status::Error(
+            "applyTransition: failed to read lifecycle state: " +
+            persisted_state.error().context());
+    }
+    if (!*persisted_state) {
+        return Status::Error(
+            "applyTransition: project lifecycle not found: " + project_id);
+    }
+    const std::string state_str((*persisted_state)->begin(),
+                                (*persisted_state)->end());
+    const auto current = projectStateFromString(state_str);
     if (!current.has_value())
-        return Status::Error("applyTransition: project lifecycle not found: " + project_id);
+        return Status::Error(
+            "applyTransition: persisted lifecycle state is invalid: " + state_str);
 
     if (!isValidTransition(*current, to_state)) {
         return Status::Error(
@@ -194,15 +235,17 @@ Status ProjectLifecycle::applyTransition(
     transition.actor       = actor;
     transition.reason      = reason;
 
-    const std::string log_key =
-        "lifecycle_log:" + project_id + ":" +
-        std::to_string(now_ns);
+    std::string log_key;
+    const auto key_status =
+        selectAuditKey(*transaction, project_id, now_ns, log_key);
+    if (!key_status.ok) {
+        return Status::Error(
+            "applyTransition: " + key_status.message);
+    }
 
-    const std::vector<RocksDBWrapper::KeyValuePair> writes = {
-        makePair("lifecycle:" + project_id, projectStateToString(to_state)),
-        makePair(log_key, transition.toJson().dump())
-    };
-    if (!storage_->putBatch(writes)) {
+    if (!transaction->put(state_key, toBytes(projectStateToString(to_state))) ||
+        !transaction->put(log_key, toBytes(transition.toJson().dump())) ||
+        !transaction->commit()) {
         return Status::Error(
             "applyTransition: failed to atomically persist lifecycle state and audit entry");
     }
@@ -234,10 +277,25 @@ Status ProjectLifecycle::initProject(
     std::unique_lock lock(mutex_);
 
     const std::string state_key = "lifecycle:" + project_id;
-    std::string existing = {};
-    if (storage_->get(state_key, existing))
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::ReadCommitted);
+    if (!transaction || !transaction->isActive()) {
+        return Status::Error(
+            "initProject: failed to begin lifecycle transaction");
+    }
+    if (!transaction->getForUpdate(state_key)) {
+        return Status::Error("initProject: failed to lock lifecycle state");
+    }
+    auto existing = transaction->getChecked(state_key);
+    if (!existing) {
+        return Status::Error(
+            "initProject: failed to read lifecycle state: " +
+            existing.error().context());
+    }
+    if (*existing) {
         return Status::Error(
             "Lifecycle already initialised for project: " + project_id);
+    }
 
     const auto now = static_cast<int64_t>(
         std::chrono::system_clock::now().time_since_epoch() /
@@ -253,13 +311,16 @@ Status ProjectLifecycle::initProject(
     t.actor       = actor;
     t.reason      = "project initialised";
 
-    const std::vector<RocksDBWrapper::KeyValuePair> writes = {
-        makePair(state_key, projectStateToString(ProjectState::CREATED)),
-        makePair(
-            "lifecycle_log:" + project_id + ":" + std::to_string(now_ns),
-            t.toJson().dump())
-    };
-    if (!storage_->putBatch(writes)) {
+    std::string log_key;
+    const auto key_status =
+        selectAuditKey(*transaction, project_id, now_ns, log_key);
+    if (!key_status.ok) {
+        return Status::Error("initProject: " + key_status.message);
+    }
+    if (!transaction->put(
+            state_key, toBytes(projectStateToString(ProjectState::CREATED))) ||
+        !transaction->put(log_key, toBytes(t.toJson().dump())) ||
+        !transaction->commit()) {
         return Status::Error(
             "initProject: failed to atomically persist lifecycle state and audit entry");
     }
@@ -379,6 +440,9 @@ ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
                     throw std::invalid_argument(
                         "lifecycle audit entry has a different project_id");
                 }
+                if (entry.actor.empty()) {
+                    ++result.unattributed_entries;
+                }
                 result.entries.push_back(std::move(entry));
             } catch (const std::exception &) {
                 ++result.invalid_entries;
@@ -391,11 +455,15 @@ ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
         result.message =
             "getAuditTrailChecked: failed to scan persisted audit entries: " +
             scan.error().context();
-    } else if (result.invalid_entries != 0) {
+    } else if (result.invalid_entries != 0 ||
+               result.unattributed_entries != 0) {
         result.state = ProjectAuditTrailState::DEGRADED;
-        result.message = "getAuditTrailChecked: skipped " +
+        result.message =
+            "getAuditTrailChecked: skipped " +
             std::to_string(result.invalid_entries) +
-            " malformed audit entries";
+            " malformed audit entries; retained " +
+            std::to_string(result.unattributed_entries) +
+            " historical unattributed entries";
     }
 
     // Entries are already ordered by key (nanosecond timestamp suffix).

@@ -12,6 +12,8 @@
 #include "projects/collaboration_manager.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -132,6 +134,53 @@ TEST_F(ProjectsPhase4Test, PRH02E_LifecycleAuditReadReportsUnavailableStorage) {
     EXPECT_EQ(audit.state, ProjectAuditTrailState::UNAVAILABLE);
     EXPECT_TRUE(audit.isDegraded());
     EXPECT_FALSE(audit.isComplete());
+}
+
+TEST_F(ProjectsPhase4Test, PRH02F_LifecycleAuditReadRetainsHistoricalUnattributedEntry) {
+    ProjectLifecycle pl(storage_);
+    ASSERT_TRUE(pl.initProject("legacy-audit-proj", "owner").ok);
+    ASSERT_TRUE(storage_->put(
+        "lifecycle_log:legacy-audit-proj:9999999999999999999",
+        R"({"project_id":"legacy-audit-proj","from_state":"active",)"
+        R"("to_state":"archived","timestamp":1,"actor":"","reason":"legacy"})"));
+
+    const auto audit = pl.getAuditTrailChecked("legacy-audit-proj");
+
+    EXPECT_EQ(audit.state, ProjectAuditTrailState::DEGRADED);
+    EXPECT_EQ(audit.unattributed_entries, 1u);
+    ASSERT_EQ(audit.entries.size(), 2u);
+    EXPECT_TRUE(std::any_of(
+        audit.entries.begin(), audit.entries.end(),
+        [](const auto& entry) { return entry.actor.empty(); }));
+}
+
+TEST_F(ProjectsPhase4Test, PRH02G_ConcurrentManagersAcceptOneTransition) {
+    ProjectLifecycle first(storage_);
+    ProjectLifecycle second(storage_);
+    ASSERT_TRUE(first.initProject("racing-transition-proj", "owner").ok);
+    ASSERT_TRUE(first.activate("racing-transition-proj", "operator").ok);
+
+    std::atomic<bool> start = false;
+    Status first_result(false);
+    Status second_result(false);
+    std::thread first_thread([&] {
+        while (!start.load()) {}
+        first_result = first.archive("racing-transition-proj", "first");
+    });
+    std::thread second_thread([&] {
+        while (!start.load()) {}
+        second_result = second.archive("racing-transition-proj", "second");
+    });
+    start = true;
+    first_thread.join();
+    second_thread.join();
+
+    EXPECT_NE(first_result.ok, second_result.ok);
+    EXPECT_EQ(first.getState("racing-transition-proj"),
+              std::optional<ProjectState>(ProjectState::ARCHIVED));
+    const auto audit = first.getAuditTrailChecked("racing-transition-proj");
+    EXPECT_TRUE(audit.isComplete()) << audit.message;
+    EXPECT_EQ(audit.entries.size(), 3u);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

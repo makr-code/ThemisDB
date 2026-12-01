@@ -18,8 +18,9 @@ Human_Author: "ThemisDB Team"
 
 - `ProjectLifecycle` requires a non-null `RocksDBWrapper` and non-empty project
   and actor identifiers.
-- Initialization and legal transitions commit the lifecycle state and audit
-  record in one RocksDB write batch. A failed commit returns an error.
+- Initialization and legal transitions lock the lifecycle key and commit the
+  state and audit record in one RocksDB transaction. A failed lock or commit
+  returns an error without an internal retry.
 - `getAuditTrailChecked()` returns COMPLETE, DEGRADED, or UNAVAILABLE. The
   compatibility `getAuditTrail()` view returns valid records but cannot prove
   completeness.
@@ -43,9 +44,9 @@ once to the caller. Any caller recovery loop must be bounded and observable.
   its count.
 - A scan/storage failure makes the result UNAVAILABLE and retains only
   explicitly partial entries.
-- Per-instance mutexes do not serialize independent managers or processes.
-  Cross-process lifecycle correctness remains blocked until storage-level
-  compare-and-set, ownership, or fencing is implemented and fault-tested.
+- The transaction serializes independent managers using the same storage.
+  Independent storage processes remain outside the supported contract until
+  ownership and fencing are explicitly designed and fault-tested.
 - The in-memory project audit log and collaboration feed are bounded but not
   durable retention; bundle import/export remains interface-only.
 
