@@ -42,7 +42,15 @@ boundary.
 ## Cache benchmarks
 
 `bench_metadata_cache.cpp` covers the cache-centric SchemaManager hot paths
-(cold scan, warm hit, concurrent reads, adaptive TTL).
+(cold scan, warm hit, concurrent reads, adaptive TTL). Cold-scan and warm-hit
+cases now include 1,000 and 10,000 tables; the entity fixture remains fixed at
+10 rows per table with seed 42. A 2026-12-01 local five-repetition sample on a
+4-vCPU development host produced median cold-scan results of 19.5 ms/224 ms
+and median warm-copy results of 91.7 us/3.244 ms for 1,000/10,000 tables.
+This is environment evidence only: CPU scaling was enabled, the Google
+Benchmark library reported a debug build, and no approved release SLO,
+representative-hardware baseline, or process-level p95/p99 gate was
+established.
 
 ## Registration and evidence
 

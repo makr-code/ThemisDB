@@ -1427,3 +1427,45 @@ TEST_F(SchemaManagerTest, ConcurrentMetadataReadsWithSetPatchRefresh) {
     // Last writer in the setter loop was a patch to graph_edge.
     EXPECT_TRUE(hasRelationship(mgr, "edge_a"));
 }
+
+TEST_F(SchemaManagerTest, HighCardinalityOverrideRefreshAndConcurrency) {
+    constexpr std::size_t kTables = 1000;
+    SchemaManager mgr(*db_, index_mgr_.get());
+    mgr.setCacheTTL(std::chrono::seconds(0));
+
+    for (std::size_t i = 0; i < kTables; ++i) {
+        const auto name = "high_card_" + std::to_string(i);
+        ASSERT_TRUE(mgr.setTableSchema(
+            name,
+            makeSchemaOfType(name, i % 2 == 0 ? "graph_edge" : "document")));
+    }
+
+    std::atomic<std::size_t> observed{0};
+    std::atomic<int> failures{0};
+    std::thread reader([&] {
+        for (int round = 0; round < 10; ++round) {
+            auto tables = mgr.getAllTables();
+            if (tables.size() < kTables) {
+                failures.fetch_add(1);
+            }
+            observed.store(tables.size());
+            auto relationships = mgr.getAllRelationships();
+            if (relationships.size() != kTables / 2) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    for (std::size_t i = 0; i < kTables; i += 10) {
+        const auto name = "high_card_" + std::to_string(i);
+        ASSERT_TRUE(mgr.patchTableSchema(
+            name,
+            json{{"properties", json::array({
+                {{"name", "revision"}, {"type", "integer"}}
+            })}}));
+    }
+    reader.join();
+
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_GE(observed.load(), kTables);
+}

@@ -160,15 +160,21 @@ pending; no runtime reproduction or performance result is claimed.
     PATCH/DELETE lock the authoritative storage key, so separate managers do
     not patch or delete from stale whole-record state. A real two-manager test
     covers create, non-overlapping property patches, retype, refresh convergence,
-    and deletion by a manager that never loaded the override.     **Remaining:** representative high-cardinality and hardware stress
-    evidence. POSIX
+    and deletion by a manager that never loaded the override.         **Remaining:** representative-hardware stress evidence. POSIX
     `ProcessStopAfterDurableCommitRecoversOverride` now SIGKILLs a writer after
     the synchronous schema commit and before in-memory publication; a new
     manager recovers the table and relationship. The focused concurrent
     set/patch/refresh test also passed 10 shuffled repetitions; this is
     bounded regression evidence, not a representative-hardware stress run.
     The concurrency and two-manager tests additionally passed under GCC
-    ThreadSanitizer with no race report.
+    ThreadSanitizer with no race report. A real SchemaManager/RocksDB test now
+    exercises 1,000 persisted override tables, 500 relationships, and 100
+    concurrent patches while 0-TTL readers rebuild; it passed in a Release
+    build in 713 ms locally. The cache benchmark gained 1,000/10,000-table
+    cases and a five-run local Release-binary sample: median cold scan 19.5 ms
+    / 224 ms and median warm copy 91.7 us / 3.244 ms respectively. These are
+    measurements from one 4-vCPU environment with CPU scaling enabled, not an
+    approved p95/p99 release gate or representative-hardware baseline.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 

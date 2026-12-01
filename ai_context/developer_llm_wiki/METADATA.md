@@ -54,7 +54,9 @@ Human_Author: "ThemisDB Team"
   refresh. This is bounded eventual read coherence, not push notification. It
   does not prove that declared indexes were installed/backfilled. Focused
   concurrency and two-manager tests passed under ThreadSanitizer without a race
-  report; representative high-cardinality stress remains open.
+  report. A real 1,000-table RocksDB stress test passed, and cache benchmarks
+  now cover 1,000/10,000 tables; representative hardware and approved
+  p95/p99/SLO evidence remain open.
 
 ## Consistency outcomes
 
