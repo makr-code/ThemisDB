@@ -2,9 +2,9 @@
  * @file test_whisper_plugin_registrar.cpp
  * @brief Canonical Doxygen file header for ThemisDB-generated maturity metadata.
  * @version 0.0.1
- * @note Maturity: 🟢 PRODUCTION-READY
+ * @note Maturity: Preview (#7558)
  * @note Score: 95/100
- * @note Status: Production Ready
+ * @note Status: Preview - not production/GA
  * @note This block is auto-generated and will be overwritten.
  */
 
@@ -37,11 +37,16 @@ TEST(WhisperPluginRegistrarTests, A2_CreatePluginEmptyModelPath) {
 }
 
 TEST(WhisperPluginRegistrarTests, A3_CreatePluginWithModelPath) {
-    json cfg; cfg["model_path"] = "/stub/ggml-base.bin";
+    json cfg;
+    cfg["model_path"] = "/stub/ggml-base.bin";
+    cfg["allow_stub_backend"] = true;
     auto plugin = WhisperPluginRegistrar::createPlugin(cfg);
     ASSERT_NE(plugin, nullptr);
-    // WhisperStubTranscriber always succeeds on initialize
+#if defined(THEMIS_WHISPER_STUB_MODE) && !defined(THEMIS_ENABLE_WHISPER)
     EXPECT_TRUE(plugin->isInitialized());
+#else
+    EXPECT_FALSE(plugin->isInitialized());
+#endif
 }
 
 // ── Group B – WhisperPluginRegistrar::createAdapter ──────────────────────────
@@ -90,17 +95,23 @@ TEST(WhisperPluginRegistrarTests, C3_AdapterInitializeAndShutdownCycle) {
 
     // initialize with a stub model path
     json cfg; cfg["model_path"] = "/stub/ggml-base.bin";
+#if defined(THEMIS_WHISPER_STUB_MODE) && !defined(THEMIS_ENABLE_WHISPER)
+    cfg["allow_stub_backend"] = true;
     EXPECT_TRUE(adapter->initialize(cfg.dump().c_str()));
+    EXPECT_TRUE(
+        static_cast<WhisperPlugin*>(adapter->getInstance())->isInitialized());
+#else
+    EXPECT_FALSE(adapter->initialize(cfg.dump().c_str()));
+    EXPECT_FALSE(
+        static_cast<WhisperPlugin*>(adapter->getInstance())->isInitialized());
+#endif
 
-    // after initialization the underlying plugin should be initialized
     auto* plugin = static_cast<WhisperPlugin*>(adapter->getInstance());
     ASSERT_NE(plugin, nullptr);
-    EXPECT_TRUE(plugin->isInitialized());
-
-    // shutdown resets state
+    auto* const original_plugin = plugin;
     adapter->shutdown();
     plugin = static_cast<WhisperPlugin*>(adapter->getInstance());
-    ASSERT_NE(plugin, nullptr);
+    EXPECT_EQ(plugin, original_plugin);
     EXPECT_FALSE(plugin->isInitialized());
 }
 
@@ -109,8 +120,7 @@ TEST(WhisperPluginRegistrarTests, C3_AdapterInitializeAndShutdownCycle) {
 TEST(WhisperPluginRegistrarTests, D1_DefaultReloadCallbackStubMode) {
     auto cb = WhisperPluginRegistrar::defaultReloadCallback();
     WhisperPlugin plugin;
-    // No model_path → stub success, plugin not initialized
-    EXPECT_TRUE(cb(plugin, {}));
+    EXPECT_FALSE(cb(plugin, {}));
     EXPECT_FALSE(plugin.isInitialized());
 }
 
@@ -134,7 +144,6 @@ TEST(WhisperPluginRegistrarTests, D3_DefaultReloadCallbackEmptyPath) {
     auto cb = WhisperPluginRegistrar::defaultReloadCallback();
     WhisperPlugin plugin;
     json cfg; cfg["model_path"] = "";
-    // Empty path → stub mode, no initialization
-    EXPECT_TRUE(cb(plugin, cfg));
+    EXPECT_FALSE(cb(plugin, cfg));
     EXPECT_FALSE(plugin.isInitialized());
 }

@@ -121,8 +121,8 @@ The pinned hash value must be recorded from the approved fixture when it is prov
 not fabricated here.
 
 The repository root test configuration registers `WhisperPluginFocusedTests` (69 cases).
-The 12 registrar cases in `src/whisper/tests/test_whisper_plugin_registrar.cpp` are present in
-source but are not registered by the current CMake files. The two test files under
+The 12 registrar cases in `src/whisper/tests/test_whisper_plugin_registrar.cpp` are registered as
+`WhisperPluginRegistrarTests`. The two test files under
 `tests/whisper/` are discovered by that directory's CMake file.
 
 ## Installation
@@ -141,7 +141,7 @@ runtime dependency is available.
 | CTest name / source | Cases | Registration |
 |---|---:|---|
 | `WhisperPluginFocusedTests` (`src/whisper/tests/test_whisper_plugin.cpp`) | 75 (+1 opt-in real-model, +1/2 mode-dependent) | Root `tests/CMakeLists.txt` |
-| `src/whisper/tests/test_whisper_plugin_registrar.cpp` | 12 | Source present; no current CMake target |
+| `WhisperPluginRegistrarTests` (`src/whisper/tests/test_whisper_plugin_registrar.cpp`) | 12 | Root `tests/CMakeLists.txt` |
 | `tests/whisper/test_whisper_stub_transcribe_bridge.cpp` | 3 | `tests/whisper/CMakeLists.txt` |
 | `tests/whisper/test_whisper_highcardinality_stress.cpp` | 3 | `tests/whisper/CMakeLists.txt` |
 

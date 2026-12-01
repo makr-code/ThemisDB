@@ -23314,6 +23314,37 @@ else()
     message(STATUS "  WhisperPlugin tests not found - skipped")
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/tests/test_whisper_plugin_registrar.cpp")
+    add_executable(test_whisper_plugin_registrar
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/tests/test_whisper_plugin_registrar.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/whisper_config.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/audio_chunk_reader.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/whisper_transcriber.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/whisper_plugin.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/whisper_plugin_registrar.cpp"
+    )
+    target_include_directories(test_whisper_plugin_registrar PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+    )
+    target_link_libraries(test_whisper_plugin_registrar PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        nlohmann_json::nlohmann_json
+        Threads::Threads
+        themis_core
+    )
+    target_compile_features(test_whisper_plugin_registrar PRIVATE cxx_std_17)
+    target_compile_definitions(test_whisper_plugin_registrar PRIVATE THEMIS_PLUGIN_EXPORTS)
+    themis_whisper_test_stub_mode(test_whisper_plugin_registrar)
+    add_test(NAME WhisperPluginRegistrarTests
+        COMMAND $<TARGET_FILE:test_whisper_plugin_registrar>)
+    set_tests_properties(WhisperPluginRegistrarTests PROPERTIES
+        LABELS "plugins;whisper;audio;registrar;release_critical"
+        TIMEOUT 60
+    )
+    message(STATUS "  WhisperPluginRegistrar: 12 tests (A-D)")
+endif()
+
 # ── Stable Diffusion Plugin Tests ─────────────────────────────────────────────
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/stable_diffusion/tests/test_sd_plugin.cpp" AND OpenSSL_FOUND)
     add_executable(test_sd_plugin
