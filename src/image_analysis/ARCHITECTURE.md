@@ -31,30 +31,21 @@ The image-analysis source directory contains two plugin implementations against 
 
 ## Architecture Diagram
 
+```mermaid
+flowchart TD
+    Host[Host with PluginConfig] --> Interface[IImageAnalysisBackend]
+    Interface --> OCR[TesseractOCRPlugin]
+    Interface --> YOLO[YOLOv8OnnxPlugin]
+    Interface -. planned .-> Future[Future backend]
+    OCR --> Detection[DetectionResult with OCR word regions]
+    YOLO --> Detection
+    OCR -. unsupported .-> Embedding[EmbeddingResult failure]
+    YOLO -. unsupported .-> Embedding
 ```
-┌──────────────────────────────────────────────────────────────┐
-│ Host / PluginConfig                                            │
-│ • creates/configures a backend through the shared contract    │
-└──────────────────────────────┬───────────────────────────────┘
-                              │
-                              ▼
-                   ┌──────────────────────────────┐
-                   │ IImageAnalysisBackend        │
-                   │ declared in include/plugins/ │
-                   └──────────────┬───────────────┘
-                                  │
-                 ┌────────────────┼────────────────┐
-                 │                │                │
-                 ▼                ▼                ▼
-      ┌────────────────────┐ ┌────────────────────┐ ┌────────────────────┐
-      │ TesseractOCRPlugin  │ │ YOLOv8OnnxPlugin    │ │ Future plugin(s)    │
-      │ OCR + layout boxes  │ │ detection + NMS     │ │ adapter expansion   │
-      └────────────────────┘ └────────────────────┘ └────────────────────┘
-                                  │
-                                  ▼
-                   DetectionResult (implemented operation)
-                   EmbeddingResult (unsupported by these plugins)
-```
+
+Kurzinterpretation: the shared interface is the only established module
+contract; OCR and YOLO are concrete providers, while manager routing and future
+embedding support are not implemented here.
 
 ## Komponenten
 

@@ -268,6 +268,10 @@ registered under benchmark module `image_analysis` are
 - `python scripts/check_module_direct_doxygen.py --module image_analysis`
   could not run because `build/module-doxygen` has no `image_analysis` XML
   artifact. CI-generated Doxygen evidence remains required.
+- A Linux fallback configure with the diagnostic
+  `community-release-allow-missing-rocksdb` preset and tests enabled stopped
+  at the critical dependency check because `fmt` is unavailable. It therefore
+  did not produce an alternate configured CTest directory.
 
 ## Production Readiness Checklist
 

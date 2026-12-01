@@ -16,7 +16,7 @@ Exact model backend not verifiable from final document text alone.
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 <!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/CMakeLists.txt; benchmarks/CMakeLists.txt -->
 
-## Module Purpose
+## Zweck
 
 The source tree contains optional OCR and object-detection plugin implementations. Their shared contract is `include/plugins/image_analysis_interface.h`; concrete plugin headers are under `include/plugins/`. `include/plugins/image_analysis_manager.h` declares manager APIs, but this module has no manager implementation. `src/image_analysis/CMakeLists.txt` defines plugin targets behind `THEMIS_PLUGIN_IMAGE_YOLOV8` and `THEMIS_PLUGIN_IMAGE_TESSERACT`; the root CMake orchestration adds the directory when either explicit option is enabled. The options default to `OFF`, so these backends are available build paths, not default runtime dependencies.
 
@@ -52,7 +52,44 @@ Out of scope:
 - Broad image-generation or multimodal captioning features beyond the plugin interface contract
 - Embedding generation in the Tesseract and YOLOv8 plugins (both return unsupported-operation errors)
 
-## Runtime Behavior and Limits
+## Quickstart (Build/Run)
+
+Enable one or both opt-in targets while configuring the repository:
+
+```sh
+cmake -S . -B build -DTHEMIS_PLUGIN_IMAGE_TESSERACT=ON \
+  -DTHEMIS_PLUGIN_IMAGE_YOLOV8=ON
+cmake --build build --target themis_image_tesseract themis_image_yolov8
+```
+
+The target still requires the matching native runtime and model/language data
+for real inference. Focused test targets are registered separately by
+`tests/image_analysis/CMakeLists.txt`; registration is not test execution.
+
+## API/CLI Einstieg
+
+The public C++ entry point is `IImageAnalysisBackend` in
+`include/plugins/image_analysis_interface.h`. Use
+`TesseractOCRPlugin` or `YOLOv8OnnxPlugin` directly for their implemented
+detection operations. `ImageAnalysisManager` is declaration-only in the
+inspected source tree, and this module defines no standalone CLI.
+
+## Integrationsueberblick
+
+```mermaid
+flowchart LR
+    Caller --> Contract[IImageAnalysisBackend]
+    Contract --> OCR[Tesseract OCR]
+    Contract --> YOLO[YOLOv8 ONNX]
+    OCR --> OCRData[Tessdata and OpenCV]
+    YOLO --> Model[ONNX model and OpenCV]
+```
+
+Kurzinterpretation: callers select an existing typed backend; dependency and
+model/language assets are external inputs, and no production manager wiring is
+established by this module.
+
+## Known Limitations
 
 - OCR and detection operate as optional plugins and succeed only when their supporting dependency is enabled.
 - Missing Tesseract or ONNX Runtime, missing required configuration, and invalid types/ranges fail initialization. `isReady()` and `healthCheck()` do not advertise an unusable degraded backend.
@@ -92,3 +129,11 @@ These are environment/evidence limitations, not passing validation results.
 - Note:
   - forward planning is tracked in `ROADMAP.md` and `FUTURE_ENHANCEMENTS.md`
   - historical entries remain in `CHANGELOG.md`
+
+## Verweise
+
+- [Architecture](ARCHITECTURE.md)
+- [Roadmap](ROADMAP.md)
+- [API contract](API.md)
+- [Operations](OPERATIONS.md) and [Security](SECURITY.md)
+- [Performance evidence boundary](PERFORMANCE_EXPECTATIONS.md)
