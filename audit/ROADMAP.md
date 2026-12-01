@@ -507,7 +507,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 - [ ] **P1 · SEC-12 – JWT-Sicherheitstests reaktivieren** (Target: M1) – `tests/security/test_jwt_security.cpp.skip` lauffähig machen und registrieren.
 - [ ] **P1 · SEC-03 – Keystore-Ausfall unterscheidbar** (Target: M1) – `src/server/auth_middleware.cpp:505-518`: Validator-/Keystore-Fehler → 503 +
   Metrik, ungültiges Token → 401; weiterhin fail-closed.
-- [ ] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – `src/plugins/plugin_manager.cpp:1545-1560`; Negativtest unbekannter Signer.
+- [~] **P1 · SEC-02 – Signer-Pinning für Plugins** (Target: M1) – Implementierung fail-closed mit exaktem X.509-SHA-256-Pin in `PluginManager`/`PluginSecurityVerifier`; Fokus-Regressionen in `tests/plugins/test_plugin_security_implementation.cpp` decken gepinnten Erfolg, unbekannten/fehlenden Pin und deaktivierte Verifikation ab. Testausführung auf Linux/Release und Maintainer-Freigabe bleiben offen; siehe [`src/plugins/TRUST.md`](../src/plugins/TRUST.md) und [`src/plugins/OPERATIONS.md`](../src/plugins/OPERATIONS.md).
 - [~] **P1 · OPS-11 – Base-Image per Digest pinnen** (Target: M1) – Ubuntu-Build-/Runtime-Stages in `Dockerfile` und
   `docker/Dockerfile.unified` per Digest gepinnt; wöchentliche Dependabot-Updates und Cosign-Signatur/Verifikation
   vor Veröffentlichung der Release-Tags ergänzt. Lokale Regressionstests belegen Konfiguration und fail-closed
