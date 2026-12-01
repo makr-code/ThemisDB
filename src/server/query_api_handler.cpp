@@ -328,12 +328,22 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
         const auto query_context = timeout_ms == 0
             ? request_context
             : request_context.child(std::chrono::milliseconds(timeout_ms));
+        enum class TimeoutSource { None, Server, Body };
+        auto timeout_source = TimeoutSource::None;
         auto isTimedOut = [&]() {
-            return request_context.shouldStop() ||
-                   (timeout_ms != 0 && query_context.isDeadlineExceeded());
+            if (request_context.shouldStop()) {
+                timeout_source = TimeoutSource::Server;
+                return true;
+            }
+            if (timeout_ms != 0 && query_context.isDeadlineExceeded()) {
+                timeout_source = TimeoutSource::Body;
+                return true;
+            }
+            timeout_source = TimeoutSource::None;
+            return false;
         };
         auto timeoutResponse = [&]() {
-            if (request_context.shouldStop()) {
+            if (timeout_source == TimeoutSource::Server) {
                 span.setStatus(false, "query request deadline or cancellation");
                 return makeErrorResponse(http::status::gateway_timeout,
                     "query deadline exceeded or request cancelled", req);
@@ -472,7 +482,17 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 query::StopReason stop_reason = query::StopReason::None;
                 auto result = engine.executeAndKeysWithFallback(
                     q, optimize, query_context, &stop_reason);
-                if (stop_reason != query::StopReason::None || isTimedOut()) {
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
@@ -557,7 +577,17 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 query::StopReason stop_reason = query::StopReason::None;
                 auto result = engine.executeAndKeysWithFallback(
                     q, optimize, query_context, &stop_reason);
-                if (stop_reason != query::StopReason::None || isTimedOut()) {
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
@@ -655,7 +685,17 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 query::StopReason stop_reason = query::StopReason::None;
                 auto result = engine.executeAndEntitiesWithFallback(
                     q, optimize, query_context, &stop_reason);
-                if (stop_reason != query::StopReason::None || isTimedOut()) {
+                if (stop_reason != query::StopReason::None) {
+                    if (!isTimedOut()) {
+                        timeout_source = stop_reason == query::StopReason::Cancelled ||
+                                (request_context.hasDeadline() &&
+                                 request_context.isDeadlineExceeded())
+                            ? TimeoutSource::Server
+                            : TimeoutSource::Body;
+                    }
+                    return timeoutResponse();
+                }
+                if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
