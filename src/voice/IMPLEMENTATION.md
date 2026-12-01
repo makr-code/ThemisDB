@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,13 +39,24 @@ These limits belong to distinct classes and are not interchangeable. [`VOICE_SES
 
 - Reject invalid, empty, oversized, malformed, or out-of-sequence input at the owning boundary; do not continue downstream with partially validated bytes.
 - A completed stream rejects additional chunks. Session close/timeout must release buffers and prevent reuse of terminal sessions.
-- Intent and wake-word timeout defaults are non-positive decisions (`UNKNOWN` / not detected). Authentication and liveness failures must not be converted into success by fallback.
+- Intent and wake-word timeout defaults are non-positive decisions (`UNKNOWN` / not detected). Empty, invalid, low-confidence, exception and timeout intent paths remain `UNKNOWN` at confidence zero. Authentication and liveness failures must not be converted into success by fallback.
 - Use manager APIs for session synchronization; do not access internal session maps or add cross-session shared mutable state.
 - Browser streaming callbacks are invoked directly from the streaming code paths in this implementation. Keep callbacks bounded and non-blocking, and protect any shared state they update.
 
 ## Backend integration caveat
 
-The browser stream implementation contains an always-active placeholder transcript when no partial STT callback is injected; finalization also constructs placeholder transcript text rather than invoking a final transcription callback. It must not be mistaken for production speech recognition. Integrators must wire a real supported backend and verify partial and final transcript behavior before enabling that path for users. This is an existing implementation limitation, not a new fallback to extend.
+The browser stream implementation retains a compatibility placeholder when no
+STT callback is injected. The result is explicitly marked `degraded` and must
+not be mistaken for production speech recognition. With a configured backend,
+the same accepted utterance bytes are supplied to one partial/final provider,
+including an `is_final=true` call at utterance completion. Empty or throwing
+providers produce degraded results and observable errors.
+
+TTS no longer echoes transcript text as audio. `enable_tts` requires an
+injected synthesis backend and an authoritative final transcript; unavailable,
+degraded, throwing, or empty synthesis paths emit an error and no TTS bytes.
+Callbacks remain direct, synchronous calls and owners must serialize use of an
+individual `VoiceStreamingSession`.
 
 RNNoise is also build-conditional: when `THEMIS_ENABLE_RNNOISE` is absent, preprocessing uses a simpler spectral-gate implementation. `VoiceAssistant::makeFFmpegAudioConvertFn()` returns an empty function when FFmpeg is unavailable; the current conversion path can then pass through original bytes. Confirm the compiled feature set and validate output format at integration boundaries.
 
