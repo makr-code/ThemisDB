@@ -94,7 +94,9 @@ struct LightRetrievalResult {
  *
  * @par GLOBAL fallback
  * If no communities are persisted for the model, GLOBAL falls back to LOCAL
- * and logs a WARN so there is no silent failure.
+ * and logs a WARN. The returned result is marked degraded with a reason so a
+ * caller cannot confuse fallback or invalid instance state with full GLOBAL
+ * retrieval.
  *
  * @par Thread safety
  * Concurrent retrievals do not mutate this façade. Configure resource limits
@@ -168,8 +170,9 @@ public:
      *                     model_id resolution).
      * @param mode         Retrieval mode (default: AUTO).
      * @param config       GraphRAG config forwarded to LOCAL retrieval.
-     * @return Result with measured elapsed time and returned context byte size;
-     *         output/depth truncation or a detected timeout marks it degraded.
+     * @return Result with measured elapsed time and returned context byte size.
+     *         Empty input, missing/malformed instance state, GLOBAL fallback,
+     *         output/depth truncation, or a detected timeout marks it degraded.
      * @note Timeout detection occurs after synchronous database/GraphRAG calls
      *       complete; it does not cancel those calls or guarantee a hard deadline.
      */

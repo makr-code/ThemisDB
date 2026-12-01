@@ -180,6 +180,31 @@ TEST_F(ProcessLightRetrieverTest, PLR04_GlobalFallbackToLocal) {
 
     // Must fall back to LOCAL without throwing
     EXPECT_EQ(result.used_mode, themis::process::RetrievalMode::LOCAL);
+    EXPECT_TRUE(result.degraded);
+    ASSERT_TRUE(result.resource_exhaustion_reason.has_value());
+    EXPECT_NE(result.resource_exhaustion_reason->find("global_fallback_to_local"),
+              std::string::npos);
+}
+
+TEST_F(ProcessLightRetrieverTest, PLR08B_InvalidGlobalStateIsDegraded) {
+    const auto missing_instance = retriever_->retrieve(
+        "Overview", "missing-instance",
+        themis::process::RetrievalMode::GLOBAL);
+
+    EXPECT_EQ(missing_instance.used_mode, themis::process::RetrievalMode::LOCAL);
+    EXPECT_TRUE(missing_instance.degraded);
+    ASSERT_TRUE(missing_instance.resource_exhaustion_reason.has_value());
+    EXPECT_NE(missing_instance.resource_exhaustion_reason->find("instance_not_found"),
+              std::string::npos);
+
+    db_->put("proc:inst:malformed-instance", "{not-json");
+    const auto malformed_instance = retriever_->retrieve(
+        "Overview", "malformed-instance",
+        themis::process::RetrievalMode::GLOBAL);
+    EXPECT_TRUE(malformed_instance.degraded);
+    ASSERT_TRUE(malformed_instance.resource_exhaustion_reason.has_value());
+    EXPECT_NE(malformed_instance.resource_exhaustion_reason->find("invalid_instance_record"),
+              std::string::npos);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

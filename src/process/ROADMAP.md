@@ -1,12 +1,12 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-01
 Status: review
 Source_Level: level 1
 SOT_Domain: module-behavior
 Canonical_Sources: DOCUMENTATION_GOVERNANCE.md; ROADMAP.md; include/process/*.h; src/process/*.cpp; tests/process/CMakeLists.txt; benchmarks/process/CMakeLists.txt; benchmarks/compare_expectations.py; src/process/RESEARCH.md; src/process/IMPLEMENTATION.md; src/process/PERFORMANCE_EXPECTATIONS.md
-Related_Issue: "#7441"
+Related_Issue: "#7536"
 Related_Milestone: DOC-WEEKLY-2026-45
 AI_Used: true
 AI_Models: unknown
@@ -25,7 +25,7 @@ This roadmap is an evidence-aware planning index, not a release approval. Earlie
 
 ### Maturity assessment
 
-The module has implemented source surfaces for process-model lifecycle and format handlers, linking, graph/context retrieval, analytics, external orchestration profiles, federation, conflict resolution, audit, diagnostics, and telemetry. This is a source inventory, not a maturity or release-readiness claim. `ProcessLightRetriever` now caps returned bytes, GLOBAL report count, LOCAL prompt lines, and LOCAL traversal depth, and reports elapsed time and returned bytes; synchronous dependencies cannot be preempted to guarantee a hard timeout. Focused budget tests have been added, but their configured execution remains pending. Other evidence gaps remain: profile activation/rollback is a sequence of writes without an atomicity guarantee; audit persistence is an in-memory no-op and its checksum is CRC32; telemetry's collector send path logs and returns success rather than demonstrating external OTLP transport. Federation maturity and guarantees remain unverified. Test registration is not evidence of a passing build or test run, and there is no current Process performance baseline or comparator-enforced expectation. See the [implementation notes](IMPLEMENTATION.md), [performance expectations](PERFORMANCE_EXPECTATIONS.md), and the source evidence below.
+The module has implemented source surfaces for process-model lifecycle and format handlers, linking, graph/context retrieval, analytics, external orchestration profiles, federation, conflict resolution, audit, diagnostics, and telemetry. This is a source inventory, not a maturity or release-readiness claim. `ProcessLightRetriever` now caps returned bytes, GLOBAL report count, LOCAL prompt lines, and LOCAL traversal depth, and reports elapsed time and returned bytes; fallback and invalid instance/input state are explicitly degraded. Synchronous dependencies cannot be preempted to guarantee a hard timeout. `ProcessConflictResolver` honors the configured callback wait, validates custom winners, and admits at most one timed-out callback while later calls use deterministic LWW fallback. It cannot forcibly cancel arbitrary callback code. Focused production-path tests cover these boundaries, but their configured execution remains a release gate. Other evidence gaps remain: profile activation/rollback is a sequence of writes without an atomicity guarantee; audit persistence is an in-memory no-op and its checksum is CRC32; telemetry's collector send path logs and returns success rather than demonstrating external OTLP transport. Federation maturity and guarantees remain unverified. Test registration is not evidence of a passing build or test run, and there is no current Process performance baseline or comparator-enforced expectation. See the [implementation notes](IMPLEMENTATION.md), [performance expectations](PERFORMANCE_EXPECTATIONS.md), and the source evidence below.
 
 ## In Progress
 
@@ -34,7 +34,7 @@ The module has implemented source surfaces for process-model lifecycle and forma
 
 ## Planned Features
 
-- [ ] Resolve the conflict-callback timeout contract: [`process_conflict_resolver.cpp`](process_conflict_resolver.cpp) waits five seconds on `std::async`, while destruction of its future can wait for the callback; the configured timeout is not used in that wait. Validate a deliberately blocked callback, fallback timing, callback lifetime and shutdown using the real resolver, not simulated retrieval fixtures. (Proposed target: v2.5.0 hardening wave)
+- [P] Validate the implemented conflict-callback timeout contract with the configured focused test/build: caller return uses the configured soft wait, invalid or failed callbacks use LWW, and admission remains one in-flight callback. (Target: v2.5.0 hardening wave; implementation and test source delivered for #7536)
 - [ ] Specify and test recovery for partial orchestration-profile state updates (Target: v2.5.0 hardening wave).
 - [ ] Reconcile audit persistence/integrity and telemetry export behavior with their public contracts; do not claim unsupported guarantees (Target: v2.5.0 hardening wave).
 - [ ] Establish reproducible build/test evidence and a benchmark baseline before publishing module readiness or performance status (Target: v2.5.0 hardening wave).
