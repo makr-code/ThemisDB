@@ -29,6 +29,8 @@
 #include <fstream>
 #include <filesystem>
 #include <spdlog/spdlog.h>
+#include <unordered_map>
+#include <unordered_set>
 
 // Optional: LZ4 compression (conditional compilation)
 #ifdef THEMIS_HAS_LZ4
@@ -48,6 +50,147 @@ namespace streaming {
 // ============================================================================
 
 namespace {
+
+using StreamClock = std::chrono::steady_clock;
+constexpr std::size_t kStreamTransferWorkerCount = 4;
+constexpr uint32_t kMaxStreamRetryCount = 8;
+constexpr uint32_t kMaxStreamRetryDelayMs = 5000;
+
+class StreamTransferScheduler {
+public:
+    using OwnerId = uint64_t;
+
+    static StreamTransferScheduler& instance() {
+        static StreamTransferScheduler scheduler;
+        return scheduler;
+    }
+
+    bool schedule(
+        OwnerId owner,
+        StreamClock::time_point when,
+        std::function<void()> callback
+    ) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || cancelled_owners_.contains(owner)) {
+            return false;
+        }
+
+        try {
+            jobs_.emplace(when, Job{owner, std::move(callback)});
+        } catch (const std::exception& e) {
+            spdlog::error("Stream transfer scheduler could not queue work: {}", e.what());
+            return false;
+        }
+        cv_.notify_all();
+        return true;
+    }
+
+    void cancelPending(OwnerId owner) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        erasePending(owner);
+        cv_.notify_all();
+    }
+
+    void cancelAndWait(OwnerId owner) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cancelled_owners_.insert(owner);
+        erasePending(owner);
+        cv_.notify_all();
+        cv_.wait(lock, [this, owner] {
+            return !active_owners_.contains(owner);
+        });
+        cancelled_owners_.erase(owner);
+    }
+
+    ~StreamTransferScheduler() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            jobs_.clear();
+        }
+        cv_.notify_all();
+        for (auto& worker : workers_) {
+            if (worker.joinable()) {
+                worker.join();
+            }
+        }
+    }
+
+private:
+    struct Job {
+        OwnerId owner;
+        std::function<void()> callback;
+    };
+
+    StreamTransferScheduler() {
+        workers_.reserve(kStreamTransferWorkerCount);
+        for (std::size_t i = 0; i < kStreamTransferWorkerCount; ++i) {
+            workers_.emplace_back([this] { workerLoop(); });
+        }
+    }
+
+    void erasePending(OwnerId owner) {
+        for (auto it = jobs_.begin(); it != jobs_.end();) {
+            if (it->second.owner == owner) {
+                it = jobs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    void workerLoop() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!stopping_) {
+            if (jobs_.empty()) {
+                cv_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+                continue;
+            }
+
+            const auto next_job = jobs_.begin();
+            if (StreamClock::now() < next_job->first) {
+                cv_.wait_until(lock, next_job->first);
+                continue;
+            }
+
+            auto job = std::move(next_job->second);
+            jobs_.erase(next_job);
+            if (cancelled_owners_.contains(job.owner)) {
+                continue;
+            }
+            ++active_owners_[job.owner];
+
+            lock.unlock();
+            try {
+                job.callback();
+            } catch (const std::exception& e) {
+                spdlog::error("Unhandled stream transfer worker exception: {}", e.what());
+            } catch (...) {
+                spdlog::error("Unhandled non-standard stream transfer worker exception");
+            }
+            lock.lock();
+
+            const auto active = active_owners_.find(job.owner);
+            if (active != active_owners_.end() && --active->second == 0) {
+                active_owners_.erase(active);
+                cv_.notify_all();
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::multimap<StreamClock::time_point, Job> jobs_;
+    std::unordered_map<OwnerId, std::size_t> active_owners_;
+    std::unordered_set<OwnerId> cancelled_owners_;
+    std::vector<std::thread> workers_;
+    bool stopping_ = false;
+};
+
+StreamTransferScheduler::OwnerId nextStreamTransferOwnerId() {
+    static std::atomic<StreamTransferScheduler::OwnerId> next_id{1};
+    return next_id.fetch_add(1, std::memory_order_relaxed);
+}
 
 // CRC32 lookup table
 static const uint32_t crc32_table[256] = {
