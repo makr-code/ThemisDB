@@ -65,12 +65,11 @@ missing event means no failure.
    Treat suspected data exposure as a security incident under project
    [SECURITY.md](../../SECURITY.md).
 
-**Important:** `GPUModule::submitWork` currently reports the result of its
-fallback callback, which records fallback and returns success without itself
-executing the submitted work item on CPU. Do not use `submitted == true` with
-`via_gpu == false` as evidence that the request's computation completed
-correctly. Confirm the consuming workload's fallback implementation before
-replaying or resuming traffic.
+**Important:** `GPUModule::submitWork` reports `OkDegraded` with
+`mode=cpu_fallback` only when the configured fallback callback returns success.
+The facade does not implement the work item itself; the callback must execute
+the equivalent CPU operation and return success only after completion. Confirm
+that consuming workload contract before replaying or resuming traffic.
 
 Detailed field/config contracts are in [API.md](API.md),
 [PRODUCTION_REQUIREMENTS.md](PRODUCTION_REQUIREMENTS.md), and
