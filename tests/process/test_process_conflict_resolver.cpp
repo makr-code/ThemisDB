@@ -113,6 +113,21 @@ TEST(ProcessConflictResolverTest, TimedOutCallbackAdmissionRemainsBounded) {
     release.set_value();
 }
 
+TEST(ProcessConflictResolverTest, ResolverDestructionDoesNotWaitForTimedOutCallback) {
+    std::promise<void> release;
+    const auto callback = std::make_shared<BlockingCallback>(release.get_future().share());
+    {
+        auto resolver = ProcessConflictResolver::Create(customConfig());
+        resolver->RegisterResolver(callback);
+        EXPECT_EQ(resolver->ResolveConflict(
+                      "model", "v1", 20, "n1", "v2", 10, "n2"),
+                  "v1");
+        ASSERT_TRUE(callback->waitUntilStarted(std::chrono::milliseconds(500)));
+    }
+
+    release.set_value();
+}
+
 TEST(ProcessConflictResolverTest, InvalidCallbackWinnerUsesDeterministicFallback) {
     auto resolver = ProcessConflictResolver::Create(customConfig());
     resolver->RegisterResolver(std::make_shared<InvalidWinnerCallback>());
