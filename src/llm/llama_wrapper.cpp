@@ -3057,6 +3057,20 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         response.span_id    = request.span_id;
         response.model_used = current_model_id_ + " (speculative)";
         response.tokens_prompt = prompt_tokens.size();
+
+        const auto interrupted_response = [&]() -> std::optional<InferenceResponse> {
+            if (request.isCancellationRequested()) {
+                response.success = false;
+                response.error_message = "Request cancelled";
+                return response;
+            }
+            if (request.isDeadlineExceeded()) {
+                response.success = false;
+                response.error_message = "Request deadline exceeded";
+                return response;
+            }
+            return std::nullopt;
+        };
         
         if (adapter_applied) {
             response.lora_used = *request.lora_adapter_id;
@@ -3069,6 +3083,9 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         }
         if (llama_decode(draft_context_, batch) != 0) {
             throw std::runtime_error("Failed to evaluate prompt in draft model");
+        }
+        if (const auto interrupted = interrupted_response(); interrupted) {
+            return *interrupted;
         }
         
         // 3. Speculative generation loop
@@ -3100,10 +3117,16 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
         size_t total_accepted = 0;
         
         while ( generated_tokens.size() < static_cast<size_t>(max_tokens)) {
+            if (const auto interrupted = interrupted_response(); interrupted) {
+                return *interrupted;
+            }
             // 3a. Draft model generates N candidate tokens
             std::vector<llama_token> draft_tokens = {};
 
             for (int i = 0; i < config_.speculative_tokens; ++i) {
+                if (const auto interrupted = interrupted_response(); interrupted) {
+                    return *interrupted;
+                }
                 float* draft_logits = llama_get_logits_ith(draft_context_, -1);
                 if (!draft_logits) {
                     spdlog::error("llama_get_logits_ith returned null for draft context at step {}", i);
@@ -3145,6 +3168,9 @@ InferenceResponse LlamaWrapper::generateSpeculative(const InferenceRequest& requ
             // 3c. Check which tokens are accepted
             int accepted = 0;
             for (size_t i = 0; i < draft_tokens.size(); ++i) {
+                if (const auto interrupted = interrupted_response(); interrupted) {
+                    return *interrupted;
+                }
                 float* target_logits = llama_get_logits_ith(target_context, static_cast<int32_t>(i));
                 if (!target_logits) {
                     spdlog::error("llama_get_logits_ith returned null for target context at validation step {}", i);

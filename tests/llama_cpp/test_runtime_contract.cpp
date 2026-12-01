@@ -43,6 +43,7 @@ TEST(LlamaCppRuntimeContractTests, RejectsDigestOptInWithoutExpectedDigest) {
     EXPECT_FALSE(plugin.isModelLoaded());
 }
 
+#ifdef THEMIS_LLM_ENABLED
 TEST(LlamaCppRuntimeContractTests, FailedLoadIsNotRegistered) {
     auto& manager = LLMPluginManager::instance();
     const std::string name = "llama_cpp_failed_contract_probe";
@@ -54,6 +55,7 @@ TEST(LlamaCppRuntimeContractTests, FailedLoadIsNotRegistered) {
           "tests/llama_cpp/fixtures/model-does-not-exist.gguf"}}));
     EXPECT_FALSE(manager.hasPlugin(name));
 }
+#endif
 
 TEST(LlamaCppRuntimeContractTests, BackendUnavailableDraftPathFailsClosed) {
     LlamaCppPlugin plugin;

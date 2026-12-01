@@ -88,9 +88,14 @@ foreach(_src IN LISTS LLAMA_CPP_TESTS_DIR_SOURCES)
     if(_stem STREQUAL "test_runtime_contract")
         list(APPEND _extra_sources
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_plugin.cpp
-            ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_registrar.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/rag_helpers.cpp
             ${THEMIS_ROOT_DIR}/src/rag/rag_context_assembler.cpp
         )
+        if(TARGET themis_llm)
+            list(APPEND _extra_sources
+                ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_registrar.cpp
+            )
+        endif()
     endif()
 
     add_executable(${_target} "${_src}" ${_extra_sources})
@@ -101,11 +106,16 @@ foreach(_src IN LISTS LLAMA_CPP_TESTS_DIR_SOURCES)
     )
     target_link_libraries(${_target} PRIVATE
         ${TEST_LIBS}
-        themis_core
         spdlog::spdlog
         Threads::Threads
     )
+    if(NOT _stem STREQUAL "test_runtime_contract")
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
+    if(_stem STREQUAL "test_runtime_contract" AND TARGET themis_llm)
+        target_link_libraries(${_target} PRIVATE themis_llm)
+    endif()
 
     set(_tier stress)
     set(_labels "llama_cpp;wave_d;stress;not_release_critical")

@@ -506,10 +506,6 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
         ++inference_count_;
         try {
             response = w->generate(request);
-            if (!response.success && response.error_message.empty() &&
-                !request.isCancellationRequested()) {
-                response.success = true;
-            }
         } catch (const std::exception& e) {
             ++error_count_;
             response.success       = false;
@@ -531,6 +527,16 @@ llm::InferenceResponse LlamaCppPlugin::generate(const llm::InferenceRequest& req
     if (generate_fn) {
         try {
             auto bridged = generate_fn(request);
+            if (request.isCancellationRequested() || request.isDeadlineExceeded()) {
+                ++error_count_;
+                response.success = false;
+                response.error_message = request.isCancellationRequested()
+                    ? "Request cancelled"
+                    : "Request deadline exceeded";
+                response.trace_id = request.trace_id;
+                response.span_id = request.span_id;
+                return response;
+            }
             // `model_id` is the identifier the caller sees on the response;
             // `model_used` tracks which physical model actually produced the
             // tokens (useful when a router may forward to a different backend).
