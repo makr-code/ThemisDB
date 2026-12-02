@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-12"
+Last Updated: "2026-12-02"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # ThemisDB - VSCode Context & Remote Development
 
 ## VSCode Setup Overview
@@ -12,10 +26,8 @@ ThemisDB provides optimized VSCode configurations for:
 
 ### Initial Setup
 
-1. **Copy example configuration:**
-   ```bash
-   cp -r .vscode.example .vscode
-   ```
+1. **Open the repository:** the tracked `.vscode/` settings are applied
+   automatically.
 
 2. **Install recommended extensions:**
    - Open Command Palette (`Ctrl+Shift+P`)
@@ -24,8 +36,8 @@ ThemisDB provides optimized VSCode configurations for:
 
 3. **Configure CMake:**
    - Open Command Palette
-   - Run: "CMake: Select a Kit"
-   - Choose appropriate compiler
+   - Run: "CMake: Select Configure Preset"
+   - Choose a preset for the current host platform
 
 ### Recommended Extensions
 
@@ -70,7 +82,8 @@ code .
 // .vscode/settings.json
 {
   "remote.WSL.useShellEnvironment": true,
-  "cmake.buildDirectory": "${workspaceFolder}/build-wsl"
+  "cmake.useCMakePresets": "always",
+  "cmake.sourceDirectory": "${workspaceFolder}"
 }
 ```
 
@@ -118,25 +131,31 @@ code .
 
 ### CMake Presets
 
-VSCode automatically detects `cmake/CMakePresets.json`:
+VS Code CMake Tools uses the repository-root `CMakePresets.json` as the shared
+source of build configurations:
 
 ```json
 // .vscode/settings.json
 {
-  "cmake.configureOnOpen": true,
+  "cmake.configureOnOpen": false,
   "cmake.useCMakePresets": "always",
-  "cmake.buildDirectory": "${workspaceFolder}/build-${presetName}"
+  "cmake.sourceDirectory": "${workspaceFolder}"
 }
 ```
+
+Compiler selection, build options, and binary directories belong in configure
+presets. CMake Tools supplies the Visual Studio developer environment on
+Windows. If nested builds need explicit toolchain paths, set them once in the
+ignored `cmake.environment` workspace setting for configure and build. Personal
+preset overrides belong in the ignored `CMakeUserPresets.json`.
 
 ### Preset Selection
 
 1. Open Command Palette
 2. "CMake: Select Configure Preset"
 3. Choose:
-   - `windows-vs2022-release` (Windows)
-   - `linux-gcc-release` (Linux)
-   - `docker-ninja-release` (Docker)
+   - `windows-debug` or `windows-release` (Windows)
+   - `linux-debug` or `linux-release` (Linux)
 
 ### Building
 
@@ -431,7 +450,7 @@ Use user settings for personal preferences:
 
 ### CMake Preset Not Found
 
-Ensure `cmake/CMakePresets.json` exists and is valid:
+Ensure the repository-root `CMakePresets.json` exists and is valid:
 ```bash
 cmake --list-presets
 ```

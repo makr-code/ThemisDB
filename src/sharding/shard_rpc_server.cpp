@@ -20,6 +20,7 @@
 #include "utils/logger.h"
 #include "utils/file_utils.h"
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <chrono>
 #include <mutex>
@@ -1135,15 +1136,23 @@ bool ShardRPCServer::start() {
         validate_bindings(impl_->config.transfer_identity_bindings);
 
         std::set<std::pair<std::string, std::string>> fragment_identities;
+        std::map<std::string, std::string> fragment_principal_tenants;
         for (const auto& binding :
              impl_->config.tensor_fragment_identity_bindings) {
             if (binding.property_name.rfind("x509_", 0) != 0 ||
                 binding.property_value.empty() || binding.principal_id.empty() ||
+                binding.tenant_id.empty() ||
                 !fragment_identities.emplace(binding.property_name,
                                              binding.property_value).second) {
                 throw std::runtime_error(
                     "ShardRPCServer: tensor fragment identities must be unique, "
-                    "non-empty X.509 mappings");
+                    "non-empty X.509-to-principal-and-tenant mappings");
+            }
+            const auto [principal_tenant, inserted] =
+                fragment_principal_tenants.emplace(binding.principal_id, binding.tenant_id);
+            if (!inserted && principal_tenant->second != binding.tenant_id) {
+                throw std::runtime_error(
+                    "ShardRPCServer: a tensor fragment principal cannot be bound to multiple tenants");
             }
         }
 

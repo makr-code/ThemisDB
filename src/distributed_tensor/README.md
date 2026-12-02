@@ -1,6 +1,6 @@
 # Distributed Tensor Module
 
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-12-02
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
@@ -112,8 +112,10 @@ When the optional ShardRPC adapter is built, `main_server` can be configured
 with `sharding.tensor_projection_publisher.enabled: true` to publish one
 startup snapshot from the tenant-scoped adapter repository. The host requires
 an explicit principal, tenant, source snapshot label, node, query domain/model,
-and bounded top-k; the principal must also be present in the fragment RPC
-identity bindings. It loads and validates the tenant's stored adapter trains,
+and bounded top-k; the exact principal/tenant pair must also be present in the
+fragment RPC identity bindings. Each principal is bound to one tenant, and
+startup fails closed for missing or conflicting tenant assignments. It loads
+and validates the tenant's stored adapter trains,
 constructs the fingerprint graph, then persists the projection and remote
 manifest. Startup fails closed on invalid configuration, a missing query,
 invalid adapter, or a storage/publication error. This one-shot source label is
@@ -128,7 +130,8 @@ fragment transport, for an artifact ID supplied by the caller, and verifies the
 referenced projection's digest, scope and candidate keys before returning. The caller must
 supply authenticated tenant/principal and authoritative placement, verify
 summary provenance, establish peer-to-node trust, and obtain a fresh artifact
-ID through a trusted channel. There is no discovery or authorization service.
+ID through a trusted channel. No artifact-discovery or dynamic authorization
+service is provided; tenant bindings are static operator-managed policy.
 
 ## Graph-summary projection
 

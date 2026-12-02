@@ -66,6 +66,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path instead of silently acting as a no-op; malformed payloads fail without
   writing.
 
+### Security - Tenant-bound tensor fragment identities
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- ShardRPC tensor-fragment identity bindings now require a tenant ID, and a
+  principal cannot be mapped to multiple tenants. The startup projection
+  publisher rejects a configured principal/tenant pair absent from those
+  bindings. Existing opt-in fragment RPC configurations must add `tenant_id`
+  to each identity binding; consumers must rebuild against the updated
+  `ShardRPCServer::Config` layout.
+
 ### Fixed - Tensor compression strategy result validity
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

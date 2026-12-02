@@ -583,7 +583,11 @@ not reinterpret `TensorNetworkStorageEngine` field keys.
 `sharding.tensor_fragment_rpc.enabled` is explicitly true. Startup requires an
 explicit `sharding.shard_id` or non-empty `SHARD_ID`, listener address, server
 certificate, private key, client CA, and non-empty X.509 `identity_bindings`
-mapping to storage principals. It always requires mTLS/client-certificate
+mapping to storage principals and tenant IDs. A principal may have multiple
+certificate identities for rotation, but every identity for that principal
+must name the same tenant. The optional startup projection publisher must use
+an exact configured principal/tenant pair; certificate-to-principal presence
+alone does not authorize a tenant. It always requires mTLS/client-certificate
 verification, fails startup on invalid or unavailable configuration, and
 stops the listener before closing the shared database. The server uses the
 same RocksDB-backed fragment store as its reader. No mapping to tensor-field
@@ -606,7 +610,9 @@ Compatibility: the protobuf addition is additive and leaves existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`
 members change C++ object layout, and `ShardArtifactFragmentStore` adds a
 public C++ API, so consumers must rebuild against matching headers;
-mixed-version binary ABI compatibility is not claimed. COMMIT/ABORT clients
+mixed-version binary ABI compatibility is not claimed. Existing opt-in
+fragment-serving configurations must add `tenant_id` to each identity binding
+and keep each principal mapped to only one tenant. COMMIT/ABORT clients
 must send the coordinator ID recorded at PREPARE; older clients that omit it
 are rejected by authenticated servers. There is no compatibility fallback.
 

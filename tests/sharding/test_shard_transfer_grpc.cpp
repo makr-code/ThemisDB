@@ -1100,7 +1100,7 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
         (root.path / "trusted-clients.pem").string();
     server_config.tensor_fragment_shard_id = "shard-a";
     server_config.tensor_fragment_identity_bindings.push_back(
-        {"x509_subject_alternative_name", "node1.test", "principal-a"});
+        {"x509_subject_alternative_name", "node1.test", "principal-a", "tenant-a"});
     server_config.tensor_fragment_reader =
         [payload, digest](const std::string& principal,
                          const std::string& shard_id,
@@ -1120,6 +1120,21 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
         return themis::sharding::TensorFragmentPayload{
             std::vector<uint8_t>(stored_bytes.begin(), stored_bytes.end()), digest};
     };
+
+    auto missing_tenant_config = server_config;
+    missing_tenant_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    missing_tenant_config.tensor_fragment_identity_bindings.front().tenant_id.clear();
+    ShardRPCServer missing_tenant_server(missing_tenant_config);
+    EXPECT_FALSE(missing_tenant_server.start());
+
+    auto conflicting_tenant_config = server_config;
+    conflicting_tenant_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    conflicting_tenant_config.tensor_fragment_identity_bindings.push_back(
+        {"x509_subject_alternative_name", "node3.test", "principal-a", "tenant-b"});
+    ShardRPCServer conflicting_tenant_server(conflicting_tenant_config);
+    EXPECT_FALSE(conflicting_tenant_server.start());
 
     ShardRPCServer server(server_config);
     ASSERT_TRUE(server.start());
@@ -1328,7 +1343,7 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
     config.tls_ca_cert_path = (root.path / "trusted-clients.pem").string();
     config.tensor_fragment_shard_id = "shard-a";
     config.tensor_fragment_identity_bindings.push_back(
-        {"x509_subject_alternative_name", "node1.test", "principal-a"});
+        {"x509_subject_alternative_name", "node1.test", "principal-a", "tenant-a"});
     config.tensor_fragment_reader =
         [store](const std::string& principal, const std::string& shard,
                 const std::string& artifact, uint64_t max_bytes) {

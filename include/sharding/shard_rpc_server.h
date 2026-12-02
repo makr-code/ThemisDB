@@ -106,13 +106,15 @@ public:
         std::shared_ptr<ShardTransferStore> transfer_store;
 
         /**
-         * @brief Maps exact authenticated X.509 identities to storage principals
-         *        allowed to request tensor fragments.
+         * @brief Maps an exact authenticated X.509 identity to one tenant-bound storage principal.
+         * @note Multiple identity values may map to the same principal only when
+         *       they all name the same tenant; one principal cannot span tenants.
          */
         struct FragmentFetchIdentityBinding {
             std::string property_name;   ///< Exact authenticated X.509 property name.
             std::string property_value;  ///< Exact value provided by gRPC authentication.
             std::string principal_id;    ///< Storage authorization principal for this identity.
+            std::string tenant_id;       ///< Tenant exclusively authorized for this principal.
         };
 
         /**
@@ -123,8 +125,8 @@ public:
          * @param max_bytes Request's enforced response-size ceiling.
          * @return Payload and its lowercase SHA-256, or empty when not found.
          * @note Called concurrently by gRPC workers. Implementations must be
-         *       thread-safe, enforce tenant/authorization rules not represented
-         *       by the principal, honor max_bytes, and never return partial data.
+         *       thread-safe, return only data authorized for the principal's
+         *       configured tenant, honor max_bytes, and never return partial data.
          */
         using TensorFragmentReader = std::function<std::optional<TensorFragmentPayload>(
             const std::string& principal_id,
@@ -180,7 +182,7 @@ public:
         std::string tensor_fragment_shard_id;
         /// Storage-owner callback. If absent, the fragment RPC is unavailable.
         TensorFragmentReader tensor_fragment_reader;
-        /// Explicit client certificate identities allowed to invoke the reader.
+        /// Explicit client certificate identities mapped to a single-tenant principal.
         std::vector<FragmentFetchIdentityBinding> tensor_fragment_identity_bindings;
         /// Hard response limit enforced before streaming.
         uint64_t max_tensor_fragment_bytes = 64ULL * 1024ULL * 1024ULL;

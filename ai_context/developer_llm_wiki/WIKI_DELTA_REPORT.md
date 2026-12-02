@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 32
+- Changed: 47
 
 ## Added
 
@@ -34,34 +34,49 @@ Status: Active
 ## Changed
 
 - CHANGELOG.md
+- ROADMAP.md
+- ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - ai_context/developer_llm_wiki/EXCERPT.md
+- ai_context/developer_llm_wiki/LLM_SKILLS.md
+- docs/aql/AQL_COMPLETE_FEATURE_ROADMAP.md
 - docs/architecture/ADR-excerpt-knowledge-entities.md
-- docs/migration/v2.4-to-v3.0.md
+- docs/code_maturity_report.md
+- docs/de/apis/apis_graphql.md
+- docs/de/aql/aql_mutations_guide.md
+- docs/de/aql/aql_mutations_reference.md
+- docs/operability/RUNBOOK_DISTRIBUTED_TENSOR.md
+- docs/packaging/runtime-layout.md
+- include/analytics/automl.h
+- include/analytics/model_serving.h
+- include/llm/lora_framework/lora_orchestrator.h
+- include/llm/lora_framework/training_snapshot.h
+- include/query/mutation_executor.h
 - include/security/pki_key_provider.h
-- include/sharding/raft_log.h
+- include/sharding/metadata_shard.h
 - include/sharding/shard_rpc_server.h
-- include/training/adalora_training_pipeline.h
-- include/utils/zstd_codec.h
-- src/acceleration/PERFORMANCE_EXPECTATIONS.md
-- src/agent_skills/ARCHITECTURE.md
-- src/agent_skills/README.md
+- include/storage/mvcc_snapshot_pins.h
 - src/agent_skills/ROADMAP.md
-- src/auth/CHANGELOG.md
-- src/auth/ROADMAP.md
-- src/auth/SECURITY.md
-- src/exporters/PERFORMANCE_EXPECTATIONS.md
-- src/importers/PERFORMANCE_EXPECTATIONS.md
-- src/ingestion/PERFORMANCE_EXPECTATIONS.md
+- src/analytics/API.md
+- src/analytics/ARCHITECTURE.md
+- src/analytics/CHANGELOG.md
+- src/analytics/ROADMAP.md
+- src/api/ARCHITECTURE.md
+- src/api/ROADMAP.md
+- src/distributed_tensor/ARCHITECTURE.md
+- src/distributed_tensor/README.md
+- src/distributed_tensor/ROADMAP.md
+- src/distributed_tensor/SECURITY.md
+- src/llm/ARCHITECTURE.md
 - src/llm_wiki/ROADMAP.md
-- src/projects/PERFORMANCE_EXPECTATIONS.md
-- src/security/ARCHITECTURE.md
-- src/security/ROADMAP.md
+- src/query/API.md
+- src/query/AQL_MUTATIONS_ROADMAP.md
+- src/query/ARCHITECTURE.md
+- src/query/README.md
+- src/query/ROADMAP.md
 - src/server/ARCHITECTURE.md
+- src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md
 - src/server/ROADMAP.md
 - src/sharding/API.md
-- src/sharding/OPERATIONS.md
-- src/sharding/ROADMAP.md
-- src/training/ARCHITECTURE.md
-- src/training/FUTURE_ENHANCEMENTS.md
-- src/training/README.md
-- src/training/ROADMAP.md
+- src/sharding/DOXYGEN.md
+- src/sharding/RUNBOOK.md
+- src/storage/API.md

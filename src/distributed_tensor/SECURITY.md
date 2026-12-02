@@ -1,6 +1,6 @@
 # Distributed Tensor Module Security Notes
 
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-12-02
 **Source level:** Level 1 — module implementation
 **SOT domain:** security
 **Canonical references:** `include/distributed_tensor/integrity_verification.h`, `include/distributed_tensor/distributed_planner.h`, `include/distributed_tensor/graph_summary_projection.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `proto/sharding/shard_rpc.proto`, `include/distributed_tensor/tensor_storage_strategy.h`, `src/distributed_tensor/integrity_verification.cc`, `src/distributed_tensor/CMakeLists.txt`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`
@@ -57,16 +57,19 @@ the bytes with the trusted manifest digest. This detects mismatch against that
 manifest; it does not authenticate the manifest producer or grant authorization
 to its contents.
 
-The server requires an explicit X.509 identity-to-principal binding and an
-explicit local shard ID. When
+The server requires an explicit X.509 identity-to-principal-and-tenant binding
+and an explicit local shard ID. Each principal is restricted to one configured
+tenant, and the startup publisher must use the exact principal/tenant pair.
+When
 `sharding.tensor_fragment_rpc.enabled` is set, `main_server.cpp` supplies a
 thread-safe RocksDB reader backed by `ShardArtifactFragmentStore`. Its key is
 the versioned `(principal_id, shard_id, artifact_id)` tuple, separate from
 `TensorNetworkStorageEngine` field keys. The store checks size metadata before
 loading payload bytes and verifies the stored SHA-256; the manifest-bound
 adapter performs the final comparison against the trusted manifest. The
-principal must be tenant-bound by host policy, and publishers must persist
-bytes before advertising the matching placement. Missing TLS credentials or
+principal-to-tenant mapping is static operator-managed host policy, not a
+dynamic authorization service. Publishers must persist bytes before
+advertising the matching placement. Missing TLS credentials, tenant IDs, or
 identity bindings fail startup closed. The host integration was built and a
 local minimal-profile startup smoke exercised publication, but production
 configuration, graceful shutdown, and power-loss behavior remain unverified.

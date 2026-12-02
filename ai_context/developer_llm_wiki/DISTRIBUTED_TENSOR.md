@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -63,9 +63,10 @@ end-to-end service:
    peer/principal bindings. An opt-in `main_server` configuration now loads
    validated adapter trains for one tenant and publishes one query projection
    at startup; its source ID is operator-supplied, it does not refresh on
-   writes, and it requires the principal in the mTLS identity bindings. A
-   source check confirms only binding presence; it does not establish that the
-   principal is authorized for the configured tenant. Adapter enumeration and
+   writes, and it requires an exact principal/tenant pair in the mTLS identity
+   bindings. Each principal is configured for one tenant; missing or conflicting
+   assignments fail startup. This is static operator-managed policy, not a
+   dynamic authorization service. Adapter enumeration and
    loading are separate calls, the source ID is an operator label, and
    publication writes payload and manifest records in separate stages.
    A local minimal-profile startup smoke published a projection, and a helper
