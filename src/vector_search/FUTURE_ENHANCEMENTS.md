@@ -48,8 +48,9 @@ Exact model backend not verifiable from final document text alone.
 - Implement and test field-specific routing for `searchMultiField()` (or narrow
   its contract), and define behavior for currently unused `index_name` and
   `ef_search` fields before advertising them as functional configuration.
-- Retain focused tests for manager-owned write validation, including every
-  mutation overload, mismatched dimensions, and NaN/Inf values.
+- Retain focused regression coverage for direct and manager-owned batch
+  validation across mutation overloads, mismatched dimensions, and NaN/Inf
+  values, and add backend-output numerical checks.
 - Validate the current distributed-index behavior, including the hash-based
   `RANGE` alias, shard balancing, and behavior after a shard failure.
 - Define a migration and recovery plan before changing persisted index formats

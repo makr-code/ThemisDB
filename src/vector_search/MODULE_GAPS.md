@@ -90,15 +90,15 @@ shared vector search implementation. It does not claim implementation findings i
 
 ### VS-GAP-06: Write-validation regression evidence
 
-- **Current:** Manager-owned direct and batch writes use
-  `detail::validateVectorWrite`, which requires the `embedding` field, the
-  configured dimension, and finite values. External batch/MVCC mutations are
-  rejected.
-- **Impact:** Source validation exists, but overload-level tests have not been
-  identified as retained execution evidence.
-- **Action:** Add or identify tests for each manager-owned mutation path,
-  NaN/Inf and dimension edge cases, and external batch/MVCC rejection.
-- **Status:** Implemented; test-evidence gap remains open.
+- **Current:** Direct and manager-owned batch write paths validate vector
+  presence, dimension, and finite values via `detail::validateVectorWrite`;
+  external batch and MVCC paths reject before mutation. KNN, filtered KNN, and
+  radius searches reject non-finite queries. Focused tests cover these paths.
+- **Impact:** Callers receive errors on invalid input, but execution evidence
+  for every overload and backend-output numerical quality remains open.
+- **Action:** Retain execution evidence for manager-owned mutation paths and
+  external batch/MVCC rejection, and validate backend outputs across backends.
+- **Status:** Implemented; test and backend-quality evidence gaps remain open.
 
 ## Closed documentation cleanup
 
