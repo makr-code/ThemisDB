@@ -730,13 +730,19 @@ std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
     }
 
     RevocationListPtr crl(X509_CRL_new(), X509_CRL_free);
+    std::unique_ptr<ASN1_TIME, decltype(&ASN1_TIME_free)>
+        last_update(ASN1_TIME_new(), ASN1_TIME_free);
+    std::unique_ptr<ASN1_TIME, decltype(&ASN1_TIME_free)>
+        next_update(ASN1_TIME_new(), ASN1_TIME_free);
     if (!crl ||
         X509_CRL_set_version(crl.get(), 1) != 1 ||
         X509_CRL_set_issuer_name(
             crl.get(), X509_get_subject_name(certificate.get())) != 1 ||
-        X509_gmtime_adj(X509_CRL_get_lastUpdate(crl.get()), -60) == nullptr ||
-        X509_gmtime_adj(X509_CRL_get_nextUpdate(crl.get()), 86'400L) ==
-            nullptr ||
+        !last_update || !next_update ||
+        X509_gmtime_adj(last_update.get(), -60) == nullptr ||
+        X509_gmtime_adj(next_update.get(), 86'400L) == nullptr ||
+        X509_CRL_set1_lastUpdate(crl.get(), last_update.get()) != 1 ||
+        X509_CRL_set1_nextUpdate(crl.get(), next_update.get()) != 1 ||
         X509_CRL_sign(crl.get(), key.get(), EVP_sha256()) == 0) {
         throw std::runtime_error("failed to generate TLS test CRL");
     }

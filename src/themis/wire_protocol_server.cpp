@@ -149,10 +149,15 @@ struct WireTlsContext {
                         throw std::runtime_error(
                             "configured client CRL issuer or signature is invalid");
                     }
-                    if (X509_cmp_time(
-                        X509_CRL_get0_lastUpdate(crl.get()), &now) > 0 ||
-                        X509_cmp_time(
-                        X509_CRL_get0_nextUpdate(crl.get()), &now) < 0) {
+                    const auto* last_update =
+                        X509_CRL_get0_lastUpdate(crl.get());
+                    const auto* next_update =
+                        X509_CRL_get0_nextUpdate(crl.get());
+                    if (last_update == nullptr || next_update == nullptr ||
+                        ASN1_TIME_check(last_update) != 1 ||
+                        ASN1_TIME_check(next_update) != 1 ||
+                        X509_cmp_time(last_update, &now) > 0 ||
+                        X509_cmp_time(next_update, &now) < 0) {
                         throw std::runtime_error(
                             "configured client CRL is outside its validity window");
                     }

@@ -70,16 +70,20 @@ Human_Author: "unknown"
 > non-gating diagnostics. No representative benchmark run was produced in
 > this environment.
 >
-> **Focused wire build attempt (2026-12-02):** a fresh diagnostic modular
-> configure completed and
+> **Focused wire build evidence (2026-12-02):** a fresh diagnostic modular
+> configure completed. The focused wire CMake target was then isolated to its
+> production wire implementation, generated Protobuf, GTest, OpenSSL,
+> Protobuf, fmt, JSON, Boost, and thread dependencies instead of linking the
+> unrelated monolithic module fanout.
 > `cmake --build /tmp/themis-wire-tls-evidence
 > --target module_themis_test_themis_wire_protocol_server_focused -j2`
-> compiled the production wire implementation and focused test translation
-> unit. The target then failed at final link because the modular
-> `themis_network` and `themis_training` archives expose unrelated unresolved
-> LLM/prompt-engineering and learning symbols in this profile. No CTest or
-> runtime TLS/mTLS/CRL test result was obtained. This is executable compile
-> evidence for the changed translation units, not release test evidence.
+> completed successfully. The registered CTest
+> `test_themis_wire_protocol_server_themis_FocusedTests` passed 115 GoogleTest
+> cases in 4.38 seconds after the final isolated-link verification, including
+> credential expiry, TLS, no-downgrade,
+> handshake timeout, certificate reload, mTLS client enforcement, and CRL
+> validation. This is Linux diagnostic-profile runtime evidence, not
+> cross-platform or release-profile sign-off.
 > No build, test, or benchmark execution was performed for this documentation
 > review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness

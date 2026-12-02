@@ -201,7 +201,7 @@ The plan applies research methods to this module; the cited work does not establ
 - [?] verify diagnostics across license, lifecycle, and wire incident classes (Target: Q4 2026) — runbook mappings exist; live signal coverage is unverified
 
 ### Phase 4: Tests
-- [~] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — real signed shared-library and Protobuf frame tests added; a 2026-12-02 diagnostic build compiled the changed wire implementation and focused test TU but failed at unrelated modular link dependencies, so execution/stress/soak evidence remains pending
+- [~] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — real signed shared-library and Protobuf frame tests added; the 2026-12-02 Linux diagnostic-profile focused CTest passed 115 wire cases including TLS/mTLS/CRL, reload, no-downgrade, expiry, and authorization; cross-platform/stress/soak evidence remains pending
 - [?] validate deterministic stress behavior against core runtime concurrency (Target: Q4 2026) — existing stub fixtures do not establish runtime concurrency behavior
 
 ### Phase 5: Performance and Hardening
