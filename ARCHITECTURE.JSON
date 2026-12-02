@@ -38,8 +38,8 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "94d503b81566708f",
-      "size_bytes": "134683",
+      "sha256_prefix": "ab6a88f20c35ba38",
+      "size_bytes": "137408",
       "type": "design"
     },
     {
@@ -817,7 +817,7 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "2644cd6c587013d1"
+      "sha256_prefix": "460683dbc40dd3fe"
     },
     {
       "category": "governance",
@@ -847,7 +847,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "89cbad72be41b429"
+      "sha256_prefix": "9423cc63dbb8b0d7"
     },
     {
       "category": "governance",
@@ -1752,7 +1752,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/EXCERPT_DATA_CONTRACTS.md",
-      "sha256_prefix": "848db2bc34b1572d"
+      "sha256_prefix": "4d6f231f5625a16d"
     },
     {
       "category": "docs",
@@ -1857,7 +1857,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/RAFT_CONSENSUS_DESIGN.md",
-      "sha256_prefix": "c9becb3785c5dc08"
+      "sha256_prefix": "4973309bfb296534"
     },
     {
       "category": "docs",
@@ -2597,7 +2597,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "cc4045f45af07bd7"
+      "sha256_prefix": "2697ea469b20acb9"
     },
     {
       "category": "docs",
@@ -4952,7 +4952,7 @@
     {
       "category": "docs",
       "path": "docs/migration/v2.4-to-v3.0.md",
-      "sha256_prefix": "369a70d213d4b3ce"
+      "sha256_prefix": "65aca9d3035529cd"
     },
     {
       "category": "docs",
@@ -5437,7 +5437,7 @@
     {
       "category": "docs",
       "path": "docs/performance/BENCHMARK_RUNBOOK.md",
-      "sha256_prefix": "419fdb7c585679c9"
+      "sha256_prefix": "70414bfd61edd993"
     },
     {
       "category": "docs",
@@ -7115,14 +7115,14 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-02T12:55:03.435393+00:00",
+  "generated_at": "2026-12-02T14:31:34.524728+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "llm_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-02\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9616,
-    "wiki_generated_at": "2026-12-02T07:18:33+00:00",
-    "wiki_source_hash": "6eef87d901c130ae217b8e62ba13d4f247a7f10dffcdc6ad5bd679fd5cbf3548"
+    "source_count": 9617,
+    "wiki_generated_at": "2026-12-02T13:54:23+00:00",
+    "wiki_source_hash": "adfdc3837efcb3783108a79939be51099adcf2f2c61b170a129401afd78b5ecf"
   },
   "modules": [
     {
@@ -9050,15 +9050,15 @@
   ],
   "schema_version": "1.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "2644cd6c587013d1",
+    "ARCHITECTURE.md": "460683dbc40dd3fe",
     "FUTURE_ENHANCEMENTS.md": "a7ea3f7f0e72090a",
     "ROADMAP.md": "d0ee80311e1e5a73",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
-    "ai_context/api_contracts/": "3a496697687a7f53",
-    "ai_context/developer_llm_wiki/": "de28ce28f440b4aa",
-    "ai_working/": "a873cead642af6a0",
-    "docs/": "05e12b3037054919"
+    "ai_context/api_contracts/": "d5117e070b33e0cc",
+    "ai_context/developer_llm_wiki/": "c1854d4819630288",
+    "ai_working/": "9ec8a71c2513ef4d",
+    "docs/": "64c8c1584204719e"
   },
   "statistics": {
     "ai_working_artifact_count": 40,
