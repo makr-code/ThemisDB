@@ -18,6 +18,8 @@
 
 #include "utils/audit_logger.h"
 #include "utils/error_contracts.h"
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <filesystem>
 #include <fstream>
@@ -67,6 +69,38 @@ public:
 private:
     std::ostringstream captured_;
     std::streambuf* previous_;
+};
+
+class ScopedSpdlogCapture {
+public:
+    explicit ScopedSpdlogCapture(std::ostream& output)
+        : previous_default_(spdlog::default_logger()),
+          previous_named_(spdlog::get("themis_utils")) {
+        auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+        logger_ = std::make_shared<spdlog::logger>("themis_utils", sink);
+        logger_->set_level(spdlog::level::trace);
+        logger_->set_pattern("%v");
+        spdlog::register_or_replace(logger_);
+        spdlog::set_default_logger(logger_);
+    }
+
+    ~ScopedSpdlogCapture() {
+        logger_->flush();
+        spdlog::set_default_logger(previous_default_);
+        if (previous_named_) {
+            spdlog::register_or_replace(previous_named_);
+        } else {
+            spdlog::drop("themis_utils");
+        }
+    }
+
+    ScopedSpdlogCapture(const ScopedSpdlogCapture&) = delete;
+    ScopedSpdlogCapture& operator=(const ScopedSpdlogCapture&) = delete;
+
+private:
+    std::shared_ptr<spdlog::logger> previous_default_;
+    std::shared_ptr<spdlog::logger> previous_named_;
+    std::shared_ptr<spdlog::logger> logger_;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -128,13 +162,18 @@ TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactConfiguredPath) {
                        std::shared_ptr<VCCPKIClient>{},
                        makeConfig(inaccessible_target.string()));
 
-    std::string diagnostic;
+    std::ostringstream spdlog_output;
+    std::string stderr_output;
     {
+        ScopedSpdlogCapture spdlog_capture(spdlog_output);
         ScopedCerrCapture capture;
         ASSERT_NO_THROW(logger.logEvent(nlohmann::json{{"type", "TEST"}}));
-        diagnostic = capture.output();
+        stderr_output = capture.output();
     }
 
+    const auto diagnostic = spdlog_output.str() + stderr_output;
+    EXPECT_FALSE(spdlog_output.str().empty());
+    EXPECT_THAT(diagnostic, testing::HasSubstr("[redacted audit file]"));
     EXPECT_EQ(diagnostic.find(private_dir.string()), std::string::npos);
     EXPECT_EQ(diagnostic.find("customer-secret-audit.log"), std::string::npos);
 
@@ -155,16 +194,71 @@ TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactMixedSeparatorPath
                        std::shared_ptr<VCCPKIClient>{},
                        makeConfig(inaccessible_target.string()));
 
-    std::string diagnostic;
+    std::ostringstream spdlog_output;
+    std::string stderr_output;
     {
+        ScopedSpdlogCapture spdlog_capture(spdlog_output);
         ScopedCerrCapture capture;
         ASSERT_NO_THROW(logger.logEvent(nlohmann::json{{"type", "TEST"}}));
-        diagnostic = capture.output();
+        stderr_output = capture.output();
     }
 
+    const auto diagnostic = spdlog_output.str() + stderr_output;
+    EXPECT_FALSE(spdlog_output.str().empty());
+    EXPECT_THAT(diagnostic, testing::HasSubstr("[redacted audit file]"));
     EXPECT_EQ(diagnostic.find(private_dir.string()), std::string::npos);
     EXPECT_EQ(diagnostic.find("windows-private"), std::string::npos);
     EXPECT_EQ(diagnostic.find("customer-secret-audit.log"), std::string::npos);
+
+    fs::remove_all(private_dir);
+}
+
+TEST(AuditLoggerHardening, HashChainWriterDiagnosticsRedactConfiguredPath) {
+    const fs::path private_dir =
+        fs::temp_directory_path() / "themis-private-writer-04";
+    const fs::path inaccessible_target =
+        private_dir / "customer-secret-chain.jsonl";
+    fs::remove_all(private_dir);
+    fs::create_directories(inaccessible_target);
+
+    HashChainAuditWriterConfig cfg;
+    cfg.log_path = inaccessible_target.string();
+    cfg.chain_head_path = (private_dir / "head.bin").string();
+    cfg.fsync_on_write = false;
+
+    std::ostringstream spdlog_output;
+    {
+        ScopedSpdlogCapture spdlog_capture(spdlog_output);
+        HashChainAuditWriter writer(cfg);
+        writer.write(nlohmann::json{{"type", "TEST"}});
+    }
+
+    const auto diagnostic = spdlog_output.str();
+    EXPECT_FALSE(diagnostic.empty());
+    EXPECT_THAT(diagnostic, testing::HasSubstr("[redacted audit file]"));
+    EXPECT_EQ(diagnostic.find(private_dir.string()), std::string::npos);
+    EXPECT_EQ(diagnostic.find("customer-secret-chain.jsonl"), std::string::npos);
+
+    fs::remove_all(private_dir);
+}
+
+TEST(AuditLoggerHardening, VerifierFailureResultRedactsRequestedPath) {
+    const fs::path private_dir =
+        fs::temp_directory_path() / "themis-private-verifier-04";
+    const fs::path inaccessible_target =
+        private_dir / "customer-secret-chain.jsonl";
+    fs::remove_all(private_dir);
+    fs::create_directories(inaccessible_target);
+
+    AuditLogVerifier verifier;
+    const auto result = verifier.verify_chain(inaccessible_target.string());
+
+    EXPECT_FALSE(result.ok);
+    EXPECT_THAT(result.error_message, testing::Not(
+                                         testing::HasSubstr(private_dir.string())));
+    EXPECT_THAT(result.error_message, testing::Not(
+                                         testing::HasSubstr(
+                                             "customer-secret-chain.jsonl")));
 
     fs::remove_all(private_dir);
 }

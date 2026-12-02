@@ -139,6 +139,30 @@ jobs:
             --target themis_release_critical_tests \
             --parallel "$(nproc)" 2>&1 | tee /tmp/release-critical-build.log
 
+      - name: Build mandatory audit path-redaction test
+        run: |
+          set -euo pipefail
+          cmake --build build-community-release \
+            --target module_utils_test_utils_audit_logger_hardening_focused \
+            --parallel "$(nproc)" 2>&1 | tee /tmp/audit-path-redaction-build.log
+
+      - name: Run mandatory audit path-redaction test
+        run: |
+          set -euo pipefail
+          ctest --test-dir build-community-release \
+            -R '^AuditLoggerPathRedactionFocusedTests$' \
+            --no-tests=error --output-on-failure --timeout 120 \
+            --output-junit "$PWD/build-community-release/audit-path-redaction-tests.xml"
+
+      - name: Publish mandatory audit path-redaction results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: audit-path-redaction-test-results
+          path: build-community-release/audit-path-redaction-tests.xml
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Run release-critical tests
         run: |
           set -euo pipefail

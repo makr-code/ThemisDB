@@ -284,6 +284,35 @@ else()
     message(STATUS "Privacy and Audit Hardening focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_utils_privacy_audit_hardening.cpp")
 endif()
 
+# AuditLogger path-redaction security regression (SEC-04)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_utils_audit_logger_hardening.cpp")
+    add_executable(module_utils_test_utils_audit_logger_hardening_focused
+        test_utils_audit_logger_hardening.cpp
+    )
+    target_include_directories(module_utils_test_utils_audit_logger_hardening_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    target_link_libraries(module_utils_test_utils_audit_logger_hardening_focused PRIVATE
+        ${TEST_LIBS}
+        themis_core
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(module_utils_test_utils_audit_logger_hardening_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+    themis_register_module_test(
+        MODULE utils
+        NAME AuditLoggerPathRedactionFocusedTests
+        TARGET module_utils_test_utils_audit_logger_hardening_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS audit security redaction sec-04
+    )
+endif()
+
 # NERDetectionEngine Focused Tests (Phase A.2 / Phase 2.2 hardening)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_ner_detection_engine.cpp")
     add_executable(module_utils_test_ner_detection_engine_focused
@@ -437,6 +466,7 @@ file(GLOB UTILS_AUTOGEN_PREFIX_TEST_SOURCES
 # Exclude files that are already registered as explicit focused targets
 list(REMOVE_ITEM UTILS_AUTOGEN_PREFIX_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_utils_privacy_audit_hardening.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_utils_audit_logger_hardening.cpp"
 )
 
 foreach(_src IN LISTS UTILS_AUTOGEN_PREFIX_TEST_SOURCES)
