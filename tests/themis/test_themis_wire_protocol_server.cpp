@@ -941,6 +941,29 @@ TEST(WireProtocolTls, SecureStartRequiresCompleteProductionContract) {
         [](std::string_view, const WireRequestContext&) {
             return std::string{};
         });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware BPMN start backend is not configured");
+
+    server.setBpmnStartContextFn(
+        [](const v1::BpmnStartProcessRequest&, const WireRequestContext&) {
+            return std::string{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(
+        diagnostic,
+        "context-aware BPMN task-complete backend is not configured");
+
+    server.setBpmnTaskCompleteContextFn(
+        [](const v1::BpmnTaskCompleteRequest&, const WireRequestContext&) {
+            return std::string{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware BPMN query backend is not configured");
+
+    server.setBpmnQueryContextFn(
+        [](const v1::BpmnQueryInstanceRequest&, const WireRequestContext&) {
+            return std::string{};
+        });
     EXPECT_TRUE(server.startSecure(diagnostic));
     EXPECT_TRUE(diagnostic.empty());
     EXPECT_NE(server.bound_port(), 0u);

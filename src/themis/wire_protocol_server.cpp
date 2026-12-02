@@ -2381,6 +2381,19 @@ bool WireProtocolServer::startSecure(std::string& diagnostic) {
             diagnostic = "context-aware graph backend is not configured";
             return false;
         }
+        if (!bpmn_start_context_fn_) {
+            diagnostic = "context-aware BPMN start backend is not configured";
+            return false;
+        }
+        if (!bpmn_task_complete_context_fn_) {
+            diagnostic =
+                "context-aware BPMN task-complete backend is not configured";
+            return false;
+        }
+        if (!bpmn_query_context_fn_) {
+            diagnostic = "context-aware BPMN query backend is not configured";
+            return false;
+        }
         if (running_) {
             return true;
         }

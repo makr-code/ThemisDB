@@ -785,9 +785,10 @@ public:
      * @return True after listener acceptance starts; false without mutating
      *         listener state when TLS, providers, or context adapters are missing.
      * @note This additive path requires listener-owned TLS, an authentication
-     *       provider, an authorization provider, and context-aware AQL, geo,
-     *       time-series, and graph adapters. Legacy plaintext start() remains
-     *       available only for explicit compatibility callers.
+     *       provider, an authorization provider, context-aware AQL, geo,
+     *       time-series, and graph adapters, and all BPMN context adapters.
+     *       Legacy plaintext start() remains available only for explicit
+     *       compatibility callers.
      */
     [[nodiscard]] bool startSecure(std::string& diagnostic);
     void stop();

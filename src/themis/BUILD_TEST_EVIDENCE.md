@@ -81,7 +81,8 @@ Human_Author: "unknown"
 > `test_themis_wire_protocol_server_themis_FocusedTests` passed 115 GoogleTest
 > cases in 4.38 seconds after the final isolated-link verification. A later
 > secure-start continuation passed 116 cases in 4.59 seconds after the final
-> atomic-validation fix, including
+> atomic-validation fix. The completed secure contract, including all BPMN
+> adapters, passed 118 cases in a fresh run in 4.08 seconds, including
 > credential expiry, TLS, no-downgrade,
 > handshake timeout, certificate reload, mTLS client enforcement, and CRL
 > validation plus complete production-contract admission. This is Linux

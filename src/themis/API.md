@@ -125,9 +125,9 @@ behavior; this summary is not a substitute for their Doxygen comments.
   externally terminated deployments.
 - Production wiring should call `startSecure()` rather than compatibility
   `start()`. `startSecure()` mutates no listener state unless listener-owned
-  TLS, authentication, authorization, and all four context-aware AQL/geo/
-  time-series/graph adapters are present. It returns a diagnostic naming the
-  first missing prerequisite.
+  TLS, authentication, authorization, all four context-aware AQL/geo/
+  time-series/graph adapters, and all three BPMN context adapters are present.
+  It returns a diagnostic naming the first missing prerequisite.
 - `WireProtocolServer` accepts an explicit `tcp::endpoint` constructor for
   configured IPv4/IPv6 bind addresses and ephemeral loopback ports. The
   existing uint16 constructor remains a compatibility overload binding
