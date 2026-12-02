@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,10 @@ Security in the auth module focuses on fail-closed identity validation, resilien
   codes, auth request IDs, mock key material, and retry jitter in auth/security
   code also use OpenSSL `RAND_bytes`; non-cryptographic standard PRNG APIs are
   rejected by `tools/ci/check_auth_security_randomness.py`.
+- LDAP connection pool retry jitter is produced via
+  `auth/detail/ldap_retry_jitter.h` using rejection sampling for unbiased
+  integer output in `[-20, 19]` and throws on missing/failing RNG providers;
+  deterministic coverage is in `tests/auth/test_ldap_retry_jitter_focused.cpp`.
 
 ## Deployment Risks and Follow-ups
 
