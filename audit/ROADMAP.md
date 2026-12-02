@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -600,7 +600,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   `tests/llm/test_lora_adapters.cpp:319`; LoRA-Lifecycle unter TSan.
 - [x] **P2 · AI-08 – Concurrency-Claim belegen oder entfernen** (Target: M0) – Unsupported 1024-request/hardware claim removed from `src/llm/THREADING.md`; process-wide cap documented without TSan or hardware evidence.
 - [ ] **P2 · AI-12 – Timeout-Lücke abgleichen** (Target: M1) – `src/llm/TODO_CRITICAL_GAPS.md:107`; docs now state that synchronous `ILLMPlugin::generate()` cannot guarantee a deadline for a non-cooperative backend; timeout integration evidence remains pending.
-- [x] **P2 · AI-01 – Toten Code entfernen** (Target: M0) – `SyntheticSSMStub` header/source and its benchmark removed; no SSM inference backend is provided.
+- [x] **P2 · AI-01 – Toten Code entfernen** (Target: M0) – `SyntheticSSMStub` header/source and its benchmark removed; no SSM inference backend is provided. Regression `module_llm_test_ssm_stub_removal_focused` verifies absent artifacts, stale CMake-reference rejection, and preservation of the supported SSM interface/state-store boundary; Linux CTest PASS on 2026-12-02.
 
 ### WS6 – CI Fail-Closed & Test-Evidenz
 
