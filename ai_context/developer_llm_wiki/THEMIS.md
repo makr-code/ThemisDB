@@ -80,6 +80,10 @@ readiness is authoritative in `ROADMAP.md`.
   CTest to 116 passing cases in 4.59 seconds. Partial production TLS,
   authentication, authorization, or context-aware backend state is refused
   before acceptance with an explicit diagnostic.
+- Endpoint-based constructors now support explicit IPv4 and IPv6 bind
+  addresses; the prior port constructor remains a `tcp::v4()` compatibility
+  overload. Focused Linux evidence passed 118 cases in 4.56 seconds, including
+  an explicit IPv6 loopback bind.
 
 ## Remaining release gates
 

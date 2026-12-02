@@ -2272,9 +2272,15 @@ void WireProtocolSession::handle_close(const v1::CloseRequest& /*req*/) {
 
 WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
                                        uint16_t                 port)
+    : WireProtocolServer(
+        io_context, tcp::endpoint(tcp::v4(), port))
+{}
+
+WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
+                                       endpoint_t endpoint)
     : io_context_(io_context)
-    , acceptor_(io_context, tcp::endpoint(tcp::v4(), port))
-    , port_(port)
+    , acceptor_(io_context, endpoint)
+    , port_(acceptor_.local_endpoint().port())
     , total_connections_(0)
     , total_messages_(0)
     , running_(false)
@@ -2283,9 +2289,18 @@ WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
 WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
                                        uint16_t                 port,
                                        WireEngineConfig         engines)
+    : WireProtocolServer(
+        io_context,
+        tcp::endpoint(tcp::v4(), port),
+        std::move(engines))
+{}
+
+WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
+                                       endpoint_t endpoint,
+                                       WireEngineConfig engines)
     : io_context_(io_context)
-    , acceptor_(io_context, tcp::endpoint(tcp::v4(), port))
-    , port_(port)
+    , acceptor_(io_context, endpoint)
+    , port_(acceptor_.local_endpoint().port())
     , total_connections_(0)
     , total_messages_(0)
     , running_(false)

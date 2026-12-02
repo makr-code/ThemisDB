@@ -128,6 +128,10 @@ behavior; this summary is not a substitute for their Doxygen comments.
   TLS, authentication, authorization, and all four context-aware AQL/geo/
   time-series/graph adapters are present. It returns a diagnostic naming the
   first missing prerequisite.
+- `WireProtocolServer` accepts an explicit `tcp::endpoint` constructor for
+  configured IPv4/IPv6 bind addresses and ephemeral loopback ports. The
+  existing uint16 constructor remains a compatibility overload binding
+  `tcp::v4()`; endpoint binding errors throw during construction.
 
 ## Compatibility and caller guidance
 

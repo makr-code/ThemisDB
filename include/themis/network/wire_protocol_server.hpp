@@ -751,6 +751,16 @@ public:
 
     /// @brief Minimal constructor (no engine injection; all advanced handlers return redirect errors).
     WireProtocolServer(boost::asio::io_context& io_context, uint16_t port);
+    /**
+     * @brief Construct a listener on an explicit IPv4 or IPv6 endpoint.
+     * @param io_context Boost.Asio I/O context for async network operations.
+     * @param endpoint Requested bind address and port; port zero selects an
+     *        available ephemeral port.
+     * @note Binding occurs during construction, so invalid or occupied
+     *       endpoints throw a `boost::system::system_error`.
+     */
+    WireProtocolServer(boost::asio::io_context& io_context,
+                       endpoint_t endpoint);
 
     /**
      * @brief Engine-injected constructor.
@@ -760,6 +770,10 @@ public:
      * @param engines     Engine references to wire into session handlers.
      */
     WireProtocolServer(boost::asio::io_context& io_context, uint16_t port,
+                       WireEngineConfig engines);
+    /** @brief Engine-injected constructor for an explicit listener endpoint. */
+    WireProtocolServer(boost::asio::io_context& io_context,
+                       endpoint_t endpoint,
                        WireEngineConfig engines);
 
     ~WireProtocolServer();

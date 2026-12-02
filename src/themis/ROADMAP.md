@@ -48,6 +48,8 @@ readiness and blockers.
   certificate/credential rotation scheduling and operational CRL/credential
   revocation distribution. An additive `startSecure()` production gate refuses
   partial listener configuration with an explicit diagnostic before accept.
+  Explicit endpoint construction now supports configured IPv4/IPv6 listener
+  addresses while retaining the port compatibility overload.
   Optional mTLS CRL verification now rejects revoked
   client certificates during handshake when configured.
   AQL, geo, time-series, and graph

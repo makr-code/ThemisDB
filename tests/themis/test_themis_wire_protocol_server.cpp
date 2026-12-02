@@ -472,6 +472,31 @@ TEST(WireProtocolServer, ConstructDestruct) {
     });
 }
 
+TEST(WireProtocolServer, ExplicitLoopbackEndpoint) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    const tcp::endpoint requested(
+        boost::asio::ip::address_v4::loopback(), 0);
+    WireProtocolServer server(ioc, requested);
+    EXPECT_NE(server.bound_port(), 0u);
+}
+
+TEST(WireProtocolServer, ExplicitIpv6LoopbackEndpoint) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    try {
+        WireProtocolServer server(
+            ioc, tcp::endpoint(boost::asio::ip::address_v6::loopback(), 0));
+        EXPECT_NE(server.bound_port(), 0u);
+    } catch (const boost::system::system_error& error) {
+        if (error.code() ==
+            boost::asio::error::address_family_not_supported) {
+            GTEST_SKIP() << "IPv6 loopback unavailable on this host";
+        }
+        throw;
+    }
+}
+
 TEST(WireProtocolServer, InitialStatistics) {
     boost::asio::io_context ioc;
     WireProtocolServer server(ioc, 0);
