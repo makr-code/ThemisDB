@@ -7426,7 +7426,12 @@ Result<void> QueryEngine::executeCTEs(
 query::QueryPlanNode QueryEngine::buildExplainPlan(const ConjunctiveQuery& q) const {
     QueryOptimizer::Plan plan;
     if (secIdx_ != nullptr) {
-        QueryOptimizer opt(*secIdx_);
+        StatisticsCollector* stats_collector = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(config_mutex_);
+            stats_collector = stats_collector_;
+        }
+        QueryOptimizer opt(*secIdx_, stats_collector);
         plan = opt.chooseOrderForAndQuery(q);
     } else {
         // No index manager: emit an un-optimised plan with the original predicate order.

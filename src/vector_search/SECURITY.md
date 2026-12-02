@@ -24,16 +24,19 @@ the integrating service is responsible for access control.
 
 ## Source-supported controls
 
-- Index initialization requires a non-empty namespace and positive dimension.
-- `searchKnn()` validates query dimension. Manager-owned direct and batch writes
-  validate the `embedding` field, configured dimension, and finite values.
-- NaN/Inf write values are rejected by `detail::validateVectorWrite`; retained
-  overload-level test evidence is still required.
+- Index initialization requires a non-empty namespace, positive dimension,
+  and positive HNSW tuning values.
+- Direct and manager-owned batch writes validate the `embedding` field and
+  dimension and reject non-finite values. External batch/MVCC writes reject
+  before mutation. Retained overload-level execution evidence remains open.
+- KNN, filtered KNN, and radius searches reject dimension mismatch and
+  non-finite query values.
 - Optional index encryption controls and an audit-logger hook are exposed by
   `VectorIndexManager`.
 - Save/load and configuration methods expose status failures for their
-  documented error cases; optional-backend shutdown failures may be logged
-  without being propagated, and unsupported backends can follow fallback paths.
+  documented error cases; selected but unavailable advanced backends and
+  advanced-index load/init failures return errors rather than silently falling
+  back. Shutdown save failures remain explicitly reported through `Status`.
 
 These interfaces do not establish that encryption is enabled in a deployment,
 that key management is configured securely, or that audit events are retained.
@@ -42,8 +45,9 @@ Those are deployment responsibilities and require separate evidence.
 ## Risks and required handling
 
 - **Malformed or mismatched vectors:** check operation status and reject
-  failed writes or searches. Keep caller-side schema checks for defense in
-  depth, but do not bypass the manager's validation result.
+  failed writes or searches. The runtime validates supported direct and
+  manager-owned paths, but the caller must still check every returned `Status`.
+  Keep caller-side schema checks for defense in depth.
 - **Optional backend mismatch:** confirm build support and configuration before
   enabling advanced indexing.
 - **Persisted index state:** validate save/load and recovery behavior for the

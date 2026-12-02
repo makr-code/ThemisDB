@@ -161,12 +161,26 @@ jobs:
             --parallel "$(nproc)" 2>&1 | tee /tmp/aql-capability-build.log
 
       - name: Run mandatory AQL capability tests
+        env:
+          THEMIS_CTEST_STRICT_EVIDENCE: "1"
+          THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD: "1"
+          THEMIS_CTEST_EMIT_TEST_OUTPUT: "1"
         run: |
           set -euo pipefail
           ctest --test-dir build-community-release \
             --tests-regex '^(test_aql_parser|test_aql_query_validator|test_aql_with_clause|test_aql_shortest_path)_AqlFocusedTests$' \
             --output-on-failure --no-tests=error --timeout 120 \
+            --output-junit "$PWD/build-community-release/aql-capability-tests.xml" \
             2>&1 | tee /tmp/aql-capability-ctest.log
+
+      - name: Publish mandatory AQL capability test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: aql-capability-test-results
+          path: build-community-release/aql-capability-tests.xml
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload release-critical triage bundle
         if: always()

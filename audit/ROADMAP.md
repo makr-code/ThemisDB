@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -564,7 +564,14 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `tests/gpu/test_gpu_module.cpp` (`SubmitWork_GrantedCaller_Succeeds`,
   `SubmitWork_DegradedResult_IsSerializedAndObservable`, and
   `SubmitWork_GpuAndCpuFailure_ReportsFailed`).
-- [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
+- [x] **P2 · QRY-05 – WITH-Klausel-Tests in Pflicht-CI ausführen** (Target:
+  M3) – der veraltete Root-Skip wurde entfernt; der aktuelle,
+  module-lokale CTest `test_aql_with_clause_AqlFocusedTests` wird im Linux-PR-Gate
+  explizit gebaut und mit strikter No-Skip-/No-Empty-Evidenz sowie JUnit-Artefakt
+  ausgeführt. Erfolgs-, Fehler- und Grenzfälle liegen in
+  `tests/aql/test_aql_with_clause.cpp`. (Umgesetzt: 2026-12-02)
+- [ ] **P2 · QRY-06 – Shortest-Path-Skips abbauen** (Target: M3) –
+  `tests/aql/test_aql_shortest_path.cpp:30`.
 - [ ] **P2 · QRY-08 – Optimizer-Statistiken** (Target: M3) – fehlende Statistiken in `src/query/query_optimizer.cpp:490-552`
   im Explain-Plan kennzeichnen; Statistik-Sammlung beim Start/Analyze.
 
@@ -596,11 +603,12 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   alle in `src/STUB_INVENTORY.md` gelisteten aktiven Stubs: Start im Produktionsmodus ohne echtes Backend schlägt fehl.
 - [ ] **P1 · Preview-Kennzeichnung** (Target: M1) – AI-Endpunkte liefern `X-Themis-Feature-Stage: preview`; Aktivierung
   nur über explizites Feature-Flag; Doku in API-Referenz.
-- [ ] **P2 · AI-10 – Vision-/LoRA-Skips beheben** (Target: M3) – `tests/llm/test_llm_vision_encoder.cpp:129`,
-  `tests/llm/test_lora_adapters.cpp:319`; LoRA-Lifecycle unter TSan.
+- [x] **P2 · AI-10 – Vision-/LoRA-Skips beheben** (Target: M3) – Vision-Konstruktorüberladungen sind eindeutig;
+  die vormals übersprungenen Fehlerpfade laufen in den Root- und LLM-Modultests. Gleichzeitiger LoRA-Lifecycle ist
+  regressionsgetestet und wird im nächtlichen TSan-Workflow über `test_lora_adapters_LlmFocusedTests` ausgeführt.
 - [x] **P2 · AI-08 – Concurrency-Claim belegen oder entfernen** (Target: M0) – Unsupported 1024-request/hardware claim removed from `src/llm/THREADING.md`; process-wide cap documented without TSan or hardware evidence.
 - [ ] **P2 · AI-12 – Timeout-Lücke abgleichen** (Target: M1) – `src/llm/TODO_CRITICAL_GAPS.md:107`; docs now state that synchronous `ILLMPlugin::generate()` cannot guarantee a deadline for a non-cooperative backend; timeout integration evidence remains pending.
-- [x] **P2 · AI-01 – Toten Code entfernen** (Target: M0) – `SyntheticSSMStub` header/source and its benchmark removed; no SSM inference backend is provided.
+- [x] **P2 · AI-01 – Toten Code entfernen** (Target: M0) – `SyntheticSSMStub` header/source and its benchmark removed; no SSM inference backend is provided. Regression `module_llm_test_ssm_stub_removal_focused` verifies absent artifacts, stale CMake-reference rejection, and preservation of the supported SSM interface/state-store boundary; Linux CTest PASS on 2026-12-02.
 
 ### WS6 – CI Fail-Closed & Test-Evidenz
 
@@ -1075,7 +1083,19 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   ≥ 70 % Zeilen- und ≥ 60 % Branch-Coverage sind nur vorgeschlagene Schwellen, pending maintainer approval; derzeit
   nicht enforced. Die Modul-Coverage-Gates bleiben für v3.0.0 M3 sign-off offen. Siehe
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md).
-- [ ] **P2 · CI-04 – `pull_request_target`-Guard** (Target: M1) – Lint-Regel: kein Checkout von PR-Head unter `pull_request_target`.
+- [x] **P2 · CI-04 – `pull_request_target`-Guard** (Target: M1) – Repositoryweiter Lint-Guard in
+  `tools/ci/check_workflow_boundaries.py --all`; er verhindert PR-Head-Referenzen und unvertrauenswürdige
+  dynamische Checkouts unter `pull_request_target` und läuft zusätzlich zum geänderten-Dateien-Gate in
+  `gate-pr-core.yml`.
+  - Bestandsprüfung: von den vier Audit-Dateien verwendet aktuell nur `maintenance-housekeeping.yml`
+    tatsächlich `pull_request_target`; `crda.yml` und `gate-workflow-guidelines.yml` prüfen PRs als
+    `pull_request`, während `maintenance-workflow-guardrails-observe.yml` den Trigger nur als
+    Prüfgegenstand nennt. Die Housekeeping-Checkouts bleiben auf den Base-SHA begrenzt.
+  - Regressionen: positive Base-Ref-, negative Head-Ref- und repositoryweite Inventarprüfung in
+    `tools/tests/test_check_workflow_boundaries.py`. Erfolgreiche lokale Evidenz ersetzt weder einen
+    GitHub-Actions-Lauf noch Maintainer-Freigabe.
+  - Traceability: [#8196](https://github.com/makr-code/ThemisDB/issues/8196); Abschluss nach PR-Merge und
+    verknüpfter Gate-Ausführung.
 
 ### WS7 – Kubernetes & Packaging
 
@@ -1362,10 +1382,10 @@ Diese Zuordnung erfasst die 55 Findings, die bei der Erstprüfung kein offenes I
 | [AI-07](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-07) | [#8190](https://github.com/makr-code/ThemisDB/issues/8190) — TaskDecomposer request-boundary slice implemented; close after PR merge and evidence review |
 | [AI-08](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-08) | [#8191](https://github.com/makr-code/ThemisDB/issues/8191) |
 | [AI-09](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-09) | [#8192](https://github.com/makr-code/ThemisDB/issues/8192) |
-| [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) |
+| [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) — Vision-Ambiguität und LoRA-TSan-Coverage behoben |
 | [AI-12](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-12) | [#8194](https://github.com/makr-code/ThemisDB/issues/8194) |
 | [CI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-03) | [#8195](https://github.com/makr-code/ThemisDB/issues/8195) |
-| [CI-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-04) | [#8196](https://github.com/makr-code/ThemisDB/issues/8196) |
+| [CI-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-04) | [#8196](https://github.com/makr-code/ThemisDB/issues/8196) — Guard und Regressionen umgesetzt; Gate-/Maintainer-Nachweis nach Merge |
 | [DIS-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-03) | [#8197](https://github.com/makr-code/ThemisDB/issues/8197) |
 | [DIS-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-04) | [#8198](https://github.com/makr-code/ThemisDB/issues/8198) |
 | [DIS-05](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-05) | [#8199](https://github.com/makr-code/ThemisDB/issues/8199) |

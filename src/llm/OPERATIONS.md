@@ -260,6 +260,13 @@ if (result.status().code() == StatusCode::kPolicyViolation) {
 
 **Scenario:** Request exceeds configured timeout.
 
+Timeouts on `AsyncInferenceEngine` are cooperative. The caller's future is
+resolved promptly with an error and the request cancellation/deadline is
+propagated to the plugin. A cooperative backend stops at its next check; a
+non-cooperative synchronous backend may continue running until its blocking
+call returns. Do not interpret deadline expiry as proof that worker resources
+have already been released or that a backend-side operation was interrupted.
+
 ```cpp
 auto config = CompletionConfig{
     .timeout_ms = 30000  // 30 seconds

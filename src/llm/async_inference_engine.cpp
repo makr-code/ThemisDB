@@ -1015,7 +1015,19 @@ InferenceResponse AsyncInferenceEngine::processRequest(
     // cancellation (and deadline expiry) are checked at every token boundary.
     InferenceRequest effective_request = request.request;
     auto deadline = request.deadline;
+    effective_request.additional_cancellation_tokens.push_back(request.cancel_token);
+    if (deadline != std::chrono::steady_clock::time_point{} &&
+        deadline < effective_request.deadline) {
+        effective_request.deadline = deadline;
+    }
     const bool streaming_mode = static_cast<bool>(effective_request.stream_callback);
+
+    if (effective_request.isCancellationRequested()) {
+        throw std::runtime_error("Request cancelled");
+    }
+    if (effective_request.isDeadlineExceeded()) {
+        throw std::runtime_error("Request timed out");
+    }
 
     if (streaming_mode) {
         spdlog::info(

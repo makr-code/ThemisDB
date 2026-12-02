@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -388,6 +388,7 @@ This execution contract is the active implementation sequence to close hardening
 | **Access Model** | Runtime implementation present; validation incomplete; Wave B evidence pending | ✅ Implementation and focused test sources are present; this does not establish passing build/runtime or release-gate results | ⚠️ Current benchmark source does not support the historical gate/p99/RSS/end-to-end assertions; runtime, build, and representative-hardware verification require revalidation | 🟡 EVIDENCE INCOMPLETE | Revalidate test and benchmark paths with corrected policy/transfer coverage, percentile and RSS measurement, and reproducible threshold enforcement; not explicitly production-ready. See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md) and [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md) |
 
 **Summary:** 
+- [x] **AI-08 / #8191:** Removed the unsupported “1024 concurrent requests on a single GPU” claim. `src/llm/THREADING.md` now states the enforced 8 process-wide / 4 per-model admission bounds and explicitly disclaims hardware throughput and TSan evidence; focused admission source tests cover success, rejection, boundary and cleanup paths.
 - **🔴 CRITICAL blockers (CI execution missing):** 3 (GPU Phase 2-3 tests, Transaction Phase 1-3 tests, Query FTS executor not started)
 - **🟡 HIGH-priority hardening (CI execution pending):** 3 (Auth benchmarks, Server Wave 4-A, LLM Phase 2-5)
 - **🟡 EVIDENCE INCOMPLETE (runtime/performance validation pending):** 1 (Access Model)

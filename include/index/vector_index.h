@@ -175,6 +175,9 @@ public:
     ///       reject nested namespaces; raw writers remain uncoordinated after init.
     /// @param efSearch HNSW efSearch parameter.
     /// @param savePath Optional on-disk directory for auto-save.
+    /// @return Error for invalid lifecycle/configuration values, unavailable
+    ///         selected backends, or unverified persistence state. Advanced
+    ///         backend initialization failures do not fall back silently.
     Status init(std::string_view objectName, int dim, Metric metric = Metric::COSINE,
                 int M = 16, int efConstruction = 200, int efSearch = 64,
                 const std::string& savePath = "");
@@ -336,7 +339,7 @@ public:
     Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
 
     /// @brief Finds the k nearest neighbours of the query vector.
-    /// @param query Query vector; must match the index dimension.
+    /// @param query Query vector; must match the index dimension and contain only finite values.
     /// @param k Number of results to return.
     /// @param whitelistPks Optional set of PKs to restrict the search to
     ///        (pre-filtering); an empty set matches nothing, nullptr is unrestricted.
@@ -376,8 +379,8 @@ public:
     ///
     /// Der Evaluator wird nur fuer den JSON-Kontextvertrag
     /// `themis_json_context_v1` angewendet (Kontext: `const nlohmann::json*`).
-    /// Fuer andere Evaluator-Typen faellt die Methode auf `searchKnn(...)`
-    /// ohne Evaluatorfilter zurueck.
+    /// Andere Evaluator-Typen liefern einen Fehler; es erfolgt kein ungefilterter
+    /// Erfolgs-Fallback.
     std::pair<Status, std::vector<Result>> searchKnnEvaluated(
         const std::vector<float>& query,
         size_t k,
@@ -390,7 +393,7 @@ public:
     /// @param query Query vector; must match the index dimension.
     /// @param k Maximum number of results to return.
     /// @param evaluator Optional evaluator; supported JSON-context evaluators are applied to
-    ///        candidates. Unsupported evaluators retain the legacy unfiltered fallback.
+    ///        candidates. Unsupported evaluators return an error.
     /// @param candidateMultiplier Number of ANN candidates requested per result, clamped to >= 1.
     /// @param whitelistPks Optional set of primary keys restricting candidate generation.
     /// @param request Absolute deadline and cancellation state; not retained after return.
@@ -466,7 +469,7 @@ public:
     };
     
     /// @brief KNN search with post-filtering based on entity attributes.
-    /// @param query Query vector.
+    /// @param query Query vector with the initialized dimension and finite values only.
     /// @param k Number of results to return.
     /// @param filters Attribute filters applied after HNSW search.
     /// @param candidateMultiplier Fetch k*multiplier candidates from HNSW before filtering.
@@ -478,10 +481,12 @@ public:
     ) const;
     
     /// @brief KNN search with pre-filtering via SecondaryIndexManager.
-    /// @param query Query vector.
+    /// @param query Query vector with the initialized dimension and finite values only.
     /// @param k Number of results to return.
     /// @param filters Attribute filters used to generate a PK whitelist.
-    /// @param secondaryIdx Optional SecondaryIndexManager for whitelist generation.
+    /// @param secondaryIdx SecondaryIndexManager required when @p filters is non-empty.
+    /// @return Error for a missing secondary manager, unsupported operators, scan
+    ///         failures, invalid configuration, or a whitelist over the configured limit.
     std::pair<Status, std::vector<Result>> searchKnnPreFiltered(
         const std::vector<float>& query,
         size_t k,
@@ -492,8 +497,8 @@ public:
     // ===== Radius Search (Epsilon Neighbors) =====
     
     /// @brief Finds neighbours within the distance threshold.
-    /// @param query Query vector, with the index dimension.
-    /// @param epsilon Maximum distance.
+    /// @param query Query vector with the initialized dimension and finite values only.
+    /// @param epsilon Finite, non-negative maximum distance.
     /// @param max_results Maximum results, or zero for no limit. The non-HNSW
     ///        path selects the closest results from its available candidates.
     /// @param whitelistPks Optional candidate keys; an empty set matches
@@ -513,8 +518,8 @@ public:
     ///
     /// Der Evaluator wird nur fuer den JSON-Kontextvertrag
     /// `themis_json_context_v1` angewendet (Kontext: `const nlohmann::json*`).
-    /// Fuer andere Evaluator-Typen faellt die Methode auf
-    /// `searchKnnRadius(...)` ohne Evaluatorfilter zurueck.
+    /// Andere Evaluator-Typen liefern einen Fehler statt eines ungefilterten
+    /// Erfolgs-Fallbacks.
     std::pair<Status, std::vector<Result>> searchKnnRadiusEvaluated(
         const std::vector<float>& query,
         float epsilon,
@@ -523,7 +528,15 @@ public:
         const std::vector<std::string>* whitelistPks = nullptr
     ) const;
     
-    /// Radius search mit Pre-Filtering via SecondaryIndexManager
+    /// @brief Radius search with pre-filtering via SecondaryIndexManager.
+    /// @param query Query vector with the initialized dimension and finite values only.
+    /// @param epsilon Finite, non-negative maximum distance.
+    /// @param max_results Maximum result count, or zero for no result limit.
+    /// @param filters Attribute filters used to generate the candidate whitelist.
+    /// @param secondaryIdx Required when @p filters is non-empty; scan failures,
+    ///        unsupported operators, or configuration errors return no results.
+    /// @return Search status and radius results, or an error without results for
+    ///         invalid, unavailable, or degraded filtering dependencies.
     std::pair<Status, std::vector<Result>> searchKnnRadiusPreFiltered(
         const std::vector<float>& query,
         float epsilon,

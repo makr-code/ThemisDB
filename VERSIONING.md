@@ -1,7 +1,7 @@
 # ThemisDB — Versioning Policy
 
 > **Status:** Active  
-> **Applies to:** All ThemisDB editions (MINIMAL, COMMUNITY, ENTERPRISE, MILITARY, HYPERSCALER)
+> **Applies to:** All ThemisDB editions (Minimal, Community, Enterprise, Military, Hyperscaler)
 
 This document defines the versioning scheme, release cadence, and support lifecycle for ThemisDB.
 

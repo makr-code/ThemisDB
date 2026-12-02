@@ -42,10 +42,10 @@ Check:
 
 Confirm that the query dimension matches the index. The metric is configured
 when the index is initialized; search requests do not pass an independent metric.
-For manager-owned entity writes, confirm the status from
-`detail::validateVectorWrite`: the supported `embedding` field, configured
-dimension, and all values must be valid and finite. Externally managed batch and
-MVCC overloads currently reject the operation before mutation.
+For manager-owned entity writes, check the returned status: the supported
+`embedding` field, configured dimension, and all values must be valid and
+finite. Externally managed batch and MVCC overloads reject before mutation;
+they are not degraded write paths.
 
 ### 2. Check the status object and logs
 
@@ -80,10 +80,11 @@ If the index is unexpectedly empty after restart or fails to load, confirm:
 
 Advanced backend failure behavior depends on the selected backend. FAISS-based
 advanced configurations return an error when `THEMIS_GPU_ENABLED` support is
-missing. ScaNN does not require that flag. If DiskANN support is not compiled in,
-initialization warns, disables that advanced configuration, and continues on
-the standard indexing path. Check the selected backend and build configuration
-before investigating deeper index corruption.
+missing. ScaNN does not require that flag. A DiskANN request without compiled
+support or a valid path, and an advanced-index load/init failure, return an
+error and leave the manager unusable instead of silently continuing on HNSW.
+Check the selected backend and build configuration before investigating deeper
+index corruption.
 
 ## Recovery actions
 

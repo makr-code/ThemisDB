@@ -40,7 +40,7 @@ Core lifecycle functions and declarations:
 
 Entity mutation is available as direct-commit, `WriteBatchWrapper`, and
 `TransactionWrapper` overloads of `addEntity`, `updateEntity`, and `removeByPk`.
-Each returns `Status`. Manager-owned direct and batch writes call
+Each returns `Status`. Manager-owned direct and batch add/update writes call
 `detail::validateVectorWrite`, which requires the `embedding` field, a matching
 dimension, and finite values. External `WriteBatchWrapper` and MVCC mutation
 overloads are intentionally rejected until commit-aware publication exists;
@@ -55,9 +55,11 @@ they do not stage or mutate vector state.
 
 `searchKnn(const std::vector<float>& query, size_t k, const std::vector<std::string>* whitelistPks = nullptr)`
 returns `std::pair<Status, std::vector<Result>>`. A query whose dimension differs
-from the initialized index returns a failed status. `Result` contains the
-primary key and distance; lower distances rank first. L2 returns squared L2,
-COSINE returns `1 - cosine`, and DOT returns the negative dot product.
+from the initialized index returns a failed status. Non-finite query values are
+rejected with an error status on KNN, filtered KNN, and radius search paths.
+`Result` contains the primary key and distance; lower distances rank first. L2
+returns squared L2, COSINE returns `1 - cosine`, and DOT returns the negative
+dot product.
 
 ### Metric model
 
@@ -155,13 +157,18 @@ The API expects the following invariants to hold:
 A caller should treat the following as expected failure cases rather than as hidden non-failures:
 
 - query dimension mismatch,
-- vector-dimension mismatch (query and batch/MVCC entity-write overloads),
-- malformed, mismatched, or non-finite input vectors,
-- unsupported advanced backend configuration (not every unavailable backend
-  fails initialization; for example, unavailable DiskANN falls back to the
-  standard indexing path),
+- manager-owned write vector-dimension mismatch,
+- malformed or non-finite input vectors,
+- unsupported advanced backend configuration (for example unsupported DiskANN,
+  missing DiskANN path, or advanced index load/init failure),
 - storage drift requiring rebuild or reindex,
 - resource exhaustion under high cardinality or sustained concurrency.
+
+Evaluator-filtered paths fail closed for unsupported evaluator types; they no
+longer degrade to unfiltered success. Pre-filtered paths require a
+`SecondaryIndexManager` when filters are provided, and secondary-index scan
+failures or unsupported pre-filter operators return errors instead of unfiltered
+success.
 
 Manager-owned write paths reject NaN/Inf values through
 `detail::validateVectorWrite`. Focused test execution for every overload remains
