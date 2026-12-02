@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "unknown"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,6 +21,15 @@ All notable changes to the training module are documented here.
 The format is based on Keep a Changelog.
 
 ## [Unreleased]
+
+### Changed
+- **AdaLoRA serving boundary**: native training now returns the exported GGUF
+  artifact without loading it directly into `LlamaWrapper`. Serving requires
+  the authorized artifact admission and publication path. Removed the
+  `AdaLoRATrainingConfig::load_for_inference` option; this is a breaking public
+  C++ API change with no compatibility shim. Tracked by
+  [#8652](https://github.com/makr-code/ThemisDB/issues/8652); see the
+  [v2.4-to-v3.0 migration guide](../../docs/migration/v2.4-to-v3.0.md#native-adalora-artifact-handoff).
 
 ### Added
 - **Source-neutral TinyLlama AdaLoRA path**: introduce bounded `ITrainingSampleProvider` batches, adapt AQL and read-only docs.db sources to the same consumer, retain full documentation chunks in generated RocksDB imports, and export source identity in GGUF metadata. Caller authorization and cryptographic artifact signing remain open production gates.

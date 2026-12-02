@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -199,13 +199,18 @@ helpers ([`model_serving.cpp:240`](model_serving.cpp),
 and deserialize its fitted state
 ([`forecasting.h:318`](../../include/analytics/forecasting.h)), but that
 format does not supply durable registry identity or authorization.
-`AutoMLModel::serialize()` saves metadata only, not the trained model or
-preprocessing state; `deserialize()` does not restore the model pointer
-([`automl.cpp`](automl.cpp)). The serving registry rejects untrained model
-instances and rejects metadata-only loads even when the supplied digest matches.
-Direct AutoML prediction and explanation reject untrained and moved-from
-instances with `std::logic_error`. These fail-closed changes do not implement
-trained-model persistence. An internal
+`AutoMLModel::serialize()` emits versioned inference snapshots for trained
+`LINEAR_REGRESSION` and `DECISION_TREE` models. The tree format preserves the
+node graph, tree parameters, classifier probabilities and label order, plus
+feature names, polynomial-expansion state, scaler values and feature
+importance. Deserialization validates tree indices, unique parentage,
+reachability, task/class consistency and finite values before restoring state
+([`automl.cpp`](automl.cpp)). Other algorithms and legacy metadata-only
+snapshots remain untrained, and the serving registry rejects them even when the
+supplied digest matches. Direct AutoML prediction and explanation reject
+untrained and moved-from instances with `std::logic_error`. This
+algorithm-specific snapshot support does not by itself implement durable
+serving activation. An internal
 [`ModelArtifactStore`](model_artifact_store.h) provides a bounded, RocksDB-backed
 core for immutable tenant/kind/model/version payloads. Each artifact is one
 canonical `BaseEntity` record containing metadata and a binary payload field;
@@ -220,7 +225,12 @@ host rather than guessed here. The tenant key is not authentication or
 authorization, and SHA-256 detects content changes but does not establish
 signer provenance. The store does not deserialize or validate model formats.
 Focused real-RocksDB tests assert the BaseEntity representation and restart
-behavior, but their build/CTest result is not yet verified.
+behavior. On 2026-12-02, the three focused AutoML, model-serving and
+model-artifact-store targets built in `build-msvc-windows-release`; their
+registered test wrappers reported 105 passed and two opt-in performance tests
+skipped. The end-to-end regression test covers training, canonical
+`BaseEntity` persistence, database reopen, digest-verified read, serving load
+and prediction parity.
 
 This store is only the persistence core, not the complete lifecycle or
 transport-facing provider. The HTTP server now exposes an authenticated,
@@ -232,16 +242,10 @@ caller-selected tenant. Request/response payloads use the existing
 buffered, and the adapter accepts opaque bytes without model-format validation.
 Thus store state `ACTIVE` means retrievable and digest-verified, not validated
 or safe to load for inference. Per-tenant cardinality/total-byte quotas,
-lineage, aliases, serving activation, MCP/AQL/Skill integration, retention,
-purge and recovery remain unimplemented.
-
-The MCP network ingress currently rejects tenant-scoped identities in
-[`HttpServer::authorizeMcpRequest`](../server/http_server.cpp), while
-[`McpServer::ToolHandler`](../../include/server/mcp_server.h) receives only
-JSON arguments. A client-supplied tenant argument is not an authorization
-context. Artifact MCP exposure therefore requires a trusted request-scoped
-identity and tool-specific authorization; simply removing the existing
-network guard would also expose tools that lack tenant isolation.
+lineage, aliases, automatic serving activation, AQL/Skill integration,
+retention, purge and recovery remain unimplemented. MCP integration is
+explicitly outside this work's scope; this change makes no claim about MCP
+authorization or artifact access.
 
 The store keeps one BaseEntity per artifact in RocksDB rather than using
 `BlobStorageManager`; that first slice can commit the complete entity
@@ -276,10 +280,9 @@ never reports a partial object as ready.
 
 HTTP owns management and model-payload transfer with explicit size/duration
 bounds. Streaming is a target only if the selected blob provider supports it;
-otherwise enforce a configured maximum and bounded buffering. MCP is a thin
-adapter for principal-scoped metadata/lifecycle operations, not a binary
-transport. Skills orchestrate authorized transports and do not provide
-authorization. AQL is limited to bounded, read-only inference using an
+otherwise enforce a configured maximum and bounded buffering. MCP is outside
+the current artifact-lifecycle scope. Skills orchestrate authorized transports
+and do not provide authorization. AQL is limited to bounded, read-only inference using an
 authorized collection and pinned model version. It must not carry model bytes
 or mutate registry state inside query execution.
 Do not introduce a transport-specific registry or duplicate feature-schema

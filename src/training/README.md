@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,11 +51,12 @@ flowchart LR
   TP[TrainingPipeline] -->|selected IDs| ILT[IncrementalLoRATrainer]
   QE[QueryEngine] -->|bounded samples| ILT
   Provider[ITrainingSampleProvider] -->|bounded records| Consumer[AdaLoRATrainingPipeline]
-  Consumer -->|GGUF adapter export| Serving[Existing serving manager]
+  Consumer -->|GGUF artifact only| Artifact[Local artifact output]
+  Artifact -.->|authorized admission and publication required| Serving[Multi-LoRA serving]
 ```
 **Kurzinterpretation:** The DB-backed selection/training path and the provider-based
-AdaLoRA path are separate integrations; exporting an adapter does not prove its
-activation, quality, or latency in serving.
+AdaLoRA path are separate integrations; training exports a local artifact only.
+Admission, publication, activation, quality, and serving latency are separate gates.
 
 The trainer supports bounded reads from its configured training collection
 through an injected `QueryEngine`; invalid collections, query failures, and
@@ -84,12 +85,13 @@ It prefers complete `chunk_` entries and falls back to legacy `doc_` text
 previews. Both produce the same bounded `TrainingSampleRecord` batches for
 `AdaLoRATrainingPipeline::trainFromProvider()`. The consumer freezes the GGUF
 base model, trains the output LoRA factors, checkpoints them, and exports a
-standard GGUF adapter for the existing serving manager.
+standard GGUF adapter as a local artifact. It does not load or promote the
+artifact into serving; a verified admission and publication path is required.
 
 This integration does not itself enforce a caller authorization policy or
 cryptographically sign the exported adapter. Those remain explicit production
 requirements; callers must authorize the source and deployments must gate
-serving on their approved artifact-verification process.
+serving on their approved artifact-verification and publication process.
 
 ## Quickstart (Build/Run)
 

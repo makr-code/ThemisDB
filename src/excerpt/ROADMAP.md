@@ -27,22 +27,40 @@ by [`ROADMAP.md`](../../ROADMAP.md); this module roadmap tracks Excerpt work.
 
 ## In Progress
 
-- [~] EXC-E02 source-binding consistency: validate excerpt source selectors
-  against caller-supplied same-entity binding snapshots without treating a
-  match as authorization or admission. Source/provider ownership and durable
-  admission remain open. (Target: evidence/binding contract gate)
+- [x] EXC-E02 bounded source-binding consistency: validate excerpt source
+  selectors against caller-supplied same-entity binding snapshots without
+  treating a match as authorization or admission. Standalone and Root
+  Community focused targets pass. Authoritative source/provider ownership,
+  rights and durable admission remain open in the broader EXC-E02 gate.
+  (Target: evidence/binding contract gate)
 - [~] EXC-E01/E02 contract quality: retain closed versioned shapes, bounded
   inputs, non-content-bearing errors and separate domain/personal, source,
   evidence and skill identities. (Target: contract gate G2)
 
 ## Planned Features
 
-- [ ] Define authoritative source revision and binding admission contracts,
+- [?] Define authoritative source revision and binding admission contracts,
   including rights, origin, content identity, revocation and host-owned
-  resolution. (Target: source gate)
-- [ ] Add trusted host/storage adapters with atomic base/profile creation,
-  expected-revision writes, durable retries and explicit conflict outcomes.
-  (Target: integration gate G2)
+  resolution. The inspected
+  [`SourceConfig`](../ingestion/API.md#inputs-outputs-and-defaults) identifies
+  an ingestion source by ID, type and location but does not establish immutable
+  revision identity or usage rights. The
+  [`WikipediaRevisionRecord`](../../include/importers/wikipedia_types.hpp) is
+  a Wikipedia-specific revision record, not a shared source contract. The
+  generic [`IAuthorizationPolicy`](../../include/auth/authorization_policy.h)
+  has no approved Excerpt subject/resource mapping or admission role. Before
+  implementation, select the authoritative source owner and define revision
+  identity/digest, locator stability, rights authority and revocation, and
+  trusted-host resolution. (Target: source gate)
+- [?] EXC-E03: Add trusted host/storage adapters with atomic base/profile
+  creation, expected-revision writes, durable retries and explicit conflict
+  outcomes. Blocked until the integration owner selects the canonical host
+  identity/policy provider and a storage adapter contract with atomic
+  conditional writes. The generic `IStorageEngine` interface has no
+  compare-and-write operation; `RocksDBWrapper::TransactionWrapper` is a
+  backend-specific option, not an approved generic contract. Caller-supplied
+  entity/context DTOs must not be treated as trusted authority. (Target:
+  integration gate G2)
 - [ ] Rehearse versioned migration, quarantine, reindex and restore from
   identified deployed Wiki formats after consumer and ownership inventory.
   (Target: migration gate G4)
@@ -58,8 +76,14 @@ by [`ROADMAP.md`](../../ROADMAP.md); this module roadmap tracks Excerpt work.
 ### Phase 1 — Design / API Contract
 
 - [x] Define distinct entity, profile, excerpt and synthesis identities.
-- [~] Define source binding snapshots as consistency inputs; define admission,
-  rights and authoritative resolution before exposing mutation operations.
+- [x] Define caller-supplied source binding snapshots as consistency inputs;
+  bounded snapshot consistency checks are implemented.
+- [?] Select the authoritative source owner and define admission, rights,
+  revision identity, revocation and host resolution before exposing mutation
+  operations; see the source-gate evidence above.
+- [?] Select the trusted host identity/policy provider and approve storage
+  transaction, expected-revision, retry/idempotency and conflict semantics
+  before exposing entity mutation APIs.
 
 ### Phase 2 — Core Implementation
 
@@ -111,7 +135,11 @@ Snapshot checks cannot authenticate or authorize their caller and trust only
 the bounded values passed to them. Source existence, admission, rights,
 fidelity, freshness and atomic publication are unverified. No deployed Wiki
 migration, production serving host, persistence adapter, RAG path or skill
-executor is part of this module slice.
+executor is part of this module slice. The generic `IStorageEngine` contract
+provides key-value operations and scans but no atomic conditional write or
+multi-record transaction. The available RocksDB transaction wrapper is
+backend-specific; no host/storage adapter has been selected or proven for
+atomic base/profile readiness and revision conflict handling.
 
 ## Breaking Changes
 

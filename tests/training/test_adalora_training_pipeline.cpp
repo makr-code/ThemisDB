@@ -147,7 +147,6 @@ TEST(AdaLoRATrainingPipelineTest, ValidatesCheckpointShardLayoutBeforeWarmStart)
     config.epochs = 1;
     config.max_sequence_length = 32;
     config.reallocate_every_steps = 1;
-    config.load_for_inference = false;
 
     enum class Layout { Correct, SwappedSizes, SwappedNames, WrongInput, WrongRank, WrongAlpha };
     const auto write_checkpoint = [&](Layout variant) {
@@ -203,7 +202,7 @@ TEST(AdaLoRATrainingPipelineTest, ValidatesCheckpointShardLayoutBeforeWarmStart)
     EXPECT_TRUE(std::filesystem::is_regular_file(config.adapter_output_path));
 }
 
-TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsAndServesTinyLlamaAdapter) {
+TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlAndExportsTinyLlamaAdapter) {
     const char* model_path_env = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (!model_path_env || !std::filesystem::is_regular_file(model_path_env)) {
         GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";
@@ -291,19 +290,10 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsAndServesTinyLlamaAdapter)
     EXPECT_TRUE(std::filesystem::is_regular_file(checkpoint_path));
     ASSERT_TRUE(std::filesystem::is_regular_file(adapter_path));
     EXPECT_GT(std::filesystem::file_size(adapter_path), 1024u);
-
-    themis::llm::InferenceRequest request;
-    request.prompt = "ThemisDB documentation says its document storage engine is";
-    request.max_tokens = 6;
-    request.temperature = 0.0f;
-    request.lora_adapter_id = training_config.adapter_id;
-    const auto response = model.generate(request);
-    EXPECT_FALSE(response.text.empty());
-    ASSERT_TRUE(response.lora_used.has_value());
-    EXPECT_EQ(*response.lora_used, training_config.adapter_id);
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "training must not bypass artifact admission by loading directly into serving";
 
     training_config.adapter_output_path = (root / "tinyllama_docs_resumed.gguf").string();
-    training_config.load_for_inference = false;
     SingleSampleProvider resume_provider;
     const auto resumed_result = themis::training::AdaLoRATrainingPipeline::trainFromProvider(
         resume_provider, model, training_config);
@@ -314,6 +304,8 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsAndServesTinyLlamaAdapter)
     EXPECT_EQ(readGgufStringMetadata(training_config.adapter_output_path,
                                     "themis.base_model.sha256"),
               model.getLoadedModelFingerprint());
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "checkpoint resume must also leave serving state unchanged";
 
     query_engine.reset();
     indexes.reset();
@@ -403,7 +395,7 @@ TEST(AdaLoRATrainingPipelineTest, RejectsBaseFileChangedAfterModelWasLoaded) {
 }
 #endif
 
-TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseAndServesTinyLlamaAdapter) {
+TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseWithoutImplicitServingActivation) {
     const char* model_path_env = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (!model_path_env || !std::filesystem::is_regular_file(model_path_env)) {
         GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";
@@ -473,16 +465,8 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseAndServesTinyLlamaAdapte
     EXPECT_TRUE(std::isfinite(result.mean_loss));
     EXPECT_TRUE(std::filesystem::is_regular_file(checkpoint_path));
     ASSERT_TRUE(std::filesystem::is_regular_file(adapter_path));
-
-    themis::llm::InferenceRequest request;
-    request.prompt = "ThemisDB stores documents in";
-    request.max_tokens = 6;
-    request.temperature = 0.0f;
-    request.lora_adapter_id = training_config.adapter_id;
-    const auto response = model.generate(request);
-    EXPECT_FALSE(response.text.empty());
-    ASSERT_TRUE(response.lora_used.has_value());
-    EXPECT_EQ(*response.lora_used, training_config.adapter_id);
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "training must produce an artifact without activating it in serving";
 }
 
 } // namespace

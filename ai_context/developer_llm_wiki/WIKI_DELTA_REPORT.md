@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 7
+- Changed: 1
 
 ## Added
 
@@ -33,10 +33,4 @@ Status: Active
 
 ## Changed
 
-- ai_context/api_contracts/excerpt_api_contracts.md
-- ai_context/legacy_status/STATUS_2026_08_01.md
-- docs/ARCHIVED/ai-working-history/LEGACY_SUMMARY.md
-- docs/architecture/EXCERPT_DATA_CONTRACTS.md
-- src/excerpt/README.md
-- src/llm_wiki/ROADMAP.md
-- src/sharding/ROADMAP.md
+- src/excerpt/ROADMAP.md

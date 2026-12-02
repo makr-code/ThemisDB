@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -426,6 +426,19 @@ reported as `registered=false` even when the job is completed. This means
 local artifact completion, runtime residency and cluster activation are
 different outcomes. Its worker count is bounded, but the inspected enqueue path
 has no queue-capacity check and queued items retain training data.
+
+Artifact finalization rejects malformed or empty GGUF, zero tensor descriptors,
+non-LoRA `adapter.type`, missing architecture, mismatched adapter/base identity,
+and provenance that fails the configured verification policy. The adapter ID
+and each base-model identity field present in the validated safetensors metadata
+must match the GGUF metadata. The GGUF parser
+reads metadata and tensor descriptors with `no_alloc=true`; it does not read or
+authenticate tensor bytes. The final GGUF file hash is recorded only in the
+local convenience manifest, so neither that hash nor signed GGUF metadata proves
+that converted tensor bytes are equivalent to the signed safetensors tensors.
+Any future Raft manifest must bind the downloaded file digest for transfer
+integrity, while converter-output equivalence remains a separate admission
+requirement.
 
 [MultiLoRAManager](multi_lora_manager.cpp) rejects same-ID registration
 conflicts using canonical path, SHA-256, base, scale and load options. It hashes

@@ -1608,7 +1608,35 @@ TEST_F(AdapterProvenanceTest, ImportRejectsNonAdapterGguf) {
     orchestrator.setAdapterConverter([](const std::string&, const json& metadata,
                                         const std::string& output) {
         TrainingJobResult result;
-        result.success = writeGgufAdapter(output, metadata, false, "model");
+        result.success = writeGgufAdapter(output, metadata, true, "model");
+        result.gguf_adapter_path = output;
+        result.error = result.success ? std::string{} : "cannot write test GGUF";
+        return result;
+    });
+
+    const auto result = orchestrator.importAdapterPackage("support-de", package.string());
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error.find("structurally valid LoRA adapter"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("support-de"));
+}
+
+TEST_F(AdapterProvenanceTest, ImportRejectsGgufWithoutTensorDescriptors) {
+    const auto root = uniqueTempDir("gguf_no_tensors");
+    const auto package = root / "package";
+    writeAdapterPackage(package, md_);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model = "llama-3-8b";
+    config.training.artifact_root = (root / "artifacts").string();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setAdapterProvenanceVerifier(
+        std::make_shared<AdapterProvenanceVerifier>(svc_,
+            std::set<std::string>{Ed25519SigningService::kKeyId}));
+    orchestrator.setAdapterConverter([](const std::string&, const json& metadata,
+                                        const std::string& output) {
+        TrainingJobResult result;
+        result.success = writeGgufAdapter(output, metadata, false, "lora");
         result.gguf_adapter_path = output;
         result.error = result.success ? std::string{} : "cannot write test GGUF";
         return result;

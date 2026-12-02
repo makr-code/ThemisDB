@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `66b36774013d2ce1`
+- Hash: `b2b58d4e6afdf0f9`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -426,6 +426,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/EXCERPT.md
+- Kategorie: governance_and_docs
+- Hash: `4045b4d24082f683`
+- Titel: Excerpt module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-02"
+
 ## ai_context/developer_llm_wiki/GEO.md
 - Kategorie: governance_and_docs
 - Hash: `25f892b1109f1d96`
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-12-01"
-
-## ai_context/developer_llm_wiki/module_doxygen_artifacts/temporal/direct_doxygen_coverage.md
-- Kategorie: governance_and_docs
-- Hash: `84e5aeb0d5994675`
-- Titel: Module Doxygen Coverage Summary
-- Auszug:
-  - - Module: temporal
-  - - Source mode: direct_doxygen_markers
-  - - Symbol presence ratio: 0.897

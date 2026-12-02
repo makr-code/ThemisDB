@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-23"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,6 +27,20 @@ Exact model backend not verifiable from final document text alone.
 ## Purpose
 
 This runbook is the operator-facing guide for the principal failure modes in the sharding module. It is grounded in the behavior encoded in `shard_router.cpp`, `cross_shard_transaction.cpp`, `wal_manager.cpp`, `health_monitor.cpp`, `auto_rebalancer.cpp`, and `sharding_api_contract.h`.
+
+## Metadata recovery blocked by snapshots
+
+Metadata shard initialization rejects recognized snapshot files because their
+WAL-prefix binding and durability are not established. Existing snapshots
+can therefore make restart unavailable; automatic and explicit shard snapshot
+creation are disabled until a durable anchor exists. Preserve both snapshot
+and WAL files and investigate with the sharding owners; do not delete or move
+them merely to bypass the check. A missing WAL serving-cache prefix also blocks
+recovery. Persistent metadata configured for strong consistency also refuses
+initialization, even without a consensus module: existing WAL records do not
+prove consensus acceptance. Preserve the WAL and reconcile it against
+authoritative committed state with the sharding owners. Do not disable
+consensus to bypass the check.
 
 ## Scenario 1: quorum loss
 
@@ -121,12 +135,14 @@ This runbook is the operator-facing guide for the principal failure modes in the
   it; this includes partition healing, directional TCP loss, bounded latency,
   and semantic terminal-RPC duplicate/order checks. The label is not evidence
   that a GitHub Actions artifact or a non-Linux platform passed.
-- `TransactionProcessCrashRecoveryTests` proves the canonical
-  coordinator/participant objects, WAL replay, locks and RocksDB apply callbacks
-  across process boundaries. The test-only harness uses `fork`/`exec` and file
-  descriptors on POSIX and `CreateProcessW`, restricted inherited pipe handles,
-  bounded pipe reads, and owned process-handle termination/reaping on Windows.
-  This remains pipe-based evidence, not a network transport test.
+- `TransactionProcessCrashRecoveryTests` exercises canonical coordinator and
+  participant objects, WAL replay, locks and RocksDB apply callbacks across
+  process boundaries. The test-only harness uses `fork`/`exec` on POSIX and
+  `CreateProcessW` with restricted pipe handles on Windows. The Windows MSVC
+  modular Release target passed all seven cases once and in three repeated
+  strict CTest runs on 2026-12-02; a later matrix run timed out at 90 seconds
+  and a focused retry passed. This is pipe-based coverage, not network-transport,
+  Raft replication or power-loss evidence.
 - On 2026-11-21, a direct Linux diagnostic executable linked from the
   `test_dis10_real_transport_process_recovery.cpp` source and required production
   objects passed 3/3 real gRPC/mTLS subprocess cases: commit success,

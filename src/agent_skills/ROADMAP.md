@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,14 +27,40 @@ indexed in the [architecture](ARCHITECTURE.md#three-call-and-data-flows).
 
 On 2026-12-01, the standalone Windows/MSVC registry target passed 16 cases;
 5 symlink cases were skipped because symlink creation was not permitted.
+On 2026-12-02, the focused registry suite passed 17 cases with the same five
+symlink skips, including changed/deleted manifests and exact resource digests.
+The subsequent boundary suite passed 22 cases with five symlink skips; it
+exercised byte-limit boundaries, overflow rejection and 1,000-package
+discovery. This functional fixture is not performance evidence.
+The snapshot suite then passed 23 cases with five symlink skips, including
+failed second-root refresh, retained metadata, unavailable files and recovery.
 An isolated CPU-only LLM integration executable passed all 14 selected
 SkillRegistry and SkillDelegationContext cases, including the corrected native
 Asset Impact scenario and adapter digest output. The relevant registry,
 storage, graph, time-series, adapter and test components were freshly built;
 other unchanged dependencies were reused from an earlier build. This focused
 link is not a clean full LLM or monolithic product build.
-The standalone development install also staged the library and public headers;
-an installed consumer build has not yet been verified.
+On 2026-12-02, the isolated LLM focused executable passed 17 selected cases,
+including invalid adapter arguments, registry lifetime, null registration,
+and loading without invoking another tool. The test source was rebuilt and
+the executable relinked against existing snapshot dependencies.
+On 2026-12-02, a fresh isolated Windows/MSVC standalone build and install
+passed an independent consumer smoke test using the installed header and
+library, required dependencies and host-supplied error registry. It exercised
+discovery, loading, resource reads and manifest/resource SHA-256 values.
+The install does not provide a CMake package config; the consumer linked the
+installed library directly. Other platforms and clean product builds remain
+unqualified.
+
+On 2026-12-02, a local exploratory MSVC 19.44 Release probe on Windows 11,
+Core i9-10900K and a fixed NTFS volume created 1,000 manifests totaling
+312,890 bytes (257 instruction bytes each). Across 20 sequential samples
+after fixture creation, nearest-rank p95 was 1,568.09 ms for refresh,
+2.7084 ms for list and 2.5372 ms for one load; whole-process peak working set
+was 10,821,632 bytes including fixture creation. This shared-host, potentially
+warm-cache run is not release-CI evidence or an isolated registry memory
+measurement. Actual filesystem read bytes, resource I/O and backing disk
+identity were not measured; the <=100 ms proposed target is not qualified.
 
 ## Planned Features
 
@@ -68,7 +94,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   error. Include missing/invalid UTF-8 and size-limit cases. Run
   `ctest --test-dir <configured-core-build> -R registry_AgentSkillsFocusedTests --output-on-failure`.
   Success requires explicit header/implementation agreement and no unbounded
-  eager resource hydration. Runtime execution remains pending.
+  eager resource hydration. The focused Windows suite now checks body and
+  description changes, manifest removal, refreshed selection and exact SHA-256
+  values; broader package-revision and host-association acceptance remains open.
 
 ### SKILL-FUNC-02 — Bounded discovery and read cost
 
@@ -89,9 +117,10 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   Choose count/aggregate scan and simultaneous-read/refresh bounds with host
   ownership before promising bounded total work. Zero instruction-body I/O
   is a proposal, not current behavior; use direct helpers, not an I/O facade.
-- **Validation / acceptance:** Add deterministic tiny-limit tests at limit−1,
-  limit and limit+1, an oversized body with valid metadata, invalid limit
-  addition on load, and a 1,000-package generated fixture. If caps are approved,
+- **Validation / acceptance:** The focused suite exercises limit−1, limit and
+  limit+1 for frontmatter, combined manifest, instructions and resources,
+  overflow rejection during refresh even with an empty root, and 1,000
+  generated packages. If caps are approved,
   cap+1 must return the documented error and preserve old metadata, not
   truncate silently. Use the same focused CTest command as SKILL-FUNC-01.
   Separately record discovery/list/load time, bytes and peak memory with
@@ -121,7 +150,10 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 - **Validation / acceptance:** With bounded fixture iterations and barriers,
   prove complete old/new list outputs, failure-retained metadata after a bad
   second root/duplicate name, and errors rather than content when selected
-  files disappear. Preserve existing symlink-replacement regressions; record
+  files disappear. The focused suite now covers second-root errors, retained
+  descriptors, missing manifests and recovery; the concurrent fixture checks
+  complete names but does not deterministically synchronize publication.
+  Preserve existing symlink-replacement regressions; record
   unsupported symlink cases as skips, not passes. Add deterministic
   replacement-window coverage for the approved strategy before relaxing the
   writer restriction. Run the core focused CTest under its existing
@@ -158,11 +190,13 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   (confirm alias with `ctest -N` first). Extend the existing optional-tool
   fixtures for required string inputs, absent success fields on errors,
   deny-before-allow, callback lifetime after host shared-pointer release and
-  selected identity association; define handling for extra JSON fields
+  selected identity association. The focused tests cover the first four and
+  loading without invoking another registered tool; host identity association
+  remains open. Define handling for extra JSON fields
   rather than treating schemas as enforced. Retain null/conflict checks and
   document that registration must be host-serialized unless atomicity is
-  separately provided. Record installed consumer and build-matrix evidence
-  plus clean build-matrix evidence before closure. A host test
+  separately provided. Extend the Windows installed-consumer evidence to the
+  supported build matrix and record clean build-matrix evidence before closure. A host test
   must show load success does not itself invoke a tool/database action.
 
 ## Implementation Phases

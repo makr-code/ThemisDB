@@ -27,6 +27,25 @@ and reconciler work lands. The source/API removal is intentionally breaking;
 there is no shim or migration fallback. See
 [`E2E_ADALORA_REMOVAL_INVENTORY.md`](E2E_ADALORA_REMOVAL_INVENTORY.md).
 
+## Execution update (2026-12-02 — Raft shutdown fencing)
+
+`RaftConsensus::stop()` now closes proposal admission, waits for admitted
+proposals, and joins its worker threads instead of returning while they may
+still reference the object. `start()` reopens admission; direct proposals
+before the first start remain supported. Transport/apply callbacks must have
+finite deadlines and must not re-enter `start()` or `stop()`.
+`RaftConsensusFocusedTests` passed five consecutive CTest runs in
+`build-wal-u1` after the focused target built successfully. The CMake Tools
+build in the active benchmark configuration returned code -1 without output
+or diagnostics, so that configuration is not additional build evidence.
+The manager now also provides a group-scoped quorum-barrier owner read (see the
+current execution update below). Neither mechanism supplies a unique
+cluster-wide owner authority or trainer/publisher enforcement.
+Developer-Wiki synchronization remains open: `WIKI_STATUS.json` was generated
+at 2026-12-02T07:18:33Z, before this lifecycle change, and the existing
+`BUILD_TEST_CI_AND_OPERATIONS.md` has unrelated concurrent edits. No generated
+Wiki artifacts were overwritten.
+
 ## Execution update (2026-11-30)
 
 The dated inventory below is historical; verify current sources before applying
@@ -69,18 +88,30 @@ snapshots remain required. An isolated MSVC run passed 28 selected Raft DB
 tests against existing archives, not a clean build or CTest. One Windows
 compaction test previously failed with access denied; later runs passed and
 the cause remains unconfirmed.
-The proposed quorum-read barrier is not implemented: outstanding consensus
-handles can outlive shard removal, `stop()` does not itself prevent proposals,
-and the committed-entry callback is replaceable. A read must bind the live
-group, committed barrier and DB applier safely before it can be used as an
-authority check. Even that check would not fence a later training or publish.
-An isolated diagnostic reproduced proposals committing after `stop()`, both
-with and without a prior `start()`, and an in-flight proposal committing after
-`stop()` returns. Waiting for in-flight callbacks while holding the shard-manager
-mutex risks a reentrant deadlock; bounded worker joins also do not guarantee
-quiescence. Lifecycle and callback ownership must be resolved together before
-using this path as a read barrier. The diagnostic probes were temporary, not
-retained regression tests; no lifecycle fix has been implemented.
+`RaftShardManager::readOwnerStateWithQuorum()` now commits a recognized no-op
+read barrier bound to `(tenant_id, domain, base_model_digest)` through the
+specified group's normal proposal path, reads the owner projection only after
+the local DB watermark reaches that committed index, and rejects a group
+registration change during the read. The in-process
+three-replica owner test exercises the barrier before and after a leader change;
+malformed and foreign-group barriers are rejected without advancing the DB
+watermark. This is a group-local consistency primitive, not proof that the
+specified group is the cluster's unique authority. The callback remains
+replaceable, but a replaced/disabled applier cannot produce a successful result
+unless the DB watermark proves that this barrier was applied. Training and
+publication still do not enforce the returned epoch.
+Focused test cases also cover unavailable replication, a quorum failure after
+successful reads, and a committed barrier without local DB apply. An isolated
+MSVC build compiled the current Raft consensus, DB applier, shard manager and
+test source and linked existing dependencies; the three focused leader-change,
+missing-apply and malformed-barrier tests passed (3/3). This is not a clean
+build, CTest, or multi-process/network qualification; `vcvars64.bat` still
+reports extension initialization failures.
+`RaftConsensus::stop()` now fences new proposals, drains admitted proposals,
+and joins its workers; callbacks must still have finite deadlines. This
+lifecycle contract does not establish a static DomainKey-to-authority mapping,
+cross-group exclusivity, trainer/publisher fencing, or coordinated snapshot
+recovery.
 Invalidating an in-flight local proposal cannot revoke an already replicated
 log entry: a later leader or current-term proposal may commit that prefix.
 Owner fencing therefore must validate committed state rather than treating a
@@ -101,6 +132,10 @@ states for operator follow-up. Job cancellation now signals the backend;
 the captured reader remains bound to its job and `waitForJob` waits or
 times out. The successful batch test used a real local base model with a
 test-generated compatible GGUF adapter, not a trained adapter.
+The native AdaLoRA pipeline no longer loads its exported artifact directly
+into `LlamaWrapper`; `AdaLoRATrainingConfig::load_for_inference` was removed.
+This closes the local serving bypass, not admission or publication: successful
+training remains artifact production only.
 The MVCC version scans now distinguish binary keys that extend another key
 after a NUL; a real RocksDB regression test reproduces the previous wrong
 snapshot/GC behavior. With isolated compiled objects and existing libraries,
@@ -790,7 +825,8 @@ parallel where interfaces permit.
   - reuses the established native model/training lifecycle and verifies the configured base-model fingerprint;
   - applies `AdaLoRAScheduleParams` (init_r, target_r, tinit, tfinal, deltaT, β1, β2, orth_reg_weight);
   - runs a holdout eval and a baseline eval loss.
-- [ ] Pipeline refactor: remove only `load_for_inference` and the direct `loadLoRA` side effect. Keep existing provider/AQL/docs.db source contracts; the Raft publish entry point requires the orchestrator's pinned snapshot. Return the native adapter artifact and metrics to the same admission path as PEFT (Target: Q1 2027)
+- [x] Remove `load_for_inference` and the direct `loadLoRA` side effect; native training now produces an artifact without changing serving state (Target: Q1 2027)
+- [ ] Adapt the native pipeline to the existing backend seam and return its artifact and metrics to the same admission path as PEFT. Keep provider/AQL/docs.db source contracts; the Raft publish entry point requires the orchestrator's pinned snapshot (Target: Q1 2027)
 - [ ] Use the existing safetensors package and PEFT converter/finalization path. Add native training metadata (`themis.training.engine=native`, actual target names/shapes and backend/device profile, `themis.adapter.rank_pattern`, `themis.training.adalora.*`) through the existing canonical metadata interface; do not add a parallel `AdapterPackageWriter` or signature format (Target: Q1 2027)
 
 **WP-T3: Orchestrator** (`src/llm/lora_framework/lora_orchestrator.cpp`)
@@ -800,6 +836,11 @@ parallel where interfaces permit.
   1. Reuse `verifyPackage()` / `checkStructure()` for package shape, base model, finite metrics and configured size/evaluation limits.
   2. Reuse `finalizeProvenance()`: verify the pinned snapshot, sign canonical safetensors metadata, verify the signature, then regenerate GGUF through the existing converter so signed `themis.*` metadata is preserved.
   3. Reuse `finalizeArtifact()` to validate the final GGUF and compute final file digests.
+     Its current parser checks GGUF metadata and tensor descriptors only; the
+     convenience-manifest file hash is not part of the provenance signature and
+     does not prove tensor-byte equivalence with the signed safetensors package.
+     Before Raft publication, define and test the converter-output integrity
+     contract separately from the manifest's transfer-digest check.
   4. Stream the finalized file into `AdapterBlobStore.putFile()` to compute chunk Merkle roots and persist CAS bytes with bounded memory.
 
   Do not sign a separately-authored GGUF metadata schema or run a second admission implementation.

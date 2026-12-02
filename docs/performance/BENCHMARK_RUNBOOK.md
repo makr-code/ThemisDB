@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Human_Author: "ThemisDB Team"
 
 **Version:** 2.0.0  
 **Status:** ✅ Produktionsreif  
-**Letzte Aktualisierung:** 2026-12-01<br>
+**Letzte Aktualisierung:** 2026-12-02<br>
 **Sprache:** Deutsch
 
 > **Zentrale Referenz** für alle Benchmark- und Performance-Tests in ThemisDB
@@ -283,19 +283,33 @@ nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
   now 420 s for W8A, 600 s for W8B, and 180 s for W8C. W8A passed in
   153.25 s and W8B in 231.91 s.
 - W8C required source fixes: DCH-02 no longer emits an item-throughput counter
-  on a zero-measurable-time reservation loop, and DCH-08 batches 100 reads per
-  sample instead of measuring single-read timer granularity. The latest exact
-  W8C rerun passed benchmark plus JSON preparation/postprocessing (3/3, 47.11 s
-  total; W8C 45.49 s), and strict JSON validation found no `Infinity` or `NaN`.
-  DCH-08 now pre-generates and prewarms its deterministic shuffled key set, so
-  `flake_cv_pct` measures within-run CV over 500 batches of 100 steady-state
-  reads, not key generation or cold-cache behavior. Its seven repeated values
-  were 7.708-31.767%, all above the unchanged 3% warning threshold. This
-  remains an observed shared-host noise warning, not a CTest failure or a
-  certified performance baseline.
+  on a zero-measurable-time reservation loop. DCH-08 pre-generates and prewarms
+  its deterministic shuffled key set outside timing and measures exactly
+  50,000 steady-state reads per Google Benchmark iteration. Each repeated
+  sample runs for at least one second; the W8 reporter excludes aggregate rows
+  and computes sample CV from iteration-level `real_time` values. Fewer than
+  two repetitions cannot pass the CV gate. The 2026-12-02 exact W8C rerun
+  passed benchmark and JSON preparation/postprocessing (3/3, 43.12 s total;
+  W8C 41.47 s), with finite JSON. Its seven repeated values produced a 12.568%
+  CV against the unchanged 3% warning threshold, so SGATE-W8-04 remains
+  unmet. Other CMake/Ninja jobs were active on this shared host during the
+  validation window, so this is not a controlled dedicated-runner baseline.
+  A subsequent isolated rerun also could not start while unrelated builds
+  remained active; no clean-run result is claimed.
+  Earlier 7.708-31.767% values measured within-run batch CV and are not
+  comparable to the corrected across-repetition gate metric.
 - Two LLM build blockers were corrected while rebuilding W8C:
   `LlamaCppPlugin` now tracks and forwards its streaming callback consistently,
   and `inference_engine_enhanced.cpp` includes `llm/inference_admission.h`.
+
+### ConfigPathResolver Windows link verification - 2026-12-02
+
+- The freshly rebuilt `bench_config_path_resolver` compiled both its benchmark
+  and `src/config/config_path_resolver.cpp`, then linked successfully on the
+  Windows Release configuration. Its focused CTest and benchmark-result
+  preparation/postprocessing passed 3/3 in 16.58 s; the benchmark itself took
+  15.45 s. This closes the previously unverified fresh-link check for this
+  target; it is not a broader config-module build certification.
 
 ### Projektstruktur
 

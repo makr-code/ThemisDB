@@ -1162,14 +1162,42 @@ TEST_F(RaftDbStateMachineTest, OwnerTransitionSurvivesInProcessRaftLeaderChange)
     const auto moved = RaftDbStateMachine::encodeOwnerTransitionCommand(
         "group-a", key, 1, "owner-a", "owner-b");
     elect(0, 1);
+    const auto unavailable_read =
+        replicas[0].manager->readOwnerStateWithQuorum("group-a", key);
+    EXPECT_EQ(unavailable_read.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(unavailable_read.consistency,
+              RaftDbStateMachine::OwnerReadResult::Consistency::LOCAL_SNAPSHOT);
+    EXPECT_EQ(unavailable_read.quorum_barrier_index, 0);
+    const auto before_quorum = replicas[0].machine->getAppliedWatermark();
+    ASSERT_TRUE(before_quorum.watermark.has_value());
+    EXPECT_EQ(before_quorum.watermark->index, 0);
     wire(0);
     ASSERT_EQ(replicas[0].raft->proposeWithIndex(first), std::optional<uint64_t>{1});
+    const auto first_read =
+        replicas[0].manager->readOwnerStateWithQuorum("group-a", key);
+    ASSERT_EQ(first_read.status, RaftDbStateMachine::Status::READY) << first_read.error;
+    EXPECT_EQ(first_read.consistency,
+              RaftDbStateMachine::OwnerReadResult::Consistency::QUORUM_COMMITTED);
+    EXPECT_EQ(first_read.quorum_barrier_index, 2);
+    ASSERT_TRUE(first_read.owner.has_value());
+    EXPECT_EQ(first_read.owner->epoch, 1);
+    ASSERT_TRUE(first_read.watermark.has_value());
+    EXPECT_EQ(first_read.watermark->index, first_read.quorum_barrier_index);
     catch_up(0);
     elect(1, 2);
     EXPECT_EQ(replicas[1].raft->getCurrentTerm(), 2);
     wire(1);
-    ASSERT_EQ(replicas[1].raft->proposeWithIndex(moved), std::optional<uint64_t>{2});
-    ASSERT_EQ(replicas[1].raft->proposeWithIndex(first), std::optional<uint64_t>{3});
+    ASSERT_EQ(replicas[1].raft->proposeWithIndex(moved), std::optional<uint64_t>{3});
+    ASSERT_EQ(replicas[1].raft->proposeWithIndex(first), std::optional<uint64_t>{4});
+    const auto moved_read =
+        replicas[1].manager->readOwnerStateWithQuorum("group-a", key);
+    ASSERT_EQ(moved_read.status, RaftDbStateMachine::Status::READY) << moved_read.error;
+    EXPECT_EQ(moved_read.consistency,
+              RaftDbStateMachine::OwnerReadResult::Consistency::QUORUM_COMMITTED);
+    EXPECT_EQ(moved_read.quorum_barrier_index, 5);
+    ASSERT_TRUE(moved_read.owner.has_value());
+    EXPECT_EQ(moved_read.owner->epoch, 2);
+    EXPECT_EQ(moved_read.owner->owner, "owner-b");
     catch_up(1);
     for (const auto& replica : replicas) {
         const auto state = replica.machine->getOwnerState(key);
@@ -1179,9 +1207,91 @@ TEST_F(RaftDbStateMachineTest, OwnerTransitionSurvivesInProcessRaftLeaderChange)
         EXPECT_EQ(state.owner->epoch, 2);
         EXPECT_EQ(state.owner->owner, "owner-b");
         EXPECT_EQ(state.owner->outcome, RaftDbStateMachine::OwnerOutcome::STALE);
-        EXPECT_EQ(state.watermark->index, 3);
+        EXPECT_EQ(state.watermark->index, 5);
         EXPECT_EQ(state.watermark->term, 2);
     }
+    replicas[1].raft->setReplicationCallback(
+        [](const std::string&, const themisdb::sharding::AppendEntriesRequest& request) {
+            return themisdb::sharding::AppendEntriesResponse{request.term, false, 0};
+        });
+    const auto no_quorum =
+        replicas[1].manager->readOwnerStateWithQuorum("group-a", key);
+    EXPECT_EQ(no_quorum.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(no_quorum.consistency,
+              RaftDbStateMachine::OwnerReadResult::Consistency::LOCAL_SNAPSHOT);
+    EXPECT_EQ(no_quorum.quorum_barrier_index, 0);
+    const auto after_failure = replicas[1].machine->getAppliedWatermark();
+    ASSERT_TRUE(after_failure.watermark.has_value());
+    EXPECT_EQ(after_failure.watermark->index, 5);
+    EXPECT_EQ(replicas[1].raft->getRaftState().getLog().getCommitIndex(), 5);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerQuorumReadRejectsMissingLocalApply) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "owner-read-no-apply.wal").string();
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    const auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    raft->getRaftState().becomeCandidate();
+    ASSERT_TRUE(raft->isLeader());
+    raft->setCommittedEntriesCallback({});
+
+    const RaftDbStateMachine::OwnerKey key{
+        "tenant-a", "domain-a", std::string(64, 'a')};
+    const auto result = manager.readOwnerStateWithQuorum("group-a", key);
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::STORAGE_ERROR);
+    EXPECT_EQ(result.consistency,
+              RaftDbStateMachine::OwnerReadResult::Consistency::LOCAL_SNAPSHOT);
+    EXPECT_EQ(result.quorum_barrier_index, 0);
+    ASSERT_TRUE(result.watermark.has_value());
+    EXPECT_EQ(result.watermark->index, 0);
+    EXPECT_EQ(raft->getRaftState().getLog().getCommitIndex(), 1);
+}
+
+TEST_F(RaftDbStateMachineTest, OwnerReadBarrierRejectsMalformedAndForeignCommands) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const RaftDbStateMachine::OwnerKey key{
+        "tenant-a", "domain-a", std::string(64, 'a')};
+    const auto valid =
+        RaftDbStateMachine::encodeOwnerReadBarrierCommand("group-a", key);
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{1, 1, valid}).status,
+              RaftDbStateMachine::Status::APPLIED);
+
+    const std::string prefix = "themisdb.lora.owner.read-barrier.v1:";
+    auto invalid_key = key;
+    invalid_key.base_model_digest.front() = 'A';
+    EXPECT_THROW(
+        static_cast<void>(
+            RaftDbStateMachine::encodeOwnerReadBarrierCommand("group-a", invalid_key)),
+        std::invalid_argument);
+
+    EXPECT_EQ(machine_->applyCommittedEntry(
+                  LogEntry{2, 1,
+                      prefix + R"({"schema_version":1,"group_id":"group-b","tenant_id":"tenant-a","domain":"domain-a","base_model_digest":")" +
+                          std::string(64, 'a') + R"("})"})
+                  .status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(machine_->applyCommittedEntry(
+                  LogEntry{2, 1,
+                      prefix + R"({"schema_version":1,"group_id":"group-a","tenant_id":"tenant-a","domain":"domain-a","base_model_digest":")" +
+                          std::string(64, 'A') + R"("})"})
+                  .status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(machine_->applyCommittedEntry(LogEntry{2, 1, prefix + "{}"}).status,
+              RaftDbStateMachine::Status::REJECTED);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
 }
 
 TEST_F(RaftDbStateMachineTest, OwnerRejectsMalformedForeignAndDuplicateFields) {

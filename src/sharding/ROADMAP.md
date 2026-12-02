@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-01
+Last Updated: 2026-12-02
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -547,15 +547,14 @@ durable decision; authoritative decision verification remains open.
 
 ### DIS-10 multi-process evidence boundary
 
-The `TransactionProcessCrashRecoveryTests` target already provides
-process crash/recovery coverage with real coordinator and participant objects,
-persistent WAL state, lock state and RocksDB apply callbacks. Its self-contained
-test harness supports POSIX `fork`/`exec` pipes and Windows child-process pipes
-with explicit inherited handles, timeouts and owned-handle termination. It
-covers coordinator and participant crashes, lost acknowledgements, missing
-participants and recovery after process restart. These cases are registered
-with `DIS-10` labels and are not claimed as real-network, Windows/macOS CI, or
-3–5-node execution evidence.
+The `TransactionProcessCrashRecoveryTests` target exercises process
+crash/recovery with real coordinator and participant objects, persistent WAL
+state, lock state and RocksDB apply callbacks. Its POSIX `fork`/`exec` harness
+has historical Linux evidence. On 2026-12-02 the Windows MSVC modular Release
+target passed all seven cases once and in three repeated strict CTest runs. A
+later matrix run timed out at 90 seconds; a focused retry passed. The `DIS-10`
+registration is not real-network, Windows/macOS CI, or 3–5-node execution
+evidence.
 
 The Linux-only focused integration target
 `DIS10RealTransportProcessRecoveryTests` now adds real gRPC/mTLS participant
@@ -876,6 +875,35 @@ open/in-progress work here.
   `enable_persistence=false` remains volatile by contract. Existing WAL files
   are retained on failure. `MetadataWALRecoveryFocusedTests` registers real
   close/reopen plus path, corruption and foreign-domain failure coverage.
+  Recovery now blocks when any recognized metadata snapshot exists: its
+  checksum and LSN do not prove a durable binding to the WAL prefix. This
+  includes snapshots created by older versions, so an otherwise healthy shard
+  with such files cannot restart. Automatic snapshot creation is disabled and
+  explicit `createPeriodicSnapshot()` requests return false until a durable
+  WAL anchor is available. Preserve existing WAL and snapshots for operator
+  investigation; do not delete them to bypass the check. Without snapshots,
+  the retained WAL must cover the full
+  history, including the bounded serving-cache prefix. Windows MSVC Release
+  `MetadataWALRecoveryFocusedTests` passed in 68.14 s after these guards,
+  including real-file snapshot, evicted-prefix and consensus-mode cases.
+  Its timeout is 300 s for the two 10,001-record campaigns. The rebuilt
+  `TwoPhaseCommitFocusedTests` and `ShardingWALTypeDomainsFocusedTests`
+  also passed (7.92 s and 1.43 s respectively).
+  - Persistent metadata configured for strong consistency now fails
+   initialization before opening its WAL, including when no consensus module
+   is supplied. The previous order appended to the metadata WAL before a
+   consensus proposal;
+   a rejected PUT was reproduced as present after a real WAL reopen using a
+   non-leader Raft adapter. Existing WALs do not identify accepted decisions.
+   Do not disable consensus to bypass this restriction: historical records
+   require reconciliation against authoritative committed state.
+  - Recovery correctness is not closed: live writes do not advance
+   `last_applied_lsn_`; the disabled snapshot path previously ran before the
+   corresponding local mutation. Snapshot durability and binding to its WAL
+   boundary are unproven. A durable metadata-to-consensus decision protocol
+   and reconciliation of historical rejected or timed-out proposals remain
+   necessary before the persistent consensus mode can be enabled.
+   Do not use these snapshots as evidence for safe WAL retention or compaction.
 
 ### Repair worker lifetime and inventory
 

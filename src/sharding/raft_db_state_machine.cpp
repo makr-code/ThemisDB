@@ -30,6 +30,8 @@ namespace {
 using Json = nlohmann::json;
 constexpr std::string_view kCommandPrefix = "themisdb.db.entity.v1:";
 constexpr std::string_view kOwnerCommandPrefix = "themisdb.lora.owner.v1:";
+constexpr std::string_view kOwnerReadBarrierCommandPrefix =
+    "themisdb.lora.owner.read-barrier.v1:";
 constexpr std::string_view kOwnerKeyPrefix = "themisdb.raft.owner-state.v1:";
 constexpr uint32_t kCommandSchemaVersion = 1;
 constexpr uint32_t kWatermarkSchemaVersion = 1;
@@ -54,6 +56,11 @@ struct OwnerCommand {
     uint64_t expected_epoch = 0;
     std::string expected_owner;
     std::string new_owner;
+};
+
+struct OwnerReadBarrierCommand {
+    std::string group_id;
+    RaftDbStateMachine::OwnerKey key;
 };
 
 struct OwnerData {
@@ -170,6 +177,29 @@ bool parseOwnerCommand(std::string_view bytes, OwnerCommand& command) {
     command.expected_owner = json["expected_owner"].get<std::string>();
     command.new_owner = json["new_owner"].get<std::string>();
     return validOwnerCommand(command);
+}
+
+bool parseOwnerReadBarrierCommand(std::string_view bytes,
+                                  OwnerReadBarrierCommand& command) {
+    if (!bytes.starts_with(kOwnerReadBarrierCommandPrefix) ||
+        bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        return false;
+    }
+    const auto json = parseStrictObject(bytes.substr(kOwnerReadBarrierCommandPrefix.size()));
+    if (!json.is_object() || json.size() != 5 ||
+        !json.contains("schema_version") || !json["schema_version"].is_number_unsigned() ||
+        json["schema_version"].get<uint64_t>() != 1 ||
+        !json.contains("group_id") || !json["group_id"].is_string() ||
+        !json.contains("tenant_id") || !json["tenant_id"].is_string() ||
+        !json.contains("domain") || !json["domain"].is_string() ||
+        !json.contains("base_model_digest") || !json["base_model_digest"].is_string()) {
+        return false;
+    }
+    command.group_id = json["group_id"].get<std::string>();
+    command.key = {json["tenant_id"].get<std::string>(),
+                   json["domain"].get<std::string>(),
+                   json["base_model_digest"].get<std::string>()};
+    return validOwnerIdentity(command.group_id) && validOwnerKey(command.key);
 }
 
 std::string ownerStorageKey(std::string_view group_id,
@@ -580,8 +610,11 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
 
     const bool is_database_command = entry.command.starts_with(kCommandPrefix);
     const bool is_owner_command = entry.command.starts_with(kOwnerCommandPrefix);
+    const bool is_owner_read_barrier =
+        entry.command.starts_with(kOwnerReadBarrierCommandPrefix);
     ParsedCommand command;
     OwnerCommand owner_command;
+    OwnerReadBarrierCommand owner_read_barrier;
     std::string parse_error;
     if (is_database_command) {
         if (!parseCommand(entry.command, command, parse_error)) {
@@ -592,6 +625,13 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
             owner_command.group_id != config_.shard_id) {
             return makeResult(Status::REJECTED,
                               "Raft owner command is malformed or belongs to a different group");
+        }
+    } else if (is_owner_read_barrier) {
+        if (!parseOwnerReadBarrierCommand(entry.command, owner_read_barrier) ||
+            owner_read_barrier.group_id != config_.shard_id) {
+            return makeResult(
+                Status::REJECTED,
+                "Raft owner read barrier is malformed or belongs to a different group");
         }
     } else if (themis::sharding::detail::hasRaftTwoPhaseCommitDecisionPrefix(
                    entry.command)) {
@@ -755,6 +795,9 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
             return makeResult(Status::STORAGE_ERROR, "Unable to stage Raft owner state",
                               current.value);
         }
+    } else if (is_owner_read_barrier) {
+        // The committed index is the read's linearization point; only the
+        // shared applied watermark changes for this recognized no-op.
     }
 
     WatermarkData updated{
@@ -887,6 +930,25 @@ std::string RaftDbStateMachine::encodeOwnerTransitionCommand(
              {"new_owner", command.new_owner}}.dump();
     if (bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
         throw std::invalid_argument("Raft owner command exceeds the Raft per-command size limit");
+    }
+    return bytes;
+}
+
+std::string RaftDbStateMachine::encodeOwnerReadBarrierCommand(
+    std::string_view group_id,
+    const OwnerKey& key) {
+    if (!validOwnerIdentity(group_id) || !validOwnerKey(key)) {
+        throw std::invalid_argument("Invalid Raft owner read-barrier group or DomainKey");
+    }
+    const auto bytes = std::string(kOwnerReadBarrierCommandPrefix) +
+        Json{{"schema_version", 1},
+             {"group_id", std::string(group_id)},
+             {"tenant_id", key.tenant_id},
+             {"domain", key.domain},
+             {"base_model_digest", key.base_model_digest}}.dump();
+    if (bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        throw std::invalid_argument(
+            "Raft owner read-barrier command exceeds the Raft per-command size limit");
     }
     return bytes;
 }

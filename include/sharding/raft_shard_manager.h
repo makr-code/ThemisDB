@@ -15,6 +15,7 @@
 #pragma once
 
 #include "sharding/raft_consensus.h"
+#include "sharding/raft_db_state_machine.h"
 #include "sharding/shard_rpc_client.h"
 #include "sharding/shard_topology.h"
 #include "sharding/consistent_hash.h"
@@ -33,8 +34,6 @@ class RaftTwoPhaseCommitDecisionStore;
 
 namespace themisdb {
 namespace sharding {
-
-class RaftDbStateMachine;
 
 /**
  * @brief Raft instance information per shard
@@ -223,6 +222,24 @@ public:
      */
     [[nodiscard]] std::shared_ptr<RaftConsensus> getRaftInstance(
         const std::string& shard_id) const;
+
+    /**
+     * @brief Read owner state after a quorum-committed barrier in one Raft group.
+     * @param shard_id Registered group whose owner projection is queried.
+     * @param key Mandatory tenant, domain and lowercase base-model SHA-256.
+     * @return READY with the owner projection and QUORUM_COMMITTED consistency
+     *         only after the group commits a barrier and the DB watermark reaches
+     *         that index. Missing groups/appliers, unavailable leadership/quorum,
+     *         rejected keys, stale registrations and storage failures return an
+     *         explicit failure.
+     * @note This proves freshness only within @p shard_id. It does not establish
+     *       that the group is the cluster's unique owner authority, authorize a
+     *       caller, or fence training/publication. Callers must still use one
+     *       configured authority group and validate the epoch at each use site.
+     */
+    [[nodiscard]] RaftDbStateMachine::OwnerReadResult readOwnerStateWithQuorum(
+        const std::string& shard_id,
+        const RaftDbStateMachine::OwnerKey& key);
 
     /**
      * @brief Create the shared 2PC decision adapter for a managed shard.

@@ -25,7 +25,8 @@
  *   - Fixtures release DB resources before removing their owned directories.
  *   - PRNG seeds are always derived from kW8CanonicalSeed + a unique offset.
  *   - UseRealTime() is applied to all I/O-bound benchmarks.
- *   - kFlakeCvGatePct = 3.0; CV > 3% triggers a soft gate warning.
+ *   - report_variance_w8.py evaluates DCH-08 CV across benchmark repetitions
+ *     against the 3% soft gate.
  */
 
 #include <benchmark/benchmark.h>
@@ -38,7 +39,6 @@
 #include <filesystem>
 #include <latch>
 #include <memory>
-#include <numeric>
 #include <random>
 #include <string>
 #include <thread>
@@ -62,9 +62,6 @@ static constexpr uint64_t kW8CanonicalSeed = 42;
 static constexpr int      kWarmupIterations = 500;
 static constexpr int      kRepetitions      = 7;
 static constexpr int      kDatasetSize      = 5'000;
-
-/// Flake bound: CV across repetitions must be below this to pass DCH-08.
-static constexpr double kFlakeCvGatePct   = 3.0;
 
 /// Warmup efficacy: post-warmup mean must be ≤ (1 + kWarmupDeltaFrac) × pre-warmup mean.
 static constexpr double kWarmupDeltaFrac  = 0.20;
@@ -119,19 +116,6 @@ public:
 private:
     mutable std::mt19937_64 rng_;
 };
-
-double cv_percent(const std::vector<double>& v) {
-    if (v.size() < 2) {
-      return 0.0;
-    }
-    const double mean = std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
-    if (std::abs(mean) < 1e-12) {
-      return 0.0;
-    }
-    double sq = 0.0;
-    for (double x : v) { const double d = x - mean; sq += d * d; }
-    return (std::sqrt(sq / static_cast<double>(v.size() - 1)) / mean) * 100.0;
-}
 
 } // namespace
 
@@ -649,82 +633,57 @@ BENCHMARK_REGISTER_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)
 // ---------------------------------------------------------------------------
 
 /**
- * @brief DCH-08: Flake detection — steady-state read-sample CV must stay below 3%.
+ * @brief DCH-08: Flake detection — repeated-run read CV must stay below 3%.
  *
- * Prewarms a deterministic shuffled key set, then measures batches of reads
- * without including key generation or cold-cache behavior. Emits
- * `flake_cv_pct` and `flake_gate_passed` (1.0 if CV ≤ 3%). A value > 3%
- * signals excessive steady-state measurement noise that may mask regressions.
+ * Prepares and prewarms a deterministic shuffled key set outside the measured
+ * interval, then measures exactly 50,000 steady-state reads per Google
+ * Benchmark iteration. The W8 variance reporter calculates sample CV from
+ * iteration-level real_time values, excluding aggregate rows, and applies the
+ * 3% soft gate across repetitions.
  */
 BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
-    constexpr int kFlakeSamples = 500;
-    constexpr int kReadsPerSample = 100;
+    constexpr int kTotalReads = 50'000;
     std::vector<std::string> keys;
-    keys.reserve(kDatasetSize);
-    for (int i = 0; i < kDatasetSize; ++i) {
-        keys.push_back("k_" + std::to_string(i));
-    }
-    std::mt19937_64 rng(kW8CanonicalSeed + 88);
-    std::shuffle(keys.begin(), keys.end(), rng);
-
-    std::vector<double> samples;
-    samples.reserve(kFlakeSamples);
     std::string value;
     bool warmed = false;
     for (auto _ : state) {
-        state.PauseTiming();
-        samples.clear();
         if (!warmed) {
+            state.PauseTiming();
+            keys.reserve(kDatasetSize);
+            for (int i = 0; i < kDatasetSize; ++i) {
+                keys.push_back("k_" + std::to_string(i));
+            }
+            std::mt19937_64 rng(kW8CanonicalSeed + 88);
+            std::shuffle(keys.begin(), keys.end(), rng);
             for (const auto& key : keys) {
                 if (!db_->get(key, value)) {
                     state.SkipWithError("W8C: DCH-08 warmup read failed");
                     return;
                 }
             }
+            state.ResumeTiming();
             warmed = true;
         }
-        state.ResumeTiming();
 
-        for (int i = 0; i < kFlakeSamples; ++i) {
-            const auto t0 = std::chrono::steady_clock::now();
-            for (int j = 0; j < kReadsPerSample; ++j) {
-                const auto key_index =
-                    (static_cast<std::size_t>(i) * kReadsPerSample + j) %
-                    keys.size();
-                if (!db_->get(keys[key_index], value)) {
-                    state.SkipWithError("W8C: DCH-08 measured read failed");
-                    break;
-                }
-            }
-            if (state.skipped()) {
+        for (int i = 0; i < kTotalReads; ++i) {
+            const auto key_index = static_cast<std::size_t>(i) % keys.size();
+            if (!db_->get(keys[key_index], value)) {
+                state.SkipWithError("W8C: DCH-08 measured read failed");
                 break;
             }
-            const double elapsed_us =
-                std::chrono::duration<double, std::micro>(
-                    std::chrono::steady_clock::now() - t0).count();
-            samples.push_back(elapsed_us / kReadsPerSample);
         }
         if (state.skipped()) {
             return;
         }
-        benchmark::DoNotOptimize(samples[0]);
-
-        state.PauseTiming();
-        const double cv = cv_percent(samples);
-        state.counters["flake_cv_pct"]      = cv;
-        state.counters["flake_gate_passed"] =
-            benchmark::Counter(cv <= kFlakeCvGatePct ? 1.0 : 0.0);
-        state.ResumeTiming();
+        benchmark::DoNotOptimize(value);
     }
-    state.SetItemsProcessed(
-        static_cast<int64_t>(state.iterations()) *
-        kFlakeSamples * kReadsPerSample);
+    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kTotalReads);
 }
 BENCHMARK_REGISTER_F(CIHarnessFixture, DCH08_FlakeDetection)
-    ->Iterations(1)
     ->Repetitions(kRepetitions)
     ->Unit(benchmark::kMillisecond)
     ->UseRealTime()
+    ->MinTime(1.0)
     ->Name("W8C/DCH08_FlakeDetection_cv_3pct_gate");
 
 } // namespace w8c

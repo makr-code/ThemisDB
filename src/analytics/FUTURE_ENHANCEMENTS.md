@@ -1,6 +1,20 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-10"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Analytics Module - Future Enhancements
 
-<!-- Status: current | validated: 2026-08-19 -->
+<!-- Status: current | validated: 2026-12-02 -->
 <!-- Links: README.md · ROADMAP.md · PERFORMANCE_EXPECTATIONS.md -->
 
 ## Scope
@@ -71,7 +85,7 @@
 ### Required Interfaces
 - Analytics-owned create/import, get/list, new-version, promote, tombstone, purge, lineage and health operations with typed results and tenant-scoped idempotency.
 - A metadata transaction in RocksDB plus an explicitly verified blob provider contract for immutable payloads; include payload digest, schema/serialization version, dataset revision, provenance and retention metadata.
-- HTTP management and bounded payload transfer, plus MCP adapters for metadata/lifecycle operations (not binary payloads). Streaming depends on provider capability; otherwise enforce a configured size limit and bounded buffering. Skills orchestrate transports only. AQL remains read-only for pinned-version inference and cannot upload or mutate artifacts.
+- HTTP management and bounded payload transfer. MCP adapters are outside this roadmap scope. Streaming depends on provider capability; otherwise enforce a configured size limit and bounded buffering. Skills orchestrate transports only. AQL remains read-only for pinned-version inference and cannot upload or mutate artifacts.
 
 ### Implementation Notes
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
@@ -84,7 +98,7 @@
 - Unit tests for key isolation, schema validation, immutable versions, state transitions, idempotency, status/error mapping and pagination.
 - Persistence tests must deserialize each stored artifact through `BaseEntity` and verify identity, schema, binary-payload round-trip and corruption rejection; this does not replace restart/recovery tests.
 - Integration tests with real RocksDB restart and configured blob backend, including crashes before/after blob write and metadata publish, corrupt/missing payloads, retry, tombstone and purge.
-- HTTP/MCP ingress tests for authorization, tenant isolation, payload limits, promotion and deletion; AQL tests for read-only pinned inference, collection access and model-schema mismatch.
+- HTTP ingress tests for authorization, tenant isolation, payload limits, promotion and deletion; AQL tests for read-only pinned inference, collection access and model-schema mismatch.
 - Keep in-memory registry tests distinct from persistence/recovery evidence and external-provider fixtures distinct from production backend evidence.
 
 ### Performance Targets

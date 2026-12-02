@@ -36,7 +36,6 @@ struct AdaLoRATrainingConfig {
     float alpha = 8.0f;
     float learning_rate = 1e-4f;
     float max_gradient_norm = 1.0f;
-    bool load_for_inference = true;
 };
 
 struct AdaLoRATrainingResult {
@@ -57,8 +56,9 @@ struct AdaLoRATrainingResult {
  *
  * The frozen llama.cpp base model supplies final hidden states and base logits;
  * AdaLoRA applies exact next-token cross-entropy gradients to a block-sharded
- * `output.weight` adapter. The resulting standard GGUF adapter is loaded by the
- * existing MultiLoRAManager so callers can immediately serve it.
+ * `output.weight` adapter. The pipeline writes a GGUF artifact but never loads
+ * or promotes it into serving; callers must use the authorized artifact
+ * admission and publication path before it can serve requests.
  */
 class AdaLoRATrainingPipeline final {
 public:
@@ -85,8 +85,10 @@ public:
      *        the configured GGUF file, or this call fails before training/checkpoint reuse.
      * @param config Model, rank, optimizer, checkpoint, and output settings.
      * @return Training result; provider, model, checkpoint, and export failures are explicit.
-    * @throws std::bad_alloc if bounded sample or model buffers cannot be allocated.
+     * @throws std::bad_alloc if bounded sample or model buffers cannot be allocated.
      * @note The caller remains responsible for authorizing the provider's source before use.
+     *       A successful result is an artifact only; this method does not load it
+     *       into the serving model or authorize publication.
      */
     [[nodiscard]] static AdaLoRATrainingResult trainFromProvider(
         ITrainingSampleProvider& provider,

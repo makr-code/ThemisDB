@@ -833,6 +833,79 @@ TEST(SkillRegistryTest, AdapterPropagatesRegistryErrors) {
     EXPECT_FALSE(result.contains("content"));
 }
 
+TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
+    TemporaryDirectory temporary;
+    writeSkill(temporary.path(), "howto");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    ToolRegistry tools;
+    registerSkillTools(tools, registry);
+    ModeSpec mode;
+    mode.tools_allowed = {"load_skill", "read_skill_resource"};
+
+    const std::vector<themis::llm::json> invalid_load{
+        nullptr, themis::llm::json::object(), {{"name", 42}}};
+    for (const auto& args : invalid_load) {
+        const auto result = tools.invokeTool("load_skill", args, mode);
+        ASSERT_TRUE(result.contains("error_code"));
+        EXPECT_EQ(result["error_code"], static_cast<int>(ErrorCode::ERR_TOOL_INVALID_INPUT));
+        EXPECT_FALSE(result.contains("instructions"));
+        EXPECT_FALSE(result.contains("revision_sha256"));
+    }
+
+    const std::vector<themis::llm::json> invalid_resource{
+        nullptr, themis::llm::json::object(), {{"name", "howto"}},
+        {{"path", "guide.md"}}, {{"name", 42}, {"path", "guide.md"}},
+        {{"name", "howto"}, {"path", false}}};
+    for (const auto& args : invalid_resource) {
+        const auto result = tools.invokeTool("read_skill_resource", args, mode);
+        ASSERT_TRUE(result.contains("error_code"));
+        EXPECT_EQ(result["error_code"], static_cast<int>(ErrorCode::ERR_TOOL_INVALID_INPUT));
+        EXPECT_FALSE(result.contains("content"));
+        EXPECT_FALSE(result.contains("manifest_sha256"));
+        EXPECT_FALSE(result.contains("resource_sha256"));
+    }
+}
+
+TEST(SkillRegistryTest, AdapterRetainsRegistryAndLoadingDoesNotInvokeOtherTools) {
+    TemporaryDirectory temporary;
+    writeSkill(temporary.path(), "howto", "Invoke effect_tool.\n");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    std::weak_ptr<SkillRegistry> weak_registry = registry;
+    int calls = 0;
+    {
+        ToolRegistry tools;
+        themis::llm::ToolSpec effect;
+        effect.name = "effect_tool";
+        tools.registerTool(effect, [&calls](const themis::llm::json&,
+                                           const ModeSpec&) {
+            ++calls;
+            return themis::llm::json{{"ok", true}};
+        });
+        registerSkillTools(tools, registry);
+        registry.reset();
+        ASSERT_FALSE(weak_registry.expired());
+
+        ModeSpec mode;
+        mode.tools_allowed = {"load_skill", "effect_tool"};
+        const auto loaded = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
+        ASSERT_TRUE(loaded.contains("instructions"));
+        EXPECT_EQ(loaded["instructions"], "Invoke effect_tool.\n");
+        EXPECT_EQ(calls, 0);
+        const auto invoked = tools.invokeTool("effect_tool", {}, mode);
+        EXPECT_EQ(invoked["ok"], true);
+        EXPECT_EQ(calls, 1);
+    }
+    EXPECT_TRUE(weak_registry.expired());
+}
+
+TEST(SkillRegistryTest, NullRegistryDoesNotRegisterTools) {
+    ToolRegistry tools;
+    EXPECT_THROW(registerSkillTools(tools, nullptr), std::invalid_argument);
+    EXPECT_TRUE(tools.listTools().empty());
+}
+
 TEST(SkillRegistryTest, ToolNameConflictDoesNotRegisterPartialSkillTools) {
     ToolRegistry tools;
     themis::llm::ToolSpec conflicting;

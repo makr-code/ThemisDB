@@ -204,6 +204,31 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus_adapter.cpp")
         LABELS raft consensus adapter membership fail-closed)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus.cpp")
+    add_executable(test_raft_consensus_focused
+        ../test_raft_consensus.cpp)
+    target_include_directories(test_raft_consensus_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_raft_consensus_focused PRIVATE
+            themis_sharding)
+    else()
+        target_link_libraries(test_raft_consensus_focused PRIVATE themis_core)
+    endif()
+    target_link_libraries(test_raft_consensus_focused PRIVATE
+        GTest::gtest GTest::gtest_main spdlog::spdlog
+        nlohmann_json::nlohmann_json Threads::Threads)
+    target_compile_definitions(test_raft_consensus_focused PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RaftConsensusFocusedTests
+        TARGET test_raft_consensus_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS raft consensus lifecycle shutdown)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_configuration.cpp")
     add_executable(test_raft_configuration_focused
         ../test_raft_configuration.cpp)
@@ -768,7 +793,8 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wal_type_domains.cpp")
             NAME MetadataWALRecoveryFocusedTests
             TARGET test_metadata_wal_recovery_focused
             TIER integration
-            TIMEOUT 120
+            # Full-prefix and snapshot-boundary tests each write 10,001 WAL records.
+            TIMEOUT 300
             LABELS sharding wal metadata recovery fail-closed persistence
         )
     endif()

@@ -22,7 +22,8 @@
  *   - Batch inference (predictBatch)
  *   - Class-probability output (predictProba, classification only)
  *   - Per-model health metrics (prediction count, latency percentiles)
- *   - Metadata serialization via AutoMLModel (not an inference-ready snapshot)
+ *   - Versioned AutoML snapshots; only supported algorithm formats restore
+ *     inference state (currently linear regression)
  *   - Configurable registry capacity and latency-tracking window
  *
  * Thread-safety:
@@ -236,8 +237,10 @@ public:
      * @throws std::invalid_argument if integrity policy requires an explicit digest or
      *         the name or version is empty.
      * @throws std::runtime_error if the snapshot has no trained model or registration fails.
-     * @note Current AutoML snapshots contain metadata only and are rejected; failure leaves
-     *       existing registry entries unchanged. Parsing errors may also propagate.
+     * @note Trained linear-regression and decision-tree snapshots are
+     *       inference-ready. Other algorithms and legacy metadata-only
+     *       snapshots are rejected; failure leaves existing registry entries
+     *       unchanged. Parsing errors may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,
@@ -252,8 +255,11 @@ public:
      * @throws std::invalid_argument if the digest is absent or malformed, or the name
      *         or version is empty.
      * @throws std::runtime_error on a digest mismatch, missing trained model or registration failure.
-     * @note Current AutoML snapshots contain metadata only and are rejected even with a
-     *       matching digest; failure leaves existing entries unchanged. Parsing errors may propagate.
+     * @note Trained linear-regression and decision-tree snapshots are
+     *       inference-ready after digest verification. Other algorithms and
+     *       legacy metadata-only snapshots are rejected even with a matching
+     *       digest; failure leaves existing entries unchanged. Parsing errors
+     *       may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,

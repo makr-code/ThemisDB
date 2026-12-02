@@ -9,7 +9,9 @@
 #include <string_view>
 #include <vector>
 
+#include "analytics/automl.h"
 #include "analytics/model_artifact_store.h"
+#include "analytics/model_serving.h"
 #include "storage/base_entity.h"
 
 using themis::RocksDBWrapper;
@@ -99,6 +101,117 @@ TEST_F(ModelArtifactStoreTest, PersistsAndVerifiesImmutablePayloadAcrossRestart)
     ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
     ASSERT_TRUE(read.artifact);
     EXPECT_EQ(read.artifact->payload, toBytes(payload));
+}
+
+TEST_F(ModelArtifactStoreTest, RestoresLinearRegressionServingAfterEntityRestart) {
+    std::vector<themisdb::analytics::DataPoint> training_data;
+    for (int i = 0; i < 16; ++i) {
+        const double x = -1.0 + static_cast<double>(i) / 8.0;
+        themisdb::analytics::DataPoint point;
+        point.id = "point-" + std::to_string(i);
+        point.set("x", x);
+        point.set("x^2", x * x);
+        point.set("y", 2.0 * x + 0.5 * x * x);
+        training_data.push_back(std::move(point));
+    }
+
+    themisdb::analytics::AutoMLConfig config;
+    config.target = "y";
+    config.task = themisdb::analytics::AutoMLTask::REGRESSION;
+    config.metric = themisdb::analytics::AutoMLMetric::R2;
+    config.algorithms = {themisdb::analytics::ModelAlgorithm::LINEAR_REGRESSION};
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+
+    themisdb::analytics::AutoML automl;
+    const auto trained_model = automl.trainRegressor(training_data, config);
+    const auto expected_predictions = trained_model.predict(training_data);
+    const auto serialized_model = trained_model.serialize();
+
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+    const ModelArtifactIdentity identity{
+        "tenant-a", "automl", "quadratic-regression", "v1"};
+    ASSERT_EQ(store_->put(identity, serialized_model),
+              ModelArtifactStore::PutStatus::Stored);
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto read = store_->get(identity, 1024 * 1024);
+    ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
+    ASSERT_TRUE(read.artifact);
+    const std::string recovered_snapshot(
+        read.artifact->payload.begin(), read.artifact->payload.end());
+
+    themisdb::analytics::ModelServingEngine serving;
+    ASSERT_NO_THROW(serving.loadModel(
+        identity.model_id, identity.version, recovered_snapshot,
+        read.artifact->sha256));
+    EXPECT_EQ(serving.predictBatch(
+                  identity.model_id, identity.version, training_data),
+              expected_predictions);
+}
+
+TEST_F(ModelArtifactStoreTest, RestoresDecisionTreeServingAfterEntityRestart) {
+    std::vector<themisdb::analytics::DataPoint> training_data;
+    for (int i = 0; i < 40; ++i) {
+        const double x = -1.0 + static_cast<double>(i) / 20.0;
+        themisdb::analytics::DataPoint point;
+        point.id = "tree-point-" + std::to_string(i);
+        point.set("x", x);
+        point.set("x2", x * x);
+        point.fields["label"] = std::string(x > 0.0 ? "positive" : "negative");
+        training_data.push_back(std::move(point));
+    }
+
+    themisdb::analytics::AutoMLConfig config;
+    config.target = "label";
+    config.task = themisdb::analytics::AutoMLTask::CLASSIFICATION;
+    config.metric = themisdb::analytics::AutoMLMetric::ACCURACY;
+    config.algorithms = {themisdb::analytics::ModelAlgorithm::DECISION_TREE};
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+
+    themisdb::analytics::AutoML automl;
+    const auto trained_model = automl.trainClassifier(training_data, config);
+    const auto expected_predictions = trained_model.predict(training_data);
+    const auto expected_probabilities = trained_model.predictProba(training_data);
+    const auto serialized_model = trained_model.serialize();
+
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+    const ModelArtifactIdentity identity{
+        "tenant-a", "automl", "decision-tree", "v1"};
+    ASSERT_EQ(store_->put(identity, serialized_model),
+              ModelArtifactStore::PutStatus::Stored);
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024 * 1024, 2);
+
+    const auto read = store_->get(identity, 1024 * 1024);
+    ASSERT_EQ(read.status, ModelArtifactStore::ReadStatus::Found);
+    ASSERT_TRUE(read.artifact);
+    const std::string recovered_snapshot(
+        read.artifact->payload.begin(), read.artifact->payload.end());
+
+    themisdb::analytics::ModelServingEngine serving;
+    ASSERT_NO_THROW(serving.loadModel(
+        identity.model_id, identity.version, recovered_snapshot,
+        read.artifact->sha256));
+    EXPECT_EQ(serving.predictBatch(
+                  identity.model_id, identity.version, training_data),
+              expected_predictions);
+    EXPECT_EQ(serving.predictProba(
+                  identity.model_id, identity.version, training_data),
+              expected_probabilities);
 }
 
 TEST_F(ModelArtifactStoreTest, TenantIdentitySeparatesOtherwiseIdenticalArtifactKeys) {

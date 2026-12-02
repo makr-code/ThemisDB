@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -258,8 +258,8 @@ qualification remain open.
   fields namespaced and optional so packages remain portable.
 - Apply progressive disclosure: startup/refresh exposes only package metadata;
   instruction bodies, references, and other resources are returned only after
-  an explicit load request. Current buffered manifest reads can read ahead
-  into the body; zero body-byte I/O is a remaining hardening target.
+  an explicit load request. Discovery reads the bounded whole manifest to
+  compute its SHA-256; zero body-byte I/O is a proposal, not current behavior.
 - Treat all skill metadata, instructions, and resources as untrusted input.
   Text can guide the model but cannot grant tool permissions, bypass policy,
   authorize database access, or commit effects.
@@ -282,12 +282,13 @@ The initial internal contract is implemented as follows:
 
 | Type / operation | Contract |
 |---|---|
-| `SkillDescriptor` | Stable package name, short description, and canonical package root; contains no instruction body. |
+| `SkillDescriptor` | Package name, short description, canonical package root and selected manifest SHA-256; contains no instruction body. |
 | `SkillDocument` | A validated `SkillDescriptor` plus the `SKILL.md` instruction body returned only by explicit load. |
 | `SkillRegistry::refresh()` | Scan configured roots and atomically replace the in-memory metadata snapshot; return the number of packages or a typed error for malformed packages and duplicate names. |
 | `SkillRegistry::list()` | Return the current metadata snapshot without opening instruction bodies or reference files; fail until a successful refresh. |
-| `SkillRegistry::load(name)` | Load and validate the selected package's `SKILL.md`, subject to configured byte and format limits. |
-| `SkillRegistry::readResource(name, relative_path)` | Read a package-relative resource only after canonical-path containment checks and resource-size validation. |
+| `SkillRegistry::load(name)` | Load and validate the selected package's `SKILL.md`, rejecting a manifest changed since discovery. |
+| `SkillRegistry::readResource(name, relative_path)` | Check the selected manifest digest and read a package-relative resource after path and size validation. |
+| `SkillRegistry::readResourceWithRevision(name, relative_path)` | Return the resource and the manifest and resource SHA-256 values for the bytes read; resources are not pinned across calls. |
 
 Use the repository's `Result<T>` error convention with distinct not-found,
 invalid-metadata, duplicate-name, size-limit, path-escape, I/O, uninitialized,
@@ -339,8 +340,9 @@ handlers, and a legacy call rejects delegated handlers.
 - Refresh scans configured roots atomically and returns an explicit count.
   Listing returns sorted metadata; frontmatter, instructions, and resources
   enforce UTF-8 and configured byte limits.
-- Discovery parses the frontmatter only, but the buffered stream may read body
-  bytes into its buffer. Do not claim zero instruction-body I/O.
+- Discovery parses frontmatter and reads the whole manifest under the combined
+  frontmatter/instruction limit to compute its digest. It does not read
+  reference files during discovery; do not claim zero instruction-body I/O.
 - Resource path arguments must be UTF-8 package-relative strings without NUL
   bytes; invalid encoding, absolute paths, and traversal are rejected before
   filesystem resolution.
@@ -361,8 +363,9 @@ handlers, and a legacy call rejects delegated handlers.
 
 ### Test Strategy
 
-- Verify metadata-only discovery for multiple packages and prove that no body
-  or reference bytes are read until `load` or `readResource` is called.
+- Verify discovery returns metadata without instruction bodies or reference
+  contents. Measure manifest and resource I/O separately; a future zero-body
+  I/O design requires an explicit revision-identity decision.
 - Cover valid/invalid frontmatter, missing required fields, unsupported format,
   duplicate names, missing files, non-UTF-8 input, and each size limit.
 - Test `..` traversal, absolute paths, invalid-UTF-8/NUL paths, symlink escapes,
@@ -387,8 +390,9 @@ handlers, and a legacy call rejects delegated handlers.
 
 - Benchmark metadata-only discovery with 1,000 package directories on a
   documented release-CI storage profile; proposed p95 target is <= 100 ms.
-- Assert zero instruction-body and resource bytes are loaded during discovery;
-  report scan time, package count, metadata bytes, and hardware/storage profile.
+- Report scan time, package count, manifest and resource bytes, and
+  hardware/storage profile. Zero instruction-body I/O is a proposed target,
+  not an assertion satisfied by the current digest-based implementation.
 - Do not make the latency target a release gate until a reproducible baseline
   exists and maintainers approve the tested storage profile.
 

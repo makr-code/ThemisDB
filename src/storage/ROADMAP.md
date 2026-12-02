@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -81,6 +81,11 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   outcomes and binary/harness hashes. This is not the separate POSIX
   checkpoint-boundary test above, a power-loss test, or evidence of
   2PC/Raft/replica application; the STO-07 and release gates remain open.
+  The registered `WALStorageFocusedTests` timeout is 600 seconds because
+  the suite includes two 10,000-case file-backed corruption campaigns.
+  On Windows the registered CTest passed in 80.83 seconds after two earlier
+  180-second CTest timeouts; a prior direct run passed all 41 cases in
+  218 seconds. These timings are local evidence, not a performance guarantee.
 
 ### Core-to-client contract hardening (source review 2026-11-30)
 

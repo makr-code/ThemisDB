@@ -129,8 +129,8 @@
       "threshold": 3.0,
       "direction": "lower_is_better",
       "severity": "warning",
-      "description": "Within-run CV across 500 steady-state batches of 100 reads should stay below 3% (flake noise floor).",
-      "rationale": "High within-run sample CV masks real regressions; this remains a warning until confirmed on a controlled host."
+      "description": "Sample CV of DCH-08 iteration durations across Google Benchmark repetitions, each measured for at least 1 second, should stay below 3%; each iteration performs 50,000 steady-state reads.",
+      "rationale": "Repeated-run CV measures timing stability directly; this remains a warning until confirmed on a controlled host."
     },
     {
       "id": "SGATE-W8-05",

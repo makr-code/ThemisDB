@@ -441,9 +441,6 @@ AdaLoRATrainingResult trainPreparedSamples(
         result.final_rank = adapter.reallocateRanks(config.rank_budget).total_active_rank;
         writeAdapterGGUF(adapter, config, hidden_size, vocabulary_size,
                          result.model_fingerprint, training_source);
-        if (config.load_for_inference && !model.loadLoRA(config.adapter_id, config.adapter_output_path, 1.0f)) {
-            throw std::runtime_error("Training succeeded but the serving LoRA manager rejected the exported GGUF adapter");
-        }
         result.success = true;
     } catch (const std::exception& exception) {
         result.error_message = exception.what();

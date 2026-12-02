@@ -225,4 +225,23 @@ TEST(ExcerptDraftBindings, RejectsOversizedBindingIdentifiers) {
     EXPECT_EQ(result.error().code(), KnowledgeEntityErrorCode::InvalidArgument);
 }
 
+TEST(ExcerptDraftBindings, DoesNotLeakEvidenceOrBindingIdentifiers) {
+    auto draft = decodeExcerptDraft(validDraft().dump());
+    ASSERT_TRUE(draft);
+    draft->entries.front().text = "private-excerpt-content";
+    draft->entries.front().source.source_id = "private-source-id";
+    draft->entries.front().source.revision_id = "private-source-revision";
+    const std::vector<ExcerptSourceBindingSnapshot> bindings{
+        sourceBinding("private-binding-id", 1, "other-source", "other-revision"),
+    };
+
+    const auto result = checkExcerptDraftBindings(*draft, bindings);
+    ASSERT_FALSE(result);
+    const auto& diagnostic = result.error().message();
+    EXPECT_EQ(diagnostic.find("private-excerpt-content"), std::string::npos);
+    EXPECT_EQ(diagnostic.find("private-source-id"), std::string::npos);
+    EXPECT_EQ(diagnostic.find("private-source-revision"), std::string::npos);
+    EXPECT_EQ(diagnostic.find("private-binding-id"), std::string::npos);
+}
+
 } // namespace

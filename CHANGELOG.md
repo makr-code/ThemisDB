@@ -23,6 +23,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cross-shard LoRA distribution is currently unavailable. Generic
   `SecureTransportClient`, `AdapterConsistencyChecker`, and local
   `LoRAStorageService` workflows remain.
+- `AdaLoRATrainingConfig::load_for_inference` and the native pipeline's direct
+  `LlamaWrapper::loadLoRA` side effect are removed. Native training now produces
+  a GGUF artifact only; it cannot bypass authorized admission or Raft
+  publication. This breaking API/behavior change is tracked by
+  [#8652](https://github.com/makr-code/ThemisDB/issues/8652); see the
+  [v2.4-to-v3.0 migration guide](docs/migration/v2.4-to-v3.0.md#native-adalora-artifact-handoff).
+
+### Fixed - LoRA GGUF artifact admission
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `LoRAOrchestrator::finalizeArtifact()` rejects malformed GGUF, artifacts with
+  no tensor descriptors, non-LoRA adapter metadata, missing architecture,
+  mismatched adapter ID or provided base-model identity fields, and provenance
+  rejected by the configured verifier. The metadata-only parser does not read
+  or authenticate tensor bytes; the convenience-manifest file hash does not
+  prove GGUF tensor equivalence to the signed safetensors package.
+
+### Fixed - Tensor adapter store tenant validation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Explicit-tenant `AdapterRepository::store()` overloads now reject a tenant
+  argument that differs from the repository's fixed namespace. The serialized
+  overload decodes and validates TTTrain bytes through the canonical store
+  path instead of silently acting as a no-op; malformed payloads fail without
+  writing.
 
 ### Fixed - Tensor compression strategy result validity
 

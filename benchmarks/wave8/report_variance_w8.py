@@ -92,15 +92,31 @@ def delta_pct(baseline: float, current: float, higher_is_better: bool) -> float:
 def aggregate_benchmarks(raw: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Group repetition results by base benchmark name and compute stats.
 
-    Also aggregates structured counters emitted by drift-detection benchmarks.
+    Aggregate rows are excluded because they summarize the iteration rows and
+    would otherwise be counted as additional samples. Structured counters from
+    iteration rows are aggregated alongside their timing samples.
     """
     groups: Dict[str, List[float]] = {}
     counters: Dict[str, Dict[str, List[float]]] = {}
 
     for bench in raw.get("benchmarks", []):
+        if bench.get("run_type") == "aggregate":
+            continue
+
         name: str = bench.get("name", "")
-        # Strip repetition suffix
-        base = name.split("/repeats:")[0]
+        # Google Benchmark appends runtime options and the selected time metric
+        # to names; remove them so iteration rows match manifest benchmark IDs.
+        base = name
+        for marker in (
+            "/min_time:",
+            "/repeats:",
+            "/iterations:",
+            "/threads:",
+            "/real_time",
+            "/cpu_time",
+            "/manual_time",
+        ):
+            base = base.split(marker, 1)[0]
 
         real_time = bench.get("real_time")
         if real_time is not None:
@@ -123,7 +139,7 @@ def aggregate_benchmarks(raw: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             "n": len(samples),
             "mean": statistics.mean(samples) if samples else float("nan"),
             "stddev": statistics.stdev(samples) if len(samples) > 1 else 0.0,
-            "cv_pct": coefficient_of_variation(samples),
+            "cv_pct": coefficient_of_variation(samples) if len(samples) > 1 else None,
             "p50": percentile(sorted_s, 50),
             "p95": percentile(sorted_s, 95),
             "p99": percentile(sorted_s, 99),
@@ -235,7 +251,7 @@ METRIC_MAP: Dict[str, str] = {
     "read_drift_cv_pct":      "ctr_read_drift_cv_pct",
     "write_drift_cv_pct":     "ctr_write_drift_cv_pct",
     "latency_trend_rising":   "ctr_latency_trend_rising",
-    "flake_cv_pct":           "ctr_flake_cv_pct",
+    "flake_cv_pct":           "cv_pct",
     "p99_us":                 "p99",
     "ops_per_s":              "mean",
     "mismatches":             "mean",
@@ -275,14 +291,16 @@ def evaluate_gates(
                 continue
 
             field = METRIC_MAP.get(metric, "mean")
-            measured: float = stats.get(field, float("nan"))
-
-            if math.isnan(measured):
+            value = stats.get(field)
+            if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                measured = None
                 passed = False
-            elif direction == "lower_is_better":
-                passed = measured <= threshold
             else:
-                passed = measured >= threshold
+                measured = float(value)
+                if direction == "lower_is_better":
+                    passed = measured <= threshold
+                else:
+                    passed = measured >= threshold
 
             results.append({
                 "id": gate["id"],
@@ -321,10 +339,11 @@ def print_report(
     print(header)
     print("-" * len(header))
     for name, stats in sorted(aggregated.items()):
+        cv_str = f"{stats['cv_pct']:.1f}" if stats["cv_pct"] is not None else "N/A"
         print(
             f"{name:<55} {stats['n']:>3} "
             f"{stats['mean']:>9.2f} "
-            f"{stats['cv_pct']:>6.1f} "
+            f"{cv_str:>6} "
             f"{stats['p99']:>9.2f}"
         )
 
@@ -332,7 +351,7 @@ def print_report(
     if drift_results:
         print("\n--- Drift Analysis ---")
         for dr in drift_results:
-            icon = "⚠️ " if dr["alert"] else "✅"
+            icon = "[WARN]" if dr["alert"] else "[OK]"
             cv_str = f"cv={dr['cv_pct']:.1f}%" if dr["cv_pct"] is not None else ""
             print(f"  {icon} {dr['benchmark']}")
             print(f"      slope={dr['slope']:.4f}  {cv_str}")
@@ -342,7 +361,7 @@ def print_report(
         print("\n--- Baseline Comparison ---")
         regressions = [c for c in baseline_comparisons if c["regression"]]
         for c in sorted(baseline_comparisons, key=lambda x: abs(x["delta_pct"]), reverse=True)[:10]:
-            icon = "🔴" if c["regression"] else "🟢"
+            icon = "[REGRESSION]" if c["regression"] else "[OK]"
             print(
                 f"  {icon} {c['benchmark']}"
                 f"\n      prior={c['prior_mean']:.2f}  current={c['current_mean']:.2f}"
@@ -351,7 +370,7 @@ def print_report(
         if len(baseline_comparisons) > 10:
             print(f"  ... and {len(baseline_comparisons) - 10} more benchmarks compared.")
         if regressions:
-            print(f"\n  ⚠️  {len(regressions)} regression(s) detected vs baseline.")
+            print(f"\n  [WARN] {len(regressions)} regression(s) detected vs baseline.")
 
     # Gate evaluation
     print("\n--- Gate Evaluation ---")
@@ -359,7 +378,9 @@ def print_report(
     soft_fail = [r for r in gate_results if not r["passed"] and r["severity"] == "warning"]
 
     for r in gate_results:
-        icon = "✅" if r["passed"] else ("❌" if r["severity"] == "blocking" else "⚠️ ")
+        icon = "[PASS]" if r["passed"] else (
+            "[FAIL]" if r["severity"] == "blocking" else "[WARN]"
+        )
         measured_str = f"{r['measured']:.4f}" if r["measured"] is not None else "N/A"
         print(
             f"  {icon} [{r['id']}] {r['benchmark']}"

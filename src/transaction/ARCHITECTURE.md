@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,8 +18,8 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 
 # Transaction Module - Architecture Guide
 
-**Version:** 1.1
-**Last Updated:** 2026-09-09
+**Version:** 1.2
+**Last Updated:** 2026-12-02
 **Module Path:** `src/transaction/`
 
 ## 1. Overview
@@ -41,20 +41,25 @@ contract only after the [transaction roadmap](ROADMAP.md) and
 [server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
 establish failed-operation, CDC and authorization semantics.
 
-`Transaction::putEntity` stages both a namespaced `entity:table:pk` value and
-the secondary-index path's relational key within its MVCC transaction.
-Namespace encoding differs between these keys. A later history or index error
-does not itself roll back all earlier staged work; the failed-operation policy
-is an open roadmap item. Non-transactional transport writes need not use this
-path or create both records.
+The local session path is
+`TransactionManager::beginTransaction -> Transaction` construction
+`-> RocksDBWrapper::beginTransaction -> TransactionWrapper ->
+rocksdb::Transaction`. The manager allocates a numeric session ID, stores a
+shared handle in `active_transactions_` and returns the ID. The
+`Transaction` wrapper and the `rocksdb::Transaction` are different ownership
+layers: the ID identifies the manager session, while the storage wrapper owns
+the native RocksDB transaction. `getTransaction(id)` returns a shared manager
+handle; it does not create a new storage transaction.
 
-Bulk and optimistic mutations do not perform the normal entity methods'
-history, conflict-value and write-set bookkeeping. `setReadOnly` consults that
-write set, and the read-only commit path rolls back the underlying transaction
-while returning success; a bulk/OCC write followed by that transition is
-therefore a source-derived data-loss risk. The OCC counter is also not updated
-by ordinary or bulk mutations. These are pending
-[roadmap](ROADMAP.md) work, not runtime reproduction evidence.
+Normal, bulk and optimistic entity mutations converge on
+`stageEntityPut`/`stageEntityErase`, which stage the OCC marker, entity,
+history (when configured), secondary indexes and write/conflict bookkeeping
+before reporting success. A storage/history/index failure at that stage calls
+the transaction-level rollback. Earlier non-entity operations are covered only
+by the transaction's own rollback state. Namespace encoding also differs
+between the `entity:table:pk` record and the secondary-index table key;
+non-transactional transport writes need not use this path or create both
+records.
 
 Named and unnamed savepoint methods operate on the same underlying RocksDB
 stack, but named bookkeeping records only named entries. Mixing the methods
@@ -71,7 +76,14 @@ manager-level outcome accounting and recovery logging are not owned by that
 same decision. The timeout worker can race with a consumer holding a shared
 transaction handle. A failed storage commit can also leave its wrapper active
 until the completed handle is destroyed; a reported abort is not proof of
-successful RocksDB rollback. Move construction transfers transaction identity,
+successful RocksDB rollback. In addition, the HTTP batch endpoint calls
+`Transaction::rollback()` directly on an operation error, so that handle is
+finished but remains in the manager's active map until a later manager
+terminal call or manager destruction. The standalone HTTP rollback endpoint
+uses `TransactionManager::rollbackTransaction`, so an active ID follows
+manager finalization; however, the handler ignores the boolean result and
+reports rollback success even for an absent or already-completed ID. Move
+construction transfers transaction identity,
 whereas move assignment retains destination identity and reference-bound
 collaborators while transferring the source transaction. The
 [roadmap](ROADMAP.md) tracks finalization, cleanup and move-contract work;
@@ -159,7 +171,7 @@ Compensation path
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `server` | Transaction-related headers | TODO: verify registered endpoint ownership before asserting a direct consumer relationship |
+| `server` | `src/server/transaction_api_handler.cpp` | HTTP batch, begin/commit/rollback, version, stats and explain routes use one injected `TransactionManager`; the batch error path currently bypasses manager finalization |
 | `query` | `include/transaction/transaction_manager.h` | Mutation transactions for DML statements |
 | `sharding` | `include/transaction/recoverable_two_phase_coordinator.h`, `include/transaction/distributed_transaction_manager.h` | Cross-shard 2PC coordination and distributed transaction management (managed circular dep) |
 | `storage` | `include/transaction/snapshot_manager.h` | Storage calls back to snapshot manager for MVCC snapshots |
@@ -176,9 +188,32 @@ Compensation path
 this alone does not establish atomicity across external-service effects.
 
 `Transaction` uses the ordinary RocksDB `beginTransaction` path, which copies
-configured write options; it does not use `beginDurableTransaction`. With the
-wrapper's default `force_sync_on_write=false`, a successful local commit must
+configured write options; it does not use `beginDurableTransaction`.
+`beginDurableTransaction` is the three-argument `TransactionWrapper`
+constructor with `sync=true` and `disableWAL=false` for that transaction only.
+The default ordinary path uses `force_sync_on_write` to set shared
+`WriteOptions::sync` and `disable_wal_for_benchmark` to set `disableWAL`.
+With the default `force_sync_on_write=false`, a successful local commit must
 not be described as a power-loss-durable or replica-acknowledged commit.
+Process-crash recovery depends on the configured RocksDB WAL; no in-module
+transport retry loop is implemented.
+
+HTTP and the core gRPC lifecycle RPCs call the manager's begin/commit/rollback
+methods and map numeric IDs into JSON numbers or decimal ID strings. The main
+document gRPC service is different: it accepts an optional manager transaction
+ID and resolves an existing active handle, but its lifecycle is owned by a
+separate API. The wire protocol likewise parses a decimal manager ID and
+delegates terminal operations to the manager. These IDs are not distributed
+transaction IDs and are not durable across process restart. The local manager
+does not retry `Busy`, `TimedOut`, `TryAgain` or prepare/commit errors; it
+classifies them in the returned status/conflict identity and leaves retry to
+the caller.
+
+Isolation mapping is exact but narrower than SQL naming may imply:
+`Snapshot`, `REPEATABLE_READ` and `SERIALIZABLE` all select a RocksDB snapshot;
+the other local levels select RocksDB read-committed behavior. Serializable
+predicate conflicts are an additional manager/`LockManager` check, not a
+storage-wide claim that every read path is predicate-locked.
 The optional `CrashRecoveryManager` writes a separate helper log, not the
 RocksDB WAL. Session lifecycle methods write begin/terminal entries but the
 inspected `src` tree has no caller of its `logOperation` method; direct
@@ -257,6 +292,12 @@ TODO: verify the current saga plugin implementation and public C ABI before docu
 
 - Verified files:
   - `src/transaction/transaction_manager.cpp`
+  - `include/transaction/transaction_manager.h`
+  - `include/storage/rocksdb_wrapper.h`
+  - `src/storage/rocksdb_wrapper.cpp`
+  - `src/server/transaction_api_handler.cpp`
+  - `src/server/themis_core_grpc_service.cpp`
+  - `src/network/wire_protocol_server.cpp`
   - `src/transaction/lock_manager.cpp`
   - `src/transaction/distributed_transaction_manager.cpp`
   - `src/transaction/saga.cpp`

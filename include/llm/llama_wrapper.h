@@ -825,7 +825,28 @@ public:
      */
     static json formatAsJsonMarkdown(const InferenceResponse& response);
     
-    static std::string formatStreamTokenAsSSE(const std::string& token, const std::string& request_id = "");
+    /**
+     * @brief Formats one token as a JSON-encoded server-sent event.
+     * @param token Token text; JSON encoding escapes characters that are
+     *        significant to the SSE framing.
+     * @param request_id Optional request identifier; an empty value is omitted.
+     * @return A `data:` event terminated by the SSE record separator.
+     * @throws nlohmann::json::type_error if either string is not valid UTF-8.
+     */
+    static std::string formatStreamTokenAsSSE(
+        const std::string& token,
+        const std::string& request_id = "") {
+        json event = {
+            {"type", "token"},
+            {"token", token}
+        };
+
+        if (!request_id.empty()) {
+            event["request_id"] = request_id;
+        }
+
+        return "data: " + event.dump() + "\n\n";
+    }
 };
 
 } // namespace llm

@@ -18,9 +18,13 @@ Canonical_References:
   - "../../include/server/auth_middleware.h"
   - "../../include/server/http_server.h"
   - "../../include/server/mcp_server.h"
+  - "../../include/server/vector_api_handler.h"
   - "../../include/themis/base/hot_reload_manager.h"
   - "../../src/main_server.cpp"
   - "../../src/server/mcp_server.cpp"
+  - "../../src/server/vector_api_handler.cpp"
+  - "../../include/index/vector_index.h"
+  - "../../src/index/vector_index.cpp"
   - "../base/hot_reload_manager.cpp"
   - "../../src/sharding/shard_repair_engine.cpp"
 Related_Milestone: "DOC-WEEKLY-2026-W46"
@@ -517,9 +521,74 @@ These patterns are covered by 8 benchmark release gates SVR-01..SVR-08 in `bench
 **Contract:** `AuthMiddleware::authorize(token, required_scope)` returns an `AuthResult`; callers must check `authorized` before using its identity context. The gateway and individual HTTP routes invoke auth according to their configuration and route logic; there is no module-wide `AuthMiddleware::process()` stage.
 **Failure Mode:** The caller determines the response mapping for a denied result. Do not assume one status code for every route or that auth is enabled globally.
 
+**E2E identity boundary:** Route policy can authenticate a bearer or connection,
+but it does not by itself create one immutable request context consumed by
+entity, query/AQL, transaction, vector, temporal, timeseries, CDC, graph, RAG
+and admin handlers. Several handlers verify the token again or read
+caller-selected `X-Tenant-ID`, `X-User-ID` or collection fields. The target
+is one server-created verified principal `{principal, tenant, scopes, groups,
+auth_source}` with route-independent validity checks. Resource authorization
+and tenant isolation must occur before the selected handler performs reads,
+scans or writes. Request/body/header values may supply operation parameters,
+but not replace the verified identity or scope. Authentication-disabled and
+admin-bypass deployments require an explicit deployment contract; they must
+not be described as tenant-isolated or as evidence of per-resource policy.
+
 ### Critical Integration: Vector and RAG HTTP APIs
-**Files:** `src/server/vector_api_handler.cpp`, `src/server/http_server.cpp`, and `clients/python/themis/__init__.py`.
-**Contract:** The inspected `/vector/search` handler parses the vector, `k`, and cursor fields, but does not parse the Python client's `filter` request field. The multi-endpoint Python client omits non-200 responses and can return an empty result when all endpoints fail; when merging distance-only results, it sorts distances descending although lower distance represents the closer result. These are endpoint/client-path behaviors, not claims about every search API.
+**Files:** `src/server/vector_api_handler.cpp`, `src/server/http_server.cpp`,
+`include/index/vector_index.h`, `src/index/vector_index.cpp`, and
+`clients/python/themis/__init__.py`.
+**Contract:** `Session`/`SslSession` passes `POST /vector/search` to
+`HttpServer::routeRequest`, which creates a server-derived cooperative
+`RequestContext` and directly invokes
+`VectorApiHandler::handleSearch(req, request)` while holding the server's
+`api_handlers_mutex_`. The handler owns shared references to the storage and
+vector manager, but this query path borrows the request/context and directly
+calls `VectorIndexManager::searchKnn(...)`; there is no ANN-frontdoor adapter or
+other query wrapper on this route. It validates body size, authorization,
+classification policy, `model_id`, JSON/vector/dimension and positive `k`.
+Metadata filtering is fail-closed: an absent or empty-object `filter` is the
+same unfiltered query, while every nonempty or non-object value returns HTTP
+400 before search.
+
+The manager selects HNSW, ScaNN/DiskANN, or its cache/storage brute-force path
+according to its initialized state. HNSW, ScaNN and brute-force responses are
+sorted by ascending distance before return; DiskANN ordering is delegated to
+its backend. The HTTP route serializes the manager-returned order without
+independent validation, resorting or merging, and labels the value
+`distance` even when the configured/backend metric differs. An observed
+deadline/cancellation discards partial output and returns HTTP 504. Manager
+errors return HTTP 500. Cursor mode is an offset cursor: each page reruns the
+KNN search with `k + offset + 1`, then slices the in-memory result into the
+requested page. This is not a backend cursor or snapshot across pages.
+
+The HTTP session's borrowed peer-error probe and configured live timeout feed
+the request context. Cooperative polling covers manager cache/storage scans
+and result serialization; synchronous HNSW/ScaNN/DiskANN work and individual
+storage/deserialization/distance operations remain checkpoint-only and can
+overrun the deadline before their result is discarded. The default handler
+overload used outside server dispatch is unbounded.
+
+The synchronous Python SDK is a separate client-side contract: it submits the
+optional `filter`, ranks successful multi-endpoint hits by a common score or
+distance, preserves single-endpoint response shape, exposes partial shard
+failures, and raises when all endpoints fail. It does not add server filtering
+or make partial SDK output a complete server result. Current SDK behavior is
+documented in `clients/python/README.md` and tested by
+`clients/python/tests/test_vector_search.py`.
+
+**Verified open risks:** top-level `k`, expanded cursor `k`, and cursor parsing
+have no route-level work/memory cap or checked overflow contract; cursor parse
+exceptions become offset zero, and successful `stoull` prefixes are accepted
+without checking that the whole cursor string was numeric. The route-level
+mutex, manager
+state mutex, repeated expanded search for later pages, full response
+materialization, and empty-cache storage scan/deserialization can contend or
+amplify work. These are source-derived performance risks, not measured
+regressions. Existing empty-cache corruption/iterator incompleteness and
+the no-fallback-on-backend-error contracts remain owned by
+[`src/index/ARCHITECTURE.md`](../index/ARCHITECTURE.md) and
+[`src/index/ROADMAP.md`](../index/ROADMAP.md).
 **RAG Boundary:** The inspected `/api/v1/llm/rag` route checks read access for the collection and returns generated text and counts, not a complete evidence bundle with source revisions and retrieval status. A route-level collection check does not establish a general row-level or tenant-policy contract for every retrieval path.
 **Failure Mode:** Do not treat a client-supplied metadata filter as authorization or interpret an empty merged SDK result as proof that no matching data exists.
 
