@@ -811,12 +811,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "a882b27e49339405"
+      "sha256_prefix": "9b84e010a6368af7"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "7282b8a8ef9d3d14"
+      "sha256_prefix": "5a575c6d2a7ff48f"
     },
     {
       "category": "governance",
@@ -2591,7 +2591,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "620fdb80a1cc2ad5"
+      "sha256_prefix": "7c87431d223c38e7"
     },
     {
       "category": "docs",
@@ -3706,7 +3706,7 @@
     {
       "category": "docs",
       "path": "docs/governance/SRC_MODULE_DOCUMENTATION_COMPLIANCE_2026-09-20.md",
-      "sha256_prefix": "91432e4a0106c82c"
+      "sha256_prefix": "fc15e1611e8de5fc"
     },
     {
       "category": "docs",
@@ -4677,21 +4677,6 @@
       "category": "docs",
       "path": "docs/knowledge-base/TROUBLESHOOTING.md",
       "sha256_prefix": "76d12fc920559691"
-    },
-    {
-      "category": "docs",
-      "path": "docs/llama_cpp/API.md",
-      "sha256_prefix": "cd79a3fdfc4994b8"
-    },
-    {
-      "category": "docs",
-      "path": "docs/llama_cpp/README.md",
-      "sha256_prefix": "55d8e9ed97717fa4"
-    },
-    {
-      "category": "docs",
-      "path": "docs/llama_cpp/ROADMAP.md",
-      "sha256_prefix": "4c45239da41953d0"
     },
     {
       "category": "docs",
@@ -7124,14 +7109,14 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-02T00:10:49.585554+00:00",
+  "generated_at": "2026-12-02T11:43:27.827386+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "llm_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-01\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9609,
-    "wiki_generated_at": "2026-12-01T21:22:57+00:00",
-    "wiki_source_hash": "f8d7046d59a10cee5fc6f62533413c569774a2635fe0bcb3d7d6c5487cd7bb6d"
+    "source_count": 8153,
+    "wiki_generated_at": "2026-12-01T22:26:01+00:00",
+    "wiki_source_hash": "26eb040eebf1c2d79e3416b40f7db6a50ae84b34b52684d45a09b16051b2f135"
   },
   "modules": [
     {
@@ -7259,7 +7244,7 @@
       "has_public_plugin": false,
       "name": "execution",
       "namespace": "themis::execution",
-      "purpose": "Query execution engine, operators",
+      "purpose": "Bounded deadline scheduling and fixed-worker task dispatch",
       "src_path": "src/execution/",
       "tier": "T1"
     },
@@ -9059,19 +9044,19 @@
   ],
   "schema_version": "1.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "a882b27e49339405",
+    "ARCHITECTURE.md": "9b84e010a6368af7",
     "FUTURE_ENHANCEMENTS.md": "a7ea3f7f0e72090a",
-    "ROADMAP.md": "7282b8a8ef9d3d14",
+    "ROADMAP.md": "5a575c6d2a7ff48f",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
-    "ai_context/MODULES_AND_NAMESPACES.md": "bf42dba44a39f8cb",
+    "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "b94bebf529c93c82",
-    "ai_context/developer_llm_wiki/": "d703c0e1dacbb874",
+    "ai_context/developer_llm_wiki/": "d161078ec740291d",
     "ai_working/": "b196e7ea070411fd",
-    "docs/": "ab8500bd349629ab"
+    "docs/": "fa1ecb9c0a23c80e"
   },
   "statistics": {
     "ai_working_artifact_count": 39,
-    "documentation_source_count": 1263,
+    "documentation_source_count": 1260,
     "isolated_module_count": 30,
     "modules_with_api_contracts": 6,
     "modules_with_private_plugin": 4,
