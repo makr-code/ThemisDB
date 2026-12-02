@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,14 @@ The canonical public interfaces are defined in:
 - `include/llm/model_router.h`
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
+
+### Vision encoder construction
+
+`VisionEncoder(path)` is the unambiguous default-configuration constructor.
+Call `VisionEncoder(path, config, resource_monitor, verbosity)` to provide an
+explicit `VisionConfig`; the configuration argument is intentionally required
+for that overload. Both paths fail by throwing `std::runtime_error` when the
+model is missing, invalid, rejected by policy, or cannot be loaded.
 
 ### Wiki index reader and RAG adapter
 

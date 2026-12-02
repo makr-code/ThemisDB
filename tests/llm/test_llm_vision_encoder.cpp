@@ -122,9 +122,9 @@ TEST(VisionConfigTest, DefaultResourceLimitsHavePositiveCPUThreads) {
 // VisionEncoder — constructor rejects missing model file
 // ============================================================================
 
-TEST(VisionEncoderTest, LegacyConstructorThrowsOnMissingModelFile) {
+TEST(VisionEncoderTest, DefaultConstructorThrowsOnMissingModelFile) {
     EXPECT_THROW(
-        VisionEncoder(std::string{"missing-clip-model.gguf"}, 0),
+        VisionEncoder(std::string{"missing-clip-model.gguf"}),
         std::runtime_error);
 }
 
