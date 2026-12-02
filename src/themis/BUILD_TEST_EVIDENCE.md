@@ -69,6 +69,17 @@ Human_Author: "unknown"
 > reclassified direct OS loading plus synthetic/UDP wire dispatch as
 > non-gating diagnostics. No representative benchmark run was produced in
 > this environment.
+>
+> **Focused wire build attempt (2026-12-02):** a fresh diagnostic modular
+> configure completed and
+> `cmake --build /tmp/themis-wire-tls-evidence
+> --target module_themis_test_themis_wire_protocol_server_focused -j2`
+> compiled the production wire implementation and focused test translation
+> unit. The target then failed at final link because the modular
+> `themis_network` and `themis_training` archives expose unrelated unresolved
+> LLM/prompt-engineering and learning symbols in this profile. No CTest or
+> runtime TLS/mTLS/CRL test result was obtained. This is executable compile
+> evidence for the changed translation units, not release test evidence.
 > No build, test, or benchmark execution was performed for this documentation
 > review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness

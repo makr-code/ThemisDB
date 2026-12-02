@@ -72,6 +72,10 @@ readiness is authoritative in `ROADMAP.md`.
   path. The older hash/direct-OS-open benchmark is diagnostic and non-gating.
 - Current stress and dedicated-gate benchmark sources that use substitutes are
   diagnostic evidence only; they do not prove production-path capacity.
+- A 2026-12-02 diagnostic modular build compiled the production wire and
+  focused test translation units, then failed at final link on unrelated
+  missing LLM/prompt-engineering and learning symbols. No runtime TLS/mTLS/CRL
+  CTest pass is claimed.
 
 ## Remaining release gates
 
